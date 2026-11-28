@@ -251,8 +251,15 @@ public class MagicBox extends ModelTask {
                         }
                         continue;
                     }
-                    TaskAttemptPolicy.handle(P2E_KEY_PREFIX + taskId, title,
+                    TaskAttemptPolicy.Outcome outcome = TaskAttemptPolicy.handle(P2E_KEY_PREFIX + taskId, title,
                             null, () -> p2eAttemptPlatformTask(task, status), Log::magicBox, site);
+                    if (outcome == TaskAttemptPolicy.Outcome.DONE) {
+                        //同轮领取：policy 的 handle 一次只走「领奖」或「尝试」一条路（由调用方按列表
+                        //状态二选一），尝试成功后立即补一次领奖调用；否则要等下一轮列表快照
+                        //变成 COMPLETED 才领，奖励总慢一轮
+                        TaskAttemptPolicy.handle(P2E_KEY_PREFIX + taskId, title,
+                                () -> p2eReceiveTask(task), null, Log::magicBox, site);
+                    }
                 }
                 //其余状态（领奖后残留等）不处理
             }
@@ -376,8 +383,13 @@ public class MagicBox extends ModelTask {
                 else if (gameBrowseEnabled && !isP2eBlackListed(title)
                         && ("SIGNUP_COMPLETED".equals(status) || "UN_SIGNUP".equals(status))
                         && "GAME_BROWSE".equals(task.optString("actionType", ""))) {
-                    TaskAttemptPolicy.handle(P2E_GAME_KEY_PREFIX + taskId, title,
+                    TaskAttemptPolicy.Outcome outcome = TaskAttemptPolicy.handle(P2E_GAME_KEY_PREFIX + taskId, title,
                             null, () -> p2eAttemptGameBrowseTask(task, gameModuleId, status), Log::magicBox, site);
+                    if (outcome == TaskAttemptPolicy.Outcome.DONE) {
+                        //同轮领取（同平台任务）
+                        TaskAttemptPolicy.handle(P2E_GAME_KEY_PREFIX + taskId, title,
+                                () -> p2eReceiveTask(task, "玩一玩"), null, Log::magicBox, site);
+                    }
                 }
                 //其余游戏任务为真实进度型，不处理
             }
@@ -395,12 +407,12 @@ public class MagicBox extends ModelTask {
         String title = task.optString("title", task.optString("taskId", ""));
         try {
             if ("UN_SIGNUP".equals(statusAtList) && task.optBoolean("needSignUp", false)) {
-                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#未报名且报名接口未知，跳过（实验）");
+                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#未报名且报名接口未知，跳过");
                 return TaskAttemptPolicy.Outcome.UNABLE;
             }
             String gameId = task.optString("gameId", "");
             if (gameId.isEmpty() || gameModuleId == null || gameModuleId.isEmpty()) {
-                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#缺 gameId/gameModuleId，跳过（实验）");
+                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#缺 gameId/gameModuleId，跳过");
                 return TaskAttemptPolicy.Outcome.UNABLE;
             }
             String consultResp = MagicBoxRpcCall.p2eFloatingBallConsult(gameId, gameModuleId);
@@ -409,7 +421,7 @@ public class MagicBox extends ModelTask {
             }
             JSONObject jo = new JSONObject(consultResp);
             if (!MessageUtil.checkSuccess(TAG, jo)) {
-                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#悬浮球登记被拒（实验）");
+                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#悬浮球登记被拒");
                 return TaskAttemptPolicy.Outcome.UNABLE;
             }
             int waitSeconds = 60;
@@ -427,7 +439,7 @@ public class MagicBox extends ModelTask {
             }
             String gameAppId = task.optString("appId", "");
             if (gameAppId.isEmpty()) {
-                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#缺 appId，无法上报时长（实验二）");
+                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#缺 appId，无法上报时长");
                 return TaskAttemptPolicy.Outcome.UNABLE;
             }
             //实验三：真实链条是 登记→enterGame→时长上报；实验二缺了 enterGame 一步，
@@ -437,10 +449,10 @@ public class MagicBox extends ModelTask {
                 return TaskAttemptPolicy.Outcome.RETRY;
             }
             if (!MessageUtil.checkSuccess(TAG, new JSONObject(enterResp))) {
-                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#进入游戏动作被拒（实验三）");
+                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#进入游戏动作被拒");
                 return TaskAttemptPolicy.Outcome.UNABLE;
             }
-            Log.magicBox("游戏中心🪙玩一玩[" + title + "]#已发送进入游戏，等待" + waitSeconds + "秒（实验三）");
+            Log.magicBox("游戏中心🪙玩一玩[" + title + "]#已发送进入游戏，等待" + waitSeconds + "秒");
             TimeUtil.sleep((waitSeconds + 1) * 1000L);
             //实验二：登记+等待已被证实不够——服务器认的是游戏引擎的时长上报，
             //这里代发一条 submitUserPlayDurationAction（参数与引擎实发一致，拆包实证），再由探针复核
@@ -451,10 +463,10 @@ public class MagicBox extends ModelTask {
             }
             JSONObject reportJo = new JSONObject(reportResp);
             if (!MessageUtil.checkSuccess(TAG, reportJo)) {
-                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#时长上报被拒（实验二）");
+                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#时长上报被拒");
                 return TaskAttemptPolicy.Outcome.UNABLE;
             }
-            Log.magicBox("游戏中心🪙玩一玩[" + title + "]#已上报游玩时长" + waitSeconds + "秒（实验二）");
+            Log.magicBox("游戏中心🪙玩一玩[" + title + "]#已上报游玩时长" + waitSeconds + "秒");
             //实验四：探针实证真实完成动作是框架组件发的 gameP2eFloatingBallComplete——
             //登记、进游戏、时长都只是前置，记账靠这一步回传
             String completeResp = MagicBoxRpcCall.p2eFloatingBallComplete(gameId, gameModuleId, ballType);
@@ -462,10 +474,10 @@ public class MagicBox extends ModelTask {
                 return TaskAttemptPolicy.Outcome.RETRY;
             }
             if (!MessageUtil.checkSuccess(TAG, new JSONObject(completeResp))) {
-                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#悬浮球完成回传被拒（实验四）");
+                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#悬浮球完成回传被拒");
                 return TaskAttemptPolicy.Outcome.UNABLE;
             }
-            Log.magicBox("游戏中心🪙玩一玩[" + title + "]#已回传悬浮球完成（实验四）");
+            Log.magicBox("游戏中心🪙玩一玩[" + title + "]#已回传悬浮球完成");
             return TaskAttemptPolicy.Outcome.DONE;
         }
         catch (Throwable t) {
