@@ -45,6 +45,7 @@ public class MagicBox extends ModelTask {
     private BooleanModelField gameCenterP2ESignIn;
     private BooleanModelField gameCenterP2ETask;
     private BooleanModelField gameCenterP2EGameBrowse;
+    private BooleanModelField gameCenterP2EMilestone;
     private BooleanModelField AutoMagicBoxP2eTaskList;
     private SelectModelField MagicBoxP2eTaskList;
     private BooleanModelField chongyaSignIn;
@@ -72,6 +73,7 @@ public class MagicBox extends ModelTask {
         modelFields.addField(gameCenterP2ESignIn = new BooleanModelField("gameCenterP2ESignIn", "游戏中心 | 赚现金签到", false));
         modelFields.addField(gameCenterP2ETask = new BooleanModelField("gameCenterP2ETask", "游戏中心 | 赚现金任务", false));
         modelFields.addField(gameCenterP2EGameBrowse = new BooleanModelField("gameCenterP2EGameBrowse", "游戏中心 | 赚现金游戏时长任务", true).setDependsOn("gameCenterP2ETask"));
+        modelFields.addField(gameCenterP2EMilestone = new BooleanModelField("gameCenterP2EMilestone", "游戏中心 | 赚现金累计任务奖励", true).setDependsOn("gameCenterP2ETask"));
         modelFields.addField(AutoMagicBoxP2eTaskList = new BooleanModelField("AutoMagicBoxP2eTaskList", "游戏中心 | 赚现金自动黑名单", true).setDependsOn("gameCenterP2ETask"));
         modelFields.addField(MagicBoxP2eTaskList = new SelectModelField("MagicBoxP2eTaskList", "游戏中心 | 赚现金黑名单列表", new LinkedHashSet<>(), AlipayMagicBoxP2eTaskList::getList).setDependsOn("AutoMagicBoxP2eTaskList"));
         modelFields.addField(chongyaSignIn = new BooleanModelField("chongyaSignIn", "冲鸭攒话费 | 签到", false));
@@ -110,7 +112,7 @@ public class MagicBox extends ModelTask {
                 p2eCheckAndSignIn(ExecContext.isForce());
             }
             if (gameCenterP2ETask.getValue() && ExecContext.isSelected("gameCenterP2ETask")) {
-                p2eDoViewTasks(ExecContext.isForce(), gameCenterP2EGameBrowse.getValue(), AutoMagicBoxP2eTaskList.getValue());
+                p2eDoViewTasks(ExecContext.isForce(), gameCenterP2EGameBrowse.getValue(), AutoMagicBoxP2eTaskList.getValue(), gameCenterP2EMilestone.getValue());
             }
             if (chongyaSignIn.getValue() && ExecContext.isSelected("chongyaSignIn")) {
                 ChongYaSign.checkAndSignIn(ExecContext.isForce());
@@ -225,9 +227,11 @@ public class MagicBox extends ModelTask {
      * （2026-11-28 真机抓包实证的客户端原生完成接口，与报名同构参数，后台直调、探针复核）。
      * 跳外部 App 的 SWITCH_APP_TASK 不回传（完成判定在外部 App 内），当日跳过；
      * 手动在 App 里做完的任务不受影响，下一轮见 COMPLETED 照常领奖。
+     * <p>每轮另顺带领累计任务奖励（里程碑，见 {@link #p2eClaimMileStones}）：做满 18/25/30 次
+     * 分别领 800/1500/2000 金币，状态与领取参数全取自同一份任务列表。
      * 样本存档（{@link #dumpTaskListSample}）保留，供后续核对字段变化。
      */
-    public static void p2eDoViewTasks(boolean force, boolean gameBrowseEnabled, boolean autoBlackList) {
+    public static void p2eDoViewTasks(boolean force, boolean gameBrowseEnabled, boolean autoBlackList, boolean milestoneEnabled) {
         try {
             String listResp = MagicBoxRpcCall.p2eQueryTaskList();
             dumpTaskListSample(listResp);
@@ -288,6 +292,9 @@ public class MagicBox extends ModelTask {
                 }
                 //其余状态（领奖后残留等）不处理
             }
+            if (milestoneEnabled) {
+                p2eClaimMileStones(listResp);
+            }
             p2eDoGameTasks(listResp, gameBrowseEnabled);
             p2eSyncStatsFromServer();
         }
@@ -347,6 +354,11 @@ public class MagicBox extends ModelTask {
                         signInCoins += amount;
                     }
                     else if (desc.contains("浏览任务")) {
+                        taskCoins += amount;
+                    }
+                    else if (desc.contains("里程碑") || desc.contains("累计任务")) {
+                        //里程碑领奖入账（文案待实证：2026-11-29 用户手动领 800 后的流水样本待核对，
+                        //命中则计任务；未命中时该笔暂不计入当日统计，只影响统计、不影响领取）
                         taskCoins += amount;
                     }
                     else if (desc.startsWith("玩") && desc.contains("秒")) {
@@ -692,6 +704,62 @@ public class MagicBox extends ModelTask {
     private static boolean isTransactionTitle(String title) {
         return title.contains("充值") || title.contains("支付") || title.contains("购买")
                 || title.contains("消费") || title.contains("缴费");
+    }
+
+    /**
+     * 累计任务奖励（里程碑）自动领取：任务列表 data.taskMileStoneRewardVO.taskMileStoneList 里
+     * status=COMPLETED 的条目可领（做满 18/25/30 次分别领 800/1500/2000 金币），
+     * 领取参数全取自该条目（taskMileStoneId / outBizNo / sign，原样回传），
+     * 2026-11-29 用户手动领 800 的真机抓包实证（响应 data.receiveSuccess=true，
+     * 随后列表里该条目翻为 RECEIVED，下一轮不再重复领）。
+     * 只认 COMPLETED：PROCESSING / UNFINISHED 未达标、RECEIVED 已领过，都跳过。
+     */
+    private static void p2eClaimMileStones(String listResp) {
+        if (listResp == null || listResp.isEmpty()) {
+            return;
+        }
+        try {
+            JSONObject data = new JSONObject(listResp).optJSONObject("data");
+            JSONObject vo = data == null ? null : data.optJSONObject("taskMileStoneRewardVO");
+            JSONArray list = vo == null ? null : vo.optJSONArray("taskMileStoneList");
+            if (list == null) {
+                return;
+            }
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject ms = list.optJSONObject(i);
+                if (ms == null || !"COMPLETED".equals(ms.optString("status", ""))) {
+                    continue;
+                }
+                String id = ms.optString("taskMileStoneId", "").trim();
+                String outBizNo = ms.optString("outBizNo", "").trim();
+                String sign = ms.optString("sign", "").trim();
+                if (id.isEmpty() || outBizNo.isEmpty() || sign.isEmpty()) {
+                    continue;
+                }
+                int num = ms.optInt("mileStoneNum", 0);
+                int coins = ms.optInt("goldCoinAmount", 0);
+                String resp = MagicBoxRpcCall.p2eReceiveTaskMileStoneReward(id, outBizNo, sign);
+                if (resp == null || resp.isEmpty()) {
+                    continue;
+                }
+                JSONObject jo = new JSONObject(resp);
+                if (!MessageUtil.checkSuccess(TAG, jo)) {
+                    Log.magicBox("游戏中心🪙累计任务奖励[满" + num + "次]#领取被拒");
+                    continue;
+                }
+                JSONObject rdata = jo.optJSONObject("data");
+                if (rdata != null && rdata.optBoolean("receiveSuccess", false)) {
+                    Log.magicBox("游戏中心🪙累计任务奖励[满" + num + "次]#获得[" + coins + "金币]");
+                    MagicBoxP2eStats.addReceive("累计任务奖励", coins);
+                }
+                else {
+                    Log.magicBox("游戏中心🪙累计任务奖励[满" + num + "次]#领取未确认");
+                }
+            }
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "p2eClaimMileStones err:", t);
+        }
     }
 
     /** 领取单个平台任务奖励，成功返回 true */

@@ -203,4 +203,30 @@ public class MagicBoxRpcCall {
             return null;
         }
     }
+
+    /**
+     * 累计任务奖励（里程碑）领取：2026-11-29 用户手动点「领奖励」的真机抓包实证——
+     * 接口 com.alipay.gamecenteruprod.biz.rpc.p2e.receiveTaskMileStoneReward，
+     * 参数取自任务列表 taskMileStoneRewardVO.taskMileStoneList 里 status=COMPLETED 的条目
+     * （taskMileStoneId / outBizNo / sign 全由服务端下发，原样回传），
+     * 响应 data.receiveSuccess=true；领后该条目在列表里翻为 RECEIVED。
+     */
+    public static String p2eReceiveTaskMileStoneReward(String taskMileStoneId, String outBizNo, String sign) {
+        try {
+            JSONObject args = new JSONObject();
+            args.put("__git", "9e159d58cce04c13a");
+            args.put("appId", "2021003125685383");
+            args.put("oriChInfo", "ch_appcenter__chsub_9patch");
+            args.put("outBizNo", outBizNo);
+            args.put("p2eVersion", "");
+            args.put("sign", sign);
+            args.put("source", "ch_appcenter__chsub_9patch");
+            args.put("taskMileStoneId", taskMileStoneId);
+            return ApplicationHook.requestString(
+                    "com.alipay.gamecenteruprod.biz.rpc.p2e.receiveTaskMileStoneReward",
+                    new JSONArray().put(args).toString());
+        } catch (Exception e) {
+            return null;
+        }
+    }
 }

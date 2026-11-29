@@ -205,8 +205,8 @@ internal data class MagicBoxSubpage(
 
 internal val MAGICBOX_SUBPAGES = listOf(
     MagicBoxSubpage(
-        "p2e", "游戏中心赚现金", "签到 · 浏览任务 · 游戏时长",
-        setOf("gameCenterP2ESignIn", "gameCenterP2ETask", "gameCenterP2EGameBrowse", "AutoMagicBoxP2eTaskList", "MagicBoxP2eTaskList"),
+        "p2e", "游戏中心赚现金", "签到 · 浏览任务 · 游戏时长 · 里程碑",
+        setOf("gameCenterP2ESignIn", "gameCenterP2ETask", "gameCenterP2EGameBrowse", "gameCenterP2EMilestone", "AutoMagicBoxP2eTaskList", "MagicBoxP2eTaskList"),
         setOf("gameCenterP2ESignIn", "gameCenterP2ETask")
     ),
     MagicBoxSubpage(
