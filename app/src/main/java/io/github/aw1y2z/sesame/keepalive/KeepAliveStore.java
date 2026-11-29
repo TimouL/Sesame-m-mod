@@ -51,4 +51,21 @@ public final class KeepAliveStore {
             // 同上
         }
     }
+
+    /** 守护服务上次活跃的时间（毫秒）：每次心跳写一次；从未活跃返回 0 */
+    public static long getLastGuardTick(Context context) {
+        try {
+            return prefs(context).getLong(KeepAlive.KEY_LAST_GUARD_TICK, 0L);
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    public static void setLastGuardTick(Context context, long timeMillis) {
+        try {
+            prefs(context).edit().putLong(KeepAlive.KEY_LAST_GUARD_TICK, timeMillis).apply();
+        } catch (Throwable t) {
+            // 同上
+        }
+    }
 }

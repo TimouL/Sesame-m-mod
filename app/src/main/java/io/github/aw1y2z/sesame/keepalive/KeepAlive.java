@@ -28,6 +28,8 @@ public final class KeepAlive {
     public static final String KEY_LAST_ALIPAY_SEEN = "lastAlipaySeen";
     /** 上次尝试唤醒支付宝的 wall clock（毫秒），用于唤醒频控 */
     public static final String KEY_LAST_WAKE_ATTEMPT = "lastWakeAttempt";
+    /** 守护服务上次活跃的 wall clock（毫秒）：每次心跳写一次，设置页据此判断服务是否还活着 */
+    public static final String KEY_LAST_GUARD_TICK = "lastGuardTick";
 
     /** 心跳闹钟间隔：15 分钟（照 XR 的 GuardService 心跳） */
     public static final long HEARTBEAT_INTERVAL_MILLIS = 15 * 60 * 1000L;

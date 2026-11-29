@@ -43,11 +43,6 @@ public class BaseModel extends Model {
      @Getter
     private static final BooleanModelField stayAwake = new BooleanModelField("stayAwake", "保持唤醒", true);
     @Getter
-    private static final FeatureFlagBooleanModelField keepAliveEnabled =
-            new FeatureFlagBooleanModelField("keepAlive", "保活服务", true,
-                    FeatureFlagBooleanModelField.Flag.KEEP_ALIVE)
-                    .setDescription("开启后 smm 在后台常驻守护：支付宝被杀或重启后自动唤醒。需在系统设置 → 无障碍中启用“smm 保活”，否则唤醒走闹钟兜底；MIUI 上还需给 smm 开自启动和电池无限制。关掉后守护服务退出，不再唤醒。");
-    @Getter
     private static final IntegerModelField.MultiplyIntegerModelField checkInterval = new IntegerModelField.MultiplyIntegerModelField("checkInterval", "执行间隔(分钟)", 50, 1, 12 * 60, 60_000);
     @Getter
     private static final ListModelField.ListJoinCommaToStringModelField execAtTimeList = new ListModelField.ListJoinCommaToStringModelField("execAtTimeList", "定时执行(关闭:-1)", ListUtil.newArrayList("065530", "2359", "24"));
@@ -140,8 +135,6 @@ public class BaseModel extends Model {
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
         modelFields.addField(stayAwake);
-        // 保活服务：全局配置（config_common.json），App 进程的守护服务与宿主进程共用同一开关
-        modelFields.addField(keepAliveEnabled);
         modelFields.addField(checkInterval);
         modelFields.addField(execAtTimeList);
         modelFields.addField(wakenAtTimeList);

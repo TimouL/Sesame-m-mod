@@ -9,6 +9,7 @@ import java.util.Map;
 public enum ModelGroup {
 
     BASE("BASE", "基础", "svg/group/base.svg")
+    , KEEP_ALIVE("KEEP_ALIVE", "保活", "svg/group/other.svg")
     , FOREST("FOREST", "森林", "svg/group/forest.svg")
     , PROTECT("PROTECT", "保护", "svg/group/forest.svg")
     , SPECIES("SPECIES", "物种", "svg/group/forest.svg")

@@ -24,7 +24,9 @@ import io.github.aw1y2z.sesame.util.StringUtil;
  * accountSwitchScheduleTimes        切换账号定时执行时间点，如 ["0800","2000"]
  * autoSlideCaptchaEnabled           自动处理滑动/拼图验证
  * unlockAccountLimitEnabled         解除登录账号数量限制
- * keepAliveEnabled                  保活服务（守护服务 + 开机重建 + 无障碍唤醒）
+ * keepAliveEnabled                  保活服务（守护服务 + 开机重建 + 唤醒）
+ * keepAliveWakeAccessibilityEnabled 无障碍唤醒（唤醒时优先用无障碍拉起）
+ * keepAliveWakeAlarmEnabled         闹钟唤醒（无障碍不可用时的兜底）
  *
  * 任意一项保存时都会把全部配置一起写回，避免多个字段分别落盘互相覆盖。
  */
@@ -239,6 +241,36 @@ public final class AccountSwitchConfig {
         return write(snapshot);
     }
 
+    /** 无障碍唤醒是否开启（默认开启）：唤醒时优先用无障碍服务拉起支付宝 */
+    public static boolean isKeepAliveWakeAccessibilityEnabled() {
+        try {
+            return read().isKeepAliveWakeAccessibilityEnabled();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    public static synchronized boolean setKeepAliveWakeAccessibilityEnabled(boolean enabled) {
+        Snapshot snapshot = readFresh();
+        snapshot.setKeepAliveWakeAccessibilityEnabled(enabled);
+        return write(snapshot);
+    }
+
+    /** 闹钟唤醒是否开启（默认开启）：无障碍不可用时用精确闹钟拉起支付宝 */
+    public static boolean isKeepAliveWakeAlarmEnabled() {
+        try {
+            return read().isKeepAliveWakeAlarmEnabled();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    public static synchronized boolean setKeepAliveWakeAlarmEnabled(boolean enabled) {
+        Snapshot snapshot = readFresh();
+        snapshot.setKeepAliveWakeAlarmEnabled(enabled);
+        return write(snapshot);
+    }
+
     /**
      * 模块启动时把支付宝已登录账号合并进配置：已有账号保持原位置，新账号追加到末尾。
      */
@@ -315,6 +347,8 @@ public final class AccountSwitchConfig {
             snapshot.setAutoSlideCaptchaEnabled(json.optBoolean("autoSlideCaptchaEnabled", true));
             snapshot.setUnlockAccountLimitEnabled(json.optBoolean("unlockAccountLimitEnabled", true));
             snapshot.setKeepAliveEnabled(json.optBoolean("keepAliveEnabled", true));
+            snapshot.setKeepAliveWakeAccessibilityEnabled(json.optBoolean("keepAliveWakeAccessibilityEnabled", true));
+            snapshot.setKeepAliveWakeAlarmEnabled(json.optBoolean("keepAliveWakeAlarmEnabled", true));
             JSONArray array = json.optJSONArray("accountSwitchAccounts");
             List<Account> accounts = new ArrayList<>();
             if (array != null) {
@@ -358,6 +392,8 @@ public final class AccountSwitchConfig {
             json.put("autoSlideCaptchaEnabled", snapshot.isAutoSlideCaptchaEnabled());
             json.put("unlockAccountLimitEnabled", snapshot.isUnlockAccountLimitEnabled());
             json.put("keepAliveEnabled", snapshot.isKeepAliveEnabled());
+            json.put("keepAliveWakeAccessibilityEnabled", snapshot.isKeepAliveWakeAccessibilityEnabled());
+            json.put("keepAliveWakeAlarmEnabled", snapshot.isKeepAliveWakeAlarmEnabled());
             JSONArray array = new JSONArray();
             for (Account account : snapshot.getAccountSwitchAccounts()) {
                 JSONObject object = new JSONObject();
@@ -544,6 +580,10 @@ public final class AccountSwitchConfig {
         private boolean unlockAccountLimitEnabled = true;
         /** 保活服务，默认开启 */
         private boolean keepAliveEnabled = true;
+        /** 无障碍唤醒（唤醒时优先用无障碍拉起），默认开启 */
+        private boolean keepAliveWakeAccessibilityEnabled = true;
+        /** 闹钟唤醒（无障碍不可用时的兜底），默认开启 */
+        private boolean keepAliveWakeAlarmEnabled = true;
 
         public boolean isKeepAliveEnabled() {
             return keepAliveEnabled;
@@ -551,6 +591,22 @@ public final class AccountSwitchConfig {
 
         public void setKeepAliveEnabled(boolean keepAliveEnabled) {
             this.keepAliveEnabled = keepAliveEnabled;
+        }
+
+        public boolean isKeepAliveWakeAccessibilityEnabled() {
+            return keepAliveWakeAccessibilityEnabled;
+        }
+
+        public void setKeepAliveWakeAccessibilityEnabled(boolean keepAliveWakeAccessibilityEnabled) {
+            this.keepAliveWakeAccessibilityEnabled = keepAliveWakeAccessibilityEnabled;
+        }
+
+        public boolean isKeepAliveWakeAlarmEnabled() {
+            return keepAliveWakeAlarmEnabled;
+        }
+
+        public void setKeepAliveWakeAlarmEnabled(boolean keepAliveWakeAlarmEnabled) {
+            this.keepAliveWakeAlarmEnabled = keepAliveWakeAlarmEnabled;
         }
 
         public boolean isAutoSlideCaptchaEnabled() {

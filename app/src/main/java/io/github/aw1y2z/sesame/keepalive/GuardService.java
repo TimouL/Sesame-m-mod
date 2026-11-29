@@ -29,9 +29,10 @@ import io.github.aw1y2z.sesame.util.TimeUtil;
  *       服务死了靠闹钟的 PendingIntent.getForegroundService 拉起；</li>
  *   <li>被划掉时（onTaskRemoved）5 秒自启并重挂心跳；</li>
  *   <li>每次启动都做一次唤醒检查：超过 10 分钟没收到支付宝心跳就尝试唤醒，
- *       主用无障碍拉起，兜底闹钟直拉。</li>
+ *       唤醒方式按三个开关 + 系统实测决定（见 {@link KeepAliveStatus}），
+ *       无障碍优先、闹钟兜底，两个唤醒开关都关了就不唤醒并记日志。</li>
  * </ul>
- * <p>开关在全局配置 config_common.json（keepAliveEnabled），与设置页共用同一份：
+ * <p>开关在全局配置 config_common.json（keepAliveEnabled 等），与设置页共用同一份：
  * 关了就停服务并取消闹钟，不再唤醒。
  * <p>本类绝不能引用 hook / rpc / ModelTask 等宿主进程侧的类（见 {@link KeepAlive}）。
  */
@@ -70,6 +71,8 @@ public class GuardService extends Service {
                 stopGuard(this);
                 return START_NOT_STICKY;
             }
+            // 守护服务活跃打点：设置页的状态卡据此判断服务是否还活着
+            KeepAliveStore.setLastGuardTick(this, System.currentTimeMillis());
             scheduleHeartbeatAlarm(this);
             doWakeCheck();
             try {
@@ -205,9 +208,10 @@ public class GuardService extends Service {
 
     /**
      * 超过 10 分钟没收到支付宝心跳就尝试唤醒；15 分钟内只唤醒一次。
-     * <p>主用无障碍拉起（无障碍服务启用后，本应用后台启动 Activity 不受限制）；
-     * 无障碍没启用或拉起抛异常时，兜底挂一个 1 秒后的 exact alarm，
-     * 用系统下发的 getActivity PendingIntent 拉起。
+     * <p>唤醒方式按三个开关 + 系统实测决定（与设置页状态卡同一份判定，
+     * 见 {@link KeepAliveStatus}）：无障碍开关开且服务已启用 → 无障碍拉起；
+     * 否则闹钟开关开 → 闹钟兜底；两个唤醒开关都关了 → 不唤醒并记一行日志。
+     * 无障碍拉起抛异常时，只有闹钟开关开着才转兜底。
      */
     private void doWakeCheck() {
         try {
@@ -220,6 +224,11 @@ public class GuardService extends Service {
             if (now - lastWake < KeepAlive.WAKE_COOLDOWN_MILLIS) {
                 return;
             }
+            KeepAliveStatus.Snapshot snap = KeepAliveStatus.snapshot(this);
+            if (snap.effectiveWake == KeepAliveStatus.WakeMethod.NONE) {
+                Log.other("保活#不唤醒：" + snap.wakeNoneReason);
+                return;
+            }
             // 先记时间再尝试：失败也算尝试过，避免失败循环里反复拉起
             KeepAliveStore.setLastWakeAttempt(this, now);
             PackageManager pm = getPackageManager();
@@ -229,17 +238,24 @@ public class GuardService extends Service {
                 return;
             }
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            if (KeepAliveAccessibilityService.isEnabled()) {
+            if (snap.effectiveWake == KeepAliveStatus.WakeMethod.ACCESSIBILITY) {
                 try {
                     startActivity(launch);
                     Log.other("保活#唤醒支付宝[无障碍]已发起（上次心跳 "
                             + (lastSeen == 0 ? "从未收到" : TimeUtil.getTimeStr(lastSeen)) + "）");
                     return;
                 } catch (Throwable t) {
-                    Log.err(TAG, "保活#无障碍唤醒失败，转闹钟兜底:", t);
+                    Log.err(TAG, "保活#无障碍唤醒失败:", t);
+                    if (!snap.wakeAlarmOn) {
+                        Log.other("保活#无障碍唤醒失败，闹钟唤醒已关闭，不兜底");
+                        return;
+                    }
+                    Log.other("保活#无障碍唤醒失败，转闹钟兜底");
                 }
-            } else {
+            } else if (snap.wakeAccessibilityOn) {
                 Log.other("保活#无障碍未启用，唤醒走闹钟兜底");
+            } else {
+                Log.other("保活#无障碍唤醒已关闭，唤醒走闹钟兜底");
             }
             fallbackWakeByAlarm(launch, now);
         } catch (Throwable t) {
@@ -290,7 +306,7 @@ public class GuardService extends Service {
     }
 
     private Notification buildNotification() {
-        String content = heartbeatText();
+        String content = heartbeatText() + " · 唤醒：" + KeepAliveStatus.wakeMethodLabel(KeepAliveStatus.snapshot(this));
         Intent intent = new Intent();
         intent.setClassName(KeepAlive.MODULE_PACKAGE_NAME,
                 "io.github.aw1y2z.sesame.ui.miuix.MiuixSettingsActivity");

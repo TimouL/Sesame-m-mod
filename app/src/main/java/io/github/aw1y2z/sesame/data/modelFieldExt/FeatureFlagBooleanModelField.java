@@ -17,8 +17,12 @@ public class FeatureFlagBooleanModelField extends BooleanModelField implements G
         AUTO_SLIDE_CAPTCHA,
         /** 解除登录账号数量限制 */
         UNLOCK_ACCOUNT_LIMIT,
-        /** 保活服务（守护服务 + 开机重建 + 无障碍唤醒） */
-        KEEP_ALIVE
+        /** 保活服务（守护服务 + 开机重建 + 唤醒） */
+        KEEP_ALIVE,
+        /** 无障碍唤醒（唤醒时优先用无障碍拉起） */
+        KEEP_ALIVE_WAKE_ACCESSIBILITY,
+        /** 闹钟唤醒（无障碍不可用时的兜底） */
+        KEEP_ALIVE_WAKE_ALARM
     }
 
     private final Flag flag;
@@ -37,6 +41,10 @@ public class FeatureFlagBooleanModelField extends BooleanModelField implements G
                 return AccountSwitchConfig.isUnlockAccountLimitEnabled();
             case KEEP_ALIVE:
                 return AccountSwitchConfig.isKeepAliveEnabled();
+            case KEEP_ALIVE_WAKE_ACCESSIBILITY:
+                return AccountSwitchConfig.isKeepAliveWakeAccessibilityEnabled();
+            case KEEP_ALIVE_WAKE_ALARM:
+                return AccountSwitchConfig.isKeepAliveWakeAlarmEnabled();
             default:
                 return false;
         }
@@ -77,6 +85,12 @@ public class FeatureFlagBooleanModelField extends BooleanModelField implements G
                 break;
             case KEEP_ALIVE:
                 AccountSwitchConfig.setKeepAliveEnabled(enabled);
+                break;
+            case KEEP_ALIVE_WAKE_ACCESSIBILITY:
+                AccountSwitchConfig.setKeepAliveWakeAccessibilityEnabled(enabled);
+                break;
+            case KEEP_ALIVE_WAKE_ALARM:
+                AccountSwitchConfig.setKeepAliveWakeAlarmEnabled(enabled);
                 break;
             default:
                 break;
