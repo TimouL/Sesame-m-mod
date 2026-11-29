@@ -188,7 +188,7 @@ internal fun KeepAliveSection(onGlobalChanged: () -> Unit) {
             summary = when {
                 !masterOn -> "需先开启保活服务"
                 !a11yEnabled -> "未启用，去开启"
-                else -> "唤醒时优先用无障碍服务拉起支付宝。需先在系统设置 → 无障碍中启用“smm 保活”，否则这档不生效，改走闹钟唤醒。
+                else -> "唤醒时优先用无障碍服务拉起支付宝。需先在系统设置 → 无障碍中启用“smm 保活”，否则这档不生效，改走闹钟唤醒。"
             },
             onCheckedChange = {
                 a11yOn = it
@@ -207,7 +207,7 @@ internal fun KeepAliveSection(onGlobalChanged: () -> Unit) {
             summary = when {
                 !masterOn -> "需先开启保活服务"
                 snapshot.exactAlarmAllowed == false -> "精确闹钟未允许，已降级为非精确闹钟"
-                else -> "无障碍不可用时的兜底：用精确闹钟拉起支付宝。精确闹钟权限被收回时会降级为非精确闹钟，仍可唤醒、时间不准。
+                else -> "无障碍不可用时的兜底：用精确闹钟拉起支付宝。精确闹钟权限被收回时会降级为非精确闹钟，仍可唤醒、时间不准。"
             },
             onCheckedChange = {
                 alarmOn = it
