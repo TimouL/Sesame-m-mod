@@ -364,8 +364,9 @@ public final class MiniProgramHook {
     /**
      * 是否记录该小程序请求：抓包开关打开期间默认记录全部小程序 API 请求，
      * 仅排除埋点/日志/监控域名和静态资源，避免白名单域名导致其他游戏抓不到。
+     * 包内可见：H5CaptureHook 复用同一套过滤（埋点/监控/CDN 与静态资源不记）。
      */
-    private static boolean isGameApi(String url) {
+    static boolean isGameApi(String url) {
         if (url == null || url.length() < 8) {
             return false;
         }
