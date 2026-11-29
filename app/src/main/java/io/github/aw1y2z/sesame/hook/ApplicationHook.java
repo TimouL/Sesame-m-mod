@@ -377,6 +377,13 @@ public class ApplicationHook extends XposedModule {
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
         // 先提取进程名并赋值给全局变量
         processName = lpparam.processName; // 新增：将 Xposed 提供的进程名赋值给全局变量
+        // 【:lite 探针】小程序/游戏进程只装小程序抓包 hook，诊断冲鸭等小程序的 my.httpRequest
+        // 流量是否经过 MINI hook；主进程 hook 看不见 :lite 里的流量。诊断完成后本分支整体移除。
+        if (ClassUtil.PACKAGE_NAME.equals(lpparam.packageName) && lpparam.processName != null
+                && lpparam.processName.startsWith(ClassUtil.PACKAGE_NAME + ":lite")) {
+            installLiteMiniProbe(lpparam);
+            return;
+        }
         if (ClassUtil.PACKAGE_NAME.equals(lpparam.packageName) && ClassUtil.PACKAGE_NAME.equals(lpparam.processName)) {
             // 提前在锁内落标志：onPackageReady 与旧回调 handleLoadPackage 可能并发/重复触发，
             // 旧写法在方法末尾才置位，竞态下会重复执行整套 hook 与初始化
@@ -1092,6 +1099,47 @@ public class ApplicationHook extends XposedModule {
         } finally {
             // 无论成功/失败/未登录，都复位守卫，允许后续（如切号）再次触发重载
             initializing = false;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 【:lite 探针】小程序抓包 hook 只装进 :lite 进程：冲鸭等小程序的 my.httpRequest
+    // 流量在 :lite 里，主进程 hook 看不见。只装抓包 hook，不做模块初始化。
+    // 开关同步：开关存在与主进程共享的 appConfig.json，安装时读一次盘——:lite 进程
+    // 启动时开关是什么状态，探针就按什么状态跑；中途改开关要等 :lite 进程重起才生效。
+    // ------------------------------------------------------------------
+
+    private static volatile boolean liteMiniProbeInstalled = false;
+
+    private static void installLiteMiniProbe(XC_LoadPackage.LoadPackageParam lpparam) {
+        if (liteMiniProbeInstalled) {
+            return;
+        }
+        liteMiniProbeInstalled = true;
+        final ClassLoader cl = lpparam.classLoader;
+        final String proc = lpparam.processName;
+        try {
+            XHelpers.findAndHookMethod(Application.class, "attach", Context.class, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    try {
+                        // 开关存在共享 appConfig.json：先读盘，MiniProgramHook.install 才会看到开关的真实值
+                        AppConfig.load();
+                        MiniProgramHook.install(cl, proc);
+                        Log.debug("【:lite 探针】小程序抓包已安装，抓包开关=" + AppConfig.INSTANCE.getEnableDebugLog() + " 进程=" + proc);
+                    } catch (Throwable t) {
+                        try {
+                            Log.debug("【:lite 探针】安装失败: " + t);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            });
+        } catch (Throwable t) {
+            try {
+                Log.debug("【:lite 探针】attach hook 安装失败: " + t);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
