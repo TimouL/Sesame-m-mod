@@ -692,6 +692,10 @@ public class FileUtil {
         return getFile(MAIN_DIRECTORY_FILE, "MagicBoxP2eTask.json");
     }
 
+    public static File getWanzhuanTaskListMapFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "WanzhuanTask.json");
+    }
+
     public static File getAntKitchenTaskListMapFile() {
         return getFile(MAIN_DIRECTORY_FILE, "AntKitchenTask.json");
     }

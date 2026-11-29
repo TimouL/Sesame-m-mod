@@ -4,10 +4,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import io.github.aw1y2z.sesame.data.ConfigV2;
@@ -17,7 +20,9 @@ import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.entity.AlipayMagicBoxP2eTaskList;
+import io.github.aw1y2z.sesame.entity.AlipayWanzhuanTaskList;
 import io.github.aw1y2z.sesame.util.idMap.MagicBoxP2eTaskListMap;
+import io.github.aw1y2z.sesame.util.idMap.WanzhuanTaskListMap;
 import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.data.task.ExecUnit;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
@@ -43,6 +48,13 @@ public class MagicBox extends ModelTask {
     private BooleanModelField AutoMagicBoxP2eTaskList;
     private SelectModelField MagicBoxP2eTaskList;
     private BooleanModelField chongyaSignIn;
+    private BooleanModelField wanzhuanSignIn;
+    private BooleanModelField wanzhuanTask;
+    private BooleanModelField AutoWanzhuanTaskList;
+    private SelectModelField WanzhuanTaskList;
+
+    /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
+    private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
 
     @Override
     public String getName() {
@@ -63,6 +75,11 @@ public class MagicBox extends ModelTask {
         modelFields.addField(AutoMagicBoxP2eTaskList = new BooleanModelField("AutoMagicBoxP2eTaskList", "游戏中心 | 赚现金自动黑名单", true).setDependsOn("gameCenterP2ETask"));
         modelFields.addField(MagicBoxP2eTaskList = new SelectModelField("MagicBoxP2eTaskList", "游戏中心 | 赚现金黑名单列表", new LinkedHashSet<>(), AlipayMagicBoxP2eTaskList::getList).setDependsOn("AutoMagicBoxP2eTaskList"));
         modelFields.addField(chongyaSignIn = new BooleanModelField("chongyaSignIn", "冲鸭攒话费 | 签到", false));
+        // 玩赚字段在魔盒页只显示一行入口，字段本体在「玩赚支付宝」二级页渲染（见 MiuixGroupFieldsActivity 的 WANZHUAN_FIELD_CODES）
+        modelFields.addField(wanzhuanSignIn = new BooleanModelField("wanzhuanSignIn", "玩赚 | 签到", false));
+        modelFields.addField(wanzhuanTask = new BooleanModelField("wanzhuanTask", "玩赚 | 浏览任务", false));
+        modelFields.addField(AutoWanzhuanTaskList = new BooleanModelField("AutoWanzhuanTaskList", "玩赚 | 自动黑名单", true).setDependsOn("wanzhuanTask"));
+        modelFields.addField(WanzhuanTaskList = new SelectModelField("WanzhuanTaskList", "玩赚 | 黑名单列表", new LinkedHashSet<>(), AlipayWanzhuanTaskList::getList).setDependsOn("AutoWanzhuanTaskList"));
         return modelFields;
     }
 
@@ -95,6 +112,12 @@ public class MagicBox extends ModelTask {
             }
             if (chongyaSignIn.getValue() && ExecContext.isSelected("chongyaSignIn")) {
                 ChongYaSign.checkAndSignIn(ExecContext.isForce());
+            }
+            if (wanzhuanSignIn.getValue() && ExecContext.isSelected("wanzhuanSignIn")) {
+                wanzhuanCheckAndSignIn(ExecContext.isForce());
+            }
+            if (wanzhuanTask.getValue() && ExecContext.isSelected("wanzhuanTask")) {
+                wanzhuanDoTasks(ExecContext.isForce(), AutoWanzhuanTaskList.getValue());
             }
         }
         catch (Throwable t) {
@@ -795,5 +818,296 @@ public class MagicBox extends ModelTask {
             }
         }
         return null;
+    }
+
+    // ================= 玩赚支付宝（会员新任务中心） =================
+
+    /**
+     * 玩赚签到：signStatusQuery 的日历里今日项 signStatus=SIGNED 才算已签；
+     * 未签则裸调 doSign（不带验证码令牌）并重查复核，成功后顺带每日一次抽卡。
+     * 裸调被拒多半是风控要求页内 antcaptcha 验证——令牌由页内 SDK 加密生成、模块无法伪造，
+     * 置当日 blocked 标记后不再重试，次日再试（验证码是偶发风控，非常态）。
+     */
+    public static void wanzhuanCheckAndSignIn(boolean force) {
+        if (!force && Status.hasFlagToday("wanzhuanSignIn")) {
+            return;
+        }
+        try {
+            String resp = WanZhuanRpcCall.signStatusQuery();
+            if (resp == null || resp.isEmpty()) {
+                return;
+            }
+            JSONObject jo = new JSONObject(resp);
+            if (!MessageUtil.checkSuccess(TAG, jo)) {
+                return;
+            }
+            JSONObject signInfo = jo.optJSONObject("signInfo");
+            if (signInfo == null) {
+                return;
+            }
+            if (wanzhuanSignedToday(signInfo)) {
+                Status.flagToday("wanzhuanSignIn");
+                wanzhuanDrawCard();
+                return;
+            }
+            if (!force && Status.hasFlagToday("wanzhuanSignInBlocked")) {
+                return;
+            }
+            String signResp = WanZhuanRpcCall.doSign();
+            if (signResp == null || signResp.isEmpty()) {
+                return;
+            }
+            JSONObject signJo = new JSONObject(signResp);
+            if (!MessageUtil.checkSuccess(TAG, signJo)) {
+                Status.flagToday("wanzhuanSignInBlocked");
+                Log.magicBox("玩赚🎁签到#被拒绝（" + signJo.optString("resultCode", "") + "），可能需要验证码，今日跳过");
+                return;
+            }
+            // 复核：重拉状态，今日项翻转为 SIGNED 才计成功
+            boolean signed = false;
+            String verifyResp = WanZhuanRpcCall.signStatusQuery();
+            if (verifyResp != null && !verifyResp.isEmpty()) {
+                JSONObject verifyInfo = new JSONObject(verifyResp).optJSONObject("signInfo");
+                signed = verifyInfo != null && wanzhuanSignedToday(verifyInfo);
+            }
+            if (!signed) {
+                return;
+            }
+            Status.flagToday("wanzhuanSignIn");
+            String amount = signJo.optString("signAmount", "").trim();
+            String unit = signJo.optString("signAmountUnit", "").trim();
+            Log.magicBox("玩赚🎁签到#获得[" + amount + unit + "]");
+            wanzhuanDrawCard();
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "wanzhuanCheckAndSignIn err:", t);
+        }
+    }
+
+    /** 日历项里 signDate=今日 的 signStatus 是否为 SIGNED */
+    private static boolean wanzhuanSignedToday(JSONObject signInfo) {
+        JSONArray items = signInfo.optJSONArray("calendarItemList");
+        if (items == null) {
+            return false;
+        }
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date());
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item != null && today.equals(item.optString("signDate", ""))) {
+                return "SIGNED".equals(item.optString("signStatus", ""));
+            }
+        }
+        return false;
+    }
+
+    /** 签到抽卡：每日一次，奖品文案取 prizeInfo.benefitDesc */
+    private static void wanzhuanDrawCard() {
+        if (Status.hasFlagToday("wanzhuanDrawCard")) {
+            return;
+        }
+        try {
+            String resp = WanZhuanRpcCall.drawCard();
+            if (resp == null || resp.isEmpty()) {
+                return;
+            }
+            JSONObject jo = new JSONObject(resp);
+            if (!MessageUtil.checkSuccess(TAG, jo)) {
+                return;
+            }
+            Status.flagToday("wanzhuanDrawCard");
+            JSONObject prize = jo.optJSONObject("prizeInfo");
+            String desc = prize == null ? "" : prize.optString("benefitDesc", "").trim();
+            Log.magicBox("玩赚🎁签到抽卡#获得[" + (desc.isEmpty() ? "奖励" : desc) + "]");
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "wanzhuanDrawCard err:", t);
+        }
+    }
+
+    /**
+     * 玩赚任务：只做 VIEW_TASK 浏览类（报名→停留→回传→重拉列表核对，完成即到账）；
+     * NORMAL_TASK 多为充值/借呗/办卡/游戏进度等真实行为任务，一律跳过。
+     */
+    public static void wanzhuanDoTasks(boolean force, boolean autoBlackList) {
+        try {
+            String listResp = WanZhuanRpcCall.queryTaskList();
+            if (listResp == null || listResp.isEmpty()) {
+                return;
+            }
+            JSONObject jo = new JSONObject(listResp);
+            if (!MessageUtil.checkSuccess(TAG, jo)) {
+                return;
+            }
+            syncWanzhuanTaskListMap(listResp, autoBlackList);
+            JSONArray tasks = wanzhuanTaskArray(jo);
+            if (tasks == null) {
+                return;
+            }
+            int skippedReal = 0;
+            for (int i = 0; i < tasks.length(); i++) {
+                JSONObject task = tasks.optJSONObject(i);
+                if (task == null) {
+                    continue;
+                }
+                String taskCode = task.optString("taskCode", "").trim();
+                if (taskCode.isEmpty()) {
+                    continue;
+                }
+                if (!"VIEW_TASK".equals(task.optString("taskType", ""))) {
+                    skippedReal++;
+                    continue;
+                }
+                String title = task.optString("taskName", taskCode);
+                if (isWanzhuanBlackListed(title)) {
+                    continue;
+                }
+                JSONObject attemptTask = task;
+                TaskAttemptPolicy.handle(WANZHUAN_KEY_PREFIX + taskCode, title,
+                        null, () -> wanzhuanAttemptTask(attemptTask), Log::magicBox,
+                        TaskAttemptPolicy.site("WanzhuanTaskList", "玩赚任务",
+                                task.optString("taskType", ""), null, MagicBox::probeWanzhuanTask));
+            }
+            if (skippedReal > 0 && !Status.hasFlagToday("wanzhuanSkipSummary")) {
+                Status.flagToday("wanzhuanSkipSummary");
+                Log.magicBox("玩赚🧾本日" + skippedReal + "个真实行为任务（充值/办卡/游戏进度等）已跳过");
+            }
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "wanzhuanDoTasks err:", t);
+        }
+    }
+
+    /** 任务数组在 taskGroupList[0].taskList（抓包实证单分组） */
+    private static JSONArray wanzhuanTaskArray(JSONObject listJo) {
+        JSONArray groups = listJo.optJSONArray("taskGroupList");
+        if (groups == null || groups.length() == 0) {
+            return null;
+        }
+        JSONObject first = groups.optJSONObject(0);
+        return first == null ? null : first.optJSONArray("taskList");
+    }
+
+    /** 单个浏览任务的尝试：待报名先裸调报名（被拒多半是验证码风控，判 UNABLE），停留后回传完成 */
+    private static TaskAttemptPolicy.Outcome wanzhuanAttemptTask(JSONObject task) {
+        String title = task.optString("taskName", task.optString("taskCode", ""));
+        try {
+            if ("SIGNUP".equals(task.optString("taskAction", ""))) {
+                String upResp = WanZhuanRpcCall.taskSignUp(task);
+                if (upResp == null || upResp.isEmpty()) {
+                    return TaskAttemptPolicy.Outcome.RETRY;
+                }
+                JSONObject upJo = new JSONObject(upResp);
+                if (!MessageUtil.checkSuccess(TAG, upJo)) {
+                    Log.magicBox("玩赚🧾逛一逛[" + title + "]#报名被拒（" + upJo.optString("resultCode", "") + "），可能需要验证码");
+                    return TaskAttemptPolicy.Outcome.UNABLE;
+                }
+                Log.magicBox("玩赚🧾逛一逛[" + title + "]#已报名");
+                // 模拟浏览停留：真实页内流程从报名到完成约 20 秒
+                TimeUtil.sleep(15000L);
+            }
+            String doneResp = WanZhuanRpcCall.taskComplete(task);
+            if (doneResp == null || doneResp.isEmpty()) {
+                return TaskAttemptPolicy.Outcome.RETRY;
+            }
+            if (!MessageUtil.checkSuccess(TAG, new JSONObject(doneResp))) {
+                return TaskAttemptPolicy.Outcome.UNABLE;
+            }
+            Log.magicBox("玩赚🧾逛一逛[" + title + "]#已回传完成");
+            return TaskAttemptPolicy.Outcome.DONE;
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "wanzhuanAttemptTask err:", t);
+            return TaskAttemptPolicy.Outcome.RETRY;
+        }
+    }
+
+    /** 列表状态探针：完成即从列表消失（抓包实证），查不到映射 GONE、还在映射 TODO、响应不可用映射 UNKNOWN */
+    private static TaskAttemptPolicy.ProbeResult probeWanzhuanTask(String key) {
+        String taskCode = key.startsWith(WANZHUAN_KEY_PREFIX) ? key.substring(WANZHUAN_KEY_PREFIX.length()) : key;
+        try {
+            String resp = WanZhuanRpcCall.queryTaskList();
+            if (resp == null || resp.isEmpty()) {
+                return TaskAttemptPolicy.ProbeResult.UNKNOWN;
+            }
+            JSONObject jo = new JSONObject(resp);
+            if (!MessageUtil.checkSuccess(TAG, jo)) {
+                return TaskAttemptPolicy.ProbeResult.UNKNOWN;
+            }
+            JSONArray tasks = wanzhuanTaskArray(jo);
+            if (tasks == null) {
+                return TaskAttemptPolicy.ProbeResult.UNKNOWN;
+            }
+            for (int i = 0; i < tasks.length(); i++) {
+                JSONObject task = tasks.optJSONObject(i);
+                if (task != null && taskCode.equals(task.optString("taskCode", "").trim())) {
+                    return TaskAttemptPolicy.ProbeResult.TODO;
+                }
+            }
+            return TaskAttemptPolicy.ProbeResult.GONE;
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "probeWanzhuanTask err:", t);
+            return TaskAttemptPolicy.ProbeResult.UNKNOWN;
+        }
+    }
+
+    /** 每日一次把当日任务标题同步进 WanzhuanTaskListMap，供黑名单列表的选项来源（与 syncP2eTaskListMap 同构） */
+    private static void syncWanzhuanTaskListMap(String listResp, boolean autoBlackList) {
+        if (Status.hasFlagToday("wanzhuanTaskListMapSynced")) {
+            return;
+        }
+        try {
+            JSONArray tasks = wanzhuanTaskArray(new JSONObject(listResp));
+            if (tasks == null) {
+                return;
+            }
+            WanzhuanTaskListMap.load();
+            for (int i = 0; i < tasks.length(); i++) {
+                JSONObject task = tasks.optJSONObject(i);
+                if (task == null) {
+                    continue;
+                }
+                String title = task.optString("taskName", "").trim();
+                if (!title.isEmpty()) {
+                    WanzhuanTaskListMap.add(title, title);
+                }
+            }
+            WanzhuanTaskListMap.save();
+            Status.flagToday("wanzhuanTaskListMapSynced");
+            if (autoBlackList) {
+                MessageUtil.syncTaskBlackList("魔盒玩赚任务", "WanzhuanTaskList",
+                        MessageUtil.presetBlackList("MagicBox", "WanzhuanTaskList"),
+                        new HashSet<>(), wanzhuanBlackListField());
+            }
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "syncWanzhuanTaskListMap err:", t);
+        }
+    }
+
+    /** 从 ConfigV2 取本模块的玩赚黑名单列表字段（与 p2eBlackListField 同取法） */
+    private static SelectModelField wanzhuanBlackListField() {
+        try {
+            ModelFields fields = ConfigV2.INSTANCE.getModelFieldsMap().get("MagicBox");
+            if (fields == null) {
+                return null;
+            }
+            Object field = fields.get("WanzhuanTaskList");
+            return field instanceof SelectModelField ? (SelectModelField) field : null;
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "wanzhuanBlackListField err:", t);
+            return null;
+        }
+    }
+
+    /** 标题是否在用户/自动黑名单里（与 isP2eBlackListed 同判定） */
+    private static boolean isWanzhuanBlackListed(String title) {
+        SelectModelField field = wanzhuanBlackListField();
+        if (field == null) {
+            return false;
+        }
+        Set<String> values = field.getValue();
+        return values != null && values.contains(title);
     }
 }

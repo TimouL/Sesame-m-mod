@@ -91,23 +91,28 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
 
         /** 预填搜索词：从二级页搜索结果跳进来时带上，进入即过滤到该字段 */
         const val EXTRA_SEARCH_QUERY = "searchQuery"
+
+        /** 二级页标识：同 Activity 复用字段渲染，只展示某个子功能的字段集（如玩赚） */
+        const val EXTRA_SUBPAGE = "subpage"
     }
 
     private var userId: String? = null
     internal var groupCode: String? = null
     private var initialQuery: String? = null
+    private var subpage: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         userId = intent.getStringExtra(EXTRA_USER_ID)
         groupCode = intent.getStringExtra(EXTRA_GROUP_CODE)
         initialQuery = intent.getStringExtra(EXTRA_SEARCH_QUERY)
+        subpage = intent.getStringExtra(EXTRA_SUBPAGE)
         setAppContent {
             groupCode?.let { code ->
                 val group = ModelGroup.entries.find { it.name == code }
                 if (group != null) {
                     GroupFieldsContent(activity = this, userId = userId, groupCode = code, group = group,
-                            initialQuery = initialQuery)
+                            initialQuery = initialQuery, subpage = subpage)
                 } else {
                     top.yukonga.miuix.kmp.basic.Text("分组不存在: $code", color = MiuixTheme.colorScheme.error)
                 }
@@ -186,9 +191,15 @@ private sealed interface GroupFieldsRow {
     ) : GroupFieldsRow
 }
 
+/** 玩赚二级页标识（EXTRA_SUBPAGE 取值） */
+internal const val SUBPAGE_WANZHUAN = "wanzhuan"
+
+/** 玩赚字段集：魔盒一级页只留一行入口，这组字段只在玩赚二级页里渲染 */
+internal val WANZHUAN_FIELD_CODES = setOf("wanzhuanSignIn", "wanzhuanTask", "AutoWanzhuanTaskList", "WanzhuanTaskList")
+
 @Composable
 fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, groupCode: String, group: ModelGroup,
-                       initialQuery: String? = null) {
+                       initialQuery: String? = null, subpage: String? = null) {
     // 父字段开关/选项变化后，依赖其显示的子字段需重新计算可见性，
     // 用 depVersion 作为 remember 键触发扁平行列表重建。
     var depVersion by remember { mutableStateOf(0) }
@@ -214,8 +225,15 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 list.add(GroupFieldsRow.Header(key = "header:${mc.getCode()}", title = mc.name ?: ""))
             }
             // 过滤：依赖父字段但父未激活的子字段
+            // 玩赚字段分流：二级页只留玩赚字段；魔盒一级页隐藏玩赚字段（页面末尾另有一行入口）
             val visibleFields = fields.filter { f ->
                 f.isVisible(mc)
+            }.filter { f ->
+                when {
+                    subpage == SUBPAGE_WANZHUAN -> f.code in WANZHUAN_FIELD_CODES
+                    group == ModelGroup.MAGIC_BOX -> f.code !in WANZHUAN_FIELD_CODES
+                    else -> true
+                }
             }
             visibleFields.forEachIndexed { index, field ->
                 list.add(
@@ -257,7 +275,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
     Scaffold(
         topBar = {
             LogTopBar(
-                title = group.getName(),
+                title = if (subpage == SUBPAGE_WANZHUAN) "玩赚支付宝" else group.getName(),
                 onBack = { activity.saveAndFinish() },
                 onExecute = onExecute
             )
@@ -355,6 +373,26 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                                         if (dependencyCodes.contains(fieldRow.field.code)) bumpDependency else null
                                 )
                             }
+                        }
+                    }
+                }
+                // 魔盒一级页末尾：玩赚支付宝入口行，点开是独立二级页（装玩赚的全部字段）
+                if (subpage == null && group == ModelGroup.MAGIC_BOX
+                    && (searchQuery.isBlank() || "玩赚支付宝".contains(searchQuery.trim(), ignoreCase = true))) {
+                    item {
+                        Spacer(Modifier.height(12.dp))
+                        CardColumn {
+                            ArrowPreference(
+                                title = "玩赚支付宝",
+                                summary = "签到 · 抽卡 · 浏览任务",
+                                onClick = {
+                                    activity.startActivity(Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
+                                        putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
+                                        putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, groupCode)
+                                        putExtra(MiuixGroupFieldsActivity.EXTRA_SUBPAGE, SUBPAGE_WANZHUAN)
+                                    })
+                                }
+                            )
                         }
                     }
                 }
