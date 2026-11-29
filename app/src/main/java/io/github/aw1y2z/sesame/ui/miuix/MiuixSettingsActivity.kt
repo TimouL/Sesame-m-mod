@@ -286,10 +286,21 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                             val jumpUrl = GROUP_JUMP_URLS[g]
                             val dynamicSceneCode = CallAppLinkResolver.SCENE_CODES_BY_GROUP[g]
                             // 总开关搬到入口行：取组里各模块的 enable 字段（与页内最上面那行同一个字段），
-                            // 拨动只改它自己的值，绝不碰其它字段；单模块组一个开关，
-                            // PROTECT 有两个模块（保护/古树），各放一个开关，各管各的。
-                            val enableFields = Model.getGroupModelConfig(g).values.mapNotNull { mc ->
-                                (mc.getModelField("enable") as? BooleanModelField)?.let { mc to it }
+                            // 拨动只改它自己的值，绝不碰其它字段；单模块组一个开关。
+                            // PROTECT 例外：只放一个分组总开关（protectGroupEnable），不放两个模块开关；
+                            // 分组开关只是一道门，绝不改模块自己的 enable 值。
+                            val groupSwitchField = if (g == ModelGroup.PROTECT) {
+                                (Model.getGroupModelConfig(g)["ProtectEcology"]?.getModelField("protectGroupEnable") as? BooleanModelField)
+                                    ?.let { "ProtectEcology" to it }
+                            } else {
+                                null
+                            }
+                            val enableFields = if (groupSwitchField != null) {
+                                emptyList()
+                            } else {
+                                Model.getGroupModelConfig(g).values.mapNotNull { mc ->
+                                    (mc.getModelField("enable") as? BooleanModelField)?.let { mc to it }
+                                }
                             }
                             ArrowPreference(
                                 title = g.getName(),
@@ -298,6 +309,14 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                                         JumpToAlipayIcon(context, jumpUrl)
                                     } else if (dynamicSceneCode != null) {
                                         DynamicJumpToAlipayIcon(context, userId, g)
+                                    }
+                                    groupSwitchField?.let { (modelCode, groupField) ->
+                                        GroupEnableSwitch(
+                                            modelCode = modelCode,
+                                            modelName = null,
+                                            showLabel = false,
+                                            field = groupField
+                                        )
                                     }
                                     enableFields.forEach { (mc, enableField) ->
                                         GroupEnableSwitch(
@@ -426,11 +445,11 @@ internal fun DynamicJumpToAlipayIcon(context: android.content.Context, userId: S
 }
 
 /**
- * 分组目录入口行的总开关：绑模块的 enable 字段（与原来页内最上面那行同一个字段、同一个值）。
+ * 分组目录入口行的总开关：绑模块的 enable 字段（与原来页内最上面那行同一个字段、同一个值），
+ * PROTECT 例外绑的是分组总开关（protectGroupEnable）。
  * <p>点开关只开关：开关自身消费触摸，不触发行的进页点击（与 endActions 里的跳转图标同款）；
  * 拨动只调 setObjectValue() 写内存，落盘交给页面退出流程，与字段行一致。
- * <p>多模块组（PROTECT：保护/古树）各放一个开关，各管各的——拨哪一个只改那一个模块的
- * enable 值，绝不改另一个模块的开关状态。
+ * <p>分组总开关只是一道门：拨动只改它自己的值，绝不改任何模块的 enable 值。
  *
  * @param showLabel 多模块组才显示模块名小标签，单模块组行标题已是模块名，不重复标
  */
@@ -481,8 +500,12 @@ private fun buildFieldHits(query: String): List<FieldHit> {
     val result = ArrayList<FieldHit>()
     ModelGroup.values().forEach { group ->
         Model.getGroupModelConfig(group).values.forEach { modelConfig ->
-            // 总开关已搬到分组目录入口行：搜索里排除 code == "enable"，否则搜到的命中点进去页里没有那一行
-            val visible = modelConfig.fields.values.filter { it.isVisible(modelConfig) && it.code != "enable" }
+            // 总开关已搬到分组目录入口行：搜索里排除 code == "enable"，否则搜到的命中点进去页里没有那一行；
+            // PROTECT 例外：它俩的 enable 行已恢复显示在页里，所以可搜；
+            // 分组总开关（protectGroupEnable）只在入口行渲染，搜索里一律排除。
+            val visible = modelConfig.fields.values.filter {
+                it.code != "protectGroupEnable" && (group == ModelGroup.PROTECT || it.code != "enable") && it.isVisible(modelConfig)
+            }
             visible.forEach { field ->
                 if (fieldMatchesSearch(query, field)) {
                     result.add(

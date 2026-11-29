@@ -41,6 +41,18 @@ public class ProtectEcology extends ModelTask {
     public ModelGroup getGroup() {
         return ModelGroup.PROTECT;
     }
+
+    /**
+     * 保护分组总开关是否开着。未初始化时按开处理，不改变现有行为。
+     */
+    public static boolean isProtectGroupEnabled() {
+        return protectGroupEnable == null || Boolean.TRUE.equals(protectGroupEnable.getValue());
+    }
+
+    @Override
+    protected boolean isGroupEnabled() {
+        return isProtectGroupEnabled();
+    }
     
     private static BooleanModelField cooperateWater;
     private static SelectAndCountModelField cooperateWaterList;
@@ -61,10 +73,17 @@ public class ProtectEcology extends ModelTask {
     private static SelectAndCountModelField protectBeachList;
     private static BooleanModelField protectAnimal;
     private static SelectModelField protectAnimalList;
+    // 保护分组总开关：PROTECT 两个模块（保护/古树）共用的一道门，只在分组目录入口行渲染，页里不渲染。
+    // 默认 true：升级后行为与之前一致（分组门默认开着，实际生效仍由各模块自己的 enable 决定），
+    // 只在用户主动关掉时才拦住两个模块。
+    private static BooleanModelField protectGroupEnable;
     
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
+        // 保护分组总开关：PROTECT 两个模块共用的一道门。关着则保护/古树都不跑，
+        // 开着则各按自己的 enable 跑；它绝不改任何模块自己的开关值。
+        modelFields.addField(protectGroupEnable = new BooleanModelField("protectGroupEnable", "保护分组总开关", true));
         modelFields.addField(cooperateWater = new BooleanModelField("cooperateWater", "合种 | 浇水", false));
         modelFields.addField(cooperateWaterList = new SelectAndCountModelField("cooperateWaterList", "合种 | 日浇水量列表", new LinkedHashMap<>(), CooperateUser::getList, "请填写浇水克数(每日)", 0, 1000).setDependsOn("cooperateWater"));
         modelFields.addField(cooperateWaterTotalLimitList = new SelectAndCountModelField("cooperateWaterTotalLimitList", "合种 | 总浇水量列表", new LinkedHashMap<>(), CooperateUser::getList, "请填写浇水克数(上限总量)", 0, 1000).setDependsOn("cooperateWater"));

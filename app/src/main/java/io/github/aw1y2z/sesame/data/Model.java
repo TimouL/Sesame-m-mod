@@ -48,8 +48,18 @@ public abstract class Model {
         return "开启" + getName();
     }
 
+    /**
+     * 分组总开关：默认 true，即没有分组开关的模块不受影响。
+     * 有分组开关的模块（如 PROTECT 的保护/古树）重写本方法，返回分组开关的值；
+     * 实际生效的启用状态 = enable 字段 AND 分组开关。分组开关只是一道门，
+     * 绝不改任何模块自己的 enable 值。
+     */
+    protected boolean isGroupEnabled() {
+        return true;
+    }
+
     public final Boolean isEnable() {
-        return enableField.getValue();
+        return Boolean.TRUE.equals(enableField.getValue()) && isGroupEnabled();
     }
 
     public ModelType getType() {
@@ -139,7 +149,8 @@ public abstract class Model {
                 Log.printStackTrace(e);
             }
             try {
-                if (model.getEnableField().getValue()) {
+                // 启动同样看实际生效的启用状态（enable AND 分组开关），不只看 enable 字段本身
+                if (model.isEnable()) {
                     model.boot(classLoader);
                 }
             } catch (Exception e) {

@@ -10,6 +10,7 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.entity.AreaCode;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
+import io.github.aw1y2z.sesame.model.task.protectEcology.ProtectEcology;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.Status;
@@ -30,6 +31,12 @@ public class AncientTree extends ModelTask {
     @Override
     public ModelGroup getGroup() {
         return ModelGroup.PROTECT;
+    }
+
+    // 与保护共用一个分组总开关：关着则古树也不跑，开着则按自己的 enable 跑。
+    @Override
+    protected boolean isGroupEnabled() {
+        return ProtectEcology.isProtectGroupEnabled();
     }
 
     private BooleanModelField ancientTreeOnlyWeek;

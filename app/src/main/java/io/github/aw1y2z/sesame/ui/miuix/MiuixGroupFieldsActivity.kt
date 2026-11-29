@@ -266,10 +266,11 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
             }
             // 过滤：依赖父字段但父未激活的子字段
             // 总开关已搬到二级页的分组目录入口行：页里不再渲染 code == "enable" 的行
-            // （字段本身仍在配置里，只是换了个地方拨）
+            // （字段本身仍在配置里，只是换了个地方拨）；PROTECT 例外：它俩的 enable 行恢复显示在页里。
+            // 分组总开关（protectGroupEnable）只在入口行渲染，页里不显示。
             // 魔盒字段分流：二级页只留本业务字段；魔盒一级页隐藏全部业务字段（只留各业务入口行）
             val visibleFields = fields.filter { f ->
-                f.code != "enable" && f.isVisible(mc)
+                f.code != "protectGroupEnable" && (group == ModelGroup.PROTECT || f.code != "enable") && f.isVisible(mc)
             }.filter { f ->
                 when {
                     activeSubpage != null -> f.code in activeSubpage.fieldCodes
