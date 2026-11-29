@@ -1070,6 +1070,11 @@ fun ConfigTab(activity: MiuixMainActivity) {
         }
     }
     Spacer(Modifier.height(16.dp))
+
+    // 保活：公共功能（不分账号），放在配置页、模块功能之后；不在设置页、不按账号
+    SmallTitle(text = "保活")
+    KeepAliveSection(onGlobalChanged = { activity.broadcastReloadConfig() })
+    Spacer(Modifier.height(16.dp))
 }
 
 @Composable

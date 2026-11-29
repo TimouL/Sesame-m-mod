@@ -7,7 +7,6 @@ import io.github.aw1y2z.sesame.data.Model;
 import io.github.aw1y2z.sesame.model.extensions.ExtensionsHandle;
 import io.github.aw1y2z.sesame.model.normal.answerAI.AnswerAI;
 import io.github.aw1y2z.sesame.model.normal.base.BaseModel;
-import io.github.aw1y2z.sesame.keepalive.KeepAliveModel;
 import io.github.aw1y2z.sesame.model.task.ancientTree.AncientTree;
 import io.github.aw1y2z.sesame.model.task.antDodo.AntDodo;
 import io.github.aw1y2z.sesame.model.task.antFarm.AntFarm;
@@ -30,7 +29,6 @@ public class ModelOrder {
 
     static {
         clazzList.add(BaseModel.class);
-        clazzList.add(KeepAliveModel.class);
         clazzList.add(AntForestV2.class);
         clazzList.add(AntFarm.class);
         clazzList.add(AntStall.class);
