@@ -191,15 +191,46 @@ private sealed interface GroupFieldsRow {
     ) : GroupFieldsRow
 }
 
-/** 玩赚二级页标识（EXTRA_SUBPAGE 取值） */
-internal const val SUBPAGE_WANZHUAN = "wanzhuan"
+/**
+ * 魔盒二级页注册表：魔盒一个模块承载多个独立业务，一级页只留各业务一行入口，
+ * 字段本体与手动执行单元都按业务下沉到各自二级页（执行弹层在一级页列全部、二级页只列本业务）。
+ */
+internal data class MagicBoxSubpage(
+    val id: String,
+    val title: String,
+    val summary: String,
+    val fieldCodes: Set<String>,
+    val unitKeys: Set<String>
+)
 
-/** 玩赚字段集：魔盒一级页只留一行入口，这组字段只在玩赚二级页里渲染 */
-internal val WANZHUAN_FIELD_CODES = setOf("wanzhuanSignIn", "wanzhuanTask", "AutoWanzhuanTaskList", "WanzhuanTaskList")
+internal val MAGICBOX_SUBPAGES = listOf(
+    MagicBoxSubpage(
+        "p2e", "游戏中心赚现金", "签到 · 浏览任务 · 游戏时长",
+        setOf("gameCenterP2ESignIn", "gameCenterP2ETask", "gameCenterP2EGameBrowse", "AutoMagicBoxP2eTaskList", "MagicBoxP2eTaskList"),
+        setOf("gameCenterP2ESignIn", "gameCenterP2ETask")
+    ),
+    MagicBoxSubpage(
+        "chongya", "冲鸭攒话费", "签到",
+        setOf("chongyaSignIn"),
+        setOf("chongyaSignIn")
+    ),
+    MagicBoxSubpage(
+        "wanzhuan", "玩赚支付宝", "签到 · 抽卡 · 浏览任务",
+        setOf("wanzhuanSignIn", "wanzhuanTask", "AutoWanzhuanTaskList", "WanzhuanTaskList"),
+        setOf("wanzhuanSignIn", "wanzhuanTask")
+    )
+)
+
+internal fun magicBoxSubpage(id: String?): MagicBoxSubpage? = MAGICBOX_SUBPAGES.find { it.id == id }
+
+/** 全部二级页字段：一级页渲染时整体排除 */
+internal val MAGICBOX_ALL_FIELD_CODES: Set<String> = MAGICBOX_SUBPAGES.flatMap { it.fieldCodes }.toSet()
 
 @Composable
 fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, groupCode: String, group: ModelGroup,
                        initialQuery: String? = null, subpage: String? = null) {
+    // 魔盒二级页（按业务拆分）；非魔盒分组或一级页为 null
+    val activeSubpage = magicBoxSubpage(subpage)
     // 父字段开关/选项变化后，依赖其显示的子字段需重新计算可见性，
     // 用 depVersion 作为 remember 键触发扁平行列表重建。
     var depVersion by remember { mutableStateOf(0) }
@@ -225,13 +256,13 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 list.add(GroupFieldsRow.Header(key = "header:${mc.getCode()}", title = mc.name ?: ""))
             }
             // 过滤：依赖父字段但父未激活的子字段
-            // 玩赚字段分流：二级页只留玩赚字段；魔盒一级页隐藏玩赚字段（页面末尾另有一行入口）
+            // 魔盒字段分流：二级页只留本业务字段；魔盒一级页隐藏全部业务字段（只留各业务入口行）
             val visibleFields = fields.filter { f ->
                 f.isVisible(mc)
             }.filter { f ->
                 when {
-                    subpage == SUBPAGE_WANZHUAN -> f.code in WANZHUAN_FIELD_CODES
-                    group == ModelGroup.MAGIC_BOX -> f.code !in WANZHUAN_FIELD_CODES
+                    activeSubpage != null -> f.code in activeSubpage.fieldCodes
+                    group == ModelGroup.MAGIC_BOX -> f.code !in MAGICBOX_ALL_FIELD_CODES
                     else -> true
                 }
             }
@@ -268,6 +299,8 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
     if (showExecSheet) {
         ExecSheetDialog(
             group = group,
+            // 二级页里只列本业务的执行单元；一级页列全部分组单元
+            unitKeys = activeSubpage?.unitKeys,
             onDismiss = { showExecSheet = false }
         )
     }
@@ -275,7 +308,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
     Scaffold(
         topBar = {
             LogTopBar(
-                title = if (subpage == SUBPAGE_WANZHUAN) "玩赚支付宝" else group.getName(),
+                title = activeSubpage?.title ?: group.getName(),
                 onBack = { activity.saveAndFinish() },
                 onExecute = onExecute
             )
@@ -309,6 +342,24 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 }
                 if (fields.isNotEmpty()) list.add(title to fields)
             list
+        }
+        // 魔盒一级页的业务入口可见性：无搜索词全展示；有搜索词时标题命中、
+        // 或该业务任一字段命中都展示（字段本体在一级页不渲染，靠入口兜底可达）
+        val visibleSubpages = remember(group, searchQuery) {
+            if (subpage != null || group != ModelGroup.MAGIC_BOX) {
+                emptyList()
+            } else {
+                val query = searchQuery.trim()
+                if (query.isBlank()) {
+                    MAGICBOX_SUBPAGES
+                } else {
+                    val allFields = Model.getGroupModelConfig(group).values.flatMap { it.fields.values }
+                    MAGICBOX_SUBPAGES.filter { sp ->
+                        sp.title.contains(query, ignoreCase = true)
+                            || allFields.any { f -> f.code in sp.fieldCodes && fieldMatchesSearch(query, f) }
+                    }
+                }
+            }
         }
         Column(
             modifier = Modifier
@@ -353,7 +404,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                     .padding(horizontal = 16.dp, vertical = 8.dp),
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
-                if (searchQuery.isNotBlank() && sections.isEmpty()) {
+                if (searchQuery.isNotBlank() && sections.isEmpty() && visibleSubpages.isEmpty()) {
                     item {
                         SmallTitle(text = "无匹配字段")
                     }
@@ -376,23 +427,24 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                         }
                     }
                 }
-                // 魔盒一级页末尾：玩赚支付宝入口行，点开是独立二级页（装玩赚的全部字段）
-                if (subpage == null && group == ModelGroup.MAGIC_BOX
-                    && (searchQuery.isBlank() || "玩赚支付宝".contains(searchQuery.trim(), ignoreCase = true))) {
+                // 魔盒一级页末尾：各业务入口（一张卡多行），点开是各自的二级页（装该业务的全部字段）
+                if (subpage == null && group == ModelGroup.MAGIC_BOX && visibleSubpages.isNotEmpty()) {
                     item {
                         Spacer(Modifier.height(12.dp))
                         CardColumn {
-                            ArrowPreference(
-                                title = "玩赚支付宝",
-                                summary = "签到 · 抽卡 · 浏览任务",
-                                onClick = {
-                                    activity.startActivity(Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
-                                        putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
-                                        putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, groupCode)
-                                        putExtra(MiuixGroupFieldsActivity.EXTRA_SUBPAGE, SUBPAGE_WANZHUAN)
-                                    })
-                                }
-                            )
+                            visibleSubpages.forEach { sp ->
+                                ArrowPreference(
+                                    title = sp.title,
+                                    summary = sp.summary,
+                                    onClick = {
+                                        activity.startActivity(Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
+                                            putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
+                                            putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, groupCode)
+                                            putExtra(MiuixGroupFieldsActivity.EXTRA_SUBPAGE, sp.id)
+                                        })
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -504,15 +556,17 @@ private fun GroupFieldRow(
  * 勾选后「确定」按选择执行；「强制执行」跳过当日状态标记；两者均经广播交注入进程执行。
  */
 @Composable
-private fun ExecSheetDialog(group: ModelGroup, onDismiss: () -> Unit) {
+private fun ExecSheetDialog(group: ModelGroup, unitKeys: Set<String>? = null, onDismiss: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
 
     // 分组内所有模块的功能单元（模块未覆盖 getExecUnits 时为整模块一行）
     // 注：getModelArray 是 Lombok 生成的，Kotlin 看不见，改走手写的 getModelList
-    val units = remember(group) {
+    // unitKeys 非空时只保留这些单元（魔盒二级页只执行本业务）
+    val units = remember(group, unitKeys) {
         Model.getModelList().filterIsInstance<ModelTask>()
             .filter { it.getType() == io.github.aw1y2z.sesame.data.ModelType.TASK && it.getGroup() == group }
             .flatMap { it.getExecUnits() }
+            .filter { unitKeys == null || it.key in unitKeys }
     }
     var selected by remember(group) { mutableStateOf(setOf<String>()) }
     var query by remember(group) { mutableStateOf("") }
