@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -451,6 +452,10 @@ internal fun DynamicJumpToAlipayIcon(context: android.content.Context, userId: S
  * 拨动只调 setObjectValue() 写内存，落盘交给页面退出流程，与字段行一致。
  * <p>分组总开关只是一道门：拨动只改它自己的值，绝不改任何模块的 enable 值。
  *
+ * <p>开关改小一号：Miuix Switch 没有尺寸参数，用 scale 缩小视觉尺寸；外层 Box 把布局占位
+ * 收成缩放后的大小（44×28dp）并居中对齐，视觉与占位一致，行高不再被默认尺寸的开关撑大，
+ * 开关视觉上也不再顶着行顶或行底。缩放只影响绘制，触摸仍落在开关自身的布局范围内。
+ *
  * @param showLabel 多模块组才显示模块名小标签，单模块组行标题已是模块名，不重复标
  */
 @Composable
@@ -474,13 +479,21 @@ private fun GroupEnableSwitch(
                 modifier = Modifier.padding(end = 2.dp)
             )
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = {
-                checked = it
-                field.setObjectValue(it)
-            }
-        )
+        // 开关改小一号：Miuix Switch 没有尺寸参数，用 scale(0.8f) 缩小视觉尺寸；
+        // 外层 Box 把布局占位收成缩放后的大小并居中，行高不再被开关撑大，视觉上居中且不顶行顶/行底
+        Box(
+            modifier = Modifier.size(width = 44.dp, height = 28.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Switch(
+                checked = checked,
+                onCheckedChange = {
+                    checked = it
+                    field.setObjectValue(it)
+                },
+                modifier = Modifier.scale(0.8f)
+            )
+        }
     }
 }
 
