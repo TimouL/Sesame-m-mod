@@ -696,6 +696,10 @@ public class FileUtil {
         return getFile(MAIN_DIRECTORY_FILE, "WanzhuanTask.json");
     }
 
+    public static File getChongyaTaskListMapFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "ChongyaTask.json");
+    }
+
     public static File getAntKitchenTaskListMapFile() {
         return getFile(MAIN_DIRECTORY_FILE, "AntKitchenTask.json");
     }

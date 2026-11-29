@@ -19,6 +19,7 @@ import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
+import io.github.aw1y2z.sesame.entity.AlipayChongyaTaskList;
 import io.github.aw1y2z.sesame.entity.AlipayMagicBoxP2eTaskList;
 import io.github.aw1y2z.sesame.entity.AlipayWanzhuanTaskList;
 import io.github.aw1y2z.sesame.util.idMap.MagicBoxP2eTaskListMap;
@@ -49,6 +50,9 @@ public class MagicBox extends ModelTask {
     private BooleanModelField AutoMagicBoxP2eTaskList;
     private SelectModelField MagicBoxP2eTaskList;
     private BooleanModelField chongyaSignIn;
+    private BooleanModelField chongyaTask;
+    private BooleanModelField AutoChongyaTaskList;
+    private SelectModelField ChongyaTaskList;
     private BooleanModelField wanzhuanSignIn;
     private BooleanModelField wanzhuanTask;
     private BooleanModelField AutoWanzhuanTaskList;
@@ -77,6 +81,9 @@ public class MagicBox extends ModelTask {
         modelFields.addField(AutoMagicBoxP2eTaskList = new BooleanModelField("AutoMagicBoxP2eTaskList", "游戏中心 | 赚现金自动黑名单", true).setDependsOn("gameCenterP2ETask"));
         modelFields.addField(MagicBoxP2eTaskList = new SelectModelField("MagicBoxP2eTaskList", "游戏中心 | 赚现金黑名单列表", new LinkedHashSet<>(), AlipayMagicBoxP2eTaskList::getList).setDependsOn("AutoMagicBoxP2eTaskList"));
         modelFields.addField(chongyaSignIn = new BooleanModelField("chongyaSignIn", "冲鸭攒话费 | 签到", false));
+        modelFields.addField(chongyaTask = new BooleanModelField("chongyaTask", "冲鸭攒话费 | 浏览任务", false));
+        modelFields.addField(AutoChongyaTaskList = new BooleanModelField("AutoChongyaTaskList", "冲鸭攒话费 | 自动黑名单", true).setDependsOn("chongyaTask"));
+        modelFields.addField(ChongyaTaskList = new SelectModelField("ChongyaTaskList", "冲鸭攒话费 | 黑名单列表", new LinkedHashSet<>(), AlipayChongyaTaskList::getList).setDependsOn("AutoChongyaTaskList"));
         // 魔盒各业务字段在一级页只留入口行，字段本体在各自二级页渲染（见 MiuixGroupFieldsActivity 的 MAGICBOX_SUBPAGES）
         modelFields.addField(wanzhuanSignIn = new BooleanModelField("wanzhuanSignIn", "玩赚 | 签到", false));
         modelFields.addField(wanzhuanTask = new BooleanModelField("wanzhuanTask", "玩赚 | 浏览任务", false));
@@ -91,6 +98,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("gameCenterP2ESignIn", "赚现金签到", "游戏中心赚现金：每日签到领金币"));
         units.add(new ExecUnit("gameCenterP2ETask", "赚现金任务", "游戏中心赚现金：逛一逛任务报名与领奖"));
         units.add(new ExecUnit("chongyaSignIn", "冲鸭攒话费签到", "冲鸭攒话费小程序：每日签到领充值金"));
+        units.add(new ExecUnit("chongyaTask", "冲鸭攒话费任务", "冲鸭攒话费小程序：浏览任务报名与完成"));
         units.add(new ExecUnit("wanzhuanSignIn", "玩赚签到", "玩赚支付宝：每日签到领现金与抽卡"));
         units.add(new ExecUnit("wanzhuanTask", "玩赚任务", "玩赚支付宝：浏览任务报名与完成"));
         return units;
@@ -116,6 +124,9 @@ public class MagicBox extends ModelTask {
             }
             if (chongyaSignIn.getValue() && ExecContext.isSelected("chongyaSignIn")) {
                 ChongYaSign.checkAndSignIn(ExecContext.isForce());
+            }
+            if (chongyaTask.getValue() && ExecContext.isSelected("chongyaTask")) {
+                ChongYaTask.doTasks(ExecContext.isForce(), AutoChongyaTaskList.getValue());
             }
             if (wanzhuanSignIn.getValue() && ExecContext.isSelected("wanzhuanSignIn")) {
                 wanzhuanCheckAndSignIn(ExecContext.isForce());

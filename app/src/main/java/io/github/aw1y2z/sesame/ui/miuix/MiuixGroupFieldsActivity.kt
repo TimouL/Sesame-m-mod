@@ -213,9 +213,9 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf("gameCenterP2ESignIn", "gameCenterP2ETask")
     ),
     MagicBoxSubpage(
-        "chongya", "冲鸭攒话费", "签到",
-        setOf("chongyaSignIn"),
-        setOf("chongyaSignIn")
+        "chongya", "冲鸭攒话费", "签到 · 浏览任务",
+        setOf("chongyaSignIn", "chongyaTask", "AutoChongyaTaskList", "ChongyaTaskList"),
+        setOf("chongyaSignIn", "chongyaTask")
     ),
     MagicBoxSubpage(
         "wanzhuan", "玩赚支付宝", "签到 · 抽卡 · 浏览任务",

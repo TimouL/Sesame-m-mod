@@ -1,0 +1,248 @@
+package io.github.aw1y2z.sesame.model.task.magicbox;
+
+import org.json.JSONObject;
+
+import io.github.aw1y2z.sesame.hook.ApplicationHook;
+import io.github.aw1y2z.sesame.hook.AuthCodeHelper;
+import io.github.aw1y2z.sesame.util.Log;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Random;
+
+/**
+ * 冲鸭攒话费共享 HTTP 会话层（从 {@link ChongYaSign} 抽出，签到与浏览任务共用底座）：
+ * 业务走 webgw HTTP 直连（gdbizweb.alipay-eco.com），不经 mobilegw RPC。
+ * 会话每轮新建（authCode → getToken → query/key），token/key 不跨轮复用，与客户端行为一致。
+ * <p>接口规格经真机抓包验证（2026-11-30，见 CHONGYA_AUTOTASK_DESIGN.md §1）。
+ * 列表/报名/状态接口先按签名发（与签到 POST 同款签名头）；若服务端报验签失败，
+ * 再实验不签名（设计未知点 #4）。
+ */
+public final class ChongYaHttp {
+
+    private static final String TAG = "ChongYaHttp";
+
+    static final String APP_ID = "2021004113642010";
+    private static final String BASE = "https://gdbizweb.alipay-eco.com";
+    /** 通用 query：实测缺失时服务端报 30001 参数有误 */
+    static final String COMMON_QUERY = "channelSource=self&version=5";
+
+    /**
+     * 任务中心 id：来源未确认——已抓的全部任务列表响应里都没有它（2026-11-30，
+     * 三个会话、两个账号均为 AP17266821，当天稳定）；先按常量写死，若逐日变化需再找来源
+     * （小程序包内配置或入口跳转参数，见设计 §1.6）。
+     */
+    static final String TASK_CEN_ID = "AP17266821";
+    /** 任务中心场景 id：ui/info 的请求参数、响应与任务对象里都有，是固定场景 */
+    static final String SCENE_ID = "GDS_99";
+
+    /** 一轮的会话：uid + token + 签名 key */
+    public static final class Session {
+        public final String uid;
+        public final String token;
+        public final String key;
+
+        Session(String uid, String token, String key) {
+            this.uid = uid;
+            this.token = token;
+            this.key = key;
+        }
+    }
+
+    private ChongYaHttp() {
+    }
+
+    /**
+     * 建新会话：authCode → getToken（取 token + userId）→ query/key（取签名 key）。
+     * 任一步失败记日志并返回 null，调用方直接结束本轮。
+     *
+     * @param logPrefix 日志前缀（签到传「魔盒🦆冲鸭签到」，任务传「魔盒🦆冲鸭任务」）
+     */
+    public static Session newSession(String logPrefix) {
+        try {
+            String authCode = AuthCodeHelper.getAuthCode(APP_ID);
+            if (authCode == null || authCode.isEmpty()) {
+                Log.magicBox(logPrefix + "⚠️获取authCode失败");
+                return null;
+            }
+            JSONObject tokenJo = new JSONObject(httpRequest("GET",
+                    "/goduck/getToken?authCode=" + authCode + "&" + COMMON_QUERY, null, null, null, null));
+            if (!tokenJo.optBoolean("success", false)) {
+                Log.magicBox(logPrefix + "⚠️接口失败：" + tokenJo);
+                return null;
+            }
+            JSONObject tokenData = tokenJo.optJSONObject("data");
+            String token = tokenData == null ? null : tokenData.optString("token", "");
+            String uid = tokenData == null ? "" : tokenData.optString("userId", "");
+            if (token == null || token.isEmpty()) {
+                Log.magicBox(logPrefix + "⚠️获取token失败");
+                return null;
+            }
+            JSONObject keyJo = new JSONObject(httpRequest("GET",
+                    "/gdbizweb/query/key?authCode=" + authCode, null, null, null, null));
+            if (!keyJo.optBoolean("success", false)) {
+                Log.magicBox(logPrefix + "⚠️接口失败：" + keyJo);
+                return null;
+            }
+            Object keyData = keyJo.opt("data");
+            String key = keyData instanceof JSONObject ? ((JSONObject) keyData).optString("key", "") : String.valueOf(keyData);
+            if (key == null || key.isEmpty() || "null".equals(key)) {
+                Log.magicBox(logPrefix + "⚠️获取签名key失败");
+                return null;
+            }
+            return new Session(uid, token, key);
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "newSession err:", t);
+            return null;
+        }
+    }
+
+    /** 签名 GET（返回原始响应字符串，调用方解析；余额查询用） */
+    public static String getRaw(Session session, String path) throws Exception {
+        return httpRequest("GET", path, null, session.uid, session.token, session.key);
+    }
+
+    /** 签名 POST（返回原始响应字符串，调用方解析；任务列表用——样本存档要原文） */
+    public static String postRaw(Session session, String path, JSONObject body) throws Exception {
+        return httpRequest("POST", path, body, session.uid, session.token, session.key);
+    }
+
+    /** 签名 GET（解析为 JSONObject；签到类接口用） */
+    public static JSONObject get(Session session, String path) throws Exception {
+        return new JSONObject(getRaw(session, path));
+    }
+
+    /** 签名 POST（解析为 JSONObject；签到类接口用） */
+    public static JSONObject post(Session session, String path, JSONObject body) throws Exception {
+        return new JSONObject(postRaw(session, path, body));
+    }
+
+    /** 拉任务列表：POST /gdbizweb/task/list/query，body {taskCenId, sceneId} */
+    public static String queryTaskList(Session session) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("taskCenId", TASK_CEN_ID);
+        body.put("sceneId", SCENE_ID);
+        return postRaw(session, "/gdbizweb/task/list/query?" + COMMON_QUERY, body);
+    }
+
+    /**
+     * 报名：POST /gdbizweb/task/signup/V2，authCode 每次现取（抓包实证三次报名用了三个不同的
+     * authCode，不能复用会话建好时的那个）；body 原样照抄抓包（needSignUp 取任务字段，
+     * type 取 taskType，acType 为空串）。
+     */
+    public static String signup(Session session, JSONObject task) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(APP_ID);
+        if (authCode == null || authCode.isEmpty()) {
+            return null;
+        }
+        JSONObject body = new JSONObject();
+        body.put("needSignUp", task.optBoolean("needSignUp", false));
+        body.put("taskId", task.optString("taskId", ""));
+        body.put("taskName", task.optString("taskName", ""));
+        body.put("type", task.optString("taskType", ""));
+        body.put("taskCenId", TASK_CEN_ID);
+        body.put("sceneId", SCENE_ID);
+        body.put("acType", "");
+        return postRaw(session, "/gdbizweb/task/signup/V2?" + COMMON_QUERY + "&authCode=" + authCode, body);
+    }
+
+    /** 查单个任务状态：POST /gdbizweb/task/status/query，body {taskId, taskRecordId, taskCenId, sceneId} */
+    public static JSONObject status(Session session, String taskId, String taskRecordId) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("taskId", taskId);
+        body.put("taskRecordId", taskRecordId);
+        body.put("taskCenId", TASK_CEN_ID);
+        body.put("sceneId", SCENE_ID);
+        return new JSONObject(postRaw(session, "/gdbizweb/task/status/query?" + COMMON_QUERY, body));
+    }
+
+    /** 充值金余额：签名 GET /gdbizweb/recharge/query/balance（无参数），data.balance 为余额 */
+    public static JSONObject balance(Session session) throws Exception {
+        return new JSONObject(getRaw(session, "/gdbizweb/recharge/query/balance?" + COMMON_QUERY));
+    }
+
+    private static String httpRequest(String method, String path, JSONObject body,
+                                      String uid, String token, String key) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(BASE + path).openConnection();
+        conn.setRequestMethod(method);
+        // 防外部网关挂起冻结任务线程（GameTask 同款约束）
+        conn.setConnectTimeout(10_000);
+        conn.setReadTimeout(15_000);
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("User-Agent", getUA());
+        if (uid != null) {
+            signHeaders(conn, uid, token, key);
+        }
+        if (body != null) {
+            conn.setDoOutput(true);
+            try (OutputStreamWriter writer = new OutputStreamWriter(conn.getOutputStream(), StandardCharsets.UTF_8)) {
+                writer.write(body.toString());
+            }
+        }
+        int respCode = conn.getResponseCode();
+        StringBuilder text = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                respCode >= 200 && respCode <= 299 ? conn.getInputStream() : conn.getErrorStream(),
+                StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                text.append(line);
+            }
+        } finally {
+            conn.disconnect();
+        }
+        return text.toString();
+    }
+
+    /** 签名头五件套：userId + authorization + timestamp + nonce + sign（md5 拼串） */
+    private static HttpURLConnection signHeaders(HttpURLConnection conn, String uid, String token, String key) {
+        String ts = String.valueOf(System.currentTimeMillis());
+        String nonce = randomStr(16);
+        String sign = md5("timestamp=" + ts + "&nonce=" + nonce + "&" + key);
+        conn.setRequestProperty("userId", uid);
+        conn.setRequestProperty("authorization", token);
+        conn.setRequestProperty("timestamp", ts);
+        conn.setRequestProperty("nonce", nonce);
+        conn.setRequestProperty("sign", sign);
+        return conn;
+    }
+
+    private static String randomStr(int len) {
+        String chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        Random random = new Random();
+        StringBuilder sb = new StringBuilder(len);
+        for (int i = 0; i < len; i++) {
+            sb.append(chars.charAt(random.nextInt(chars.length())));
+        }
+        return sb.toString();
+    }
+
+    private static String md5(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("MD5");
+            byte[] digest = md.digest(input.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (byte b : digest) {
+                sb.append(String.format("%02x", b));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private static String getUA() {
+        String systemUa = System.getProperty("http.agent");
+        if (systemUa == null || systemUa.isEmpty()) {
+            systemUa = "Mozilla/5.0 (Linux; Android 13)";
+        }
+        String alipayVer = String.valueOf(ApplicationHook.getAlipayVersion());
+        return systemUa + " NebulaSDK/1.8.100112 Nebula AliApp(AP/" + alipayVer + ") AlipayClient/" + alipayVer;
+    }
+}
