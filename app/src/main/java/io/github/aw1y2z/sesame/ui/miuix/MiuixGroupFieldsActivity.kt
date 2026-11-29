@@ -265,9 +265,11 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 list.add(GroupFieldsRow.Header(key = "header:${mc.getCode()}", title = mc.name ?: ""))
             }
             // 过滤：依赖父字段但父未激活的子字段
+            // 总开关已搬到二级页的分组目录入口行：页里不再渲染 code == "enable" 的行
+            // （字段本身仍在配置里，只是换了个地方拨）
             // 魔盒字段分流：二级页只留本业务字段；魔盒一级页隐藏全部业务字段（只留各业务入口行）
             val visibleFields = fields.filter { f ->
-                f.isVisible(mc)
+                f.code != "enable" && f.isVisible(mc)
             }.filter { f ->
                 when {
                     activeSubpage != null -> f.code in activeSubpage.fieldCodes

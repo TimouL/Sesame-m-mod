@@ -52,6 +52,7 @@ import io.github.aw1y2z.sesame.data.GlobalConfigField
 import io.github.aw1y2z.sesame.data.Model
 import io.github.aw1y2z.sesame.data.ModelField
 import io.github.aw1y2z.sesame.data.ModelGroup
+import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField
 import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField
 import io.github.aw1y2z.sesame.data.modelFieldExt.EmptyModelField
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField
@@ -71,6 +72,7 @@ import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -283,6 +285,12 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                         if (Model.getGroupModelConfig(g).isNotEmpty()) {
                             val jumpUrl = GROUP_JUMP_URLS[g]
                             val dynamicSceneCode = CallAppLinkResolver.SCENE_CODES_BY_GROUP[g]
+                            // 总开关搬到入口行：取组里各模块的 enable 字段（与页内最上面那行同一个字段），
+                            // 拨动只改它自己的值，绝不碰其它字段；单模块组一个开关，
+                            // PROTECT 有两个模块（保护/古树），各放一个开关，各管各的。
+                            val enableFields = Model.getGroupModelConfig(g).values.mapNotNull { mc ->
+                                (mc.getModelField("enable") as? BooleanModelField)?.let { mc to it }
+                            }
                             ArrowPreference(
                                 title = g.getName(),
                                 endActions = {
@@ -290,6 +298,14 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                                         JumpToAlipayIcon(context, jumpUrl)
                                     } else if (dynamicSceneCode != null) {
                                         DynamicJumpToAlipayIcon(context, userId, g)
+                                    }
+                                    enableFields.forEach { (mc, enableField) ->
+                                        GroupEnableSwitch(
+                                            modelCode = mc.getCode(),
+                                            modelName = mc.name,
+                                            showLabel = enableFields.size > 1,
+                                            field = enableField
+                                        )
                                     }
                                 },
                                 onClick = {
@@ -409,6 +425,46 @@ internal fun DynamicJumpToAlipayIcon(context: android.content.Context, userId: S
     }
 }
 
+/**
+ * 分组目录入口行的总开关：绑模块的 enable 字段（与原来页内最上面那行同一个字段、同一个值）。
+ * <p>点开关只开关：开关自身消费触摸，不触发行的进页点击（与 endActions 里的跳转图标同款）；
+ * 拨动只调 setObjectValue() 写内存，落盘交给页面退出流程，与字段行一致。
+ * <p>多模块组（PROTECT：保护/古树）各放一个开关，各管各的——拨哪一个只改那一个模块的
+ * enable 值，绝不改另一个模块的开关状态。
+ *
+ * @param showLabel 多模块组才显示模块名小标签，单模块组行标题已是模块名，不重复标
+ */
+@Composable
+private fun GroupEnableSwitch(
+    modelCode: String,
+    modelName: String?,
+    showLabel: Boolean,
+    field: BooleanModelField
+) {
+    // 以模块编码为 key：同组两个模块的 enable 字段编码都是 "enable"，只用字段编码区分会撞车
+    var checked by remember(modelCode) { mutableStateOf(field.value as? Boolean ?: false) }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(start = 4.dp)
+    ) {
+        if (showLabel) {
+            Text(
+                text = modelName ?: "",
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(end = 2.dp)
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = {
+                checked = it
+                field.setObjectValue(it)
+            }
+        )
+    }
+}
+
 /** 一条搜索命中：字段本身 + 它所属的分组与模型（跳转与展示都需要） */
 internal data class FieldHit(
     val groupCode: String,
@@ -425,7 +481,8 @@ private fun buildFieldHits(query: String): List<FieldHit> {
     val result = ArrayList<FieldHit>()
     ModelGroup.values().forEach { group ->
         Model.getGroupModelConfig(group).values.forEach { modelConfig ->
-            val visible = modelConfig.fields.values.filter { it.isVisible(modelConfig) }
+            // 总开关已搬到分组目录入口行：搜索里排除 code == "enable"，否则搜到的命中点进去页里没有那一行
+            val visible = modelConfig.fields.values.filter { it.isVisible(modelConfig) && it.code != "enable" }
             visible.forEach { field ->
                 if (fieldMatchesSearch(query, field)) {
                     result.add(
