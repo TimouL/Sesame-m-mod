@@ -224,10 +224,12 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(teamPriority = new BooleanModelField("teamPriority", "组队收集能量优先", false));
         modelFields.addField(dontCollectList = new SelectModelField("dontCollectList", "不收取能量列表", new LinkedHashSet<>(), AlipayUser::getList));
         modelFields.addField(batchRobEnergy = new BooleanModelField("batchRobEnergy", "一键收取", false));
-        modelFields.addField(CollectSelfEnergyType = new ChoiceModelField("CollectSelfEnergyType", "收单个能量球 | " + "方式", CollectSelfType.ALL, CollectSelfType.nickNames));
-        modelFields.addField(CollectSelfEnergyThreshold = new IntegerModelField("CollectSelfEnergyThreshold", "收单个能量球阈值(0不限制)", 0, 0, 10000));
+        modelFields.addField(CollectSelfEnergyType = new ChoiceModelField("CollectSelfEnergyType", "收单个能量球 | " + "方式", CollectSelfType.ALL, CollectSelfType.nickNames)
+                .setDisabledWhen("onlyCollectRevivedSelfEnergy").setDisabledReason("小号模式开启时不可用"));
+        modelFields.addField(CollectSelfEnergyThreshold = new IntegerModelField("CollectSelfEnergyThreshold", "收单个能量球阈值(0不限制)", 0, 0, 10000)
+                .setDisabledWhen("onlyCollectRevivedSelfEnergy").setDisabledReason("小号模式开启时不可用"));
         modelFields.addField(onlyCollectRevivedSelfEnergy = new BooleanModelField("onlyCollectRevivedSelfEnergy", "只收被复活能量（小号专用）", false)
-                .setDescription("开启后不再收自己的能量球，留待过期后由大号复活；复活球照常收。周一 07:00-08:00 不进森林、不执行森林任务"));
+                .setDescription("开启后不再收自己的能量球，留待过期后由大号复活；复活球照常收。周一 07:00-08:00 不进森林、不执行森林任务。开启后「收单个能量球 | 方式」「收单个能量球阈值」将禁用（原值保留，关闭小号模式后恢复）"));
         modelFields.addField(pkEnergy = new BooleanModelField("pkEnergy", "Pk榜收取 | 开关", false));
         modelFields.addField(energyPvp = new BooleanModelField("energyPvp", "1V1能量挑战 | 开关", false));
         modelFields.addField(collectWateringBubble = new BooleanModelField("collectWateringBubble", "收取金球", false));

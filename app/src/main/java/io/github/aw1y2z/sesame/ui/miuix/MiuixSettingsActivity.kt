@@ -39,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -448,6 +449,8 @@ private fun buildFieldHits(query: String): List<FieldHit> {
  *
  * @param onGlobalChanged 全局字段（切号等）改动时的回调：这类字段的值已经即时写进公共配置文件，
  *   不走账号配置的落盘流程，页面需要单独提示"已保存"。
+ * @param disabled 互斥父开关开着：整行置灰、不可操作，值保留不重置；点灰掉的行 Toast 提示原因。
+ * @param disabledReason 置灰时显示的原因文案。
  */
 @Composable
 fun FieldItem(
@@ -455,18 +458,41 @@ fun FieldItem(
     onFieldChanged: (() -> Unit)? = null,
     onGlobalChanged: (() -> Unit)? = null,
     jumpUrl: String? = null,
-    summaryOverride: String? = null
+    summaryOverride: String? = null,
+    disabled: Boolean = false,
+    disabledReason: String? = null
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        FieldItemBody(field, onFieldChanged, onGlobalChanged, jumpUrl, summaryOverride)
-        // 字段说明统一在这里渲染；BOOLEAN 的说明由 SwitchPreference(summary) 承载，不重复
-        val description = field.description
-        if (field.type != "BOOLEAN" && !description.isNullOrBlank()) {
-            Text(
-                text = description,
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+    val context = LocalContext.current
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.fillMaxWidth().alpha(if (disabled) 0.45f else 1f)) {
+            FieldItemBody(field, onFieldChanged, onGlobalChanged, jumpUrl, summaryOverride, disabled)
+            // 字段说明统一在这里渲染；BOOLEAN 的说明由 SwitchPreference(summary) 承载，不重复
+            val description = field.description
+            if (field.type != "BOOLEAN" && !description.isNullOrBlank()) {
+                Text(
+                    text = description,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                )
+            }
+            // 置灰原因单独一行（BOOLEAN 也显示，开关自身的 summary 不承载它）
+            if (disabled && !disabledReason.isNullOrBlank()) {
+                Text(
+                    text = disabledReason,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                )
+            }
+        }
+        if (disabled) {
+            // 盖一层透明遮罩吞掉点击，置灰行不响应任何操作；点一下 Toast 说清原因
+            // （与 KeepAliveSection 的 KeepAliveSwitchRow 同款做法）
+            Box(
+                Modifier.matchParentSize().clickable {
+                    if (!disabledReason.isNullOrBlank()) ToastUtil.show(context, disabledReason)
+                }
             )
         }
     }
@@ -478,7 +504,10 @@ private fun FieldItemBody(
     onFieldChanged: (() -> Unit)? = null,
     onGlobalChanged: (() -> Unit)? = null,
     jumpUrl: String? = null,
-    summaryOverride: String? = null
+    summaryOverride: String? = null,
+    // 置灰时：开关本身 enabled=false；展开类行不展开（开着的编辑器也收起），
+    // 各 onClick/onCheckedChange 再守一道，防外层遮罩被将来重构拿掉后误写值。
+    disabled: Boolean = false
 ) {
     // 用字段名唯一标识展开状态，避免 LazyColumn 复用导致错位
     val fieldKey = "${field.type}:${field.name}"
@@ -501,12 +530,14 @@ private fun FieldItemBody(
                 title = field.name ?: "",
                 summary = summaryOverride ?: field.description,
                 checked = checked,
+                enabled = !disabled,
                 endActions = {
                     if (jumpUrl != null) {
                         JumpToAlipayIcon(jumpContext, jumpUrl)
                     }
                 },
                 onCheckedChange = {
+                    if (disabled) return@SwitchPreference
                     checked = it
                     if (globalField != null) applyGlobal(it) else field.setObjectValue(it)
                     onFieldChanged?.invoke()
@@ -535,11 +566,12 @@ private fun FieldItemBody(
                 title = field.name ?: "",
                 summary = if (limitHint.isEmpty()) current.toString() else "$current$limitHint",
                 onClick = {
+                    if (disabled) return@ArrowPreference
                     expanded = !expanded
                     expandedFieldKey = fieldKey
                 }
             )
-            if (expanded) {
+            if (expanded && !disabled) {
                 var text by remember { mutableStateOf(current.toString()) }
                 Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp).padding(horizontal = 16.dp)) {
                     TextField(
@@ -574,11 +606,12 @@ private fun FieldItemBody(
                 title = field.name ?: "",
                 summary = field.configValue,
                 onClick = {
+                    if (disabled) return@ArrowPreference
                     expanded = !expanded
                     expandedFieldKey = fieldKey
                 }
             )
-            if (expanded) {
+            if (expanded && !disabled) {
                 var text by remember { mutableStateOf(field.configValue ?: "") }
                 Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp).padding(horizontal = 16.dp)) {
                     TextField(
@@ -609,6 +642,7 @@ private fun FieldItemBody(
                 title = field.name ?: "",
                 summary = field.configValue,
                 onClick = {
+                    if (disabled) return@ArrowPreference
                     context.startActivity(Intent(context, MiuixAccountOrderActivity::class.java))
                 }
             )
@@ -617,7 +651,7 @@ private fun FieldItemBody(
         field.type in listOf("SELECT", "SELECT_ONE", "SELECT_AND_COUNT", "SELECT_AND_COUNT_ONE") -> {} // 由 GroupFieldsPage 处理
         field.type == "EMPTY" -> {
             val emf = field as? EmptyModelField
-            ArrowPreference(title = field.name ?: "", onClick = { emf?.clickRunner?.run() })
+            ArrowPreference(title = field.name ?: "", onClick = { if (!disabled) emf?.clickRunner?.run() })
         }
 
         field.type == "LIST" -> {
@@ -630,11 +664,12 @@ private fun FieldItemBody(
                 title = field.name ?: "",
                 summary = list.joinToString(","),
                 onClick = {
+                    if (disabled) return@ArrowPreference
                     expanded = !expanded
                     expandedFieldKey = fieldKey
                 }
             )
-            if (expanded) {
+            if (expanded && !disabled) {
                 var text by remember { mutableStateOf(list.joinToString("\n")) }
                 Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp).padding(horizontal = 16.dp)) {
                     TextField(
@@ -669,11 +704,12 @@ private fun FieldItemBody(
                 title = field.name ?: "",
                 summary = choiceArray.getOrNull(current),
                 onClick = {
+                    if (disabled) return@ArrowPreference
                     expanded = !expanded
                     expandedFieldKey = fieldKey
                 }
             )
-            if (expanded) {
+            if (expanded && !disabled) {
                 var sel by remember { mutableStateOf(current) }
                 Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     choiceArray.forEachIndexed { index, opt ->
@@ -682,6 +718,7 @@ private fun FieldItemBody(
                             title = opt,
                             selected = sel == index,
                             onClick = {
+                                if (disabled) return@RadioButtonPreference
                                 sel = index
                                 if (globalField != null) {
                                     applyGlobal(index)

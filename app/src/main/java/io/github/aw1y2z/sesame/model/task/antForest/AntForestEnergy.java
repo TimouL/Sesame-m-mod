@@ -1039,6 +1039,12 @@ final class AntForestEnergy {
         @Override
         public Runnable setRunnable() {
             return () -> {
+                // 小号模式：开开关前已排好的蹲点任务，到时间也不再收自己的球
+                // （蹲点触发时直接调收取接口，不经过收球循环，循环里的拦截拦不住它）。
+                if (Objects.equals(userId, host.selfId) && host.onlyCollectRevivedSelfEnergy.getValue()) {
+                    Log.record("小号模式：跳过蹲点收取[" + userName + "]，只收被复活能量");
+                    return;
+                }
                 //String userName = UserIdMap.getMaskName(userId);
                 int averageInteger = AntForestV2.offsetTimeMath.getAverageInteger();
                 long readyTime = produceTime - host.advanceTimeInt + averageInteger - host.delayTimeMath.getAverageInteger() - System.currentTimeMillis() + 70;

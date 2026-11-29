@@ -126,6 +126,75 @@ public class ModelField<T> implements Serializable {
     }
 
     /**
+     * 互斥依赖最大层数，仅用于防御配置成环（与 dependsOn 共用上限）。
+     * 注意 disabledWhen 只查直接父字段，不沿链上溯：互斥是“父开则子禁”的一对关系，
+     * 链式上溯会让禁用原因难以追溯，排障时说不清是谁禁了谁。
+     */
+    @JsonIgnore
+    private String disabledWhen;
+
+    @JsonIgnore
+    private String disabledReason;
+
+    /**
+     * 声明互斥的父字段 code：父字段“激活”时本字段在配置界面置灰禁用（值保留，不重置；
+     * 父字段关掉后自动恢复原来的值继续生效）。
+     * 与 {@link #setDependsOn} 极性相反：dependsOn 是“父关则隐藏”，disabledWhen 是“父开则禁用”。
+     * 用泛型自返回以支持链式调用（如 {@code new XxxField(...).setDisabledWhen("parent")}）。
+     */
+    public <F extends ModelField<T>> F setDisabledWhen(String parentCode) {
+        this.disabledWhen = parentCode;
+        @SuppressWarnings("unchecked")
+        F f = (F) this;
+        return f;
+    }
+
+    public String getDisabledWhen() {
+        return disabledWhen;
+    }
+
+    /**
+     * 置灰时显示的原因文案（为空则按父字段名自动拼一句）。
+     * 用泛型自返回以支持链式调用。
+     */
+    public <F extends ModelField<T>> F setDisabledReason(String reason) {
+        this.disabledReason = reason;
+        @SuppressWarnings("unchecked")
+        F f = (F) this;
+        return f;
+    }
+
+    public String getDisabledReason() {
+        return disabledReason;
+    }
+
+    /**
+     * 是否应在配置界面置灰禁用。无互斥声明时恒为 false；有声明时取决于父字段是否激活
+     * （激活判据与 {@link #isVisible} 共用 {@link #isParentActive}：BOOLEAN 父看值是否为 true，
+     * CHOICE 父看值是否不等于默认值，SELECT 类父看值是否非空）。
+     * 父字段不存在时一律不禁用，避免配置项被误锁。
+     */
+    @JsonIgnore
+    public boolean isDisabled(ModelConfig config) {
+        if (disabledWhen == null || disabledWhen.isEmpty()) return false;
+        ModelField<?> parent = config != null ? config.getModelField(disabledWhen) : null;
+        if (parent == null) return false;
+        return isParentActive(parent);
+    }
+
+    /**
+     * 置灰时显示的原因：优先用 {@link #setDisabledReason} 指定的文案，否则按父字段名拼一句。
+     */
+    @JsonIgnore
+    public String getDisabledReasonText(ModelConfig config) {
+        if (disabledReason != null && !disabledReason.isEmpty()) return disabledReason;
+        ModelField<?> parent = (config != null && disabledWhen != null && !disabledWhen.isEmpty())
+                ? config.getModelField(disabledWhen) : null;
+        String parentName = parent != null && parent.getName() != null ? parent.getName() : disabledWhen;
+        return "「" + parentName + "」开启时不可用";
+    }
+
+    /**
      * 是否应在配置界面显示。无依赖时恒为 true；有依赖时取决于父字段是否激活：
      * - BOOLEAN 父：值为 true
      * - CHOICE 父：值不等于默认值（如 NONE / CLOSE）

@@ -186,6 +186,9 @@ private sealed interface GroupFieldsRow {
         override val key: String,
         val modelCode: String,
         val field: ModelField<*>,
+        /** 互斥父开关开着，本行置灰禁用（值保留） */
+        val disabled: Boolean,
+        val disabledReason: String?,
         val first: Boolean,
         val last: Boolean
     ) : GroupFieldsRow
@@ -238,10 +241,16 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
     val bumpDependency: () -> Unit = remember { { depVersion++ } }
     // 只有「被其他字段依赖」的父字段变动才可能改变可见性。其余字段（如普通文本框）
     // 每次输入都重建整份扁平行，77 字段的组里就表现为「输入框打一个字就消失」。
+    // 互斥（disabledWhen）的父字段同样算依赖：它一变，被禁用的行要立即置灰/恢复。
     val dependencyCodes = remember(group) {
         Model.getGroupModelConfig(group).values
             .flatMap { it.fields.values }
-            .mapNotNull { it.dependsOn?.takeIf { code -> code.isNotEmpty() } }
+            .flatMap {
+                listOfNotNull(
+                    it.dependsOn?.takeIf { code -> code.isNotEmpty() },
+                    it.disabledWhen?.takeIf { code -> code.isNotEmpty() }
+                )
+            }
             .toSet()
     }
     // 字段对象由 ConfigV2 单例持有，引用稳定；仅当分组或依赖版本变化时才重建。
@@ -267,11 +276,14 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 }
             }
             visibleFields.forEachIndexed { index, field ->
+                val disabled = field.isDisabled(mc)
                 list.add(
                     GroupFieldsRow.Field(
                         key = "field:${mc.getCode()}:${field.code}",
                         modelCode = mc.getCode(),
                         field = field,
+                        disabled = disabled,
+                        disabledReason = if (disabled) field.getDisabledReasonText(mc) else null,
                         first = index == 0,
                         last = index == visibleFields.lastIndex
                     )
@@ -542,7 +554,9 @@ private fun GroupFieldRow(
                     onFieldChanged = onDependencyChanged,
                     onGlobalChanged = { activity.globalChanged = true },
                     jumpUrl = FIELD_JUMP_URLS[field.code],
-                    summaryOverride = statsSummary
+                    summaryOverride = statsSummary,
+                    disabled = row.disabled,
+                    disabledReason = row.disabledReason
                 )
             }
         }
