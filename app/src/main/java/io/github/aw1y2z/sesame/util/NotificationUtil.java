@@ -22,7 +22,7 @@ public class NotificationUtil {
 
     @Getter
     private static volatile long lastNoticeTime = 0;
-    private static String titleText = "Sesame-M";
+    private static String titleText = "smm 大号";
     private static String contentText = "";
     /** 活跃任务计数，>0 表示有异步任务仍在执行。由 ModelTask 拿到执行槽后 / finally 里增减 */
     private static final AtomicInteger runningCount = new AtomicInteger(0);
@@ -35,6 +35,24 @@ public class NotificationUtil {
      */
     public static void startRound() {
         Statistics.resetRoundCollected();
+    }
+
+    /**
+     * 通知标题同步当前账号的运行模式：小号开关开 = 小号，关 = 大号。
+     * <p>标题固定为 {@code smm 大号} 或 {@code smm 小号}（空格分隔，不用 ｜），克数只放内容行/展开区；
+     * 与 XR 的“应用名 + 运行模式”同款做法。模式没变时不重复发通知。
+     */
+    public static void setAccountMode(boolean smallAccount) {
+        try {
+            String target = "smm " + (smallAccount ? "小号" : "大号");
+            if (target.equals(titleText)) {
+                return;
+            }
+            titleText = target;
+            sendText();
+        } catch (Exception e) {
+            Log.printStackTrace(e);
+        }
     }
 
     public static void trackTaskStart(String name) {
@@ -80,7 +98,7 @@ public class NotificationUtil {
         try {
             NotificationUtil.context = context;
             NotificationUtil.stop();
-            titleText = "Sesame-M";
+            titleText = "smm 大号";
             contentText = "启动中";
             mNotifyManager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             Intent it = new Intent(Intent.ACTION_VIEW);
@@ -214,14 +232,9 @@ public class NotificationUtil {
                 + "  本日收取能量 " + Statistics.getData(Statistics.TimeType.DAY, Statistics.DataType.COLLECTED) + "g";
     }
 
-    /** 标题行上的精简能量：折叠态免长按可见，只放本轮（本日在展开区）；正文留给执行状态/告警 */
-    private static String titleWithEnergy() {
-        return titleText + "｜本轮" + Statistics.getRoundCollected() + "g";
-    }
-
-    /** 把标题/正文/展开区样式应用到 builder（不发通知） */
+    /** 把标题/正文/展开区样式应用到 builder（不发通知）；标题固定只写模式，克数在展开区 energyText() 里 */
     private static void applyText() {
-        builder.setContentTitle(titleWithEnergy());
+        builder.setContentTitle(titleText);
         if (!StringUtil.isEmpty(contentText)) {
             builder.setContentText(contentText);
         }

@@ -395,8 +395,16 @@ final class AntForestEnergy {
             if (isCollectEnergy) {
                 JSONArray jaBubbles = userHomeObject.getJSONArray("bubbles");
                 List<Long> bubbleIdList = new ArrayList<>();
+                int skippedSelfBubbles = 0;
                 for (int i = 0; i < jaBubbles.length(); i++) {
                     JSONObject bubble = jaBubbles.getJSONObject(i);
+                    // 小号模式：只收被复活能量——跳过自己主页的普通能量球，留待过期后由大号复活；
+                    // 复活球不在 bubbles 里，走 wateringBubbles（bizType=fuhuo）→ collectRebornEnergy 独立通道，不受影响。
+                    // 队列（AVAILABLE）与蹲点添加（WAITING）都在本循环里，一处拦截即覆盖两处。
+                    if (isSelf && host.onlyCollectRevivedSelfEnergy.getValue()) {
+                        skippedSelfBubbles++;
+                        continue;
+                    }
                     int remainEnergy = bubble.optInt("remainEnergy");
                     long bubbleId = bubble.getLong("id");
                     switch (AntForestV2.CollectStatus.valueOf(bubble.getString("collectStatus"))) {
@@ -431,6 +439,9 @@ final class AntForestEnergy {
                             }
                             break;
                     }
+                }
+                if (isSelf && host.onlyCollectRevivedSelfEnergy.getValue() && skippedSelfBubbles > 0) {
+                    Log.record("小号模式：跳过自己能量球[" + skippedSelfBubbles + "]个，只收被复活能量");
                 }
                 // 组队模式下走逐个收取，避免批量收取在合种场景下异常；
                 // 直接复用已查询的 userHomeObject 判定组队状态，不再额外请求首页。

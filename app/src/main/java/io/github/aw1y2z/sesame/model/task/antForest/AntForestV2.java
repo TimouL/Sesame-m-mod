@@ -45,6 +45,7 @@ import io.github.aw1y2z.sesame.util.AverageMath;
 import io.github.aw1y2z.sesame.util.ListUtil;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
+import io.github.aw1y2z.sesame.util.NotificationUtil;
 import io.github.aw1y2z.sesame.util.Statistics;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.StringUtil;
@@ -114,6 +115,8 @@ public class AntForestV2 extends ModelTask {
     ChoiceModelField CollectSelfEnergyType;
 
     IntegerModelField CollectSelfEnergyThreshold;
+    /** 只收被复活能量（小号专用）：开 = 小号模式，不再收自己的能量球，留待过期后由大号复活 */
+    BooleanModelField onlyCollectRevivedSelfEnergy;
     IntegerModelField collectRobExpandEnergy;
     BooleanModelField collectRobExpandEnergyEnable;
     BooleanModelField collectWateringBubble;
@@ -223,6 +226,8 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(batchRobEnergy = new BooleanModelField("batchRobEnergy", "一键收取", false));
         modelFields.addField(CollectSelfEnergyType = new ChoiceModelField("CollectSelfEnergyType", "收单个能量球 | " + "方式", CollectSelfType.ALL, CollectSelfType.nickNames));
         modelFields.addField(CollectSelfEnergyThreshold = new IntegerModelField("CollectSelfEnergyThreshold", "收单个能量球阈值(0不限制)", 0, 0, 10000));
+        modelFields.addField(onlyCollectRevivedSelfEnergy = new BooleanModelField("onlyCollectRevivedSelfEnergy", "只收被复活能量（小号专用）", false)
+                .setDescription("开启后不再收自己的能量球，留待过期后由大号复活；复活球照常收。周一 07:00-08:00 不进森林、不执行森林任务"));
         modelFields.addField(pkEnergy = new BooleanModelField("pkEnergy", "Pk榜收取 | 开关", false));
         modelFields.addField(energyPvp = new BooleanModelField("energyPvp", "1V1能量挑战 | 开关", false));
         modelFields.addField(collectWateringBubble = new BooleanModelField("collectWateringBubble", "收取金球", false));
@@ -294,7 +299,23 @@ public class AntForestV2 extends ModelTask {
             Log.record("异常等待中，暂不执行检测！");
             return false;
         }
+        // 小号模式：周一 07:00-08:00 不进森林主页、不执行森林模块任务（Sen 同款静默窗口；
+        // 文案与代码均写 07:00-08:00，Sen 两套实现一个写 08:00 一个写 09:00 是版本遗留问题，别抄错）
+        if (onlyCollectRevivedSelfEnergy != null && onlyCollectRevivedSelfEnergy.getValue() && isMondayMorningQuiet()) {
+            Log.record("小号模式：周一 07:00-08:00 静默，暂不执行森林任务");
+            return false;
+        }
         return true;
+    }
+
+    /** 周一 07:00-08:00（含 07:00，不含 08:00） */
+    private static boolean isMondayMorningQuiet() {
+        Calendar cal = Calendar.getInstance();
+        if (cal.get(Calendar.DAY_OF_WEEK) != Calendar.MONDAY) {
+            return false;
+        }
+        int hhmm = cal.get(Calendar.HOUR_OF_DAY) * 100 + cal.get(Calendar.MINUTE);
+        return hhmm >= 700 && hhmm < 800;
     }
 
     @Override
@@ -323,6 +344,8 @@ public class AntForestV2 extends ModelTask {
         doubleCollectIntervalEntity = new FixedOrRangeIntervalLimit(doubleCollectInterval.getValue(), 10, 5000);
         delayTimeMath.clear();
         AntForestRpcCall.init();
+        // 通知标题同步当前账号模式：小号开关开 = 小号，关 = 大号（每轮 run() 开头再同步一次，切号后也跟得上）
+        NotificationUtil.setAccountMode(onlyCollectRevivedSelfEnergy != null && onlyCollectRevivedSelfEnergy.getValue());
     }
 
     @Override
@@ -333,6 +356,8 @@ public class AntForestV2 extends ModelTask {
             taskCount.set(0);
             selfId = UserIdMap.getCurrentUid();
             hasErrorWait = false;
+            // 通知标题同步当前账号模式：小号开关开 = 小号，关 = 大号
+            NotificationUtil.setAccountMode(onlyCollectRevivedSelfEnergy.getValue());
 
             // 组队合种浇水异常中断后，把账号从组队模式恢复回个人模式
             AntForestTeam.fixTeamModeIfNeeded(teamPriority.getValue());
@@ -419,7 +444,10 @@ public class AntForestV2 extends ModelTask {
                         hasMore = false;
                         selfHomeObject = energy.querySelfHome();
                     }
-                    if (collectWateringBubble.getValue()) {
+                    // 小号模式只收被复活能量：复活金球（fuhuo）不受“收取金球”开关限制，开关开时照常收；
+                    // 浇水金球与复活回赠金球仍由“收取金球”开关控制
+                    boolean collectWatering = collectWateringBubble.getValue() || onlyCollectRevivedSelfEnergy.getValue();
+                    if (collectWatering) {
                         JSONArray wateringBubbles = selfHomeObject.has("wateringBubbles") ? selfHomeObject.getJSONArray("wateringBubbles") : new JSONArray();
                         if (wateringBubbles.length() > 0) {
                             for (int i = 0; i < wateringBubbles.length(); i++) {
@@ -427,6 +455,9 @@ public class AntForestV2 extends ModelTask {
                                 int collected = 0;
                                 JSONObject wateringBubble = wateringBubbles.getJSONObject(i);
                                 String bizType = wateringBubble.getString("bizType");
+                                if (!collectWateringBubble.getValue() && !"fuhuo".equals(bizType)) {
+                                    continue;
+                                }
                                 String friendShowName = UserIdMap.getShowName(wateringBubble.getString("userId"));
                                 switch (bizType) {
                                     case "jiaoshui": {
