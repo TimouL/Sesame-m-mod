@@ -24,6 +24,7 @@ import io.github.aw1y2z.sesame.util.StringUtil;
  * accountSwitchScheduleTimes        切换账号定时执行时间点，如 ["0800","2000"]
  * autoSlideCaptchaEnabled           自动处理滑动/拼图验证
  * unlockAccountLimitEnabled         解除登录账号数量限制
+ * keepAliveEnabled                  保活服务（守护服务 + 开机重建 + 无障碍唤醒）
  *
  * 任意一项保存时都会把全部配置一起写回，避免多个字段分别落盘互相覆盖。
  */
@@ -202,6 +203,15 @@ public final class AccountSwitchConfig {
         }
     }
 
+    /** 是否开启保活服务（默认开启）：守护服务常驻 + 开机重建 + 支付宝被杀后唤醒 */
+    public static boolean isKeepAliveEnabled() {
+        try {
+            return read().isKeepAliveEnabled();
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
     /**
      * 是否需要保护本地账号登录记录。
      * 解除账号数量限制或自动切号任一开启时都必须保护，
@@ -220,6 +230,12 @@ public final class AccountSwitchConfig {
     public static synchronized boolean setUnlockAccountLimitEnabled(boolean enabled) {
         Snapshot snapshot = readFresh();
         snapshot.setUnlockAccountLimitEnabled(enabled);
+        return write(snapshot);
+    }
+
+    public static synchronized boolean setKeepAliveEnabled(boolean enabled) {
+        Snapshot snapshot = readFresh();
+        snapshot.setKeepAliveEnabled(enabled);
         return write(snapshot);
     }
 
@@ -298,6 +314,7 @@ public final class AccountSwitchConfig {
             snapshot.setAccountSwitchScheduleTimes(scheduleTimes);
             snapshot.setAutoSlideCaptchaEnabled(json.optBoolean("autoSlideCaptchaEnabled", true));
             snapshot.setUnlockAccountLimitEnabled(json.optBoolean("unlockAccountLimitEnabled", true));
+            snapshot.setKeepAliveEnabled(json.optBoolean("keepAliveEnabled", true));
             JSONArray array = json.optJSONArray("accountSwitchAccounts");
             List<Account> accounts = new ArrayList<>();
             if (array != null) {
@@ -340,6 +357,7 @@ public final class AccountSwitchConfig {
             json.put("accountSwitchScheduleTimes", scheduleArray);
             json.put("autoSlideCaptchaEnabled", snapshot.isAutoSlideCaptchaEnabled());
             json.put("unlockAccountLimitEnabled", snapshot.isUnlockAccountLimitEnabled());
+            json.put("keepAliveEnabled", snapshot.isKeepAliveEnabled());
             JSONArray array = new JSONArray();
             for (Account account : snapshot.getAccountSwitchAccounts()) {
                 JSONObject object = new JSONObject();
@@ -524,6 +542,16 @@ public final class AccountSwitchConfig {
         private boolean autoSlideCaptchaEnabled = true;
         /** 解除登录账号数量限制，默认开启 */
         private boolean unlockAccountLimitEnabled = true;
+        /** 保活服务，默认开启 */
+        private boolean keepAliveEnabled = true;
+
+        public boolean isKeepAliveEnabled() {
+            return keepAliveEnabled;
+        }
+
+        public void setKeepAliveEnabled(boolean keepAliveEnabled) {
+            this.keepAliveEnabled = keepAliveEnabled;
+        }
 
         public boolean isAutoSlideCaptchaEnabled() {
             return autoSlideCaptchaEnabled;

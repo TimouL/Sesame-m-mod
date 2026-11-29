@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">smm</string>
+    <string name="keepalive_accessibility_description">用于保活：确认支付宝回到前台，并在支付宝被杀后允许守护服务把它拉起来。不读取窗口内容，不执行手势。</string>
 
     <string name="disable">已关闭</string>
     <string name="loading">已加载</string>

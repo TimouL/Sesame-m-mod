@@ -54,6 +54,7 @@ import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.entity.AlipayVersion;
 import io.github.aw1y2z.sesame.entity.FriendWatch;
 import io.github.aw1y2z.sesame.entity.RpcEntity;
+import io.github.aw1y2z.sesame.keepalive.KeepAlive;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
 import io.github.aw1y2z.sesame.model.extensions.TestRpc;
 import io.github.aw1y2z.sesame.model.normal.base.BaseModel;
@@ -1069,6 +1070,8 @@ public class ApplicationHook extends XposedModule {
                 init = true;
             }
             offline = false;
+            // 保活心跳：跟主循环一起重建，force / 非 force 两路都走这里
+            startAliveHeartbeat();
             if (exec) {
                 AccountSwitchController.onAccountRunStarted(getUserId());
                 execHandler();
@@ -1224,6 +1227,52 @@ public class ApplicationHook extends XposedModule {
         startMainTask();
     }
 
+    /**
+     * 保活心跳：每 5 分钟给守护服务发一次存活信号（显式广播，定向到模块包）。
+     * 只带“还活着”这一个信息，不带任何敏感内容。开关关了就不发。
+     */
+    private static final Runnable ALIVE_TICK = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                if (AccountSwitchConfig.isKeepAliveEnabled() && context != null) {
+                    Intent alive = new Intent(KeepAlive.ACTION_ALIVE);
+                    alive.setPackage(KeepAlive.MODULE_PACKAGE_NAME);
+                    context.sendBroadcast(alive);
+                }
+            } catch (Throwable t) {
+                Log.err(TAG, "aliveTick err:", t);
+            }
+            if (mainHandler != null) {
+                mainHandler.postDelayed(ALIVE_TICK, KeepAlive.ALIVE_INTERVAL_MILLIS);
+            }
+        }
+    };
+
+    private static void startAliveHeartbeat() {
+        try {
+            if (mainHandler == null) {
+                return;
+            }
+            mainHandler.removeCallbacks(ALIVE_TICK);
+            if (AccountSwitchConfig.isKeepAliveEnabled()) {
+                mainHandler.post(ALIVE_TICK);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "startAliveHeartbeat err:", t);
+        }
+    }
+
+    private static void stopAliveHeartbeat() {
+        try {
+            if (mainHandler != null) {
+                mainHandler.removeCallbacks(ALIVE_TICK);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "stopAliveHeartbeat err:", t);
+        }
+    }
+
     /** 起跳失败或取不到间隔时的兜底排期间隔（下限 1 分钟，避免自旋） */
     private static final long FALLBACK_INTERVAL = 60_000;
 
@@ -1357,6 +1406,7 @@ public class ApplicationHook extends XposedModule {
         ModelTask.stopAllTask();
         // 一并清掉待发 tick：否则重载后新周期第一轮会误判「已排期」而跳过续排，下一跳由上一周期的时刻决定
         mainHandler.removeCallbacks(MAIN_TICK);
+        stopAliveHeartbeat();
         tickScheduled = false;
         scheduledExecAt = 0;
     }

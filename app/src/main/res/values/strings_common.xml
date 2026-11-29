@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">smm</string>
+    <string name="keepalive_accessibility_description">Keep Alipay alive: confirms Alipay returns to the foreground and allows the guard service to relaunch it when it is killed. No window content is read and no gestures are performed.</string>
     <string name="disable">Disable</string>
     <string name="loading">Loading</string>
     <string name="activated">Activated</string>
