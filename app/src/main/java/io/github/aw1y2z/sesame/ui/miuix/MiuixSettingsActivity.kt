@@ -60,6 +60,7 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectOneModelField
 import io.github.aw1y2z.sesame.entity.IdAndName
 import io.github.aw1y2z.sesame.entity.KVNode
+import io.github.aw1y2z.sesame.model.task.callapp.CallAppLinkResolver
 import io.github.aw1y2z.sesame.util.FileUtil
 import io.github.aw1y2z.sesame.util.JsonUtil
 import io.github.aw1y2z.sesame.util.Log
@@ -280,11 +281,14 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                     ModelGroup.values().forEach { g ->
                         if (Model.getGroupModelConfig(g).isNotEmpty()) {
                             val jumpUrl = GROUP_JUMP_URLS[g]
+                            val dynamicSceneCode = CallAppLinkResolver.SCENE_CODES_BY_GROUP[g]
                             ArrowPreference(
                                 title = g.getName(),
                                 endActions = {
                                     if (jumpUrl != null) {
                                         JumpToAlipayIcon(context, jumpUrl)
+                                    } else if (dynamicSceneCode != null) {
+                                        DynamicJumpToAlipayIcon(context, userId, g)
                                     }
                                 },
                                 onClick = {
@@ -328,6 +332,8 @@ private val SELECTION_FIELD_TYPES = setOf("SELECT", "SELECT_ONE", "SELECT_AND_CO
  * 分组 → 支付宝跳转链接（分组目录行内的跳转图标用，值为完整的 alipays scheme）。
  * 森林/庄园/运动来自公开的支付宝 scheme 列表；
  * 没有明确对应页面、或链接未核实的分组不登记，行内不显示跳转图标。
+ * 无静态链接但有 sceneCode 的分组走动态解析（见 CallAppLinkResolver.SCENE_CODES_BY_GROUP），
+ * 点图标时经受控通道让宿主现查现跳。
  * 综合型分组（如魔盒）不在分组行挂跳转——它里面装着多个具体功能，
  * 跳转挂到功能字段行上（见 FIELD_JUMP_URLS）。
  */
@@ -365,6 +371,32 @@ internal fun openAlipayApp(context: android.content.Context, url: String) {
 internal fun JumpToAlipayIcon(context: android.content.Context, url: String) {
     Box(
         modifier = Modifier.size(36.dp).clickable { openAlipayApp(context, url) },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Filled.OpenInNew,
+            contentDescription = "在支付宝中打开",
+            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.size(19.dp)
+        )
+    }
+}
+
+/**
+ * 动态跳转图标按钮（无静态链接的分组用）：点一下经受控通道（resolveJumpLink）让宿主现查现跳。
+ * 设置页跑在模块 App 进程，RPC 桥只在支付宝宿主进程里，所以这里不直接调解析器；
+ * 解析成功宿主直接打开链接，失败时宿主侧记日志并弹气泡「未找到跳转链接」。
+ */
+@Composable
+internal fun DynamicJumpToAlipayIcon(context: android.content.Context, userId: String?, group: ModelGroup) {
+    Box(
+        modifier = Modifier.size(36.dp).clickable {
+            if (userId.isNullOrEmpty()) {
+                ToastUtil.show(context, "请先选择账号")
+            } else {
+                HostBridge.send(context, "resolveJumpLink", userId, group.name, false)
+            }
+        },
         contentAlignment = Alignment.Center
     ) {
         Icon(

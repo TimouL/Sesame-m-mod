@@ -58,6 +58,7 @@ import io.github.aw1y2z.sesame.model.base.TaskCommon;
 import io.github.aw1y2z.sesame.model.extensions.TestRpc;
 import io.github.aw1y2z.sesame.model.normal.base.BaseModel;
 import io.github.aw1y2z.sesame.model.task.antMember.AntMemberRpcCall;
+import io.github.aw1y2z.sesame.model.task.callapp.CallAppLinkResolver;
 import io.github.aw1y2z.sesame.rpc.bridge.NewRpcBridge;
 import io.github.aw1y2z.sesame.rpc.bridge.OldRpcBridge;
 import io.github.aw1y2z.sesame.data.AppConfig;
@@ -146,7 +147,7 @@ public class ApplicationHook extends XposedModule {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath"));
+            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -1653,6 +1654,13 @@ public class ApplicationHook extends XposedModule {
                     TestRpc.start("addCustomWalkPathId", data, "setCustomWalkPathIdList");
                 }
                 return null;
+            case "resolveJumpLink":
+                // group 承载分组 code：只接受解析器注册表里的分组，越界一律拒绝（与 forestQuery 同款校验）；
+                // sceneCode 不从广播里取，宿主按注册表查，见 CallAppLinkResolver.SCENE_CODES_BY_GROUP
+                if (StringUtil.isEmpty(userId) || Objects.equals(UserIdMap.getCurrentUid(), userId)) {
+                    resolveJumpLink(group);
+                }
+                return null;
             default:
                 return "unknown op";
         }
@@ -1710,6 +1718,38 @@ public class ApplicationHook extends XposedModule {
                 Log.printStackTrace(TAG, th);
             }
         }, "Sesame-Execute").start();
+    }
+
+    /**
+     * 动态跳转：点分组图标时 UI 经受控通道发来 group code，宿主在后台线程现查现跳。
+     * 设置页跑在模块 App 进程，没有 RPC 桥，只能由宿主代查；sceneCode 不从广播里取，
+     * 只认 {@link CallAppLinkResolver#SCENE_CODES_BY_GROUP} 注册表里的映射。
+     * 解析成功直接打开链接，失败记日志并弹气泡（原因已由解析器记入分组日志）。
+     */
+    private static void resolveJumpLink(String groupCode) {
+        new Thread(() -> {
+            try {
+                ModelGroup group = ModelGroup.getByCode(groupCode);
+                if (group == null || !CallAppLinkResolver.SCENE_CODES_BY_GROUP.containsKey(group)) {
+                    Log.record("动态跳转失败#未知分组:" + groupCode);
+                    return;
+                }
+                String url = CallAppLinkResolver.resolve(group);
+                if (url == null) {
+                    Toast.show("未找到跳转链接");
+                    return;
+                }
+                if (context == null) {
+                    Log.record("动态跳转失败#宿主上下文未就绪");
+                    return;
+                }
+                context.startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Throwable th) {
+                Log.err(TAG, "resolveJumpLink err:", th);
+                Toast.show("未找到跳转链接");
+            }
+        }, "Sesame-ResolveJump").start();
     }
 
     /** 回一条「宿主在线」给模块 App：必须定向，否则第三方伪造也能让 App 误判宿主活着 */
