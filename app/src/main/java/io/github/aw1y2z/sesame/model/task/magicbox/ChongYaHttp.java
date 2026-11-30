@@ -141,6 +141,10 @@ public final class ChongYaHttp {
         if (authCode == null || authCode.isEmpty()) {
             return null;
         }
+        // 只记掩码：长度 + 首尾各 4 位，用于上机验证每次报名的码是否不同；完整码绝不进日志
+        Log.magicBox("魔盒🦆冲鸭任务#报名 authCode 长度" + authCode.length()
+                + " 头" + authCode.substring(0, Math.min(4, authCode.length()))
+                + "…尾" + authCode.substring(Math.max(0, authCode.length() - 4)));
         JSONObject body = new JSONObject();
         body.put("needSignUp", task.optBoolean("needSignUp", false));
         body.put("taskId", task.optString("taskId", ""));

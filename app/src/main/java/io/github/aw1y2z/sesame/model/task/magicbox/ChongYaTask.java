@@ -126,6 +126,21 @@ public final class ChongYaTask {
     }
 
     /**
+     * 拼拒绝原因：gdbizweb 响应没有 resultCode 字段（只有 code/sub_code/sub_msg），
+     * 旧代码读 resultCode 永远是空串，日志里的「报名被拒（）」一直是空括号。
+     * sub_code/sub_msg 都缺时退到 msg。
+     */
+    private static String rejectReason(JSONObject jo) {
+        if (jo == null) {
+            return "";
+        }
+        String code = jo.optString("sub_code", "");
+        String msg = jo.optString("sub_msg", "");
+        String reason = code.isEmpty() ? msg : (msg.isEmpty() ? code : code + " " + msg);
+        return reason.isEmpty() ? jo.optString("msg", "") : reason;
+    }
+
+    /**
      * 单个浏览任务的尝试（实验 A）：报名 → 按 taskBrowseTime 等待 → 轮询状态。
      * 报名/状态接口明确拒绝（success=false，如 CAPTCHA_BLOCK）→ UNABLE 当日停试；
      * 网络级失败 → RETRY（policy 当日最多再试 3 次）；轮询 60 秒仍未完成 → UNABLE，
@@ -145,7 +160,7 @@ public final class ChongYaTask {
             }
             JSONObject upJo = new JSONObject(upResp);
             if (!MessageUtil.checkSuccess(TAG, upJo)) {
-                Log.magicBox("魔盒🦆冲鸭任务[" + title + "]#报名被拒（" + upJo.optString("resultCode", "") + "），今日跳过");
+                Log.magicBox("魔盒🦆冲鸭任务[" + title + "]#报名被拒（" + rejectReason(upJo) + "），今日跳过");
                 return TaskAttemptPolicy.Outcome.UNABLE;
             }
             JSONObject upData = upJo.optJSONObject("data");
@@ -174,7 +189,7 @@ public final class ChongYaTask {
                 }
                 if (stJo == null || !MessageUtil.checkSuccess(TAG, stJo)) {
                     Log.magicBox("魔盒🦆冲鸭任务[" + title + "]#状态查询被拒（"
-                            + (stJo == null ? "" : stJo.optString("resultCode", "")) + "），今日跳过");
+                            + rejectReason(stJo) + "），今日跳过");
                     return TaskAttemptPolicy.Outcome.UNABLE;
                 }
                 JSONObject data = stJo.optJSONObject("data");
