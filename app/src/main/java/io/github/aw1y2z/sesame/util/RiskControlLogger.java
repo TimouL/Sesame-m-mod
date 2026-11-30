@@ -1,0 +1,156 @@
+package io.github.aw1y2z.sesame.util;
+
+/**
+ * 风控任务日志：把分散在各处的风控信号集中记到独立的 riskcontrol.&lt;日期&gt;.log，
+ * 并归属到当前正在跑的任务（分组 / 模块 / 子任务 / 步骤）。
+ *
+ * <p>识别点都在原有代码里（1009 检查、CAPTCHA_BLOCK、CaptchaHook 弹窗文本、
+ * 提示条文案），这里只做集中记录 + 归属，不改任何任务逻辑、不触发停试：
+ * 疑似风控只记录，绝不因此停掉任务。
+ *
+ * <p>归属机制：任务线程起跑时（ModelTask.mainRunnable）登记分组与模块；
+ * TaskAttemptPolicy.handle() 登记子任务（任务标题）；子任务内部登记步骤
+ * （如冲鸭的「报名 / 查询状态 / 查余额」）。弹窗是异步的（UI 线程），
+ * 归属取「弹窗出现时正在跑的任务」，绝大多数时候就是触发者，偶有错位。
+ *
+ * <p>日志行格式（XLog 会在行首补「HH:mm:ss.SSS RISKCONTROL: 」）：
+ * {@code 账号 | 分组 | 模块 | 子任务 | 步骤 | 事件类型 | 原文案/错误码 | 处理结果}
+ * 各段里的竖线与换行会被替换掉，保证按「 | 」切分稳定。
+ */
+public final class RiskControlLogger {
+
+    private RiskControlLogger() {
+    }
+
+    /** 事件类型：与查看页的类型筛选 chips 一一对应。 */
+    public enum Type {
+        /** 验证码弹窗（拼图/滑动验证出现并由自动验证处理：解掉或需手动） */
+        CAPTCHA_DIALOG("验证码弹窗"),
+        /** 服务端明确返回 CAPTCHA_BLOCK */
+        CAPTCHA_BLOCK("CAPTCHA_BLOCK"),
+        /** 服务端 1009 限流（人气太旺） */
+        RATE_LIMIT_1009("1009"),
+        /** 异常提示条（访问被拒绝 / 人气太旺 / 设置功能存在风险） */
+        TIP_BAR("提示条"),
+        /** 被自动关闭的弹窗（VPN / 代理 / 人气太旺） */
+        BLOCKED("拦截"),
+        /** 未分类异常码（如 1006：代码里没有，含义未证实，先记下来再分类） */
+        UNKNOWN_CODE("未分类"),
+        /** 疑似风控：连续失败、无明确错误码的启发式记录，只记录不停试 */
+        SUSPECTED("疑似风控");
+
+        public final String label;
+
+        Type(String label) {
+            this.label = label;
+        }
+    }
+
+    /** 当前任务归属：分组 / 模块 / 子任务 / 步骤 + 归属时的账号简称。 */
+    public static final class Context {
+        public final String account;
+        public final String group;
+        public final String module;
+        public final String subTask;
+        public final String step;
+
+        Context(String account, String group, String module, String subTask, String step) {
+            this.account = account;
+            this.group = group;
+            this.module = module;
+            this.subTask = subTask;
+            this.step = step;
+        }
+    }
+
+    private static volatile Context current = new Context("", "", "", "", "");
+
+    /** 本线程在当前这次任务尝试里是否已记过一条明确的风控事件（供疑似启发式用）。 */
+    private static final ThreadLocal<Boolean> RISK_EVENT_LOGGED = new ThreadLocal<>();
+
+    /** 任务线程起跑时登记：分组 + 模块（子任务与步骤清空），并快照当时账号。 */
+    public static void setTask(String group, String module) {
+        current = new Context(
+                Log.getThreadAccountLabel(),
+                group == null ? "" : group,
+                module == null ? "" : module,
+                "", "");
+    }
+
+    /** 子业务入口登记：模块名改成子业务（如魔盒里的「冲鸭 / 玩赚 / 游戏中心」）。 */
+    public static void setModule(String module) {
+        Context c = current;
+        current = new Context(c.account, c.group, module == null ? "" : module, c.subTask, c.step);
+    }
+
+    /** 一次任务尝试开始时登记子任务（任务标题），步骤清空。 */
+    public static void setSubTask(String subTask) {
+        Context c = current;
+        current = new Context(c.account, c.group, c.module, subTask == null ? "" : subTask, "");
+    }
+
+    /** 子任务内部登记当前步骤（如「报名 / 查询状态 / 查余额」）。 */
+    public static void setStep(String step) {
+        Context c = current;
+        current = new Context(c.account, c.group, c.module, c.subTask, step == null ? "" : step);
+    }
+
+    /** 任务线程收尾时清空归属，避免空闲期的弹窗错归到上一轮。 */
+    public static void clear() {
+        current = new Context("", "", "", "", "");
+    }
+
+    public static Context snapshot() {
+        return current;
+    }
+
+    /**
+     * 记一条风控事件。绝不抛异常（日志不能把任务拖垮），也不改任务流程。
+     *
+     * @param type   事件类型
+     * @param detail 原文案 / 错误码（会被截断并去掉竖线与换行）
+     * @param result 处理结果（已自动解掉 / 已关闭 / 当日跳过 / 需手动 / 仅记录）
+     */
+    public static void log(Type type, String detail, String result) {
+        try {
+            Context c = current;
+            String account = c.account;
+            if (account == null || account.isEmpty()) {
+                account = Log.getThreadAccountLabel();
+            }
+            if (account == null) {
+                account = "";
+            }
+            String line = sanitize(account) + " | "
+                    + sanitize(c.group) + " | "
+                    + sanitize(c.module) + " | "
+                    + sanitize(c.subTask) + " | "
+                    + sanitize(c.step) + " | "
+                    + type.label + " | "
+                    + sanitize(detail) + " | "
+                    + sanitize(result);
+            Log.riskControl(line);
+            RISK_EVENT_LOGGED.set(Boolean.TRUE);
+        } catch (Throwable ignored) {
+            // 日志写入失败也不影响任务
+        }
+    }
+
+    /** 取出并清零「本次尝试已记过明确风控事件」标志（TaskAttemptPolicy 疑似启发式用）。 */
+    public static boolean takeRiskEventLogged() {
+        Boolean v = RISK_EVENT_LOGGED.get();
+        RISK_EVENT_LOGGED.remove();
+        return Boolean.TRUE.equals(v);
+    }
+
+    private static String sanitize(String s) {
+        if (s == null) {
+            return "";
+        }
+        String t = s.replace('|', '/').replace('\n', ' ').replace('\r', ' ');
+        if (t.length() > 160) {
+            t = t.substring(0, 160) + "…";
+        }
+        return t.trim();
+    }
+}

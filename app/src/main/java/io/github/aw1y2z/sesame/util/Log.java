@@ -184,6 +184,24 @@ public class Log {
                     .flattener(new PatternFlattener("{d HH:mm:ss.SSS} {t}: {m}"))
                     .build()).build();
 
+    /** 风控任务日志：独立成 riskcontrol.&lt;日期&gt;.log，不受各分类日志开关控制（诊断用，常开） */
+    private static final Logger riskControlLogger = XLog.tag("RISKCONTROL").printers(
+            new FilePrinter.Builder(FileUtil.LOG_DIRECTORY_FILE.getPath())
+                    .fileNameGenerator(new CustomDateFileNameGenerator("riskcontrol"))
+                    .backupStrategy(new NeverBackupStrategy())
+                    .cleanStrategy(new NeverCleanStrategy())
+                    .flattener(new PatternFlattener("{d HH:mm:ss.SSS} {t}: {m}"))
+                    .build()).build();
+
+    /** 写风控任务日志：账号已由调用方写进正文（字段里），这里不再补 [账号N] 前缀，避免重复。 */
+    public static void riskControl(String s) {
+        try {
+            riskControlLogger.i(s);
+        } catch (Throwable ignored) {
+            // 日志写入失败也不影响任务
+        }
+    }
+
     /**
      * 当前账号简称（账号1、账号2…），由 {@code UserIdMap} 在 uid 变化时写入；未知时为 null。
      * <p>刻意缓存成普通字段，而不是每条日志回头去问 UserIdMap：本模块的 UI 进程里没有
@@ -208,6 +226,15 @@ public class Log {
     /** 当前全局账号简称（切号后会立刻变成新账号） */
     public static String getAccountLabel() {
         return accountLabel;
+    }
+
+    /**
+     * 当前线程的账号简称：任务线程起跑时绑定的快照优先（切号后旧账号线程的收尾日志
+     * 仍归旧账号），没绑定时回落到全局简称，都没有返回 null。
+     */
+    public static String getThreadAccountLabel() {
+        String label = THREAD_ACCOUNT_LABEL.get();
+        return label != null ? label : accountLabel;
     }
 
     /** 绑定当前线程的账号简称：任务线程起跑时调用，使本线程的日志不再受切号影响 */

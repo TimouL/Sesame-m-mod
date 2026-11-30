@@ -13,6 +13,7 @@ import io.github.aw1y2z.sesame.data.RuntimeInfo;
 import io.github.aw1y2z.sesame.model.base.TaskAlternative;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
+import io.github.aw1y2z.sesame.util.RiskControlLogger;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 
@@ -410,6 +411,10 @@ public class TaskAttemptPolicy {
      */
     public static Outcome handle(String key, String title, Award award, Attempt attempt,
                                  Consumer<String> log, Site site) {
+        // 风控归属：本次尝试的子任务就是这个标题（步骤由尝试内部登记，如冲鸭的「报名」）；
+        // 同时清掉上一次尝试残留的「已记明确风控事件」标志，疑似启发式只看本次尝试。
+        RiskControlLogger.setSubTask(title);
+        RiskControlLogger.takeRiskEventLogged();
         // 领奖不受当日标记约束（否则当日漏领就没了）；成败以任务列表"已领到"为准，响应不可信（102/限流可能已发放）
         if (award != null) {
             boolean claimed = false;
@@ -558,7 +563,16 @@ public class TaskAttemptPolicy {
         // 临时故障：计数后放行（次数上限由入口的前置检查把关，避免服务端状态不推进时整天重试）
         if (outcome == Outcome.RETRY) {
             String retryKey = "attemptRetry::" + sanitize(key);
-            Status.setIntFlagToday(retryKey, Status.getIntFlagToday(retryKey) + 1);
+            int retries = Status.getIntFlagToday(retryKey) + 1;
+            Status.setIntFlagToday(retryKey, retries);
+            // 疑似风控：同一任务一天内第 3 次失败、且本次尝试里没有任何明确风控信号
+            // （没记过 CAPTCHA_BLOCK / 1009 / 未分类）→ 只记一条，不停试、不拉黑。
+            // 连续空结果 / 无奖励、无明确错误码的连续失败就长这样；阈值 3 次是初值，
+            // 以后按真实样本调。
+            if (retries == 3 && !RiskControlLogger.takeRiskEventLogged()) {
+                RiskControlLogger.log(RiskControlLogger.Type.SUSPECTED,
+                        "连续 3 次失败且无明确错误码", "仅记录");
+            }
             return outcome;
         }
         if (outcome == Outcome.UNABLE) {

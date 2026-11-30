@@ -162,6 +162,9 @@ public abstract class BaseAntMember extends ModelTask {
                     // 1009 是服务端限流：命中后通常持续数小时，重试只会延长风控窗口，当日直接停手
                     Status.flagToday(FLAG_SIGN_PAGE_TASK_FAILED);
                     Log.record("会员任务⏭️任务列表被限流(1009)，今日不再重试");
+                    io.github.aw1y2z.sesame.util.RiskControlLogger.log(
+                            io.github.aw1y2z.sesame.util.RiskControlLogger.Type.RATE_LIMIT_1009,
+                            "会员任务列表被限流(1009)", "当日跳过");
                 } else {
                     handleFetchFailure("接口返回失败");
                 }
@@ -280,6 +283,9 @@ public abstract class BaseAntMember extends ModelTask {
                 if (isRiskControl(jo)) {
                     Status.flagToday(FLAG_QUERY_ALL_TASK_FAILED);
                     Log.record("会员任务⏭️可领任务列表被限流(1009)，今日不再重试");
+                    io.github.aw1y2z.sesame.util.RiskControlLogger.log(
+                            io.github.aw1y2z.sesame.util.RiskControlLogger.Type.RATE_LIMIT_1009,
+                            "可领任务列表被限流(1009)", "当日跳过");
                 } else {
                     Log.i(TAG, "queryAllStatusTaskList 接口返回失败: "
                             + StringUtil.truncate(jo.toString(), 160));

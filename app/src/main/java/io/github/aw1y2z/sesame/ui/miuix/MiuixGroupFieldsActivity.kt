@@ -4,6 +4,8 @@ import android.content.Intent
 import io.github.aw1y2z.sesame.ui.HostBridge
 import android.os.Bundle
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +26,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
@@ -94,12 +99,20 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
 
         /** 二级页标识：同 Activity 复用字段渲染，只展示某个子功能的字段集（如玩赚） */
         const val EXTRA_SUBPAGE = "subpage"
+
+        /** 从二级页搜索结果跳进来时定位到该字段：字段编码（与 EXTRA_SCROLL_TO_MODEL 一起用） */
+        const val EXTRA_SCROLL_TO_FIELD = "scrollToField"
+
+        /** 从二级页搜索结果跳进来时定位到该字段：所属模块编码 */
+        const val EXTRA_SCROLL_TO_MODEL = "scrollToModel"
     }
 
     private var userId: String? = null
     internal var groupCode: String? = null
     private var initialQuery: String? = null
     private var subpage: String? = null
+    private var scrollToField: String? = null
+    private var scrollToModel: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -107,12 +120,15 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
         groupCode = intent.getStringExtra(EXTRA_GROUP_CODE)
         initialQuery = intent.getStringExtra(EXTRA_SEARCH_QUERY)
         subpage = intent.getStringExtra(EXTRA_SUBPAGE)
+        scrollToField = intent.getStringExtra(EXTRA_SCROLL_TO_FIELD)
+        scrollToModel = intent.getStringExtra(EXTRA_SCROLL_TO_MODEL)
         setAppContent {
             groupCode?.let { code ->
                 val group = ModelGroup.entries.find { it.name == code }
                 if (group != null) {
                     GroupFieldsContent(activity = this, userId = userId, groupCode = code, group = group,
-                            initialQuery = initialQuery, subpage = subpage)
+                            initialQuery = initialQuery, subpage = subpage,
+                            scrollToField = scrollToField, scrollToModel = scrollToModel)
                 } else {
                     top.yukonga.miuix.kmp.basic.Text("分组不存在: $code", color = MiuixTheme.colorScheme.error)
                 }
@@ -231,7 +247,8 @@ internal val MAGICBOX_ALL_FIELD_CODES: Set<String> = MAGICBOX_SUBPAGES.flatMap {
 
 @Composable
 fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, groupCode: String, group: ModelGroup,
-                       initialQuery: String? = null, subpage: String? = null) {
+                       initialQuery: String? = null, subpage: String? = null,
+                       scrollToField: String? = null, scrollToModel: String? = null) {
     // 魔盒二级页（按业务拆分）；非魔盒分组或一级页为 null
     val activeSubpage = magicBoxSubpage(subpage)
     // 父字段开关/选项变化后，依赖其显示的子字段需重新计算可见性，
@@ -358,6 +375,29 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 if (fields.isNotEmpty()) list.add(title to fields)
             list
         }
+        // 从二级页搜索结果跳进来：定位到目标字段并高亮闪一下（完整页不过滤，关联设置都在）。
+        // 目标行的 key 由（模块编码，字段编码）确定；字段被依赖隐藏或不在本二级页时找不到，
+        // 不滚动不闪，只打开完整页（兜底）。
+        val targetKey = remember(rows, scrollToField, scrollToModel) {
+            if (scrollToField == null) null
+            else rows.filterIsInstance<GroupFieldsRow.Field>().firstOrNull {
+                it.field.code == scrollToField && (scrollToModel == null || it.modelCode == scrollToModel)
+            }?.key
+        }
+        var highlightKey by remember { mutableStateOf(targetKey) }
+        val listState = rememberLazyListState()
+        // LazyColumn 的分区是一个整体 item，只能滚动到目标所在的分区（不能精确到行内偏移）；
+        // 目标行进入视口后由它自己的 bringIntoViewRequester 精确定位并闪一下。
+        // 分区很小时（常见情况）这一步就直接把目标行带进视口；分区很大（如森林 77 行）时
+        // 目标行可能仍在屏外，高亮保持待命，用户往下翻到它时再闪（见 GroupFieldRow）。
+        LaunchedEffect(targetKey) {
+            if (targetKey != null) {
+                val sectionIndex = sections.indexOfFirst { (_, fields) -> fields.any { it.key == targetKey } }
+                if (sectionIndex >= 0) {
+                    listState.scrollToItem(sectionIndex)
+                }
+            }
+        }
         // 魔盒一级页的业务入口可见性：无搜索词全展示；有搜索词时标题命中、
         // 或该业务任一字段命中都展示（字段本体在一级页不渲染，靠入口兜底可达）
         val visibleSubpages = remember(group, searchQuery) {
@@ -417,6 +457,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
+                state = listState,
                 contentPadding = PaddingValues(vertical = 8.dp)
             ) {
                 if (searchQuery.isNotBlank() && sections.isEmpty() && visibleSubpages.isEmpty()) {
@@ -435,6 +476,8 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                                     userId = userId,
                                     groupCode = groupCode,
                                     row = fieldRow,
+                                    highlight = highlightKey == fieldRow.key,
+                                    onHighlightConsumed = { highlightKey = null },
                                     onDependencyChanged =
                                         if (dependencyCodes.contains(fieldRow.field.code)) bumpDependency else null
                                 )
@@ -493,12 +536,33 @@ private fun GroupFieldRow(
     userId: String?,
     groupCode: String,
     row: GroupFieldsRow.Field,
+    highlight: Boolean = false,
+    onHighlightConsumed: (() -> Unit)? = null,
     onDependencyChanged: (() -> Unit)?
 ) {
+    // 搜索跳进来的高亮：行进入视口后精确定位（bringIntoView），背景带闪一下（先亮后淡）。
+    // 行在屏外时本 effect 尚未运行，高亮保持待命；用户翻到它时再闪，不会丢。
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val pulse = remember { Animatable(0f) }
+    LaunchedEffect(highlight) {
+        if (highlight) {
+            bringIntoViewRequester.bringIntoView()
+            pulse.animateTo(0.28f, tween(300))
+            pulse.animateTo(0f, tween(1200))
+            onHighlightConsumed?.invoke()
+        }
+    }
     // 不再自己画背景：行的容器由外层 CardColumn（= 库的 Card）统一负责，
-    // 与一级页一样是「一张卡里排多行」，行的左右缩进交给行自身的 insideMargin
+    // 与一级页一样是「一张卡里排多行」，行的左右缩进交给行自身的 insideMargin；
+    // 高亮时才在这层盖一层淡蓝底（平时 alpha 为 0，不影响外观）
     Column(
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(bringIntoViewRequester)
+            .background(
+                color = MiuixTheme.colorScheme.primary.copy(alpha = pulse.value),
+                shape = RoundedCornerShape(12.dp)
+            )
     ) {
         val field = row.field
         when (field.type) {

@@ -118,21 +118,27 @@ public class MagicBox extends ModelTask {
     public void run() {
         try {
             if (gameCenterP2ESignIn.getValue() && ExecContext.isSelected("gameCenterP2ESignIn")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("游戏中心");
                 p2eCheckAndSignIn(ExecContext.isForce());
             }
             if (gameCenterP2ETask.getValue() && ExecContext.isSelected("gameCenterP2ETask")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("游戏中心");
                 p2eDoViewTasks(ExecContext.isForce(), gameCenterP2EGameBrowse.getValue(), AutoMagicBoxP2eTaskList.getValue(), gameCenterP2EMilestone.getValue());
             }
             if (chongyaSignIn.getValue() && ExecContext.isSelected("chongyaSignIn")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("冲鸭");
                 ChongYaSign.checkAndSignIn(ExecContext.isForce());
             }
             if (chongyaTask.getValue() && ExecContext.isSelected("chongyaTask")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("冲鸭");
                 ChongYaTask.doTasks(ExecContext.isForce(), AutoChongyaTaskList.getValue());
             }
             if (wanzhuanSignIn.getValue() && ExecContext.isSelected("wanzhuanSignIn")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("玩赚");
                 wanzhuanCheckAndSignIn(ExecContext.isForce());
             }
             if (wanzhuanTask.getValue() && ExecContext.isSelected("wanzhuanTask")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("玩赚");
                 wanzhuanDoTasks(ExecContext.isForce(), AutoWanzhuanTaskList.getValue());
             }
         }
@@ -1075,6 +1081,8 @@ public class MagicBox extends ModelTask {
         String title = task.optString("taskName", task.optString("taskCode", ""));
         try {
             if ("SIGNUP".equals(task.optString("taskAction", ""))) {
+                // 风控归属：当前步骤是「报名」
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setStep("报名");
                 String upResp = WanZhuanRpcCall.taskSignUp(task);
                 if (upResp == null || upResp.isEmpty()) {
                     return TaskAttemptPolicy.Outcome.RETRY;
@@ -1088,6 +1096,8 @@ public class MagicBox extends ModelTask {
                 // 模拟浏览停留：真实页内流程从报名到完成约 20 秒
                 TimeUtil.sleep(15000L);
             }
+            // 风控归属：当前步骤是「完成」
+            io.github.aw1y2z.sesame.util.RiskControlLogger.setStep("完成");
             String doneResp = WanZhuanRpcCall.taskComplete(task);
             if (doneResp == null || doneResp.isEmpty()) {
                 return TaskAttemptPolicy.Outcome.RETRY;

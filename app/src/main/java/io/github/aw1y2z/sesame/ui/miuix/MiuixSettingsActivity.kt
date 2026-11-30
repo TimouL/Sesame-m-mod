@@ -22,15 +22,32 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Agriculture
+import androidx.compose.material.icons.filled.Apple
+import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.CardMembership
+import androidx.compose.material.icons.filled.DirectionsRun
+import androidx.compose.material.icons.filled.Forest
+import androidx.compose.material.icons.filled.MonetizationOn
+import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Pets
+import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Store
+import androidx.compose.material.icons.filled.Waves
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -40,16 +57,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import io.github.aw1y2z.sesame.data.ConfigPreload
 import io.github.aw1y2z.sesame.data.ConfigV2
 import io.github.aw1y2z.sesame.data.GlobalConfigField
+import io.github.aw1y2z.sesame.data.GroupRoundCounter
 import io.github.aw1y2z.sesame.data.Model
 import io.github.aw1y2z.sesame.data.ModelField
 import io.github.aw1y2z.sesame.data.ModelGroup
@@ -69,11 +88,12 @@ import io.github.aw1y2z.sesame.util.JsonUtil
 import io.github.aw1y2z.sesame.util.Log
 import io.github.aw1y2z.sesame.util.StringUtil
 import io.github.aw1y2z.sesame.util.ToastUtil
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -135,26 +155,24 @@ class MiuixSettingsActivity : MiuixBaseActivity() {
         }
     }
 
-    /** 打开搜索命中：选择型进四级编辑页，其余进三级页并把字段名当搜索词带过去 */
+    /**
+     * 打开搜索命中：永远进完整分组页（不过滤），滚动定位到该字段并高亮闪一下。
+     * 选择型字段也一样：先定位到行上，再由用户点行进编辑页，不再从搜索结果直跳编辑页——
+     * 有些设置之间有关联，过滤后的页面里看不到关联项，改了也容易改错。
+     * 字段属于魔盒二级页时一并带上二级页 id。
+     */
     internal fun openFieldHit(hit: FieldHit) {
-        if (hit.field.type in SELECTION_FIELD_TYPES) {
-            startActivity(
-                Intent(this, MiuixSelectionEditActivity::class.java).apply {
-                    putExtra(MiuixSelectionEditActivity.EXTRA_USER_ID, userId)
-                    putExtra(MiuixSelectionEditActivity.EXTRA_GROUP_CODE, hit.groupCode)
-                    putExtra(MiuixSelectionEditActivity.EXTRA_FIELD_CODE, hit.field.code)
-                    putExtra(MiuixSelectionEditActivity.EXTRA_MODEL_CODE, hit.modelCode)
+        startActivity(
+            Intent(this, MiuixGroupFieldsActivity::class.java).apply {
+                putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
+                putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, hit.groupCode)
+                putExtra(MiuixGroupFieldsActivity.EXTRA_SCROLL_TO_FIELD, hit.field.code)
+                putExtra(MiuixGroupFieldsActivity.EXTRA_SCROLL_TO_MODEL, hit.modelCode)
+                MAGICBOX_SUBPAGES.find { hit.field.code in it.fieldCodes }?.let {
+                    putExtra(MiuixGroupFieldsActivity.EXTRA_SUBPAGE, it.id)
                 }
-            )
-        } else {
-            startActivity(
-                Intent(this, MiuixGroupFieldsActivity::class.java).apply {
-                    putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
-                    putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, hit.groupCode)
-                    putExtra(MiuixGroupFieldsActivity.EXTRA_SEARCH_QUERY, hit.field.name ?: hit.field.code)
-                }
-            )
-        }
+            }
+        )
     }
 }
 
@@ -202,6 +220,17 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
     }
 
     // ============ 二级:分组目录 ============
+    // 搜索框默认收起：顶栏放大镜图标（与导入/导出/删除放一块）点一下才显示；
+    // 再点或点叉收起并清空。轮次计数每 3 秒刷新一次（与赚现金行同款做法）。
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var roundCounts by remember { mutableStateOf(GroupRoundCounter.getCountsForDay(userId, GroupRoundCounter.today())) }
+    LaunchedEffect(userId) {
+        while (true) {
+            delay(3000)
+            roundCounts = GroupRoundCounter.getCountsForDay(userId, GroupRoundCounter.today())
+        }
+    }
     Scaffold(
         topBar = {
             LogTopBar(
@@ -209,14 +238,26 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 onBack = { activity.saveAndFinish() },
                 onImport = { importLauncher.launch("*/*") },
                 onExport = { exportLauncher.launch("[" + (userId ?: "默认") + "]-config_v2.json") },
-                onClear = { showDeleteDialog = true }
+                onClear = { showDeleteDialog = true },
+                actions = {
+                    IconButton(onClick = {
+                        showSearch = !showSearch
+                        if (!showSearch) searchQuery = ""
+                    }) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "搜索",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
             )
         },
         containerColor = MiuixTheme.colorScheme.surface
     ) { padding ->
-        // 全局字段搜索：搜到任意分组下的配置项，直接跳到可编辑处，
+        // 全局字段搜索：搜到任意分组下的配置项，点结果打开完整分组页并定位到该字段，
         // 免去「进分组→进三级页→再搜一次」的来回切换（如清理各模块黑名单）
-        var searchQuery by remember { mutableStateOf("") }
         val query = searchQuery.trim()
         // 命中项连同归属一起攒好，用于结果行显示与跳转
         val hits = remember(query) {
@@ -229,37 +270,40 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            // 搜索框：与三级/四级页同款
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    label = "",
-                    modifier = Modifier.weight(1f),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = "搜索",
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(start = 12.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
+            // 搜索框：点顶栏放大镜才显示；点叉收起并清空
+            if (showSearch) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = "",
+                        modifier = Modifier.weight(1f),
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "搜索",
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(start = 12.dp)
+                            )
+                        },
+                        trailingIcon = {
                             Text(
                                 "×",
                                 fontSize = 16.sp,
                                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(end = 12.dp).clickable { searchQuery = "" }
+                                modifier = Modifier.padding(end = 12.dp).clickable {
+                                    searchQuery = ""
+                                    showSearch = false
+                                }
                             )
                         }
-                    }
-                )
+                    )
+                }
             }
 
             if (query.isNotEmpty()) {
@@ -280,63 +324,85 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 }
                 Spacer(Modifier.height(12.dp))
             } else {
-                // ============ 配置分组目录 ============
-                CardColumn {
-                    ModelGroup.values().forEach { g ->
-                        if (Model.getGroupModelConfig(g).isNotEmpty()) {
-                            val jumpUrl = GROUP_JUMP_URLS[g]
-                            val dynamicSceneCode = CallAppLinkResolver.SCENE_CODES_BY_GROUP[g]
-                            // 总开关搬到入口行：取组里各模块的 enable 字段（与页内最上面那行同一个字段），
-                            // 拨动只改它自己的值，绝不碰其它字段；单模块组一个开关。
-                            // PROTECT 例外：只放一个分组总开关（protectGroupEnable），不放两个模块开关；
-                            // 分组开关只是一道门，绝不改模块自己的 enable 值。
-                            val groupSwitchField = if (g == ModelGroup.PROTECT) {
-                                (Model.getGroupModelConfig(g)["ProtectEcology"]?.getModelField("protectGroupEnable") as? BooleanModelField)
-                                    ?.let { "ProtectEcology" to it }
-                            } else {
-                                null
-                            }
-                            val enableFields = if (groupSwitchField != null) {
-                                emptyList()
-                            } else {
-                                Model.getGroupModelConfig(g).values.mapNotNull { mc ->
-                                    (mc.getModelField("enable") as? BooleanModelField)?.let { mc to it }
-                                }
-                            }
-                            ArrowPreference(
-                                title = g.getName(),
-                                endActions = {
-                                    if (jumpUrl != null) {
-                                        JumpToAlipayIcon(context, jumpUrl)
-                                    } else if (dynamicSceneCode != null) {
-                                        DynamicJumpToAlipayIcon(context, userId, g)
-                                    }
-                                    groupSwitchField?.let { (modelCode, groupField) ->
-                                        GroupEnableSwitch(
-                                            modelCode = modelCode,
-                                            modelName = null,
-                                            showLabel = false,
-                                            field = groupField
-                                        )
-                                    }
-                                    enableFields.forEach { (mc, enableField) ->
-                                        GroupEnableSwitch(
-                                            modelCode = mc.getCode(),
-                                            modelName = mc.name,
-                                            showLabel = enableFields.size > 1,
-                                            field = enableField
-                                        )
-                                    }
-                                },
-                                onClick = {
-                                    activity.startActivity(
-                                        Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
-                                            putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
-                                            putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, g.name)
-                                        }
-                                    )
-                                }
+                // ============ 启用模块（单独一行，目录最上面）============
+                // 基础行的开关容易误导（看着像基础模块的开关，其实是整个模块的总开关），
+                // 单独放一行、名字就叫「启用模块」；基础行只留入口；页内「启用模块」行不动。
+                val baseEnableField = Model.getGroupModelConfig(ModelGroup.BASE).values
+                    .firstOrNull { it.getCode() == "BaseModel" }
+                    ?.getModelField("enable") as? BooleanModelField
+                if (baseEnableField != null) {
+                    CardColumn {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "启用模块",
+                                style = MiuixTheme.textStyles.body2,
+                                color = MiuixTheme.colorScheme.onBackground,
+                                modifier = Modifier.weight(1f)
                             )
+                            GroupEnableSwitch(
+                                modelCode = "BaseModel",
+                                modelName = null,
+                                showLabel = false,
+                                field = baseEnableField
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+
+                // ============ 配置分组目录（两列卡片）============
+                // 除启用模块行外，目录入口改两列卡片；元素布局维持当前（左侧标题、右侧跳转图标 + 开关），
+                // 行高保持当前；向右箭头去掉，点卡片进页面；跳转图标缩小到 16dp。
+                // 标题后空一格跟灰字「今日 N 轮」，过长就放标题下面一行；没跑过的分组显示「今日未执行」。
+                val groups = ModelGroup.values().filter { Model.getGroupModelConfig(it).isNotEmpty() }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    groups.chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            pair.forEach { g ->
+                                // 总开关搬到入口行：取组里各模块的 enable 字段（与页内最上面那行同一个字段），
+                                // 拨动只改它自己的值，绝不碰其它字段；单模块组一个开关。
+                                // PROTECT 例外：只放一个分组总开关（protectGroupEnable），不放两个模块开关；
+                                // 分组开关只是一道门，绝不改模块自己的 enable 值。
+                                // BASE 例外：开关已搬到上面单独的「启用模块」行，这里不重复放。
+                                val groupSwitchField = if (g == ModelGroup.PROTECT) {
+                                    (Model.getGroupModelConfig(g)["ProtectEcology"]?.getModelField("protectGroupEnable") as? BooleanModelField)
+                                        ?.let { "ProtectEcology" to it }
+                                } else {
+                                    null
+                                }
+                                val enableFields = if (groupSwitchField != null || g == ModelGroup.BASE) {
+                                    emptyList()
+                                } else {
+                                    Model.getGroupModelConfig(g).values.mapNotNull { mc ->
+                                        (mc.getModelField("enable") as? BooleanModelField)
+                                            ?.let { Triple(mc.getCode(), mc.name, it) }
+                                    }
+                                }
+                                GroupDirectoryCell(
+                                    group = g,
+                                    context = context,
+                                    userId = userId,
+                                    roundCount = roundCounts[g.getCode()],
+                                    jumpUrl = GROUP_JUMP_URLS[g],
+                                    dynamicSceneCode = CallAppLinkResolver.SCENE_CODES_BY_GROUP[g],
+                                    groupSwitchField = groupSwitchField,
+                                    enableFields = enableFields,
+                                    onOpenGroup = {
+                                        activity.startActivity(
+                                            Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
+                                                putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
+                                                putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, g.name)
+                                            }
+                                        )
+                                    }
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
                 }
@@ -362,7 +428,7 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
 
 }
 
-/** 可在四级页编辑的字段类型（与三级页的分派保持一致） */
+/** 可在四级页编辑的字段类型（与三级页的分派保持一致）——搜索跳转已改走定位高亮，不再直跳四级页；保留供参考 */
 private val SELECTION_FIELD_TYPES = setOf("SELECT", "SELECT_ONE", "SELECT_AND_COUNT", "SELECT_AND_COUNT_ONE")
 
 /**
@@ -403,9 +469,10 @@ internal fun openAlipayApp(context: android.content.Context, url: String) {
     }
 }
 
-/** 跳转图标按钮（分组行与字段行共用）：点击直达支付宝对应页面，不触发行本身的点击 */
+/** 跳转图标按钮（分组行与字段行共用）：点击直达支付宝对应页面，不触发行本身的点击。
+ * @param iconSize 图标尺寸：字段行 19dp；目录两列卡片里 16dp（半宽格子省地方） */
 @Composable
-internal fun JumpToAlipayIcon(context: android.content.Context, url: String) {
+internal fun JumpToAlipayIcon(context: android.content.Context, url: String, iconSize: Dp = 19.dp) {
     Box(
         modifier = Modifier.size(36.dp).clickable { openAlipayApp(context, url) },
         contentAlignment = Alignment.Center
@@ -414,7 +481,7 @@ internal fun JumpToAlipayIcon(context: android.content.Context, url: String) {
             imageVector = Icons.Filled.OpenInNew,
             contentDescription = "在支付宝中打开",
             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.size(19.dp)
+            modifier = Modifier.size(iconSize)
         )
     }
 }
@@ -423,9 +490,10 @@ internal fun JumpToAlipayIcon(context: android.content.Context, url: String) {
  * 动态跳转图标按钮（无静态链接的分组用）：点一下经受控通道（resolveJumpLink）让宿主现查现跳。
  * 设置页跑在模块 App 进程，RPC 桥只在支付宝宿主进程里，所以这里不直接调解析器；
  * 解析成功宿主直接打开链接，失败时宿主侧记日志并弹气泡「未找到跳转链接」。
+ * @param iconSize 图标尺寸：字段行 19dp；目录两列卡片里 16dp（半宽格子省地方）
  */
 @Composable
-internal fun DynamicJumpToAlipayIcon(context: android.content.Context, userId: String?, group: ModelGroup) {
+internal fun DynamicJumpToAlipayIcon(context: android.content.Context, userId: String?, group: ModelGroup, iconSize: Dp = 19.dp) {
     Box(
         modifier = Modifier.size(36.dp).clickable {
             if (userId.isNullOrEmpty()) {
@@ -440,7 +508,7 @@ internal fun DynamicJumpToAlipayIcon(context: android.content.Context, userId: S
             imageVector = Icons.Filled.OpenInNew,
             contentDescription = "在支付宝中打开",
             tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.size(19.dp)
+            modifier = Modifier.size(iconSize)
         )
     }
 }
@@ -452,9 +520,11 @@ internal fun DynamicJumpToAlipayIcon(context: android.content.Context, userId: S
  * 拨动只调 setObjectValue() 写内存，落盘交给页面退出流程，与字段行一致。
  * <p>分组总开关只是一道门：拨动只改它自己的值，绝不改任何模块的 enable 值。
  *
- * <p>开关改小一号：Miuix Switch 没有尺寸参数，用 scale 缩小视觉尺寸；外层 Box 把布局占位
- * 收成缩放后的大小（44×28dp）并居中对齐，视觉与占位一致，行高不再被默认尺寸的开关撑大，
- * 开关视觉上也不再顶着行顶或行底。缩放只影响绘制，触摸仍落在开关自身的布局范围内。
+ * <p>开关用单独画的 CustomSmallSwitch（44×26dp，Miuix 蓝，左右边距对称 3dp）：
+ * 之前 Miuix Switch 没有尺寸参数、用 scale(0.8f) 缩小，结果开启态白圆顶到轨道边、
+ * 关闭态却留边距——缩放是 bug 根源，已弃用。外层盒子 36dp 高，与跳转图标盒子
+ * 同高，行内垂直居中（之前开关盒子 28dp、图标盒子 36dp，父行顶对齐导致
+ * 有跳转图标的行里开关偏上 4dp）。
  *
  * @param showLabel 多模块组才显示模块名小标签，单模块组行标题已是模块名，不重复标
  */
@@ -479,22 +549,120 @@ private fun GroupEnableSwitch(
                 modifier = Modifier.padding(end = 2.dp)
             )
         }
-        // 开关改小一号：Miuix Switch 没有尺寸参数，用 scale(0.8f) 缩小视觉尺寸；
-        // 外层 Box 把布局占位收成缩放后的大小并居中，行高不再被开关撑大，视觉上居中且不顶行顶/行底
+        // 外层盒子 36dp 高，与跳转图标盒子同高，行内垂直居中
         Box(
-            modifier = Modifier.size(width = 44.dp, height = 28.dp),
+            modifier = Modifier.size(width = 44.dp, height = 36.dp),
             contentAlignment = Alignment.Center
         ) {
-            Switch(
+            CustomSmallSwitch(
                 checked = checked,
                 onCheckedChange = {
                     checked = it
                     field.setObjectValue(it)
-                },
-                modifier = Modifier.scale(0.8f)
+                }
             )
         }
     }
+}
+
+/**
+ * 目录两列卡片里的一个分组格子（第 5 项）。
+ * 布局：图标 +（标题 / 摘要）+ 跳转图标（16dp）+ 入口行总开关；
+ * 标题 + 摘要作为一个整体与图标、开关垂直居中；点卡片进页面（无箭头）。
+ * 摘要：今日轮次（按当前选中账号、分账号存、按天、同一轮一个分组只记一次），
+ * 没跑过显示「今日未执行」。
+ */
+@Composable
+private fun GroupDirectoryCell(
+    group: ModelGroup,
+    context: android.content.Context,
+    userId: String?,
+    roundCount: Int?,
+    jumpUrl: String?,
+    dynamicSceneCode: String?,
+    groupSwitchField: Pair<String, BooleanModelField>?,
+    enableFields: List<Triple<String, String, BooleanModelField>>,
+    onOpenGroup: () -> Unit
+) {
+    CardColumn(modifier = Modifier.weight(1f)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onOpenGroup() }
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = groupIcon(group),
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = group.getName(),
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (roundCount == null || roundCount == 0) "今日未执行" else "今日 $roundCount 轮",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (jumpUrl != null) {
+                JumpToAlipayIcon(context, jumpUrl, iconSize = 16.dp)
+            } else if (dynamicSceneCode != null) {
+                DynamicJumpToAlipayIcon(context, userId, group, iconSize = 16.dp)
+            }
+            groupSwitchField?.let { (modelCode, groupField) ->
+                GroupEnableSwitch(
+                    modelCode = modelCode,
+                    modelName = null,
+                    showLabel = false,
+                    field = groupField
+                )
+            }
+            enableFields.forEach { (modelCode, modelName, enableField) ->
+                GroupEnableSwitch(
+                    modelCode = modelCode,
+                    modelName = modelName,
+                    showLabel = enableFields.size > 1,
+                    field = enableField
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 分组图标（第 5 项）：Material 系统图标，一组一个。
+ * 分组自带的 SVG 多组共用（保护/物种/海洋都是 forest.svg，经营/AI答/魔盒/其他都是 other.svg），
+ * 区分度不够，不用。
+ */
+private fun groupIcon(group: ModelGroup): ImageVector = when (group) {
+    ModelGroup.BASE -> Icons.Filled.Settings
+    ModelGroup.FOREST -> Icons.Filled.Forest
+    ModelGroup.PROTECT -> Icons.Filled.Shield
+    ModelGroup.SPECIES -> Icons.Filled.Pets
+    ModelGroup.OCEAN -> Icons.Filled.Waves
+    ModelGroup.FARM -> Icons.Filled.Agriculture
+    ModelGroup.STALL -> Icons.Filled.Store
+    ModelGroup.ORCHARD -> Icons.Filled.Apple
+    ModelGroup.GOLDENBEANS -> Icons.Filled.MonetizationOn
+    ModelGroup.SPORTS -> Icons.Filled.DirectionsRun
+    ModelGroup.MEMBER -> Icons.Filled.CardMembership
+    ModelGroup.GREEN_FINANCE -> Icons.Filled.AccountBalance
+    ModelGroup.ANSWER_AI -> Icons.Filled.Quiz
+    ModelGroup.MAGIC_BOX -> Icons.Filled.CardGiftcard
+    ModelGroup.OTHER -> Icons.Filled.MoreHoriz
 }
 
 /** 一条搜索命中：字段本身 + 它所属的分组与模型（跳转与展示都需要） */
@@ -733,7 +901,7 @@ private fun FieldItemBody(
             val context = LocalContext.current
             ArrowPreference(
                 title = field.name ?: "",
-                summary = field.configValue,
+                summary = summaryOverride ?: field.configValue,
                 onClick = {
                     if (disabled) return@ArrowPreference
                     context.startActivity(Intent(context, MiuixAccountOrderActivity::class.java))

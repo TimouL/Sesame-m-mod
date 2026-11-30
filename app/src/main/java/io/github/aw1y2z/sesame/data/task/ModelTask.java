@@ -41,6 +41,8 @@ public abstract class ModelTask extends Model {
 
         /** 本次运行的代际号 */
         final long generation;
+        /** 派发时快照的轮次号：异步起跑也归到派发的那一轮 */
+        volatile long roundId;
         /** 真正跑起来的线程；线程池异步提交，起来之前为 null */
         volatile Thread thread;
         /** 线程是否已经起来过（起来过又退出才算结束） */
@@ -77,6 +79,14 @@ public abstract class ModelTask extends Model {
     private static volatile boolean roundDispatching = false;
 
     /**
+     * 轮次号：整轮（startAllTask）与单分组执行（startGroupTask）都算新一轮，
+     * 开始时递增；派发时写进 TaskRun，供起跑的模型记轮次与风控归属去重用。
+     */
+    private static final java.util.concurrent.atomic.AtomicLong ROUND_SEQ =
+            new java.util.concurrent.atomic.AtomicLong(0);
+    private static volatile long currentRoundId = 0;
+
+    /**
      * 主任务线程池：每个模型占一条线程（core = 模型数），上限 2 倍模型数，饱和后回退到调用线程执行。
      * <p>SynchronousQueue 不排队，故不存在「撤销已提交但尚未开始的那一轮」这种操作。
      */
@@ -110,6 +120,13 @@ public abstract class ModelTask extends Model {
             ModelGroup group = task.getGroup();
             String prevModule = Log.beginModule(group == null ? null : group.getCode());
             Log.record("执行开始-" + task.getName());
+            // 风控归属：本轮的风控事件记到这个分组 / 模块名下；收尾时清空
+            io.github.aw1y2z.sesame.util.RiskControlLogger.setTask(
+                    group == null ? "" : group.getName(), task.getName());
+            // 分组轮次计数：同一轮一个分组只记一次（去重在 GroupRoundCounter 里）
+            io.github.aw1y2z.sesame.data.GroupRoundCounter.record(
+                    io.github.aw1y2z.sesame.util.idMap.UserIdMap.getCurrentUid(),
+                    group == null ? "" : group.getCode(), run.roundId);
             Log.startModuleLogCount();
             Log.resetUnresolved();
             try {
@@ -133,6 +150,7 @@ public abstract class ModelTask extends Model {
                         : (Log.stopModuleLogCount() == 0 ? "✅本轮无操作" : "✅本轮完成")));
                 Log.record("执行结束-" + task.getName());
                 Log.endModule(prevModule);
+                io.github.aw1y2z.sesame.util.RiskControlLogger.clear();
                 // 身份化移除：只删本代登记的那条，避免旧代收尾误删新一代条目
                 MAIN_TASK_MAP.remove(task, run);
                 task.running.set(false);
@@ -243,6 +261,7 @@ public abstract class ModelTask extends Model {
         // 同步登记：线程池是异步的，若等到线程真正跑起来才登记，
         // 「本轮是否已结束」会在这段空窗里误判为已结束（切号就会切在半路上）
         TaskRun run = new TaskRun(generation);
+        run.roundId = currentRoundId;
         startRun = run;
         MAIN_TASK_MAP.put(this, run);
         try {
@@ -296,6 +315,8 @@ public abstract class ModelTask extends Model {
     public static void startAllTask(Boolean force) {
         // 整轮开始：清零本轮收取能量。单分组执行（startGroupTask）不算整轮，故不在此清零
         NotificationUtil.startRound();
+        // 新一轮：轮次号递增，派发的模型都归到这一轮（分组轮次计数与风控归属用）
+        currentRoundId = ROUND_SEQ.incrementAndGet();
         // 自动触发备份配置文件
         if (!Status.hasFlagToday("Config::backup")) {
             FileUtil.backupConfigV2WithRolling(UserIdMap.getCurrentUid());
@@ -364,6 +385,8 @@ public abstract class ModelTask extends Model {
         }
         // 手动执行分组也算新一轮：先清零本轮收取能量，再起跑
         NotificationUtil.startRound();
+        // 新一轮：轮次号递增（与 startAllTask 同款语义）
+        currentRoundId = ROUND_SEQ.incrementAndGet();
         int count = 0;
         for (Model model : targets) {
             if (((ModelTask) model).startTask(false)) {

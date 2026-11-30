@@ -56,6 +56,8 @@ public final class ChongYaTask {
 
     /** 每轮一次（跟在签到后面）：拉列表 → 逐条 BROWSER 任务报名/等待/轮询/核对 */
     public static void doTasks(boolean force, boolean autoBlackList) {
+        // 风控归属：本段子任务的模块记「冲鸭」（不是魔盒）；子任务名由 TaskAttemptPolicy 按标题登记
+        io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("冲鸭");
         try {
             ChongYaHttp.Session session = ChongYaHttp.newSession("魔盒🦆冲鸭任务");
             if (session == null) {
@@ -164,6 +166,8 @@ public final class ChongYaTask {
             if (session == null) {
                 return TaskAttemptPolicy.Outcome.RETRY;
             }
+            // 风控归属：当前步骤是「报名」
+            io.github.aw1y2z.sesame.util.RiskControlLogger.setStep("报名");
             String upResp = ChongYaHttp.signup(session, task);
             if (upResp == null || upResp.isEmpty()) {
                 return TaskAttemptPolicy.Outcome.RETRY;
@@ -184,6 +188,8 @@ public final class ChongYaTask {
             int waitSeconds = waitSecondsOf(task);
             TimeUtil.sleep((waitSeconds + 1) * 1000L);
             boolean sawSignedUp = false;
+            // 风控归属：进入「查询状态」轮询
+            io.github.aw1y2z.sesame.util.RiskControlLogger.setStep("查询状态");
             for (int round = 0; round < 6; round++) {
                 JSONObject stJo;
                 try {
@@ -205,6 +211,8 @@ public final class ChongYaTask {
                 JSONObject data = stJo.optJSONObject("data");
                 JSONObject vo = data == null ? null : data.optJSONObject("taskStatusVO");
                 if (vo != null && vo.optInt("status", -1) == 2 && vo.optInt("sendStatus", -1) == 3) {
+                    // 风控归属：状态已完成，当前步骤是「查余额」（核对到账）
+                    io.github.aw1y2z.sesame.util.RiskControlLogger.setStep("查余额");
                     int gained = checkBalanceGain(session);
                     roundCompleted++;
                     if (gained > 0) {

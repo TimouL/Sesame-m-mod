@@ -71,6 +71,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.aw1y2z.sesame.R
+import io.github.aw1y2z.sesame.data.AccountSwitchConfig
+import io.github.aw1y2z.sesame.data.AccountSwitchState
 import io.github.aw1y2z.sesame.data.Agreement
 import io.github.aw1y2z.sesame.data.AppConfig
 import io.github.aw1y2z.sesame.data.ConfigV2
@@ -83,8 +85,10 @@ import io.github.aw1y2z.sesame.util.PermissionUtil
 import io.github.aw1y2z.sesame.util.Statistics
 import io.github.aw1y2z.sesame.util.Statistics.DataType
 import io.github.aw1y2z.sesame.util.Statistics.TimeType
+import io.github.aw1y2z.sesame.util.TimeUtil
 import io.github.aw1y2z.sesame.util.ToastUtil
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.NavigationBar
@@ -509,6 +513,13 @@ fun HomeTab(activity: MiuixMainActivity) {
     }
     Spacer(Modifier.height(16.dp))
 
+    // 保活状态卡：首页，运行环境之下、数据统计之上；右下角齿轮进保活设置页
+    SmallTitle(text = "保活")
+    KeepAliveStatusCard(onSettingsClick = {
+        context.startActivity(Intent(context, MiuixKeepAliveActivity::class.java))
+    })
+    Spacer(Modifier.height(16.dp))
+
     SmallTitle(text = "数据统计")
     CardColumn {
         StatisticsTable(activity)
@@ -709,6 +720,12 @@ fun LogsTab(activity: MiuixMainActivity) {
             activity.broadcastReloadConfig()
             if (!it) FileUtil.clearLog("accountswitch")
         }
+        // 风控任务日志：独立文件 + 查看页，不设开关（一直记，只看不关）
+        ArrowPreference(
+            title = "风控任务日志",
+            summary = "验证码 / 1009 / 拦截 / 提示条",
+            onClick = { activity.startActivity(Intent(activity, MiuixRiskControlLogActivity::class.java)) }
+        )
     }
     Spacer(Modifier.height(16.dp))
 
@@ -889,6 +906,59 @@ private fun SwipeRevealRow(
     }
 }
 
+/** 自动切号入口行副标题：N 个账号 · 已启用 · 当前：X · 下次 HH:MM 切 Y
+ * （没定时写「下个：Y」不带时间，关了不显示下次）。
+ * 下个目标：常态保持账号优先，否则用调度器已算好的下个目标（statusNextUid）。 */
+private fun accountSwitchSubtitle(config: AccountSwitchConfig.Snapshot, state: AccountSwitchState): String {
+    val accounts = config.accountSwitchAccounts
+    val n = accounts.size
+    if (!config.isAccountSwitchEnabled) return "$n 个账号 · 未启用"
+    val currentName = accounts.find { it.uid == state.statusUid }?.displayName
+        ?: UserIdMap.getAccountLabel(state.statusUid)
+        ?: "—"
+    val nextUid = config.accountSwitchFinalAccountUid.takeIf { it.isNotBlank() }
+        ?: state.statusNextUid.takeIf { it.isNotBlank() }
+    val nextName = nextUid?.let { uid ->
+        accounts.find { it.uid == uid }?.displayName
+            ?: UserIdMap.getAccountLabel(uid)
+    } ?: "—"
+    val nextTime = nextScheduleTimeToday(config.accountSwitchScheduleTimes)
+    return if (nextTime != null) {
+        "$n 个账号 · 已启用 · 当前：$currentName · 下次 $nextTime 切 $nextName"
+    } else {
+        "$n 个账号 · 已启用 · 当前：$currentName · 下个：$nextName"
+    }
+}
+
+/** 下一个定时点（今天还没到的最近一个）：HH:mm；没有返回 null。
+ * 时间格式与调度器一致（HH / HHmm / HHmmss），用同一个 TimeUtil 解析。 */
+private fun nextScheduleTimeToday(times: List<String>): String? {
+    val now = System.currentTimeMillis()
+    var best: Long? = null
+    for (time in times) {
+        val cal = TimeUtil.getCalendarByTimeStr(now, time) ?: continue
+        val at = cal.timeInMillis
+        if (at > now && (best == null || at < best)) best = at
+    }
+    if (best == null) return null
+    val cal = java.util.Calendar.getInstance()
+    cal.timeInMillis = best
+    val hh = cal.get(java.util.Calendar.HOUR_OF_DAY)
+    val mm = cal.get(java.util.Calendar.MINUTE)
+    return "%02d:%02d".format(hh, mm)
+}
+
+/** 保活设置入口行副标题：已关闭 / 已启用 · 无障碍唤醒 / 已启用 · 闹钟唤醒 / 已启用 · 无障碍+闹钟唤醒
+ * （总开关开着但两种唤醒都关了，写「已启用」）。 */
+private fun keepAliveSummary(config: AccountSwitchConfig.Snapshot): String {
+    if (!config.isKeepAliveEnabled) return "已关闭"
+    val methods = listOfNotNull(
+        if (config.isKeepAliveWakeAccessibilityEnabled) "无障碍唤醒" else null,
+        if (config.isKeepAliveWakeAlarmEnabled) "闹钟唤醒" else null
+    )
+    return if (methods.isEmpty()) "已启用" else "已启用 · " + methods.joinToString("+")
+}
+
 @Composable
 fun ConfigTab(activity: MiuixMainActivity) {
     val context = LocalContext.current
@@ -985,6 +1055,17 @@ fun ConfigTab(activity: MiuixMainActivity) {
     Spacer(Modifier.height(16.dp))
 
     // 模块功能：全局配置（不分账号），与上面的「按账号配置」并列放在配置页更合理
+    // 自动切号入口行与保活设置入口行的副标题：配置与状态每 3 秒刷新一次
+    // （与赚现金行、切号状态卡同款做法）
+    var switchConfig by remember { mutableStateOf(AccountSwitchConfig.read()) }
+    var switchState by remember { mutableStateOf(AccountSwitchState.readFresh()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(3000)
+            switchConfig = AccountSwitchConfig.read()
+            switchState = AccountSwitchState.readFresh()
+        }
+    }
     SmallTitle(text = "模块功能")
     CardColumn {
         // 这几项原先是「按账号」存在账号配置里，现改为全局配置 AppConfig（模块级，不分账号）
@@ -1068,12 +1149,49 @@ fun ConfigTab(activity: MiuixMainActivity) {
             closeCaptchaDialog = it
             activity.broadcastReloadConfig()
         }
+        // 自动切号入口：标题 + 副标题（账号数/启用状态/当前账号/下次切换）+ 同行总开关；
+        // 点开关只开关，点行进切号配置页。只有一个账号时开关置灰不可开（点之提示），
+        // 但仍能进配置页；开着时账号减到 1 个则开关自动关掉写回配置。
+        val switchAccounts = switchConfig.accountSwitchAccounts
+        val switchEnabled = switchConfig.isAccountSwitchEnabled
+        LaunchedEffect(switchEnabled, switchAccounts.size) {
+            if (switchEnabled && switchAccounts.size < 2) {
+                AccountSwitchConfig.setAccountSwitchEnabled(false)
+                switchConfig = AccountSwitchConfig.read()
+                ToastUtil.show(context, "账号不足 2 个，已自动关闭自动切号")
+            }
+        }
+        ArrowPreference(
+            title = "自动切号",
+            summary = accountSwitchSubtitle(switchConfig, switchState),
+            endActions = {
+                Box(
+                    modifier = Modifier.size(width = 44.dp, height = 36.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CustomSmallSwitch(
+                        checked = switchEnabled,
+                        onCheckedChange = {
+                            AccountSwitchConfig.setAccountSwitchEnabled(it)
+                            switchConfig = AccountSwitchConfig.read()
+                            activity.broadcastReloadConfig()
+                        },
+                        enabled = switchAccounts.size >= 2,
+                        onDisabledClick = {
+                            ToastUtil.show(context, "需要至少 2 个账号才能开启自动切号")
+                        }
+                    )
+                }
+            },
+            onClick = { context.startActivity(Intent(context, MiuixAccountSwitchActivity::class.java)) }
+        )
+        // 保活设置入口：不放开关，副标题写设置摘要；点进去是原三个开关 + 权限申请行
+        ArrowPreference(
+            title = "保活设置",
+            summary = keepAliveSummary(switchConfig),
+            onClick = { context.startActivity(Intent(context, MiuixKeepAliveActivity::class.java)) }
+        )
     }
-    Spacer(Modifier.height(16.dp))
-
-    // 保活：公共功能（不分账号），放在配置页、模块功能之后；不在设置页、不按账号
-    SmallTitle(text = "保活")
-    KeepAliveSection(onGlobalChanged = { activity.broadcastReloadConfig() })
     Spacer(Modifier.height(16.dp))
 }
 

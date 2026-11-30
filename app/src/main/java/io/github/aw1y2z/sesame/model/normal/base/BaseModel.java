@@ -146,14 +146,9 @@ public class BaseModel extends Model {
         modelFields.addField(backupConfigDays);
         modelFields.addField(rpcRequestList);
         modelFields.addField(rpcRequestTaskList);
-        // 自动切换登录账号：全部是全局配置，值存在公共配置文件里
-        modelFields.addField(accountSwitchEnabled);
-        modelFields.addField(accountSwitchDryRun);
-        modelFields.addField(accountSwitchIntervalMinutes);
-        modelFields.addField(accountSwitchRoundIntervalMinutes);
-        modelFields.addField(accountSwitchAccounts);
-        modelFields.addField(accountSwitchFinalAccountUid);
-        modelFields.addField(accountSwitchScheduleTimes);
+        // 自动切换登录账号：全部是全局配置，值存在公共配置文件里。
+        // 2026-12-01（0.1841）：已搬到「自动切号」专页（MiuixAccountSwitchActivity），
+        // 不再出现在基础设置页；字段声明保留，专页直接取这些静态字段渲染。
         // 自动滑块/拼图验证、解除账号数量限制：同样是全局配置
         modelFields.addField(autoSlideCaptchaEnabled);
         modelFields.addField(unlockAccountLimitEnabled);

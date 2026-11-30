@@ -581,6 +581,15 @@ public final class PuzzleCaptchaHook {
                         String detail = describeValidateResult(result)
                                 + (success == null ? "" : (success ? " => 成功" : " => 失败"));
                         Log.i(TAG, "CaptchaDialog.b(ValidateResult): " + detail);
+                        if (Boolean.TRUE.equals(success)) {
+                            // 自动验证解掉了验证码：记一条，处理结果「已自动解掉」。
+                            // 失败不记：同一弹窗可能换模式再试，真正的「需手动」由
+                            // reportManualForPage / reportManualNeeded 在兜底用尽时记
+                            //（已按弹窗去重 / 节流）。
+                            io.github.aw1y2z.sesame.util.RiskControlLogger.log(
+                                    io.github.aw1y2z.sesame.util.RiskControlLogger.Type.CAPTCHA_DIALOG,
+                                    "滑动/拼图验证自动通过", "已自动解掉");
+                        }
                         if (success != null) {
                             notifyValidateResult(param.thisObject, success);
                         }
@@ -1289,6 +1298,9 @@ public final class PuzzleCaptchaHook {
                     Log.i(TAG, "自动关闭异常提示栏: " + tips
                             + " 触发方法" + map.get("operationType"));
                     closeTipBar(target);
+                    io.github.aw1y2z.sesame.util.RiskControlLogger.log(
+                            io.github.aw1y2z.sesame.util.RiskControlLogger.Type.TIP_BAR,
+                            "提示栏：" + tips, "已关闭");
                     return false;
                 }
             }
@@ -1304,6 +1316,9 @@ public final class PuzzleCaptchaHook {
         }
         sLastPageManualAt = now;
         Log.record("拼图验证❌失败（页面拼图与本地滑动都未通过），请手动完成验证");
+        io.github.aw1y2z.sesame.util.RiskControlLogger.log(
+                io.github.aw1y2z.sesame.util.RiskControlLogger.Type.CAPTCHA_DIALOG,
+                "页面拼图/滑动验证未通过", "需手动");
         Toast.show("自动验证未通过，请手动完成", true);
     }
 
@@ -1313,6 +1328,9 @@ public final class PuzzleCaptchaHook {
         }
         Log.i(TAG, "自动验证不支持当前弹窗结构，保留弹窗等待手动验证: " + tips);
         Log.record("拼图验证⚠️ 无自动验证能力，需手动完成");
+        io.github.aw1y2z.sesame.util.RiskControlLogger.log(
+                io.github.aw1y2z.sesame.util.RiskControlLogger.Type.CAPTCHA_DIALOG,
+                "无自动验证能力：" + tips, "需手动");
         Toast.show("自动验证不支持此验证类型，请手动完成", true);
     }
 

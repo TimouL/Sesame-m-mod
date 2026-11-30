@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.AlarmOn
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,17 +48,89 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 // ============ 保活分区（照 XR「服务」页的结构）============
+// 2026-12-01（0.1841，第 2 项）：拆成两块——
+//   状态卡放首页（运行环境之下、数据统计之上），右下角齿轮进设置页；
+//   三个开关 + 权限行放独立的保活设置页（MiuixKeepAliveActivity），
+//   配置页原「保活」整块撤掉，只留一行「保活设置」入口。
 
 /**
- * 保活分区：顶部状态卡 + 三个带图标的开关 + 权限行。
- * <p>公共功能（不分账号），渲染在配置页（MiuixMainActivity.ConfigTab）的「保活」小节里。
- * 三个开关直接读写 AccountSwitchConfig（config_common.json 全局配置），不再走 ModelField；
+ * 保活状态卡：守护服务 / 支付宝心跳 / 当前唤醒方式（内容不变，每 3 秒刷新）。
+ * <p>放在首页；卡片右下角一个齿轮图标按钮，进保活设置页。
+ * SmallTitle（「保活」）由调用方放。
+ */
+@Composable
+internal fun KeepAliveStatusCard(onSettingsClick: () -> Unit) {
+    val context = LocalContext.current
+    var snapshot by remember { mutableStateOf(KeepAliveStatus.snapshot(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(3000)
+            snapshot = KeepAliveStatus.snapshot(context)
+        }
+    }
+    CardColumn {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            KeepAliveStatusRow(
+                label = "守护服务",
+                value = when {
+                    !snapshot.masterOn -> "已关闭"
+                    snapshot.guardAlive -> "运行中"
+                    else -> "未运行"
+                },
+                valueColor = when {
+                    !snapshot.masterOn -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    snapshot.guardAlive -> MiuixTheme.colorScheme.primary
+                    else -> MiuixTheme.colorScheme.error
+                }
+            )
+            KeepAliveStatusRow(
+                label = "支付宝心跳",
+                value = keepAliveHeartbeatText(snapshot),
+                valueColor = if (snapshot.lastAlipaySeen > 0) MiuixTheme.colorScheme.onBackground
+                else MiuixTheme.colorScheme.onSurfaceVariantSummary
+            )
+            KeepAliveStatusRow(
+                label = "当前唤醒方式",
+                value = KeepAliveStatus.wakeMethodLabel(snapshot),
+                valueColor = when (snapshot.effectiveWake) {
+                    KeepAliveStatus.WakeMethod.ACCESSIBILITY -> MiuixTheme.colorScheme.primary
+                    KeepAliveStatus.WakeMethod.ALARM -> MiuixTheme.colorScheme.onBackground
+                    else -> MiuixTheme.colorScheme.error
+                }
+            )
+            // 右下角齿轮：进保活设置页
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Box(
+                    modifier = Modifier.size(36.dp).clickable { onSettingsClick() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "保活设置",
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 保活设置页内容：提示语 + 三个带图标的开关 + 权限行。
+ * <p>三个开关直接读写 AccountSwitchConfig（config_common.json 全局配置），不再走 ModelField；
  * 前置条件不满足时开关 visibly 灰掉并写明原因，点灰掉的行跳系统设置；
  * 总开关拨动立即启停守护服务，不等下一次心跳。
  * <p>调用方在开关值变化后收到 onGlobalChanged（用于通知注入进程重载配置）。
  */
 @Composable
-internal fun KeepAliveSection(onGlobalChanged: () -> Unit) {
+internal fun KeepAliveSettingsContent(onGlobalChanged: () -> Unit) {
     val context = LocalContext.current
     // 状态每 3 秒刷新一次（与赚现金行的统计刷新同款做法）
     var snapshot by remember { mutableStateOf(KeepAliveStatus.snapshot(context)) }
@@ -117,43 +190,6 @@ internal fun KeepAliveSection(onGlobalChanged: () -> Unit) {
         }
     }
 
-    // ---- 顶部状态卡 ----
-    SmallTitle(text = "保活状态")
-    CardColumn {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            KeepAliveStatusRow(
-                label = "守护服务",
-                value = when {
-                    !snapshot.masterOn -> "已关闭"
-                    snapshot.guardAlive -> "运行中"
-                    else -> "未运行"
-                },
-                valueColor = when {
-                    !snapshot.masterOn -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    snapshot.guardAlive -> MiuixTheme.colorScheme.primary
-                    else -> MiuixTheme.colorScheme.error
-                }
-            )
-            KeepAliveStatusRow(
-                label = "支付宝心跳",
-                value = keepAliveHeartbeatText(snapshot),
-                valueColor = if (snapshot.lastAlipaySeen > 0) MiuixTheme.colorScheme.onBackground
-                else MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
-            KeepAliveStatusRow(
-                label = "当前唤醒方式",
-                value = KeepAliveStatus.wakeMethodLabel(snapshot),
-                valueColor = when (snapshot.effectiveWake) {
-                    KeepAliveStatus.WakeMethod.ACCESSIBILITY -> MiuixTheme.colorScheme.primary
-                    KeepAliveStatus.WakeMethod.ALARM -> MiuixTheme.colorScheme.onBackground
-                    else -> MiuixTheme.colorScheme.error
-                }
-            )
-        }
-    }
     Text(
         text = "保活服务，请打开 smm 的自启动、电池优化无限制",
         style = MiuixTheme.textStyles.body2,

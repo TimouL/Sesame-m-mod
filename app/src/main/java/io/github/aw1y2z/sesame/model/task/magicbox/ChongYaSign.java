@@ -20,6 +20,9 @@ public final class ChongYaSign {
     }
 
     public static void checkAndSignIn(boolean force) {
+        // 风控归属：冲鸭签到（模块「冲鸭」、子任务「签到」），签到被拦也能归到这里
+        io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("冲鸭");
+        io.github.aw1y2z.sesame.util.RiskControlLogger.setSubTask("签到");
         if (!force && Status.hasFlagToday("chongyaSignIn")) {
             return;
         }

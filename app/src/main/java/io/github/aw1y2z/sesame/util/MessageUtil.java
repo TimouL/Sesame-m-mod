@@ -297,6 +297,11 @@ public class MessageUtil {
                 } else {
                     Log.i(tag, jo.toString());
                 }
+                // 风控信号集中记录（只记，不改变返回值与原有日志行为）：
+                // CAPTCHA_BLOCK / 1009 的处理在各处都是一致的「当日跳过」，这里直接记这个结果；
+                // 1006 代码里没有、含义未证实，按未分类记下来再看样本。
+                // 其它失败码（如冲鸭报名的 90910/90909 参数错）不是风控，不记，避免刷屏。
+                recordRiskSignal(jo);
                 return false;
             }
             return true;
@@ -304,6 +309,64 @@ public class MessageUtil {
             Log.err(TAG, "checkSuccess err:", t);
         }
         return false;
+    }
+
+    /**
+     * 从一次失败响应里识别风控信号并记到风控日志。
+     * <p>两种响应形态都认：RPC 形态（resultCode / code / error）与小程序 HTTP 形态
+     * （gdbizweb 的 code / sub_code）。只认三个信号，其余失败码不记。
+     */
+    private static void recordRiskSignal(JSONObject jo) {
+        try {
+            String message = firstNonEmpty(
+                    jo.optString("errorMsg", ""),
+                    jo.optString("errorMessage", ""),
+                    jo.optString("desc", ""),
+                    jo.optString("resultDesc", ""),
+                    jo.optString("sub_msg", ""));
+            String resultCode = jo.optString("resultCode", "");
+            String code = jo.optString("code", "");
+            String subCode = jo.optString("sub_code", "");
+            if ("CAPTCHA_BLOCK".equals(resultCode) || "CAPTCHA_BLOCK".equals(subCode)) {
+                RiskControlLogger.log(RiskControlLogger.Type.CAPTCHA_BLOCK,
+                        "resultCode=CAPTCHA_BLOCK" + (message.isEmpty() ? "" : "：" + message),
+                        "当日跳过");
+                return;
+            }
+            if (isRiskCode(jo, "1009")) {
+                RiskControlLogger.log(RiskControlLogger.Type.RATE_LIMIT_1009,
+                        "code=1009" + (message.isEmpty() ? "" : "：" + message),
+                        "当日跳过");
+                return;
+            }
+            if ("1006".equals(resultCode) || "1006".equals(code) || "1006".equals(subCode)) {
+                RiskControlLogger.log(RiskControlLogger.Type.UNKNOWN_CODE,
+                        "code=1006" + (message.isEmpty() ? "" : "：" + message),
+                        "已记录");
+            }
+        } catch (Throwable ignored) {
+            // 识别失败也不影响原调用
+        }
+    }
+
+    /** 几个常见字段里有没有这个码（BaseAntMember.isRiskControl 的同款判据）。 */
+    private static boolean isRiskCode(JSONObject jo, String code) {
+        String[] fields = {"error", "errorTip", "code", "resultCode", "sub_code"};
+        for (String field : fields) {
+            if (code.equals(jo.optString(field, ""))) {
+                return true;
+            }
+        }
+        return jo.optString("errorMessage", "").contains("人气太旺");
+    }
+
+    private static String firstNonEmpty(String... values) {
+        for (String v : values) {
+            if (v != null && !v.isEmpty()) {
+                return v;
+            }
+        }
+        return "";
     }
 
     /**

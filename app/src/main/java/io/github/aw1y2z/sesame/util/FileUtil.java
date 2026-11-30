@@ -846,6 +846,16 @@ public class FileUtil {
         File accountSwitchLogFile = getFile(LOG_DIRECTORY_FILE, Log.getLogFileName("accountswitch"));
         return ensureFileExists(accountSwitchLogFile);
     }
+
+    public static File getRiskControlLogFile() {
+        File riskControlLogFile = getFile(LOG_DIRECTORY_FILE, Log.getLogFileName("riskcontrol"));
+        return ensureFileExists(riskControlLogFile);
+    }
+
+    /** 指定日期的风控日志文件（查看页按日期范围读，不存在时返回 File 本身、由调用方判 exists）。 */
+    public static File getRiskControlLogFile(String date) {
+        return new File(LOG_DIRECTORY_FILE, "riskcontrol." + date + ".log");
+    }
     
     public static File getErrorLogFile() {
         File errorLogFile = getFile(LOG_DIRECTORY_FILE, Log.getLogFileName("error"));

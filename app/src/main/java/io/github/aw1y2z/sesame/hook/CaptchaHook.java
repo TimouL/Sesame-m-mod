@@ -121,6 +121,9 @@ public class CaptchaHook {
                     if (info.contains("VPN") || info.contains("代理")
                             || info.contains("人气太旺")) {
                         Log.record("检测到可屏蔽弹窗，自动关闭: " + info.replaceAll("\n", " | "));
+                        io.github.aw1y2z.sesame.util.RiskControlLogger.log(
+                                io.github.aw1y2z.sesame.util.RiskControlLogger.Type.BLOCKED,
+                                "弹窗：" + info.replaceAll("\n", " | "), "已关闭");
                         dialog.dismiss();
                     }
                 }

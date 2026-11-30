@@ -108,6 +108,21 @@
             android:exported="false"
             android:resizeableActivity="true" />
 
+        <activity
+            android:name=".ui.miuix.MiuixKeepAliveActivity"
+            android:exported="false"
+            android:resizeableActivity="true" />
+
+        <activity
+            android:name=".ui.miuix.MiuixAccountSwitchActivity"
+            android:exported="false"
+            android:resizeableActivity="true" />
+
+        <activity
+            android:name=".ui.miuix.MiuixRiskControlLogActivity"
+            android:exported="false"
+            android:resizeableActivity="true" />
+
         <activity-alias
             android:name=".ui.MainActivityAlias"
             android:enabled="true"
