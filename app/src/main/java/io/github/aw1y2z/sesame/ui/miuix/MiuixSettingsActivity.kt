@@ -31,10 +31,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Agriculture
-import androidx.compose.material.icons.filled.Apple
 import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.CardMembership
 import androidx.compose.material.icons.filled.DirectionsRun
+import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Forest
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -390,6 +390,8 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                                     dynamicSceneCode = CallAppLinkResolver.SCENE_CODES_BY_GROUP[g],
                                     groupSwitchField = groupSwitchField,
                                     enableFields = enableFields,
+                                    // weight 只能在 RowScope 里用：调用处在 Row 里，传进来
+                                    modifier = Modifier.weight(1f),
                                     onOpenGroup = {
                                         activity.startActivity(
                                             Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
@@ -582,9 +584,10 @@ private fun GroupDirectoryCell(
     dynamicSceneCode: String?,
     groupSwitchField: Pair<String, BooleanModelField>?,
     enableFields: List<Triple<String, String, BooleanModelField>>,
-    onOpenGroup: () -> Unit
+    onOpenGroup: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    CardColumn(modifier = Modifier.weight(1f)) {
+    CardColumn(modifier = modifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -655,7 +658,7 @@ private fun groupIcon(group: ModelGroup): ImageVector = when (group) {
     ModelGroup.OCEAN -> Icons.Filled.Waves
     ModelGroup.FARM -> Icons.Filled.Agriculture
     ModelGroup.STALL -> Icons.Filled.Store
-    ModelGroup.ORCHARD -> Icons.Filled.Apple
+    ModelGroup.ORCHARD -> Icons.Filled.Eco
     ModelGroup.GOLDENBEANS -> Icons.Filled.MonetizationOn
     ModelGroup.SPORTS -> Icons.Filled.DirectionsRun
     ModelGroup.MEMBER -> Icons.Filled.CardMembership

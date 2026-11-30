@@ -95,6 +95,32 @@ public class BaseModel extends Model {
     private static final AccountSwitchTimesModelField accountSwitchScheduleTimes =
             new AccountSwitchTimesModelField("accountSwitchScheduleTimes", "切换账号定时执行(如0800,2000)", new ArrayList<>())
                     .setDescription("到点后立即终止当前账号任务，20 秒后切到常态保持账号执行一轮；支持 HH、HHmm、HHmmss，逗号分隔");
+    // Kotlin 看不到 Lombok 生成的静态 getter（Kotlin 编译器读的是未经 Lombok 处理的源码），
+    // 专页（MiuixAccountSwitchActivity）要拿这 6 个字段对象，显式手写一遍；
+    // Lombok 见到已存在同名方法会跳过生成，不会重复。
+    public static AccountSwitchDryRunModelField getAccountSwitchDryRun() {
+        return accountSwitchDryRun;
+    }
+
+    public static AccountSwitchIntervalModelField getAccountSwitchIntervalMinutes() {
+        return accountSwitchIntervalMinutes;
+    }
+
+    public static AccountSwitchIntervalModelField getAccountSwitchRoundIntervalMinutes() {
+        return accountSwitchRoundIntervalMinutes;
+    }
+
+    public static AccountSwitchListModelField getAccountSwitchAccounts() {
+        return accountSwitchAccounts;
+    }
+
+    public static AccountSwitchFinalAccountModelField getAccountSwitchFinalAccountUid() {
+        return accountSwitchFinalAccountUid;
+    }
+
+    public static AccountSwitchTimesModelField getAccountSwitchScheduleTimes() {
+        return accountSwitchScheduleTimes;
+    }
     // ===== 验证与账号限制（全局配置，值存在 config/config_common.json，不随账号走）=====
     @Getter
     private static final FeatureFlagBooleanModelField autoSlideCaptchaEnabled =
