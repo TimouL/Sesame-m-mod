@@ -32,6 +32,7 @@ import io.github.aw1y2z.sesame.model.base.TaskCommon;
 import io.github.aw1y2z.sesame.util.FileUtil;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
+import io.github.aw1y2z.sesame.util.NotificationUtil;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 
@@ -762,6 +763,7 @@ public class MagicBox extends ModelTask {
                 if (rdata != null && rdata.optBoolean("receiveSuccess", false)) {
                     Log.magicBox("游戏中心🪙累计任务奖励[满" + num + "次]#获得[" + coins + "金币]");
                     MagicBoxP2eStats.addReceive("累计任务奖励", coins);
+                    NotificationUtil.notifyReward("游戏中心累计任务奖励：满" + num + "次，获得" + coins + "金币", "2021003125685383");
                 }
                 else {
                     Log.magicBox("游戏中心🪙累计任务奖励[满" + num + "次]#领取未确认");

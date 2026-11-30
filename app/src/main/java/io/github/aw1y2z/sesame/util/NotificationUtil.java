@@ -30,6 +30,64 @@ public class NotificationUtil {
     private static final Set<String> runningTasks = ConcurrentHashMap.newKeySet();
 
     /**
+     * 奖励事件通知（XR 式）：拿到有价值奖励时单独发一条提醒，与常驻的状态通知（id 99）互补。
+     * <p>id 从 20000 起自增（照抄 XR 的 AtomicInteger 做法），永不覆盖 99/1001/1002；
+     * 独立 channel「芝麻粒奖励提醒」（IMPORTANCE_DEFAULT，事件要能提醒到用户）；
+     * 标题沿用固定标题机制（smm 大号/小号，事件文本不进标题），事件文本只放内容行 + BigText 展开区；
+     * 点完自动消失（autoCancel，与 99 的常驻相反），点击跳目标页（无目标时回落 99 的默认跳转）。
+     * <p>无用户开关：与 XR 一致，由模块总开关 gate。
+     */
+    private static final AtomicInteger rewardIdCounter = new AtomicInteger(20000);
+    private static final String REWARD_CHANNEL_ID = "io.github.aw1y2z.sesame.REWARD_NOTIFY_CHANNEL";
+
+    public static void notifyReward(String text, String targetAppId) {
+        try {
+            if (context == null || StringUtil.isEmpty(text)) {
+                return;
+            }
+            NotificationManager nm = mNotifyManager;
+            if (nm == null) {
+                nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            }
+            if (nm == null) {
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel channel = new NotificationChannel(REWARD_CHANNEL_ID, "芝麻粒奖励提醒",
+                        NotificationManager.IMPORTANCE_DEFAULT);
+                channel.setShowBadge(false);
+                nm.createNotificationChannel(channel);
+            }
+            int id = rewardIdCounter.getAndIncrement();
+            String url = "alipays://platformapi/startapp?appId="
+                    + (StringUtil.isEmpty(targetAppId) ? "" : targetAppId);
+            Intent it = new Intent(Intent.ACTION_VIEW);
+            it.setData(Uri.parse(url));
+            PendingIntent pi = PendingIntent.getActivity(context, id, it,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            Notification.Builder rb;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                rb = new Notification.Builder(context, REWARD_CHANNEL_ID);
+            } else {
+                rb = new Notification.Builder(context).setPriority(Notification.PRIORITY_DEFAULT);
+            }
+            rb.setSmallIcon(android.R.drawable.sym_def_app_icon)
+                    .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), android.R.drawable.sym_def_app_icon))
+                    .setSubText("芝麻粒")
+                    .setContentTitle(titleText)
+                    .setContentText(text)
+                    .setStyle(new Notification.BigTextStyle().bigText(text))
+                    .setShowWhen(true)
+                    .setAutoCancel(true)
+                    .setOngoing(false)
+                    .setContentIntent(pi);
+            nm.notify(id, rb.build());
+        } catch (Exception e) {
+            Log.printStackTrace(e);
+        }
+    }
+
+    /**
      * 新一轮开始：清零本轮收取能量。由 {@code ApplicationHook.startMainTask} 在起跳成功时调用。
      * <p>不能用 runningCount==0 判定：模块各自拿执行槽、依次跑，模块之间该值会短暂回到 0。
      */

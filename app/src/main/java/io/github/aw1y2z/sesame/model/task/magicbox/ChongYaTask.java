@@ -16,6 +16,7 @@ import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.util.FileUtil;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
+import io.github.aw1y2z.sesame.util.NotificationUtil;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 import io.github.aw1y2z.sesame.util.idMap.ChongyaTaskListMap;
@@ -46,6 +47,9 @@ public final class ChongYaTask {
     private static ChongYaHttp.Session currentSession;
     /** 本轮上次核对过的余额（完成时算增量；每轮开始取一次，取不到为 -1 则不计增量） */
     private static int lastBalance = -1;
+    /** 本轮已完成任务数 / 到账充值金总数（轮次汇总通知用；每轮开始清零） */
+    private static int roundCompleted = 0;
+    private static int roundGained = 0;
 
     private ChongYaTask() {
     }
@@ -59,6 +63,8 @@ public final class ChongYaTask {
             }
             currentSession = session;
             RECORD_IDS.clear();
+            roundCompleted = 0;
+            roundGained = 0;
             lastBalance = queryBalance(session);
             String listResp = ChongYaHttp.queryTaskList(session);
             if (listResp == null || listResp.isEmpty()) {
@@ -118,6 +124,10 @@ public final class ChongYaTask {
             if (skippedTransformer > 0 && !Status.hasFlagToday("chongyaSkipSummary")) {
                 Status.flagToday("chongyaSkipSummary");
                 Log.magicBox("魔盒🦆冲鸭任务🧾本日" + skippedTransformer + "个转化任务（下载/开卡/保险等）已跳过");
+            }
+            // 轮次汇总通知（XR 式事件粒度）：只发一条，且只有到账 > 0 才发；逐任务发会刷屏
+            if (roundGained > 0) {
+                NotificationUtil.notifyReward("本轮冲鸭任务完成" + roundCompleted + "个，获得" + roundGained + "充值金", "2021004113642010");
             }
         }
         catch (Throwable t) {
@@ -196,7 +206,9 @@ public final class ChongYaTask {
                 JSONObject vo = data == null ? null : data.optJSONObject("taskStatusVO");
                 if (vo != null && vo.optInt("status", -1) == 2 && vo.optInt("sendStatus", -1) == 3) {
                     int gained = checkBalanceGain(session);
+                    roundCompleted++;
                     if (gained > 0) {
+                        roundGained += gained;
                         Log.magicBox("魔盒🦆冲鸭任务[" + title + "]#已完成，获得[" + gained + "充值金]");
                     }
                     else {
