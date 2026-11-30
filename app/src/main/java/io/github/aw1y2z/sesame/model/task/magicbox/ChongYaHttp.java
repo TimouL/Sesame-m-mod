@@ -20,8 +20,9 @@ import java.util.Random;
  * 业务走 webgw HTTP 直连（gdbizweb.alipay-eco.com），不经 mobilegw RPC。
  * 会话每轮新建（authCode → getToken → query/key），token/key 不跨轮复用，与客户端行为一致。
  * <p>接口规格经真机抓包验证（2026-11-30，见 CHONGYA_AUTOTASK_DESIGN.md §1）。
- * 列表/报名/状态接口先按签名发（与签到 POST 同款签名头）；若服务端报验签失败，
- * 再实验不签名（设计未知点 #4）。
+ * 签名头（timestamp/nonce/sign）只用于签到与拉列表/查状态/查余额——报名不带签名：
+ * 0.1836 报名带签名时 33 个全报 90910「缺少参数」，而小程序自己的报名请求头只有
+ * Content-Type/userId/authorization；0.1838 起报名走不签名路径（设计未知点 #4 的实验）。
  */
 public final class ChongYaHttp {
 
@@ -71,7 +72,7 @@ public final class ChongYaHttp {
                 return null;
             }
             JSONObject tokenJo = new JSONObject(httpRequest("GET",
-                    "/goduck/getToken?authCode=" + authCode + "&" + COMMON_QUERY, null, null, null, null));
+                    "/goduck/getToken?authCode=" + authCode + "&" + COMMON_QUERY, null, null, null, null, true));
             if (!tokenJo.optBoolean("success", false)) {
                 Log.magicBox(logPrefix + "⚠️接口失败：" + tokenJo);
                 return null;
@@ -84,7 +85,7 @@ public final class ChongYaHttp {
                 return null;
             }
             JSONObject keyJo = new JSONObject(httpRequest("GET",
-                    "/gdbizweb/query/key?authCode=" + authCode, null, null, null, null));
+                    "/gdbizweb/query/key?authCode=" + authCode, null, null, null, null, true));
             if (!keyJo.optBoolean("success", false)) {
                 Log.magicBox(logPrefix + "⚠️接口失败：" + keyJo);
                 return null;
@@ -105,12 +106,17 @@ public final class ChongYaHttp {
 
     /** 签名 GET（返回原始响应字符串，调用方解析；余额查询用） */
     public static String getRaw(Session session, String path) throws Exception {
-        return httpRequest("GET", path, null, session.uid, session.token, session.key);
+        return httpRequest("GET", path, null, session.uid, session.token, session.key, true);
     }
 
     /** 签名 POST（返回原始响应字符串，调用方解析；任务列表用——样本存档要原文） */
     public static String postRaw(Session session, String path, JSONObject body) throws Exception {
-        return httpRequest("POST", path, body, session.uid, session.token, session.key);
+        return httpRequest("POST", path, body, session.uid, session.token, session.key, true);
+    }
+
+    /** 不签名 POST（返回原始响应字符串；报名专用——小程序报名只发 Content-Type/userId/authorization） */
+    public static String postRawUnsigned(Session session, String path, JSONObject body) throws Exception {
+        return httpRequest("POST", path, body, session.uid, session.token, null, false);
     }
 
     /** 签名 GET（解析为 JSONObject；签到类接口用） */
@@ -153,7 +159,8 @@ public final class ChongYaHttp {
         body.put("taskCenId", TASK_CEN_ID);
         body.put("sceneId", SCENE_ID);
         body.put("acType", "");
-        return postRaw(session, "/gdbizweb/task/signup/V2?" + COMMON_QUERY + "&authCode=" + authCode, body);
+        // 报名走不签名路径（0.1836 带签名 33 个全报 90910「缺少参数」，见类注释）
+        return postRawUnsigned(session, "/gdbizweb/task/signup/V2?" + COMMON_QUERY + "&authCode=" + authCode, body);
     }
 
     /** 查单个任务状态：POST /gdbizweb/task/status/query，body {taskId, taskRecordId, taskCenId, sceneId} */
@@ -172,7 +179,7 @@ public final class ChongYaHttp {
     }
 
     private static String httpRequest(String method, String path, JSONObject body,
-                                      String uid, String token, String key) throws Exception {
+                                      String uid, String token, String key, boolean signed) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(BASE + path).openConnection();
         conn.setRequestMethod(method);
         // 防外部网关挂起冻结任务线程（GameTask 同款约束）
@@ -181,7 +188,13 @@ public final class ChongYaHttp {
         conn.setRequestProperty("Content-Type", "application/json");
         conn.setRequestProperty("User-Agent", getUA());
         if (uid != null) {
-            signHeaders(conn, uid, token, key);
+            if (signed) {
+                signHeaders(conn, uid, token, key);
+            } else {
+                // 不签名：只发 userId + authorization（与小程序 my.httpRequest 的头一致）
+                conn.setRequestProperty("userId", uid);
+                conn.setRequestProperty("authorization", token);
+            }
         }
         if (body != null) {
             conn.setDoOutput(true);

@@ -4,7 +4,6 @@ import io.github.aw1y2z.sesame.util.XHelpers;
 import io.github.aw1y2z.sesame.util.Log;
 import java.util.HashMap;
 import java.util.Collections;
-import java.util.UUID;
 
 /**
  * OAuth2 授权码服务助手类
@@ -65,14 +64,13 @@ public class AuthCodeHelper {
             XHelpers.callMethod(authSkipRequestModel, "setFromSystem", "mobilegw_android");
             // Java 中 List.of 是不可变列表，对应 Kotlin 的 listOf
             XHelpers.callMethod(authSkipRequestModel, "setScopeNicks", Collections.singletonList("auth_base"));
-            // state 每次调用随机生成：state 写死常量时，快速连续调用可能拿到同一份
-            // 已被消费过的缓存码（冲鸭报名 20 秒内连调 33 次全报 90910 缺少参数，
-            // 手动流程每次报名的 authCode 都不同）；state 只是 OAuth 回传透传值，
-            // 随机化不影响授权语义
+            // state 必须是这个写死常量：0.1837 改成每次随机 UUID 后上机直接拿不到码
+            //（getAuthCode 干净返回 null、无异常，说明 OAuth 服务认这个固定 state 值）；
+            // 随机 state 这条路已证伪，不要再试
             XHelpers.callMethod(
                     authSkipRequestModel,
                     "setState",
-                    UUID.randomUUID().toString()
+                    "QnJpbmcgc21hbGwgYW5kIGJlYXV0aWZ1bCBjaGFuZ2VzIHRvIHRoZSB3b3JsZA=="
             );
             XHelpers.callMethod(authSkipRequestModel, "setIsvAppId", "");
             XHelpers.callMethod(authSkipRequestModel, "setExtInfo", new HashMap<String, String>());
