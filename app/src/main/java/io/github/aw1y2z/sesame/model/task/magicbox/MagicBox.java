@@ -23,7 +23,6 @@ import io.github.aw1y2z.sesame.entity.AlipayChongyaTaskList;
 import io.github.aw1y2z.sesame.entity.AlipayMagicBoxP2eTaskList;
 import io.github.aw1y2z.sesame.entity.AlipayWanzhuanTaskList;
 import io.github.aw1y2z.sesame.util.idMap.MagicBoxP2eTaskListMap;
-import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 import io.github.aw1y2z.sesame.util.idMap.WanzhuanTaskListMap;
 import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.data.task.ExecUnit;
@@ -103,7 +102,6 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("chongyaTask", "冲鸭攒话费任务", "冲鸭攒话费小程序：浏览任务报名与完成"));
         units.add(new ExecUnit("wanzhuanSignIn", "玩赚签到", "玩赚支付宝：每日签到领现金与抽卡"));
         units.add(new ExecUnit("wanzhuanTask", "玩赚任务", "玩赚支付宝：浏览任务报名与完成"));
-        units.add(new ExecUnit("facadeTest", "测试 facade（一次）", "芭芭农场 xlight：调一次 facade 看回不回 playingBizId（临时测试）"));
         return units;
     }
 
@@ -142,23 +140,6 @@ public class MagicBox extends ModelTask {
             if (wanzhuanTask.getValue() && ExecContext.isSelected("wanzhuanTask")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("玩赚");
                 wanzhuanDoTasks(ExecContext.isForce(), AutoWanzhuanTaskList.getValue());
-            }
-            // 临时测试（0.1846）：定时整轮在天天2上自动跑一次 facade 测试，
-            // 手动执行时不跑（避免和手动点的“测试 facade（一次）”抢一次性名额），
-            // 不受任何开关控制；验证完就删。
-            if (ExecContext.isTimedRound()
-                    && "2088022752780214".equals(UserIdMap.getCurrentUid())
-                    && !FacadeTest.autoDone()) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("魔盒");
-                if (FacadeTest.runOnce()) {
-                    FacadeTest.markAutoDone();
-                }
-            }
-            // 临时测试（0.1845）：只在执行任务弹窗里明确勾选时跑一次，定时整轮绝不能跑，
-            // 不受任何开关控制；验证完就删。
-            if (ExecContext.isExplicitlySelected("facadeTest")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("魔盒");
-                FacadeTest.runOnce();
             }
         }
         catch (Throwable t) {

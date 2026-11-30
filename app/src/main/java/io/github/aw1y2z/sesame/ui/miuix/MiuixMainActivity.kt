@@ -91,6 +91,7 @@ import io.github.aw1y2z.sesame.util.idMap.UserIdMap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -293,7 +294,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
             // 统计按账号分文件，界面一次读全部账号：首项是合计（默认显示），其后是各账号。
             // 不再读单例：界面进程没有「当前账号」的概念，读单例只会拿到没有归属的那一份。
             val perAccount = FileUtil.listAccountStatisticsUids().map { uid ->
-                StatisticsPage(uid, UserIdMap.getAccountLabel(uid) ?: uid, Statistics.readFrom(uid))
+                StatisticsPage(uid, accountDisplayLabel(uid), Statistics.readFrom(uid))
             }
             val total = Statistics.aggregate(perAccount.map { it.statistics })
             statisticsPages = listOf(StatisticsPage(null, "全部账号合计", total)) + perAccount
@@ -513,11 +514,29 @@ fun HomeTab(activity: MiuixMainActivity) {
     }
     Spacer(Modifier.height(16.dp))
 
-    // 保活状态卡：首页，运行环境之下、数据统计之上；右下角齿轮进保活设置页
-    SmallTitle(text = "保活")
-    KeepAliveStatusCard(onSettingsClick = {
-        context.startActivity(Intent(context, MiuixKeepAliveActivity::class.java))
-    })
+    // 保活状态卡：首页，运行环境之下、数据统计之上；齿轮紧跟在「保活」标题文字后面，进保活设置页
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        // 齿轮图标高度取 SmallTitle 的字号（subtitle 14sp），运行时换算，保证跟文字同高
+        val gearSize = with(LocalDensity.current) { MiuixTheme.textStyles.subtitle.fontSize.toDp() }
+        SmallTitle(
+            text = "保活",
+            insideMargin = PaddingValues(start = 28.dp, top = 8.dp, end = 4.dp, bottom = 8.dp)
+        )
+        Box(
+            modifier = Modifier.size(36.dp).clickable {
+                context.startActivity(Intent(context, MiuixKeepAliveActivity::class.java))
+            },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Settings,
+                contentDescription = "保活设置",
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.size(gearSize)
+            )
+        }
+    }
+    KeepAliveStatusCard()
     Spacer(Modifier.height(16.dp))
 
     SmallTitle(text = "数据统计")
@@ -906,6 +925,18 @@ private fun SwipeRevealRow(
     }
 }
 
+/** 账号显示标签：「账号N 昵称」（昵称取 AccountSwitchConfig 里的账号名，与切号页同一来源）；昵称没有时只显示「账号N」。数据统计页与保活卡片的当前账号行共用。 */
+internal fun accountDisplayLabel(uid: String): String {
+    val label = UserIdMap.getAccountLabel(uid) ?: uid
+    val nickname = try {
+        AccountSwitchConfig.read().accountSwitchAccounts
+            .firstOrNull { it.uid == uid }?.name?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+        null
+    }
+    return if (nickname != null) "$label $nickname" else label
+}
+
 /** 自动切号入口行副标题：N 个账号 · 已启用 · 当前：X · 下次 HH:MM 切 Y
  * （没定时写「下个：Y」不带时间，关了不显示下次）。
  * 下个目标：常态保持账号优先，否则用调度器已算好的下个目标（statusNextUid）。 */
@@ -1153,24 +1184,22 @@ fun ConfigTab(activity: MiuixMainActivity) {
         // 它俩都是全局配置（值在 config_common.json，不跟账号），0.1844 搬到这里，
         // 基础里去掉（移动不复制）。行样式与自动切号入口行一致：标题 + 副标题 + 右边小开关。
         // 读写走 AccountSwitchConfig（与自动切号行同款），上面每 3 秒刷新的 switchConfig 会带回来。
-        GlobalSwitchRow(
-            title = "自动处理滑动/拼图验证",
-            summary = "开启后自动识别并完成滑动与拼图验证，低版本走滑动手势，新版本走拼图截图识别",
-            checked = switchConfig.isAutoSlideCaptchaEnabled,
-            onCheckedChange = {
-                AccountSwitchConfig.setAutoSlideCaptchaEnabled(it)
-                switchConfig = AccountSwitchConfig.read()
-            }
-        )
-        GlobalSwitchRow(
-            title = "解除登录账号数量限制",
-            summary = "开启后保留本机全部登录账号记录，不再被账号管理页清理到 5 个；不解除服务端风控限制",
-            checked = switchConfig.isUnlockAccountLimitEnabled,
-            onCheckedChange = {
-                AccountSwitchConfig.setUnlockAccountLimitEnabled(it)
-                switchConfig = AccountSwitchConfig.read()
-            }
-        )
+        BooleanSwitch(
+            "自动处理滑动/拼图验证",
+            switchConfig.isAutoSlideCaptchaEnabled,
+            summary = "开启后自动识别并完成滑动与拼图验证，低版本走滑动手势，新版本走拼图截图识别"
+        ) {
+            AccountSwitchConfig.setAutoSlideCaptchaEnabled(it)
+            switchConfig = AccountSwitchConfig.read()
+        }
+        BooleanSwitch(
+            "解除登录账号数量限制",
+            switchConfig.isUnlockAccountLimitEnabled,
+            summary = "开启后保留本机全部登录账号记录，不再被账号管理页清理到 5 个；不解除服务端风控限制"
+        ) {
+            AccountSwitchConfig.setUnlockAccountLimitEnabled(it)
+            switchConfig = AccountSwitchConfig.read()
+        }
         // 自动切号入口：标题 + 副标题（账号数/启用状态/当前账号/下次切换）+ 同行总开关；
         // 点开关只开关，点行进切号配置页。只有一个账号时开关置灰不可开（点之提示），
         // 但仍能进配置页；开着时账号减到 1 个则开关自动关掉写回配置。
@@ -1191,18 +1220,23 @@ fun ConfigTab(activity: MiuixMainActivity) {
                     modifier = Modifier.size(width = 44.dp, height = 36.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    CustomSmallSwitch(
+                    Switch(
                         checked = switchEnabled,
                         onCheckedChange = {
                             AccountSwitchConfig.setAccountSwitchEnabled(it)
                             switchConfig = AccountSwitchConfig.read()
                             activity.broadcastReloadConfig()
                         },
-                        enabled = switchAccounts.size >= 2,
-                        onDisabledClick = {
-                            ToastUtil.show(context, "需要至少 2 个账号才能开启自动切号")
-                        }
+                        enabled = switchAccounts.size >= 2
                     )
+                    if (switchAccounts.size < 2) {
+                        // 置灰时盖一层透明可点区域：点一下提示需要至少 2 个账号
+                        Box(
+                            Modifier.matchParentSize().clickable {
+                                ToastUtil.show(context, "需要至少 2 个账号才能开启自动切号")
+                            }
+                        )
+                    }
                 }
             },
             onClick = { context.startActivity(Intent(context, MiuixAccountSwitchActivity::class.java)) }
@@ -1341,41 +1375,6 @@ fun BooleanSwitch(title: String, checked: Boolean, summary: String? = null, onCh
         checked = checked,
         onCheckedChange = onCheckedChange
     )
-}
-
-/** 模块功能里的全局开关行：标题 + 副标题 + 右边自定义小开关（与自动切号入口行同款样式）。
- * 没有子页面，所以不用 ArrowPreference（箭头会误导人以为点进去有页面）；点开关只开关。 */
-@Composable
-fun GlobalSwitchRow(title: String, summary: String? = null, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MiuixTheme.textStyles.body2,
-                color = MiuixTheme.colorScheme.onBackground
-            )
-            if (summary != null) {
-                Text(
-                    text = summary,
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.padding(top = 2.dp)
-                )
-            }
-        }
-        Box(
-            modifier = Modifier.size(width = 44.dp, height = 36.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            CustomSmallSwitch(
-                checked = checked,
-                onCheckedChange = onCheckedChange
-            )
-        }
-    }
 }
 
 @Composable

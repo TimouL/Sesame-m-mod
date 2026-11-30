@@ -20,7 +20,6 @@ import androidx.compose.material.icons.filled.AlarmOn
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,6 +34,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.aw1y2z.sesame.data.AccountSwitchConfig
+import io.github.aw1y2z.sesame.data.AccountSwitchState
 import io.github.aw1y2z.sesame.keepalive.GuardService
 import io.github.aw1y2z.sesame.keepalive.KeepAliveStatus
 import io.github.aw1y2z.sesame.util.TimeUtil
@@ -49,30 +49,72 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 // ============ 保活分区（照 XR「服务」页的结构）============
 // 2026-12-01（0.1841，第 2 项）：拆成两块——
-//   状态卡放首页（运行环境之下、数据统计之上），右下角齿轮进设置页；
+//   状态卡放首页（运行环境之下、数据统计之上），齿轮在调用方「保活」标题文字后面进设置页；
 //   三个开关 + 权限行放独立的保活设置页（MiuixKeepAliveActivity），
 //   配置页原「保活」整块撤掉，只留一行「保活设置」入口。
 
 /**
  * 保活状态卡：守护服务 / 支付宝心跳 / 当前唤醒方式（内容不变，每 3 秒刷新）。
- * <p>放在首页；卡片右下角一个齿轮图标按钮，进保活设置页。
+ * <p>放在首页；齿轮已移到调用方的「保活」标题文字后面，卡片里不再放。
  * SmallTitle（「保活」）由调用方放。
  */
 @Composable
-internal fun KeepAliveStatusCard(onSettingsClick: () -> Unit) {
+internal fun KeepAliveStatusCard() {
     val context = LocalContext.current
     var snapshot by remember { mutableStateOf(KeepAliveStatus.snapshot(context)) }
+    var switchState by remember { mutableStateOf(AccountSwitchState.readFresh()) }
+    var switchConfig by remember { mutableStateOf(AccountSwitchConfig.read()) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(3000)
             snapshot = KeepAliveStatus.snapshot(context)
+            switchState = AccountSwitchState.readFresh()
+            switchConfig = AccountSwitchConfig.read()
         }
+    }
+    // 当前账号：切号控制器最新发布的账号（statusUid）。控制器每 15 秒发一次心跳，
+    // 90 秒内没更新视为调度器未运行（与切号状态卡同一口径；总开关关掉后控制器停跑，
+    // 心跳随之变旧，正好对应「未运行」）。这一行跟着控制器的发布走，不单独定刷新秒数，
+    // 卡片已有的 3 秒刷新把它读出来就行。控制器还没发布过时退回切号顺序第一个账号。
+    val now = System.currentTimeMillis()
+    val publishedUid = switchState.statusUid.takeIf { it.isNotBlank() }
+    val displayUid = publishedUid ?: switchConfig.accountSwitchAccounts.firstOrNull()?.uid
+    val isRunning = switchState.statusUpdatedAt > 0
+        && now - switchState.statusUpdatedAt <= 90_000L
+    val (accountValue, accountColor, accountUid) = when {
+        displayUid == null -> Triple(
+            "未登录", MiuixTheme.colorScheme.onSurfaceVariantSummary, null as String?
+        )
+        isRunning -> Triple(
+            accountDisplayLabel(displayUid), MiuixTheme.colorScheme.onBackground, displayUid
+        )
+        else -> Triple(
+            accountDisplayLabel(displayUid) + "（未运行）", MiuixTheme.colorScheme.error, displayUid
+        )
     }
     CardColumn {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            KeepAliveStatusRow(
+                label = "当前账号",
+                value = accountValue,
+                valueColor = accountColor,
+                onClick = accountUid?.let { uid ->
+                    {
+                        try {
+                            context.startActivity(
+                                Intent(context, MiuixSettingsActivity::class.java).apply {
+                                    putExtra("userId", uid)
+                                }
+                            )
+                        } catch (t: Throwable) {
+                            ToastUtil.show(context, "无法打开账号配置")
+                        }
+                    }
+                }
+            )
             KeepAliveStatusRow(
                 label = "守护服务",
                 value = when {
@@ -101,23 +143,6 @@ internal fun KeepAliveStatusCard(onSettingsClick: () -> Unit) {
                     else -> MiuixTheme.colorScheme.error
                 }
             )
-            // 右下角齿轮：进保活设置页
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                Box(
-                    modifier = Modifier.size(36.dp).clickable { onSettingsClick() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Settings,
-                        contentDescription = "保活设置",
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
         }
     }
 }
@@ -326,11 +351,11 @@ internal fun KeepAliveSettingsContent(onGlobalChanged: () -> Unit) {
     }
 }
 
-/** 状态卡里的一行：左标题、右状态值 */
+/** 状态卡里的一行：左标题、右状态值；onClick 非空时整行可点（当前账号行点进对应账号配置页）。 */
 @Composable
-private fun KeepAliveStatusRow(label: String, value: String, valueColor: Color) {
+private fun KeepAliveStatusRow(label: String, value: String, valueColor: Color, onClick: (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth(),
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(

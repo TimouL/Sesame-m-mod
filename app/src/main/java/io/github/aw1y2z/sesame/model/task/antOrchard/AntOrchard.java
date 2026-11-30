@@ -19,6 +19,7 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.model.task.antGame.GameTask;
+import io.github.aw1y2z.sesame.model.task.xlight.XlightRpcCall;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.Status;
@@ -58,6 +59,7 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField useBatchSpread;
     private SelectModelField orchardSpreadManureSceneList;
     private IntegerModelField orchardSpreadManureCount;
+    private BooleanModelField activityFertilizer;
 
     private BooleanModelField orchardPlantNew;
     private BooleanModelField drawGameCenterAward;
@@ -88,6 +90,17 @@ public class AntOrchard extends ModelTask {
     private static boolean spreadShortageLoggedThisRun = false;
     private static final ArrayList<String> enableSceneList = new ArrayList<>();
 
+    /** 活动肥料（500 任务）：70000 家族（2026-12-01 11:18 分身轮次抓包实证）。 */
+    private static final String XLIGHT_SCENE_CODE_70000 = "BABA_FARM_TASK";
+    private static final String XLIGHT_TASK_TYPE_70000 = "70000";
+    private static final String XLIGHT_SPACE_CODE_70000 = "BABA_FARM_TASK_task_70000";
+    /** 500g 卡：rewardId 19300002，rewardNumber 500。 */
+    private static final int XLIGHT_REWARD_ID_500 = 19300002;
+    /** 1000g 卡：rewardId 87400006，rewardNumber 1000。 */
+    private static final int XLIGHT_REWARD_ID_1000 = 87400006;
+    /** 每轮最多 facade 会话数（安全上限，防服务端异常时空转）。 */
+    private static final int MAX_XLIGHT_SESSIONS = 100;
+
     @Override
     public String getName() {
         return NAME;
@@ -115,6 +128,7 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(orchardSpreadManureCount = new IntegerModelField("orchardSpreadManureCount", "农场施肥 | 每日次数", 3, 1, 200)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("按轮计：开一键施肥5次时精确施肥到该值，设为200则突破到204；未开启时全程单次施肥到该值"));
+        modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "500", true));
         modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "农场乐园 | 游戏宝箱", true));
         modelFields.addField(receiveOrchardGameStay = new BooleanModelField("receiveOrchardGameStay", "游戏时长任务 | 开启", false));
         //modelFields.addField(driveAnimalType = new ChoiceModelField("driveAnimalType", "驱赶小鸡 | 动作", DriveAnimalType.NONE, DriveAnimalType.nickNames));
@@ -183,8 +197,108 @@ public class AntOrchard extends ModelTask {
                 AntOrchardGameStayTask.execute();
             }
 
+            // 活动肥料（500 任务）：xlight 拿肥料，每会话三张卡全 finish
+            if (activityFertilizer.getValue()) {
+                xlightFertilizer();
+            }
+
         } catch (Throwable t) {
             Log.err(TAG, "start.run err:", t);
+        }
+    }
+
+    /**
+     * 活动肥料（500 任务）：xlight facade + interaction.finish，纯 RPC，无 UI。
+     * 每会话 3 张卡（500g×2 + 1000g×1）全 finish；1000g 遇 600 频控不停止，
+     * 循环只在 facade 不再返回 playingBizId/出错、或 500g 的 finish 开始失败时停。
+     * 日志：每轮只打一条汇总（500g×N，1000g×M，共 Xg），中间过程不逐会话、逐卡打。
+     */
+    private void xlightFertilizer() {
+        int count500 = 0;
+        int count1000 = 0;
+        String stopReason = null;
+        try {
+            for (int i = 0; i < MAX_XLIGHT_SESSIONS; i++) {
+                String resp;
+                try {
+                    resp = XlightRpcCall.facade(XLIGHT_SPACE_CODE_70000);
+                } catch (Throwable t) {
+                    stopReason = "facade 调用异常";
+                    Log.err(TAG, "活动肥料 facade err:", t);
+                    break;
+                }
+                if (resp == null || resp.isEmpty()) {
+                    stopReason = "facade 响应为空";
+                    break;
+                }
+                XlightRpcCall.FacadeResult result = XlightRpcCall.parseFacade(resp);
+                if (result == null || result.playingBizId == null || result.playingBizId.isEmpty()) {
+                    stopReason = "facade 未返回 playingBizId";
+                    break;
+                }
+                if (result.cards == null || result.cards.isEmpty()) {
+                    stopReason = "facade 未返回奖励卡片";
+                    break;
+                }
+                List<JSONObject> cards500 = new ArrayList<>();
+                List<JSONObject> cards1000 = new ArrayList<>();
+                for (JSONObject card : result.cards) {
+                    int rewardId = card.optInt("rewardId", 0);
+                    int rewardNumber = card.optInt("rewardNumber", 0);
+                    if (rewardId == XLIGHT_REWARD_ID_500 && rewardNumber == 500) {
+                        cards500.add(card);
+                    } else if (rewardId == XLIGHT_REWARD_ID_1000 && rewardNumber == 1000) {
+                        cards1000.add(card);
+                    }
+                }
+                if (cards500.isEmpty()) {
+                    stopReason = "本轮无 500g 卡";
+                    break;
+                }
+                boolean failed500 = false;
+                for (JSONObject card : cards500) {
+                    if (!finishXlightCard(card, result.playingBizId, true)) {
+                        failed500 = true;
+                        break;
+                    }
+                    count500++;
+                }
+                if (failed500) {
+                    stopReason = "500g finish 失败";
+                    break;
+                }
+                for (JSONObject card : cards1000) {
+                    if (finishXlightCard(card, result.playingBizId, false)) {
+                        count1000++;
+                    }
+                }
+                TimeUtil.sleep(1000);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "xlightFertilizer err:", t);
+        }
+        int totalGrams = count500 * 500 + count1000 * 1000;
+        if (totalGrams > 0) {
+            Log.farm("活动肥料🎖️500g ×" + count500 + "，1000g ×" + count1000 + "，共 " + totalGrams + "g");
+        } else if (stopReason != null) {
+            Log.farm("活动肥料⏭️本轮未领到肥料（" + stopReason + "）");
+        }
+    }
+
+    /**
+     * finish 一张 xlight 奖励卡：成功返回 true。
+     * 500g 卡的调用异常记一条 Log.err（失败即停循环，有必要知道原因）；
+     * 1000g 卡的失败（600 频控等）不记、不停，由调用方继续。
+     */
+    private boolean finishXlightCard(JSONObject card, String playingBizId, boolean is500) {
+        try {
+            String resp = XlightRpcCall.finish(XLIGHT_SCENE_CODE_70000, XLIGHT_TASK_TYPE_70000, playingBizId, card);
+            return XlightRpcCall.isFinishSuccess(resp);
+        } catch (Throwable t) {
+            if (is500) {
+                Log.err(TAG, "活动肥料 finish err:", t);
+            }
+            return false;
         }
     }
 

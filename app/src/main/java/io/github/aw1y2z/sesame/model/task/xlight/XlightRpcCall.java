@@ -1,0 +1,165 @@
+package io.github.aw1y2z.sesame.model.task.xlight;
+
+import io.github.aw1y2z.sesame.hook.ApplicationHook;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+/**
+ * xlight 广告互动共享 RPC 助手：facade + interaction.finish，纯 RPC，无 UI。
+ * <p>链路（XR §5.5、2026-12-01 11:18 分身轮次抓包实证）：
+ * <pre>
+ * facade（com.alipay.adexchange.ad.facade.xlightPlugin）
+ *   → 响应 playingResult.playingBizId（当次现发，只在当次有效）+
+ *      playingResult.eventRewardDetail.eventRewardInfoList[]（奖励卡）
+ * finish（com.alipay.adtask.biz.mobilegw.service.interaction.finish）
+ *   → {extendInfo:{iepTaskSceneCode,iepTaskType}, playBizId, playEventInfo:&lt;卡片 JSON 原样&gt;, source:"staticLinkFeed"}
+ * </pre>
+ * finish 的 playEventInfo 直接用 facade 返回的卡片 JSONObject 原样，不重建字段
+ * （抓包证实：finish 请求里的卡片与 facade 响应里的卡片逐字段一致）。
+ * 响应里的 rewardPrice 是 0，克数在卡片的 rewardNumber 里。
+ */
+public final class XlightRpcCall {
+
+    private XlightRpcCall() {
+    }
+
+    public static final String FACADE_OP = "com.alipay.adexchange.ad.facade.xlightPlugin";
+    public static final String FINISH_OP = "com.alipay.adtask.biz.mobilegw.service.interaction.finish";
+
+    /** facade 固定参数（2026-12-01 11:18 分身轮次抓包实证，只换 session 与 spaceCode）。 */
+    private static final String UNION_APP_ID = "2060090000304921";
+    private static final String SDK_VERSION = "4.28.66";
+    private static final String PAGE_FROM = "ch_url-https://render.alipay.com/p/yuyan/180020010001263018/game.html";
+    private static final String PAGE_URL_TEMPLATE = "https://render.alipay.com/p/yuyan/180020010001256918/multi-stage-task.html?caprMode=sync&spaceCodeFeeds=%s&usePlayLink=true";
+
+    /** facade 一次调用的结果：当次现发的 playingBizId + 奖励卡片（原样 JSONObject）。 */
+    public static final class FacadeResult {
+        public final String playingBizId;
+        public final List<JSONObject> cards;
+
+        public FacadeResult(String playingBizId, List<JSONObject> cards) {
+            this.playingBizId = playingBizId;
+            this.cards = cards;
+        }
+    }
+
+    /** 调一次 facade，返回原始响应字符串（为空或抛异常由调用方处理）。 */
+    public static String facade(String spaceCode) {
+        String session = buildSession();
+        return ApplicationHook.requestString(FACADE_OP, buildFacadeParams(spaceCode, session));
+    }
+
+    /**
+     * 解析 facade 响应：取 playingBizId 与奖励卡片列表。
+     * 响应为空、解析失败返回 null；playingBizId 缺失时结果里 playingBizId 为 null、cards 为空。
+     */
+    public static FacadeResult parseFacade(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return null;
+        }
+        try {
+            JSONObject root = new JSONObject(resp);
+            JSONObject playingResult = root.optJSONObject("playingResult");
+            if (playingResult == null) {
+                return new FacadeResult(null, new ArrayList<>());
+            }
+            String playingBizId = playingResult.optString("playingBizId", null);
+            if (playingBizId != null && playingBizId.isEmpty()) {
+                playingBizId = null;
+            }
+            List<JSONObject> cards = new ArrayList<>();
+            JSONObject detail = playingResult.optJSONObject("eventRewardDetail");
+            JSONArray list = detail == null ? null : detail.optJSONArray("eventRewardInfoList");
+            if (list != null) {
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject card = list.optJSONObject(i);
+                    if (card != null) {
+                        cards.add(card);
+                    }
+                }
+            }
+            return new FacadeResult(playingBizId, cards);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * finish 一张奖励卡：playEventInfo 直接用 facade 返回的卡片 JSON 原样。
+     * 返回原始响应字符串（为空或抛异常由调用方处理）。
+     */
+    public static String finish(String sceneCode, String taskType, String playingBizId, JSONObject card) {
+        try {
+            JSONObject req = new JSONObject();
+            JSONObject extendInfo = new JSONObject();
+            extendInfo.put("iepTaskSceneCode", sceneCode);
+            extendInfo.put("iepTaskType", taskType);
+            req.put("extendInfo", extendInfo);
+            req.put("playBizId", playingBizId);
+            req.put("playEventInfo", card);
+            req.put("source", "staticLinkFeed");
+            JSONArray arr = new JSONArray();
+            arr.put(req);
+            return ApplicationHook.requestString(FINISH_OP, arr.toString());
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** finish 响应是否成功：errCode == "0" 且 success == true。 */
+    public static boolean isFinishSuccess(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return false;
+        }
+        try {
+            JSONObject jo = new JSONObject(resp);
+            return "0".equals(jo.optString("errCode")) && jo.optBoolean("success", false);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** finish 响应的 errCode（解析失败返回 ""，便于区分 600 频控等业务失败）。 */
+    public static String finishErrCode(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return "";
+        }
+        try {
+            return new JSONObject(resp).optString("errCode", "");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** session 现拼：u_ + 5 个随机小写字母数字 + _ + 毫秒时间戳的 16 进制（抓到的例子：u_vns48_1a22f9c8322）。 */
+    private static String buildSession() {
+        String chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+        Random r = new Random();
+        StringBuilder sb = new StringBuilder("u_");
+        for (int i = 0; i < 5; i++) {
+            sb.append(chars.charAt(r.nextInt(chars.length())));
+        }
+        sb.append('_').append(Long.toHexString(System.currentTimeMillis()));
+        return sb.toString();
+    }
+
+    /** facade 参数：照抄 2026-12-01 11:18 分身轮次抓到的真实请求，只换 session 与 spaceCode。 */
+    private static String buildFacadeParams(String spaceCode, String session) {
+        String pageUrl = String.format(PAGE_URL_TEMPLATE, spaceCode);
+        return "[{\"positionRequest\":{\"extMap\":{},\"referInfo\":{},\"searchInfo\":{},"
+                + "\"spaceCode\":\"" + spaceCode + "\"},"
+                + "\"sdkPageInfo\":{\"adComponentType\":\"FEEDS\",\"adComponentVersion\":\"" + SDK_VERSION + "\","
+                + "\"enableFusion\":true,\"networkType\":\"WIFI\","
+                + "\"pageFrom\":\"" + PAGE_FROM + "\","
+                + "\"pageNo\":1,"
+                + "\"pageUrl\":\"" + pageUrl + "\","
+                + "\"session\":\"" + session + "\","
+                + "\"unionAppId\":\"" + UNION_APP_ID + "\",\"usePlayLink\":\"true\","
+                + "\"xlightRuntimeSDKversion\":\"" + SDK_VERSION + "\",\"xlightSDKType\":\"h5\",\"xlightSDKVersion\":\"" + SDK_VERSION + "\"}}]";
+    }
+}

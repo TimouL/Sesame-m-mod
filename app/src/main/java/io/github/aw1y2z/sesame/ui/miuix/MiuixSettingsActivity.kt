@@ -447,6 +447,7 @@ private val SELECTION_FIELD_TYPES = setOf("SELECT", "SELECT_ONE", "SELECT_AND_CO
  * 跳转挂到功能字段行上（见 FIELD_JUMP_URLS）。
  */
 private val GROUP_JUMP_URLS: Map<ModelGroup, String> = mapOf(
+    ModelGroup.BASE to "alipays://platformapi/startapp?appId=20000067&url=https%3A%2F%2Frender.alipay.com%2Fp%2Fs%2Fomg-mobile%2Fuid", // 基础：当前登录账号的 UID 页（XR 基础跳转同款）
     ModelGroup.FOREST to "alipays://platformapi/startapp?appId=60000002", // 蚂蚁森林
     ModelGroup.PROTECT to "alipays://platformapi/startapp?appId=60000002", // 保护地入口在蚂蚁森林内
     ModelGroup.FARM to "alipays://platformapi/startapp?appId=66666674", // 蚂蚁庄园

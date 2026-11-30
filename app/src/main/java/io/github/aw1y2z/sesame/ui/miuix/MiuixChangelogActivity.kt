@@ -80,6 +80,14 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1848" to listOf(
+        "新增农场 500 任务：每轮自动拿活动肥料，500g 和 1000g 的卡都领，每轮只汇总一条日志",
+        "保活齿轮移到「保活」标题后面，大小和标题文字一致",
+        "模块功能卡片统一成标准开关样式",
+        "数据统计单账号页标题加上账号昵称",
+        "保活卡片新增当前账号一行，点它进对应账号的配置页",
+        "基础分组新增跳转图标，点它看当前登录账号的 UID"
+    ),
     "0.1847" to listOf(
         "facade 测试改成自动触发：下一轮定时任务时在天天2上自动跑一次，不用手动点（临时测试）"
     ),
