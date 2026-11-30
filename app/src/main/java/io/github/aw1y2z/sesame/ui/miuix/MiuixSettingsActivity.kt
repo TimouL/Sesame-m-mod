@@ -356,7 +356,8 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 // ============ 配置分组目录（两列卡片）============
                 // 除启用模块行外，目录入口改两列卡片；元素布局维持当前（左侧标题、右侧跳转图标 + 开关），
                 // 行高保持当前；向右箭头去掉，点卡片进页面；跳转图标缩小到 16dp。
-                // 标题后空一格跟灰字「今日 N 轮」，过长就放标题下面一行；没跑过的分组显示「今日未执行」。
+                // 标题 17sp、图标 22dp，同高同行；摘要在标题下面一行、从图标左边缘起、12sp，
+                // 没跑过显示「今日未执行」，跑过显示「已执行x轮」；BASE（基础）不显示摘要。
                 val groups = ModelGroup.values().filter { Model.getGroupModelConfig(it).isNotEmpty() }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     groups.chunked(2).forEach { pair ->
@@ -568,11 +569,12 @@ private fun GroupEnableSwitch(
 }
 
 /**
- * 目录两列卡片里的一个分组格子（第 5 项）。
- * 布局：图标 +（标题 / 摘要）+ 跳转图标（16dp）+ 入口行总开关；
- * 标题 + 摘要作为一个整体与图标、开关垂直居中；点卡片进页面（无箭头）。
- * 摘要：今日轮次（按当前选中账号、分账号存、按天、同一轮一个分组只记一次），
- * 没跑过显示「今日未执行」。
+ * 目录两列卡片里的一个分组格子（第 5 项，0.1843 微调）。
+ * 布局：第一行是图标（22dp）+ 标题（17sp，与图标同高）+ 跳转图标（16dp）+ 入口行总开关；
+ * 第二行是轮次摘要（12sp），起始位置和图标左边缘对齐，占整行宽度，保证完整显示。
+ * BASE（基础）不是任务分组，不跑轮次，不显示摘要。
+ * 摘要：没跑过显示「今日未执行」，跑过显示「已执行x轮」。
+ * 点卡片进页面（无箭头）。
  */
 @Composable
 private fun GroupDirectoryCell(
@@ -588,57 +590,63 @@ private fun GroupDirectoryCell(
     modifier: Modifier = Modifier
 ) {
     CardColumn(modifier = modifier) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable { onOpenGroup() }
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 10.dp, vertical = 10.dp)
         ) {
-            Icon(
-                imageVector = groupIcon(group),
-                contentDescription = null,
-                tint = MiuixTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-            Column(
-                modifier = Modifier.weight(1f).padding(start = 8.dp),
-                verticalArrangement = Arrangement.Center
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Icon(
+                    imageVector = groupIcon(group),
+                    contentDescription = null,
+                    tint = MiuixTheme.colorScheme.primary,
+                    // 图标 22dp，与 17sp 标题的行高一样高，放同一行
+                    modifier = Modifier.size(22.dp)
+                )
                 Text(
                     text = group.getName(),
-                    style = MiuixTheme.textStyles.body2,
+                    fontSize = 17.sp,
                     color = MiuixTheme.colorScheme.onBackground,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(start = 8.dp)
                 )
+                if (jumpUrl != null) {
+                    JumpToAlipayIcon(context, jumpUrl, iconSize = 16.dp)
+                } else if (dynamicSceneCode != null) {
+                    DynamicJumpToAlipayIcon(context, userId, group, iconSize = 16.dp)
+                }
+                groupSwitchField?.let { (modelCode, groupField) ->
+                    GroupEnableSwitch(
+                        modelCode = modelCode,
+                        modelName = null,
+                        showLabel = false,
+                        field = groupField
+                    )
+                }
+                enableFields.forEach { (modelCode, modelName, enableField) ->
+                    GroupEnableSwitch(
+                        modelCode = modelCode,
+                        modelName = modelName,
+                        showLabel = enableFields.size > 1,
+                        field = enableField
+                    )
+                }
+            }
+            // 摘要放标题下面一行，起始位置和图标左边缘对齐，占整行宽度，字号调小；
+            // BASE 不是任务分组，不跑轮次，不显示摘要。
+            if (group != ModelGroup.BASE) {
                 Text(
-                    text = if (roundCount == null || roundCount == 0) "今日未执行" else "今日 $roundCount 轮",
-                    style = MiuixTheme.textStyles.body2,
+                    text = if (roundCount == null || roundCount == 0) "今日未执行" else "已执行${roundCount}轮",
+                    fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (jumpUrl != null) {
-                JumpToAlipayIcon(context, jumpUrl, iconSize = 16.dp)
-            } else if (dynamicSceneCode != null) {
-                DynamicJumpToAlipayIcon(context, userId, group, iconSize = 16.dp)
-            }
-            groupSwitchField?.let { (modelCode, groupField) ->
-                GroupEnableSwitch(
-                    modelCode = modelCode,
-                    modelName = null,
-                    showLabel = false,
-                    field = groupField
-                )
-            }
-            enableFields.forEach { (modelCode, modelName, enableField) ->
-                GroupEnableSwitch(
-                    modelCode = modelCode,
-                    modelName = modelName,
-                    showLabel = enableFields.size > 1,
-                    field = enableField
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp)
                 )
             }
         }
