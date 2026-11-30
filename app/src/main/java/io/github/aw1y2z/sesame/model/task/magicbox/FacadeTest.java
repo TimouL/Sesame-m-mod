@@ -11,11 +11,11 @@ import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 
 /**
  * 临时测试代码（0.1845）：手动调一次 facade，看回不回 playingBizId。
- * <p>0.1846 加自动触发：定时整轮在天天3上自动跑一次（手动执行广播到不了宿主，
+ * <p>0.1846 加自动触发：定时整轮在天天2上自动跑一次（手动执行广播到不了宿主，
  * 见 FACADE_AUTO_TEST_01846_SPEC.md）。只回答“mod 自己的 RPC 桥能不能调通
  * {@code com.alipay.adexchange.ad.facade.xlightPlugin}”这一个问题；
  * 绝对不调 {@code interaction.finish}。验证完就删。
- * <p>触发：① 魔盒执行任务面板里只勾“测试 facade（一次）”；② 定时整轮在天天3上自动跑一次。
+ * <p>触发：① 魔盒执行任务面板里只勾“测试 facade（一次）”；② 定时整轮在天天2上自动跑一次。
  */
 public final class FacadeTest {
 

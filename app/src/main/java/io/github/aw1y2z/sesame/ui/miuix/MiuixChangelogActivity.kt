@@ -80,8 +80,8 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
-    "0.1846" to listOf(
-        "facade 测试改成自动触发：下一轮定时任务时在天天3上自动跑一次，不用手动点（临时测试）"
+    "0.1847" to listOf(
+        "facade 测试改成自动触发：下一轮定时任务时在天天2上自动跑一次，不用手动点（临时测试）"
     ),
     "0.1845" to listOf(
         "临时 facade 手动测试入口：魔盒执行任务面板里选“测试 facade（一次）”触发，仅供验证，不调 finish"

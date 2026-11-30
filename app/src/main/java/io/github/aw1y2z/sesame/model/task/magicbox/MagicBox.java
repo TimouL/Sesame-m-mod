@@ -143,11 +143,11 @@ public class MagicBox extends ModelTask {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("玩赚");
                 wanzhuanDoTasks(ExecContext.isForce(), AutoWanzhuanTaskList.getValue());
             }
-            // 临时测试（0.1846）：定时整轮在天天3上自动跑一次 facade 测试，
+            // 临时测试（0.1846）：定时整轮在天天2上自动跑一次 facade 测试，
             // 手动执行时不跑（避免和手动点的“测试 facade（一次）”抢一次性名额），
             // 不受任何开关控制；验证完就删。
             if (ExecContext.isTimedRound()
-                    && "2088552060320896".equals(UserIdMap.getCurrentUid())
+                    && "2088022752780214".equals(UserIdMap.getCurrentUid())
                     && !FacadeTest.autoDone()) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("魔盒");
                 if (FacadeTest.runOnce()) {
