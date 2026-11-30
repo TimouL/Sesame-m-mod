@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1845" to listOf(
+        "临时 facade 手动测试入口：魔盒执行任务面板里选“测试 facade（一次）”触发，仅供验证，不调 finish"
+    ),
     "0.1844" to listOf(
         "分组卡片统一高度，内容垂直居中；摘要和标题的行距收紧，卡片更矮一点",
         "入口行开关缩小到和跳转图标一样高，触摸区域不变",

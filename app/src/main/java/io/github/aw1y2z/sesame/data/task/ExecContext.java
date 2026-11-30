@@ -51,6 +51,16 @@ public final class ExecContext {
         return keys == null || keys.contains(key);
     }
 
+    /**
+     * 是否被弹窗明确选中（selectedKeys 非 null 且包含 key）。
+     * <p>与 {@link #isSelected(String)} 不同：未经过弹窗（selectedKeys == null，
+     * 定时整轮）时返回 false。供“只能手动触发、定时整轮绝不能跑”的一次性测试用。
+     */
+    public static boolean isExplicitlySelected(String key) {
+        Set<String> keys = INSTANCE.selectedKeys;
+        return keys != null && keys.contains(key);
+    }
+
     /** 弹窗的「强制执行」：跳过当日已完成标记与状态检查 */
     public static boolean isForce() {
         return INSTANCE.force;
