@@ -6,20 +6,24 @@ import java.util.regex.Pattern;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
+import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 
 /**
  * 临时测试代码（0.1845）：手动调一次 facade，看回不回 playingBizId。
- * <p>只回答“mod 自己的 RPC 桥能不能调通
+ * <p>0.1846 加自动触发：定时整轮在天天3上自动跑一次（手动执行广播到不了宿主，
+ * 见 FACADE_AUTO_TEST_01846_SPEC.md）。只回答“mod 自己的 RPC 桥能不能调通
  * {@code com.alipay.adexchange.ad.facade.xlightPlugin}”这一个问题；
  * 绝对不调 {@code interaction.finish}。验证完就删。
- * <p>触发：魔盒执行任务面板里只勾“测试 facade（一次）”。
- * 定时整轮绝不能跑（见 {@code ExecContext.isExplicitlySelected}）。
+ * <p>触发：① 魔盒执行任务面板里只勾“测试 facade（一次）”；② 定时整轮在天天3上自动跑一次。
  */
 public final class FacadeTest {
 
     private static final String TAG = "FacadeTest";
     private static final String OP = "com.alipay.adexchange.ad.facade.xlightPlugin";
+
+    /** 自动触发的持久化一次性标记（Status 当日 flag，按账号、按天）。 */
+    public static final String AUTO_DONE_FLAG = "facadeAutoTestDone";
 
     /** 响应是约 200KB 的 JSON 字符串，全解析太重，正则找 playingBizId 更稳。 */
     private static final Pattern PLAYING_BIZ_ID = Pattern.compile("\"playingBizId\"\\s*:\\s*\"([^\"]+)\"");
@@ -35,10 +39,16 @@ public final class FacadeTest {
     private FacadeTest() {
     }
 
-    public static void runOnce() {
+    /**
+     * 调一次 facade 并记结论。
+     *
+     * @return true = 已收到响应并记了结论（PASS 或 FAIL 无 playingBizId），
+     * 此时进程内一次性保护与持久化标记都可置位；false = 响应为空或抛异常，未置位，允许重试
+     */
+    public static boolean runOnce() {
         if (done) {
             Log.i(TAG, "FacadeTest 已执行过一次，不再重复");
-            return;
+            return true;
         }
         String session = buildSession();
         String params = buildParams(session);
@@ -49,12 +59,12 @@ public final class FacadeTest {
         } catch (Throwable t) {
             // 不置 done，允许重试
             Log.i(TAG, "FacadeTest FAIL 账号=" + account + " session=" + session + " 原因=调用抛异常:" + t);
-            return;
+            return false;
         }
         if (resp == null || resp.isEmpty()) {
             // 不置 done，允许重试
             Log.i(TAG, "FacadeTest FAIL 账号=" + account + " session=" + session + " 原因=响应为空");
-            return;
+            return false;
         }
         done = true;
         Matcher m = PLAYING_BIZ_ID.matcher(resp);
@@ -67,6 +77,17 @@ public final class FacadeTest {
                     + " 原因=响应里无playingBizId " + extractCode(resp)
                     + " 响应长度=" + resp.length() + " 响应前500字符=" + head);
         }
+        return true;
+    }
+
+    /** 自动触发跑过了没有（持久化标记，按账号、按天）。 */
+    public static boolean autoDone() {
+        return Status.hasFlagToday(AUTO_DONE_FLAG);
+    }
+
+    /** 自动触发跑完且拿到响应后置位。 */
+    public static void markAutoDone() {
+        Status.flagToday(AUTO_DONE_FLAG);
     }
 
     /** session 现拼：u_ + 5 个随机小写字母数字 + _ + 毫秒时间戳的 16 进制（抓到的例子：u_vns48_1a22f9c8322）。 */

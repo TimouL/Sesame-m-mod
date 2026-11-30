@@ -61,6 +61,15 @@ public final class ExecContext {
         return keys != null && keys.contains(key);
     }
 
+    /**
+     * 是否定时整轮（未经过弹窗，selectedKeys == null）。
+     * <p>供“只能定时触发、手动执行绝不能跑”的一次性测试用（与
+     * {@link #isExplicitlySelected(String)} 互补）。
+     */
+    public static boolean isTimedRound() {
+        return INSTANCE.selectedKeys == null;
+    }
+
     /** 弹窗的「强制执行」：跳过当日已完成标记与状态检查 */
     public static boolean isForce() {
         return INSTANCE.force;
