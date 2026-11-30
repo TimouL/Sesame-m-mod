@@ -20,9 +20,12 @@ import java.util.Random;
  * 业务走 webgw HTTP 直连（gdbizweb.alipay-eco.com），不经 mobilegw RPC。
  * 会话每轮新建（authCode → getToken → query/key），token/key 不跨轮复用，与客户端行为一致。
  * <p>接口规格经真机抓包验证（2026-11-30，见 CHONGYA_AUTOTASK_DESIGN.md §1）。
- * 签名头（timestamp/nonce/sign）只用于签到与拉列表/查状态/查余额——报名不带签名：
- * 0.1836 报名带签名时 33 个全报 90910「缺少参数」，而小程序自己的报名请求头只有
- * Content-Type/userId/authorization；0.1838 起报名走不签名路径（设计未知点 #4 的实验）。
+ * 报名请求头（经真机抓包验证，2026-11-30 17:54:45 分身手动报名 AP10365749）：
+ * Content-Type、User-Agent、userId、authorization、timestamp、nonce、sign、authCode，
+ * 其中 authCode 头的值与 URL 里 ?authCode= 的值相同。
+ * 0.1836 报名带签名但缺 authCode 头，33 个全报 90910「缺少参数」；0.1838 去掉签名
+ * 仍缺 authCode 头，报 90909——缺的那个参数就是 authCode 头（0.1838 上机 30 次
+ * 报名每次的码都不同，缓存复用的猜想已证伪；签名算法本身没问题，签到/拉列表全天正常）。
  */
 public final class ChongYaHttp {
 
@@ -114,7 +117,12 @@ public final class ChongYaHttp {
         return httpRequest("POST", path, body, session.uid, session.token, session.key, true);
     }
 
-    /** 不签名 POST（返回原始响应字符串；报名专用——小程序报名只发 Content-Type/userId/authorization） */
+    /** 签名 POST + authCode 请求头（返回原始响应字符串；报名专用） */
+    public static String postRaw(Session session, String path, JSONObject body, String authCode) throws Exception {
+        return httpRequest("POST", path, body, session.uid, session.token, session.key, true, authCode);
+    }
+
+    /** 不签名 POST（返回原始响应字符串；保留作实验路径，当前报名已改回签名路径） */
     public static String postRawUnsigned(Session session, String path, JSONObject body) throws Exception {
         return httpRequest("POST", path, body, session.uid, session.token, null, false);
     }
@@ -159,8 +167,9 @@ public final class ChongYaHttp {
         body.put("taskCenId", TASK_CEN_ID);
         body.put("sceneId", SCENE_ID);
         body.put("acType", "");
-        // 报名走不签名路径（0.1836 带签名 33 个全报 90910「缺少参数」，见类注释）
-        return postRawUnsigned(session, "/gdbizweb/task/signup/V2?" + COMMON_QUERY + "&authCode=" + authCode, body);
+        // 报名走签名路径，并把本次现取的 authCode 以请求头 authCode 发出去（与手动抓包一致；
+        // 0.1836 缺这个头报 90910，0.1838 去签名仍缺这个头报 90909）
+        return postRaw(session, "/gdbizweb/task/signup/V2?" + COMMON_QUERY + "&authCode=" + authCode, body, authCode);
     }
 
     /** 查单个任务状态：POST /gdbizweb/task/status/query，body {taskId, taskRecordId, taskCenId, sceneId} */
@@ -180,6 +189,11 @@ public final class ChongYaHttp {
 
     private static String httpRequest(String method, String path, JSONObject body,
                                       String uid, String token, String key, boolean signed) throws Exception {
+        return httpRequest(method, path, body, uid, token, key, signed, null);
+    }
+
+    private static String httpRequest(String method, String path, JSONObject body,
+                                      String uid, String token, String key, boolean signed, String authCode) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(BASE + path).openConnection();
         conn.setRequestMethod(method);
         // 防外部网关挂起冻结任务线程（GameTask 同款约束）
@@ -195,6 +209,10 @@ public final class ChongYaHttp {
                 conn.setRequestProperty("userId", uid);
                 conn.setRequestProperty("authorization", token);
             }
+        }
+        if (authCode != null) {
+            // 报名专用：authCode 既在 URL query 里，也要以请求头单独发一份（手动抓包实证）
+            conn.setRequestProperty("authCode", authCode);
         }
         if (body != null) {
             conn.setDoOutput(true);
