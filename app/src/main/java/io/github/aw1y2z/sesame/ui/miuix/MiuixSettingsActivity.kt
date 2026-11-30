@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.graphics.Color
@@ -355,9 +356,11 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
 
                 // ============ 配置分组目录（两列卡片）============
                 // 除启用模块行外，目录入口改两列卡片；元素布局维持当前（左侧标题、右侧跳转图标 + 开关），
-                // 行高保持当前；向右箭头去掉，点卡片进页面；跳转图标缩小到 16dp。
+                // 向右箭头去掉，点卡片进页面；跳转图标缩小到 16dp。
                 // 标题 17sp、图标 22dp，同高同行；摘要在标题下面一行、从图标左边缘起、12sp，
                 // 没跑过显示「今日未执行」，跑过显示「已执行x轮」；BASE（基础）不显示摘要。
+                // 0.1844：所有卡片统一 58dp 高、内容垂直居中；标题行 24dp；摘要与标题行距 2dp；
+                // 开关视觉缩到 28×16dp（触摸区仍是 36dp）。
                 val groups = ModelGroup.values().filter { Model.getGroupModelConfig(it).isNotEmpty() }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     groups.chunked(2).forEach { pair ->
@@ -473,19 +476,26 @@ internal fun openAlipayApp(context: android.content.Context, url: String) {
 }
 
 /** 跳转图标按钮（分组行与字段行共用）：点击直达支付宝对应页面，不触发行本身的点击。
+ * 布局只占 36×24dp（标题行随之收窄），里层可点盒子 requiredSize 顶到 36×36dp、
+ * 上下各溢出 6dp，触摸区不变（与 CustomSmallSwitch 同款做法）。
  * @param iconSize 图标尺寸：字段行 19dp；目录两列卡片里 16dp（半宽格子省地方） */
 @Composable
 internal fun JumpToAlipayIcon(context: android.content.Context, url: String, iconSize: Dp = 19.dp) {
     Box(
-        modifier = Modifier.size(36.dp).clickable { openAlipayApp(context, url) },
+        modifier = Modifier.size(width = 36.dp, height = 24.dp),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = Icons.Filled.OpenInNew,
-            contentDescription = "在支付宝中打开",
-            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.size(iconSize)
-        )
+        Box(
+            modifier = Modifier.requiredSize(36.dp).clickable { openAlipayApp(context, url) },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.OpenInNew,
+                contentDescription = "在支付宝中打开",
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.size(iconSize)
+            )
+        }
     }
 }
 
@@ -498,21 +508,26 @@ internal fun JumpToAlipayIcon(context: android.content.Context, url: String, ico
 @Composable
 internal fun DynamicJumpToAlipayIcon(context: android.content.Context, userId: String?, group: ModelGroup, iconSize: Dp = 19.dp) {
     Box(
-        modifier = Modifier.size(36.dp).clickable {
-            if (userId.isNullOrEmpty()) {
-                ToastUtil.show(context, "请先选择账号")
-            } else {
-                HostBridge.send(context, "resolveJumpLink", userId, group.name, false)
-            }
-        },
+        modifier = Modifier.size(width = 36.dp, height = 24.dp),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = Icons.Filled.OpenInNew,
-            contentDescription = "在支付宝中打开",
-            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.size(iconSize)
-        )
+        Box(
+            modifier = Modifier.requiredSize(36.dp).clickable {
+                if (userId.isNullOrEmpty()) {
+                    ToastUtil.show(context, "请先选择账号")
+                } else {
+                    HostBridge.send(context, "resolveJumpLink", userId, group.name, false)
+                }
+            },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.OpenInNew,
+                contentDescription = "在支付宝中打开",
+                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.size(iconSize)
+            )
+        }
     }
 }
 
@@ -523,11 +538,10 @@ internal fun DynamicJumpToAlipayIcon(context: android.content.Context, userId: S
  * 拨动只调 setObjectValue() 写内存，落盘交给页面退出流程，与字段行一致。
  * <p>分组总开关只是一道门：拨动只改它自己的值，绝不改任何模块的 enable 值。
  *
- * <p>开关用单独画的 CustomSmallSwitch（44×26dp，Miuix 蓝，左右边距对称 3dp）：
+ * <p>开关用单独画的 CustomSmallSwitch（视觉 28×16dp，Miuix 蓝，左右边距对称 2dp）：
  * 之前 Miuix Switch 没有尺寸参数、用 scale(0.8f) 缩小，结果开启态白圆顶到轨道边、
- * 关闭态却留边距——缩放是 bug 根源，已弃用。外层盒子 36dp 高，与跳转图标盒子
- * 同高，行内垂直居中（之前开关盒子 28dp、图标盒子 36dp，父行顶对齐导致
- * 有跳转图标的行里开关偏上 4dp）。
+ * 关闭态却留边距——缩放是 bug 根源，已弃用。外层盒子 24dp 高（视觉轨道 16dp、
+ * 触摸区仍是 36dp，溢出部分在开关内部），与跳转图标盒子同高，行内垂直居中。
  *
  * @param showLabel 多模块组才显示模块名小标签，单模块组行标题已是模块名，不重复标
  */
@@ -552,9 +566,9 @@ private fun GroupEnableSwitch(
                 modifier = Modifier.padding(end = 2.dp)
             )
         }
-        // 外层盒子 36dp 高，与跳转图标盒子同高，行内垂直居中
+        // 外层盒子 24dp 高，与跳转图标盒子同高，行内垂直居中；开关自身的触摸区仍是 36dp
         Box(
-            modifier = Modifier.size(width = 44.dp, height = 36.dp),
+            modifier = Modifier.size(width = 44.dp, height = 24.dp),
             contentAlignment = Alignment.Center
         ) {
             CustomSmallSwitch(
@@ -569,9 +583,12 @@ private fun GroupEnableSwitch(
 }
 
 /**
- * 目录两列卡片里的一个分组格子（第 5 项，0.1843 微调）。
- * 布局：第一行是图标（22dp）+ 标题（17sp，与图标同高）+ 跳转图标（16dp）+ 入口行总开关；
- * 第二行是轮次摘要（12sp），起始位置和图标左边缘对齐，占整行宽度，保证完整显示。
+ * 目录两列卡片里的一个分组格子（第 5 项，0.1843 微调；0.1844 统一高度）。
+ * 布局：第一行是图标（22dp）+ 标题（17sp，与图标同高）+ 跳转图标（16dp）+ 入口行总开关，
+ * 标题行 24dp 高（开关视觉 28×16dp、触摸区仍是 36dp，跳转图标盒子同款）；
+ * 第二行是轮次摘要（12sp），起始位置和图标左边缘对齐，占整行宽度，保证完整显示，
+ * 与标题的行距 2dp。
+ * 所有卡片统一 58dp 高、内容垂直居中（BASE 只有标题行，也居中放，不补空白摘要行）。
  * BASE（基础）不是任务分组，不跑轮次，不显示摘要。
  * 摘要：没跑过显示「今日未执行」，跑过显示「已执行x轮」。
  * 点卡片进页面（无箭头）。
@@ -593,8 +610,10 @@ private fun GroupDirectoryCell(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 58.dp)
                 .clickable { onOpenGroup() }
-                .padding(horizontal = 10.dp, vertical = 10.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.Center
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -646,7 +665,7 @@ private fun GroupDirectoryCell(
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 4.dp)
+                    modifier = Modifier.padding(top = 2.dp)
                 )
             }
         }

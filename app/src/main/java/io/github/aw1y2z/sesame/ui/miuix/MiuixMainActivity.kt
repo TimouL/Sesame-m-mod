@@ -1149,6 +1149,28 @@ fun ConfigTab(activity: MiuixMainActivity) {
             closeCaptchaDialog = it
             activity.broadcastReloadConfig()
         }
+        // 「自动处理滑动/拼图验证」「解除登录账号数量限制」原先是基础设置页里的字段；
+        // 它俩都是全局配置（值在 config_common.json，不跟账号），0.1844 搬到这里，
+        // 基础里去掉（移动不复制）。行样式与自动切号入口行一致：标题 + 副标题 + 右边小开关。
+        // 读写走 AccountSwitchConfig（与自动切号行同款），上面每 3 秒刷新的 switchConfig 会带回来。
+        GlobalSwitchRow(
+            title = "自动处理滑动/拼图验证",
+            summary = "开启后自动识别并完成滑动与拼图验证，低版本走滑动手势，新版本走拼图截图识别",
+            checked = switchConfig.isAutoSlideCaptchaEnabled,
+            onCheckedChange = {
+                AccountSwitchConfig.setAutoSlideCaptchaEnabled(it)
+                switchConfig = AccountSwitchConfig.read()
+            }
+        )
+        GlobalSwitchRow(
+            title = "解除登录账号数量限制",
+            summary = "开启后保留本机全部登录账号记录，不再被账号管理页清理到 5 个；不解除服务端风控限制",
+            checked = switchConfig.isUnlockAccountLimitEnabled,
+            onCheckedChange = {
+                AccountSwitchConfig.setUnlockAccountLimitEnabled(it)
+                switchConfig = AccountSwitchConfig.read()
+            }
+        )
         // 自动切号入口：标题 + 副标题（账号数/启用状态/当前账号/下次切换）+ 同行总开关；
         // 点开关只开关，点行进切号配置页。只有一个账号时开关置灰不可开（点之提示），
         // 但仍能进配置页；开着时账号减到 1 个则开关自动关掉写回配置。
@@ -1302,6 +1324,10 @@ fun SettingsTab(activity: MiuixMainActivity) {
             title = "关于应用",
             onClick = { context.startActivity(Intent(context, MiuixAboutActivity::class.java)) }
         )
+        ArrowPreference(
+            title = "更新日志",
+            onClick = { context.startActivity(Intent(context, MiuixChangelogActivity::class.java)) }
+        )
     }
     Spacer(Modifier.height(16.dp))
 
@@ -1315,6 +1341,41 @@ fun BooleanSwitch(title: String, checked: Boolean, summary: String? = null, onCh
         checked = checked,
         onCheckedChange = onCheckedChange
     )
+}
+
+/** 模块功能里的全局开关行：标题 + 副标题 + 右边自定义小开关（与自动切号入口行同款样式）。
+ * 没有子页面，所以不用 ArrowPreference（箭头会误导人以为点进去有页面）；点开关只开关。 */
+@Composable
+fun GlobalSwitchRow(title: String, summary: String? = null, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onBackground
+            )
+            if (summary != null) {
+                Text(
+                    text = summary,
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        }
+        Box(
+            modifier = Modifier.size(width = 44.dp, height = 36.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            CustomSmallSwitch(
+                checked = checked,
+                onCheckedChange = onCheckedChange
+            )
+        }
+    }
 }
 
 @Composable

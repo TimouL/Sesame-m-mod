@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.runtime.Composable
@@ -26,12 +27,14 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 绘制与占位错开，开启态白圆顶到轨道边、关闭态却留边距。单独画就按真实尺寸画，
  * 两边边距严格对称。
  *
- * <p>尺寸 44×26dp：轨道圆角 13dp；白圆直径 20dp、上下左右各留 3dp；
- * 开启态轨道用 Miuix 蓝（主题 primary），关闭态用灰；白圆位置随动画在
- * 左右两个 3dp 边距之间滑动。外层盒子由调用方给到 36dp 高（与跳转图标盒子
- * 同高），行内垂直居中。
- *
- * <p>只用在分组目录入口行开关（和新的切号入口开关、启用模块行）；页内开关仍用 Miuix 的。
+ * <p>尺寸（0.1844）：视觉轨道 28×16dp（与跳转图标 glyph 同高），圆角 8dp；
+ * 白圆直径 12dp、上下左右各留 2dp；开启态轨道用 Miuix 蓝（主题 primary），
+ * 关闭态用灰；白圆位置随动画在左右两个 2dp 边距之间滑动。
+ * <p>视觉尺寸和触摸尺寸分开：外层盒子布局只占 44×24dp（标题行随之收窄），
+ * 里层可点盒子用 requiredSize 顶到 44×36dp、上下各溢出 6dp——Compose 的
+ * 命中测试按节点实际边界走、不裁剪到父级，所以溢出部分照样能点到；
+ * 溢出只发生在卡片内部（卡片上下各有 8dp 内边距），不会碰到别的卡片。
+ * 只用在分组目录入口行开关（和新的切号入口开关、启用模块行）；页内开关仍用 Miuix 的。
  *
  * @param onDisabledClick 置灰时点开关的回调（如单账号时点切号开关弹 Toast）；为空则置灰时不响应
  */
@@ -50,10 +53,11 @@ fun CustomSmallSwitch(
     val trackOn = MiuixTheme.colorScheme.primary
     val trackOff = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f)
     val trackColor = lerp(trackOff, trackOn, progress)
-    Box(modifier = modifier.size(width = 44.dp, height = 26.dp)) {
+    // 布局 44×24dp；里层可点盒子 requiredSize 顶到 44×36dp（上下各溢出 6dp），触摸区不变
+    Box(modifier = modifier.size(width = 44.dp, height = 24.dp), contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier
-                .size(width = 44.dp, height = 26.dp)
+                .requiredSize(width = 44.dp, height = 36.dp)
                 .alpha(if (enabled) 1f else 0.45f)
                 .toggleable(
                     value = checked,
@@ -63,7 +67,7 @@ fun CustomSmallSwitch(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(Modifier.size(width = 44.dp, height = 26.dp)) {
+            Canvas(Modifier.size(width = 28.dp, height = 16.dp)) {
                 val w = size.width
                 val h = size.height
                 val radius = h / 2f
@@ -71,8 +75,8 @@ fun CustomSmallSwitch(
                     color = trackColor,
                     cornerRadius = CornerRadius(radius, radius)
                 )
-                // 白圆：左右边距严格对称 3dp，开启/关闭都不贴边
-                val marginPx = 3.dp.toPx()
+                // 白圆：左右边距严格对称 2dp，开启/关闭都不贴边
+                val marginPx = 2.dp.toPx()
                 val thumbR = (h - marginPx * 2f) / 2f
                 val cx = marginPx + thumbR + progress * (w - marginPx * 2f - thumbR * 2f)
                 drawCircle(
@@ -83,10 +87,11 @@ fun CustomSmallSwitch(
             }
         }
         if (!enabled && onDisabledClick != null) {
-            // 置灰时盖一层透明可点区域：点一下走 onDisabledClick（如弹 Toast 说清原因）
+            // 置灰时盖一层透明可点区域：点一下走 onDisabledClick（如弹 Toast 说清原因），
+            // 覆盖范围与可点盒子一致（44×36dp）
             Box(
                 Modifier
-                    .matchParentSize()
+                    .requiredSize(width = 44.dp, height = 36.dp)
                     .clickable { onDisabledClick() }
             )
         }

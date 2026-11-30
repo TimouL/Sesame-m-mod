@@ -175,9 +175,9 @@ public class BaseModel extends Model {
         // 自动切换登录账号：全部是全局配置，值存在公共配置文件里。
         // 2026-12-01（0.1841）：已搬到「自动切号」专页（MiuixAccountSwitchActivity），
         // 不再出现在基础设置页；字段声明保留，专页直接取这些静态字段渲染。
-        // 自动滑块/拼图验证、解除账号数量限制：同样是全局配置
-        modelFields.addField(autoSlideCaptchaEnabled);
-        modelFields.addField(unlockAccountLimitEnabled);
+        // 自动滑块/拼图验证、解除账号数量限制：同样是全局配置，2026-12-01（0.1844）
+        // 搬到配置页「模块功能」卡片（MiuixMainActivity），基础里去掉（移动不复制）；
+        // 字段声明保留，运行时走 FeatureFlagStore → AccountSwitchConfig 读值，不依赖这里注册。
         return modelFields;
     }
     

@@ -96,7 +96,7 @@ fun AboutScreen(activity: MiuixAboutActivity) {
             CardColumn {
                 ArrowPreference(
                     title = "在 GitHub 查看源码",
-                    onClick = { openWebUrl(activity, "https://github.com/aw1y2z/Sesame-M") }
+                    onClick = { openWebUrl(activity, "https://github.com/TimouL/Sesame-m-mod") }
                 )
                 ArrowPreference(
                     title = "用户协议",

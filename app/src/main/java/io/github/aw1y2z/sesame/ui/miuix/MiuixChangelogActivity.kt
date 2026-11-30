@@ -1,0 +1,132 @@
+package io.github.aw1y2z.sesame.ui.miuix
+
+import android.os.Bundle
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/** 更新日志二级页：内置手写列表，不联网（提交信息是开发语言，不适合直接给用户看）。
+ * 最新版本在最上。发版时顺手在这里补一条；更早的版本只写从仓库历史核实过的，不编。 */
+class MiuixChangelogActivity : MiuixBaseActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setAppContent {
+            ChangelogScreen(this)
+        }
+    }
+}
+
+@Composable
+private fun ChangelogScreen(activity: MiuixChangelogActivity) {
+    Scaffold(
+        topBar = {
+            LogTopBar(
+                title = "更新日志",
+                onBack = { activity.finish() }
+            )
+        },
+        containerColor = MiuixTheme.colorScheme.surface
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(top = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            CHANGELOG.forEach { (version, items) ->
+                CardColumn {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = version,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MiuixTheme.colorScheme.onBackground
+                        )
+                        items.forEach { item ->
+                            Text(
+                                text = "• $item",
+                                fontSize = 14.sp,
+                                color = MiuixTheme.colorScheme.onBackground,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
+private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1844" to listOf(
+        "分组卡片统一高度，内容垂直居中；摘要和标题的行距收紧，卡片更矮一点",
+        "入口行开关缩小到和跳转图标一样高，触摸区域不变",
+        "跳转图标：查过新村、会员、金豆、神奇物种、绿色金融、AI 这几个分组，暂时没有可用的支付宝入口，这次没补上",
+        "「自动处理滑动/拼图验证」「解除登录账号数量限制」从基础搬到配置页模块功能",
+        "关于应用里的源码链接改成当前仓库",
+        "新增更新日志页"
+    ),
+    "0.1843" to listOf(
+        "分组目录微调：基础不显示轮次摘要",
+        "图标和标题一样高、放同一行，标题调大",
+        "摘要换行、从图标左边缘起，显示「今日未执行」/「已执行x轮」"
+    ),
+    "0.1842" to listOf(
+        "设置页重构：配置页新增自动切号入口和保活设置入口",
+        "分组目录改成两列卡片，带今日轮次；入口行开关改成自定义小开关",
+        "目录顶部新增「启用模块」行",
+        "搜索可以定位到设置项并高亮",
+        "新增风控任务日志"
+    ),
+    "0.1840" to listOf(
+        "新增奖励通知：游戏中心累计任务奖励领取成功会发一条通知",
+        "冲鸭每轮结束发一条汇总通知；点通知跳到对应页面"
+    ),
+    "0.1839" to listOf(
+        "冲鸭报名修复：补发 authCode 请求头，报名不再被拒"
+    ),
+    "0.1836" to listOf(
+        "新增冲鸭攒话费自动浏览任务：报名后等一会儿、查状态、核对到账"
+    ),
+    "0.1832" to listOf(
+        "保护分组新增总开关：入口行一个分组开关，关掉后保护和古树都不跑"
+    ),
+    "0.1830" to listOf(
+        "小号模式互斥：开启只收被复活能量时，收球方式和阈值置灰不可点"
+    ),
+    "0.1829" to listOf(
+        "新增小号模式：只收被复活能量；周一 07:00–08:00 森林静默",
+        "通知标题改成 smm 大号 / smm 小号"
+    ),
+    "0.1828" to listOf(
+        "保活搬到配置页模块功能区；新增无障碍唤醒和闹钟唤醒"
+    ),
+    "0.1823" to listOf(
+        "分组跳转改成动态解析：农场、海洋点图标时现查现跳"
+    ),
+    "0.1822" to listOf(
+        "游戏中心累计任务奖励自动领取：做满 18/25/30 次领 800/1500/2000 金币"
+    )
+)

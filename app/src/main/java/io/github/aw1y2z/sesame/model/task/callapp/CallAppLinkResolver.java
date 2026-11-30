@@ -21,7 +21,10 @@ import io.github.aw1y2z.sesame.util.Log;
  * <p>XR 的场景列表里还出现过 ANTFOREST_VITALITY_TASK / ANTFOREST_NORMAL_DRAW_TASK
  * （森林活力值/抽奖相关），未接分组映射，待真机验证解析结果后再决定。
  * STALL（新村）、MEMBER（会员）、GOLDENBEANS（金豆）、SPECIES（物种）暂无可用
- * sceneCode，不编造、不接。
+ * sceneCode，不编造、不接。0.1844 复查：GREEN_FINANCE（绿色金融）、ANSWER_AI
+ * 同样无可用 sceneCode/链接（查过 XR 的 AlipayThirdJumpTask.js 场景码列表、
+ * 全部已抓脚本的 queryCallAppSchema 调用点、以及 mod 里的 appId/链接常量，
+ * 均无）；BASE、OTHER 不设分组跳转，MAGIC_BOX 是综合型、跳转挂在子功能行上。
  * <p>解析优先级（XR 实证）：响应 success 为 true → channelLandingUrlLink → 遍历
  * schemaConfigList[]，每项先取 channelDeepLink 再取 channelMarketLink，第一个非空的用。
  * 响应可能包在 data 里，也可能直接在顶层，两层都查。完整 URL 永不记日志（可能带 token）。
