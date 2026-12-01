@@ -47,6 +47,7 @@ public class MagicBox extends ModelTask {
     private BooleanModelField gameCenterP2ESignIn;
     private BooleanModelField gameCenterP2ETask;
     private BooleanModelField gameCenterP2EGameBrowse;
+    private BooleanModelField gameCenterP2EMiniGame;
     private BooleanModelField gameCenterP2EMilestone;
     private BooleanModelField AutoMagicBoxP2eTaskList;
     private SelectModelField MagicBoxP2eTaskList;
@@ -78,6 +79,7 @@ public class MagicBox extends ModelTask {
         modelFields.addField(gameCenterP2ESignIn = new BooleanModelField("gameCenterP2ESignIn", "游戏中心 | 赚现金签到", false));
         modelFields.addField(gameCenterP2ETask = new BooleanModelField("gameCenterP2ETask", "游戏中心 | 赚现金任务", false));
         modelFields.addField(gameCenterP2EGameBrowse = new BooleanModelField("gameCenterP2EGameBrowse", "游戏中心 | 赚现金游戏时长任务", true).setDependsOn("gameCenterP2ETask"));
+        modelFields.addField(gameCenterP2EMiniGame = new BooleanModelField("gameCenterP2EMiniGame", "游戏中心 | 赚现金小游戏过关", false).setDependsOn("gameCenterP2ETask"));
         modelFields.addField(gameCenterP2EMilestone = new BooleanModelField("gameCenterP2EMilestone", "游戏中心 | 赚现金累计任务奖励", true).setDependsOn("gameCenterP2ETask"));
         modelFields.addField(AutoMagicBoxP2eTaskList = new BooleanModelField("AutoMagicBoxP2eTaskList", "游戏中心 | 赚现金自动黑名单", true).setDependsOn("gameCenterP2ETask"));
         modelFields.addField(MagicBoxP2eTaskList = new SelectModelField("MagicBoxP2eTaskList", "游戏中心 | 赚现金黑名单列表", new LinkedHashSet<>(), AlipayMagicBoxP2eTaskList::getList).setDependsOn("AutoMagicBoxP2eTaskList"));
@@ -123,7 +125,7 @@ public class MagicBox extends ModelTask {
             }
             if (gameCenterP2ETask.getValue() && ExecContext.isSelected("gameCenterP2ETask")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("游戏中心");
-                p2eDoViewTasks(ExecContext.isForce(), gameCenterP2EGameBrowse.getValue(), AutoMagicBoxP2eTaskList.getValue(), gameCenterP2EMilestone.getValue());
+                p2eDoViewTasks(ExecContext.isForce(), gameCenterP2EGameBrowse.getValue(), gameCenterP2EMiniGame.getValue(), AutoMagicBoxP2eTaskList.getValue(), gameCenterP2EMilestone.getValue());
             }
             if (chongyaSignIn.getValue() && ExecContext.isSelected("chongyaSignIn")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("冲鸭");
@@ -249,7 +251,7 @@ public class MagicBox extends ModelTask {
      * 分别领 800/1500/2000 金币，状态与领取参数全取自同一份任务列表。
      * 样本存档（{@link #dumpTaskListSample}）保留，供后续核对字段变化。
      */
-    public static void p2eDoViewTasks(boolean force, boolean gameBrowseEnabled, boolean autoBlackList, boolean milestoneEnabled) {
+    public static void p2eDoViewTasks(boolean force, boolean gameBrowseEnabled, boolean miniGameEnabled, boolean autoBlackList, boolean milestoneEnabled) {
         try {
             String listResp = MagicBoxRpcCall.p2eQueryTaskList();
             dumpTaskListSample(listResp);
@@ -313,7 +315,7 @@ public class MagicBox extends ModelTask {
             if (milestoneEnabled) {
                 p2eClaimMileStones(listResp);
             }
-            p2eDoGameTasks(listResp, gameBrowseEnabled);
+            p2eDoGameTasks(listResp, gameBrowseEnabled, miniGameEnabled);
             p2eSyncStatsFromServer();
         }
         catch (Throwable t) {
@@ -409,9 +411,11 @@ public class MagicBox extends ModelTask {
      * 悬浮球登记（gameP2eFloatingBallConsult，2026-11-28 抓包实证的客户端原生登记调用）
      * → 按登记响应下发的时长等待 → policy 探针重拉列表复核，翻 COMPLETED 才算成、下一轮领奖。
      * 若服务端实际按游戏引擎上报计时，完成不会翻转，实验自动落空、无副作用（登记本身只是登记）。
-     * 其余 GAME_TRAN_TASK / BONUS 是真实游戏进度（过关/订单/推图），不尝试。
+     * GAME_TRAN_TASK / BONUS 是真实游戏进度（过关/订单/推图）：开关开时走共享上报器
+     * （MiniGameReporter，0.1853 移植自 byff GameCenter）：按 appId + gameActionDesc 向厂商上报进度，
+     * 上报完同样以探针重拉列表复核（翻 COMPLETED 才算成、下一轮领奖）；开关关时继续跳过。
      */
-    public static void p2eDoGameTasks(String listResp, boolean gameBrowseEnabled) {
+    public static void p2eDoGameTasks(String listResp, boolean gameBrowseEnabled, boolean miniGameEnabled) {
         try {
             JSONArray gameList = p2eGameTaskList(listResp);
             if (gameList == null) {
@@ -442,6 +446,19 @@ public class MagicBox extends ModelTask {
                             null, () -> p2eAttemptGameBrowseTask(task, gameModuleId, status), Log::magicBox, site);
                     if (outcome == TaskAttemptPolicy.Outcome.DONE) {
                         //同轮领取（同平台任务）
+                        TaskAttemptPolicy.handle(P2E_GAME_KEY_PREFIX + taskId, title,
+                                () -> p2eReceiveTask(task, "玩一玩"), null, Log::magicBox, site);
+                    }
+                }
+                else if (miniGameEnabled && !isP2eBlackListed(title)
+                        && ("IN_COMPLETE".equals(status) || "SIGNUP_COMPLETED".equals(status) || "UN_SIGNUP".equals(status))
+                        && ("GAME_TRAN_TASK".equals(task.optString("taskType", "")) || "BONUS".equals(task.optString("taskType", "")))
+                        && "NORMAL".equals(task.optString("actionType", ""))) {
+                    // 0.1853：真实游戏进度任务（过关/订单/推图）走共享上报器向厂商报进度
+                    TaskAttemptPolicy.Outcome outcome = TaskAttemptPolicy.handle(P2E_GAME_KEY_PREFIX + taskId, title,
+                            null, () -> p2eAttemptMiniGameTask(task), Log::magicBox, site);
+                    if (outcome == TaskAttemptPolicy.Outcome.DONE) {
+                        //同轮领取（同平台任务/游戏时长任务）
                         TaskAttemptPolicy.handle(P2E_GAME_KEY_PREFIX + taskId, title,
                                 () -> p2eReceiveTask(task, "玩一玩"), null, Log::magicBox, site);
                     }
@@ -537,6 +554,46 @@ public class MagicBox extends ModelTask {
         }
         catch (Throwable t) {
             Log.err(TAG, "p2eAttemptGameBrowseTask err:", t);
+            return TaskAttemptPolicy.Outcome.RETRY;
+        }
+    }
+
+    /**
+     * 游戏进度任务完成尝试（0.1853）：胶水代码——从 P2E 游戏任务里抠出 appId + gameActionDesc，
+     * 调共享上报器 MiniGameReporter 向厂商报进度；完成与否以探针重拉列表复核为准（policy 管）。
+     * <p>门禁与 byff 的 GameCenter 一致：taskToken 为空的不报（BONUS 类任务常无 taskToken，
+     * 如疯狂来解压，byff 同样跳过）；游戏无已知上报通道的不报（当日不再试）。
+     * 上报成功但列表未翻 COMPLETED 时 policy 会把 DONE 改判 UNABLE（响应不可信），属正常复核。
+     */
+    private static TaskAttemptPolicy.Outcome p2eAttemptMiniGameTask(JSONObject task) {
+        String title = task.optString("title", task.optString("taskId", ""));
+        try {
+            String appId = task.optString("appId", "").trim();
+            String actionDesc = task.optString("gameActionDesc", "").trim();
+            if (appId.isEmpty() || actionDesc.isEmpty()) {
+                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#缺 appId/gameActionDesc，无法上报进度");
+                return TaskAttemptPolicy.Outcome.UNABLE;
+            }
+            if (task.optString("taskToken", "").trim().isEmpty()) {
+                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#无taskToken，跳过（当天不再试）");
+                return TaskAttemptPolicy.Outcome.UNABLE;
+            }
+            if (!io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter.supports(appId)) {
+                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#无已知厂商上报通道，跳过");
+                return TaskAttemptPolicy.Outcome.UNABLE;
+            }
+            io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter.Result result =
+                    io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter.reportMiniGame(
+                            appId, actionDesc, title, null, "MagicBoxP2eTaskList");
+            if (result.ok) {
+                Log.magicBox("游戏中心🪙玩一玩[" + title + "]#厂商进度已上报 " + result.done + "/" + result.need);
+                return TaskAttemptPolicy.Outcome.DONE;
+            }
+            Log.magicBox("游戏中心🪙玩一玩[" + title + "]#" + result.reason);
+            return result.unsupported ? TaskAttemptPolicy.Outcome.UNABLE : TaskAttemptPolicy.Outcome.RETRY;
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "p2eAttemptMiniGameTask err:", t);
             return TaskAttemptPolicy.Outcome.RETRY;
         }
     }

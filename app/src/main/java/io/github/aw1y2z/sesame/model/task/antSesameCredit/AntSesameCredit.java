@@ -64,6 +64,7 @@ public class AntSesameCredit extends ModelTask {
     private SelectModelField MemberCreditSesameTaskList;
     private BooleanModelField SesameGrowthBehavior;
     private BooleanModelField sesameTree;
+    private BooleanModelField sesameTreeMiniGame;
     private BooleanModelField sesameTreeAutoExchange;
     private SelectOneModelField sesameTreePrizeList;
     private SelectOneModelField sesameTreeExchangeStrategy;
@@ -82,6 +83,7 @@ public class AntSesameCredit extends ModelTask {
         modelFields.addField(MemberCreditSesameTaskList = new SelectModelField("MemberCreditSesameTaskList", "芝麻粒任务 | 黑名单列表", new LinkedHashSet<>(), AlipayMemberCreditSesameTaskList::getList).setDependsOn("AutoMemberCreditSesameTaskList"));
         modelFields.addField(sesameTravelogue = new BooleanModelField("sesameTravelogue", "芝麻粒 | 乐游记", false).setDescription("8500颗一个奖品/城市，每天可5个城市分别10次，每次消耗5颗"));
         modelFields.addField(sesameTree = new BooleanModelField("sesameTree", "芝麻树 | 拯救计划", false).setDescription("芝麻树拯救计划"));
+        modelFields.addField(sesameTreeMiniGame = new BooleanModelField("sesameTreeMiniGame", "芝麻树 | 游戏任务过关上报", false).setDependsOn("sesameTree").setDescription("做任务里“去玩小游戏通几关”这类任务时，向游戏厂商上报通关进度（与游戏中心小游戏过关同一套上报器）；关时这类任务按老办法只调完成接口"));
         // 0.1851：自动兑换不再依赖拯救计划，始终可见（用户 2026-12-01 决定）
         modelFields.addField(sesameTreeAutoExchange = new BooleanModelField("sesameTreeAutoExchange", "芝麻树 | 自动兑换", false).setDescription("自动兑换选中的商品，兑换后仍需手动购买付款"));
         modelFields.addField(sesameTreePrizeList = new SelectOneModelField("sesameTreePrizeList", "芝麻树 | 兑换商品", "", AlipaySesameTreePrizeList::getList).setDependsOn("sesameTreeAutoExchange").setDescription("树满 8 级时换选中的 1 份；有库存排前面"));
@@ -306,7 +308,7 @@ public class AntSesameCredit extends ModelTask {
             // 净化一次（主页字段名未实证：多个候选键都试，找不到就跳过）
             tryCleanSesameTree(home);
             // 任务列表：逐条处理，可做的 finish、可领的 receive
-            doSesameTreeTasks(treeComplete);
+            doSesameTreeTasks(treeComplete, sesameTreeMiniGame.getValue());
         } catch (Throwable t) {
             Log.err(TAG, "sesameTree err:", t);
         }
@@ -594,8 +596,11 @@ public class AntSesameCredit extends ModelTask {
         }
     }
 
-    /** 拉一次任务列表并逐条处理，最后重拉列表复核，汇总打一条日志。兑换不走任务列表（0.1852③），任务跑完后直接调兑换接口。 */
-    private void doSesameTreeTasks(boolean treeComplete) {
+    /** 拉一次任务列表并逐条处理，最后重拉列表复核，汇总打一条日志。兑换不走任务列表（0.1852③），任务跑完后直接调兑换接口。
+     * <p>0.1853：游戏任务（taskMaterial.jumpUrl 里带 appId、subTitle 是“通N关”）在开关开时先走共享上报器
+     * （MiniGameReporter）向厂商报进度，报成了再调完成接口；报不成（无通道/登录失败）本轮跳过完成调用，
+     * 等下一轮再试——没进度调完成接口也是白调。开关关时与老版本一致，直接调完成接口。 */
+    private void doSesameTreeTasks(boolean treeComplete, boolean miniGameEnabled) {
         try {
             JSONArray tasks = fetchSesameTreeTasks();
             int finished = 0;
@@ -619,6 +624,11 @@ public class AntSesameCredit extends ModelTask {
                         }
                         TimeUtil.sleep(300);
                     } else if ("finish".equals(action)) {
+                        // 游戏任务：先上报进度，成了再调完成接口
+                        if (miniGameEnabled && !reportSesameTreeMiniGame(task)) {
+                            skipped++;
+                            continue;
+                        }
                         String resp = AntSesameCreditRpcCall.finishSesameTreeTask(taskId);
                         if (resp != null && !resp.isEmpty()) {
                             finished++;
@@ -650,6 +660,53 @@ public class AntSesameCredit extends ModelTask {
             Log.other("芝麻树🌳完成" + finished + "个，领取" + received + "个" + (remain > 0 ? "，仍有" + remain + "个待处理" : ""));
         } catch (Throwable t) {
             Log.err(TAG, "sesameTreeTasks err:", t);
+        }
+    }
+
+    /**
+     * 芝麻树游戏任务的胶水代码（0.1853）：从 taskMaterial 里抠游戏身份与动作——
+     * jumpUrl 里的 appId（如打个螺丝 2021005139650112、这关我很行 2021005132680209），
+     * subTitle 里的动作描述（如“通2关”“通3关”）——调共享上报器 MiniGameReporter 报进度。
+     * <p>返回值 true=可以继续调完成接口（不是游戏任务 / 游戏无上报通道时沿用老办法 / 上报成功）；
+     * false=本轮跳过完成调用（上报失败，等下一轮再试）。
+     * <p>实证（2026-12-01 分身抓包）：游戏任务的 taskMaterial 确实带 jumpUrl（含 appId）与
+     * subTitle（含“通N关”），映射是直接的，不用猜参数。
+     */
+    private boolean reportSesameTreeMiniGame(JSONObject task) {
+        try {
+            JSONObject material = task.optJSONObject("taskMaterial");
+            if (material == null) {
+                return true;
+            }
+            String jumpUrl = material.optString("jumpUrl", "");
+            String appId = "";
+            if (!jumpUrl.isEmpty()) {
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("appId=(\\d+)").matcher(jumpUrl);
+                if (m.find()) {
+                    appId = m.group(1);
+                }
+            }
+            if (appId.isEmpty()) {
+                return true;
+            }
+            String title = sesameTreeTaskTitle(task);
+            if (!io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter.supports(appId)) {
+                Log.i(TAG, "芝麻树游戏任务[" + title + "]#无已知厂商上报通道，按老办法调完成接口");
+                return true;
+            }
+            String actionDesc = material.optString("subTitle", "");
+            io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter.Result result =
+                    io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter.reportMiniGame(
+                            appId, actionDesc, title, null, "MemberCreditSesameTaskList");
+            if (result.ok) {
+                Log.i(TAG, "芝麻树游戏任务[" + title + "]#厂商进度已上报 " + result.done + "/" + result.need);
+                return true;
+            }
+            Log.i(TAG, "芝麻树游戏任务[" + title + "]#" + result.reason + "，本轮跳过完成调用");
+            return false;
+        } catch (Throwable t) {
+            Log.err(TAG, "sesameTreeMiniGame err:", t);
+            return false;
         }
     }
 

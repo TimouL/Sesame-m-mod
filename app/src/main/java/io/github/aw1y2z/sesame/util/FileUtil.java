@@ -631,6 +631,11 @@ public class FileUtil {
     public static File getTreeIdMapFile() {
         return getFile(MAIN_DIRECTORY_FILE, "tree.json");
     }
+
+    /** 游戏任务适配表（MiniGameTaskTable），与 MiniGameTask.json 平级；缺失/损坏时由默认表重建。0.1853 随 MiniGameTaskTable 从 byff/Sesame-M 移植。 */
+    public static File getMiniGameTaskTableFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "MiniGameTaskTable.json");
+    }
     
     public static File getReserveIdMapFile() {
         return getFile(MAIN_DIRECTORY_FILE, "reserve.json");
