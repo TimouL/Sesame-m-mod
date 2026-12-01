@@ -64,6 +64,18 @@ private fun DebugPage(activity: MiuixDebugActivity) {
                 )
             }
             Spacer(Modifier.height(16.dp))
+            SmallTitle(text = "handleTask 链")
+            CardColumn {
+                ArrowPreference(
+                    title = "测试逛一逛美团",
+                    summary = "对美团任务跑 XR 的 handleTask 链（query 取 token → notify 回告完成），重拉列表核对是否 FINISHED，结果记入日志",
+                    onClick = {
+                        HostBridge.send(context, "debugHandleTask", null, null, "逛一逛美团领福利", false)
+                        ToastUtil.show(context, "已发送，稍后看日志")
+                    }
+                )
+            }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

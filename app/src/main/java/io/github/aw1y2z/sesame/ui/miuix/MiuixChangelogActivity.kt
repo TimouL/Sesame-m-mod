@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1858" to listOf(
+        "功能调试新增「测试逛一逛美团」：对美团任务跑 XR 的 handleTask 链（query 取 token → notify 回告完成），验证浏览任务能否不靠伪申报做成，结果记入日志"
+    ),
     "0.1857" to listOf(
         "农场新增丰收扩展任务：interaction.create（BABA_FARM_EXPAND_FEEDS）→ finish，每次 1000g、每天 5 次，纯协议不用开页面（开关「丰收扩展」，默认开）"
     ),

@@ -148,7 +148,7 @@ public class ApplicationHook extends XposedModule {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage"));
+            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -1774,6 +1774,16 @@ public class ApplicationHook extends XposedModule {
                         Log.printStackTrace(TAG, th);
                     }
                 }, "Sesame-DebugQueryPackage").start();
+                return null;
+            case "debugHandleTask":
+                // 功能调试页手动触发：对指定农场任务跑 XR 的 handleTask 链，结果记日志；data 为任务名，空时默认美团
+                new Thread(() -> {
+                    try {
+                        io.github.aw1y2z.sesame.model.task.callapp.HandleTaskDebugCall.testHandleTask(data);
+                    } catch (Throwable th) {
+                        Log.printStackTrace(TAG, th);
+                    }
+                }, "Sesame-DebugHandleTask").start();
                 return null;
             default:
                 return "unknown op";
