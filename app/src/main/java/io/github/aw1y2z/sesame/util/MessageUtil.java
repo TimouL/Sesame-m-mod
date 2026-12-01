@@ -426,7 +426,7 @@ public class MessageUtil {
         BLACKLIST_LIST_TARGETS.put("AntSportsTaskList", new String[]{"AntSports", "运动任务"});
         BLACKLIST_LIST_TARGETS.put("AntMemberTaskList", new String[]{"AntMember", "会员任务"});
         BLACKLIST_LIST_TARGETS.put("AntMemberAdTaskList", new String[]{"AntMember", "会员广告任务"});
-        BLACKLIST_LIST_TARGETS.put("MemberCreditSesameTaskList", new String[]{"AntMember", "会员芝麻信用任务芝麻粒"});
+        BLACKLIST_LIST_TARGETS.put("MemberCreditSesameTaskList", new String[]{"AntSesameCredit", "芝麻信用任务芝麻粒"});
         BLACKLIST_LIST_TARGETS.put("MagicBoxP2eTaskList", new String[]{"MagicBox", "魔盒赚现金任务"});
         BLACKLIST_LIST_TARGETS.put("WanzhuanTaskList", new String[]{"MagicBox", "魔盒玩赚任务"});
         BLACKLIST_LIST_TARGETS.put("ChongyaTaskList", new String[]{"MagicBox", "魔盒冲鸭任务"});
@@ -448,7 +448,7 @@ public class MessageUtil {
         PRESET_BLACKLIST.put("AntOrchard|AntOrchardTaskList", setOf(
                 "完成1笔旧衣回收", "完成1单手机数码回收"));
         // 芝麻粒：仍预置拉黑的只剩真实交易/履约类（下单/租赁/订酒店/回收/雇佣/付钱/查车）
-        PRESET_BLACKLIST.put("AntMember|MemberCreditSesameTaskList", setOf(
+        PRESET_BLACKLIST.put("AntSesameCredit|MemberCreditSesameTaskList", setOf(
                 "用额度免押金下单", "去租赁下单", "芝麻租赁下单得芝麻粒", "去飞猪订酒店",
                 "0.1元起租会员攒粒", "9.9元抢租3天大疆", "1分起囤神券茶咖美食", "完成旧衣回收得现金",
                 "去雇佣芝麻大表鸽", "送你10.6元支付红包", "一键查询爱车估值"));
@@ -869,7 +869,7 @@ public class MessageUtil {
         // 芝麻粒游戏/浏览/签到类：服务端对 taskFeedback 不校验是否真参与过，未报名任务一发即 success
         // ⇒ 原先"预置拉黑"的这些条目全部释放，交给任务循环自动完成；
         // 保留预置的只剩真实交易/履约类（下单/租赁/订酒店/回收/雇佣/付钱/查车）
-        RELEASED_DEFAULTS.put("AntMember|MemberCreditSesameTaskList", new String[]{
+        RELEASED_DEFAULTS.put("AntSesameCredit|MemberCreditSesameTaskList", new String[]{
                 "去玩小游戏", "去玩这城有良田", "去玩三国冰河时代", "去玩青云诀之伏魔", "去玩龙迹之城",
                 "去玩智商乐消消", "去玩挪了个箭", "去玩斗破苍穹", "去玩灵画师", "去玩浪漫餐厅",
                 "去玩烈焰觉醒", "去玩时光杂货店", "玩小游戏30秒", "玩任意游戏30秒", "玩30秒三国冰河时代",

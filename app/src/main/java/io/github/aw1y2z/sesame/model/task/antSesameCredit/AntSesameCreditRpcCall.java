@@ -1,0 +1,236 @@
+package io.github.aw1y2z.sesame.model.task.antSesameCredit;
+
+import org.json.JSONArray;
+
+import io.github.aw1y2z.sesame.hook.ApplicationHook;
+import io.github.aw1y2z.sesame.util.StringUtil;
+
+/**
+ * 芝麻信用 RPC（从 AntMemberRpcCall 原样移入：芝麻粒领取 / 攒芝麻分进度 / 芝麻树）。
+ * <p>方法名、参数、请求体与原版一致，只换了所属类；AntMember 侧已删除这些方法。
+ */
+public class AntSesameCreditRpcCall {
+
+    /**
+     * 查询可收取的芝麻粒
+     *
+     * @return 结果
+     */
+    public static String queryCreditFeedback() {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmcustprod.biz.rpc.home.creditaccumulate.api.CreditAccumulateRpcManager.queryCreditFeedback", "[{\"queryPotential\":false,\"size\":20,\"status\":\"UNCLAIMED\"}]");
+    }
+
+    /**
+     * 芝麻信用首页
+     *
+     * @return 结果
+     */
+    public static String queryHome() {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmcustprod.biz.rpc.home.api.HomeV8RpcManager.queryHome",
+                "[{\"invokeSource\":\"zmHome\",\"miniZmGrayInside\":\"\",\"version\":\"week\"}]");
+    }
+
+    /**
+     * 查询芝麻分进度任务列表
+     * @return RPC响应
+     */
+    public static String queryGrowthBehaviorToDoList() {
+        String requestData = "[{\"guideBehaviorId\":\"yuebao_7d\",\"invokeVersion\":\"1.0.2025.10.27\",\"switchNewPage\":true}]";
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmcustprod.biz.rpc.growthbehavior.apiGrowthBehaviorRpcManager.queryToDoList", requestData);
+    }
+
+    /**
+     * 接受/开启一个行为任务
+     * @param behaviorId 任务ID
+     * @return RPC响应
+     */
+    public static String openBehaviorCollect(String behaviorId) {
+        String requestData = "[{\"behaviorId\":\"" + behaviorId + "\"}]";
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmcustprod.biz.rpc.growthbehavior.apiGrowthBehaviorRpcManager.openBehaviorCollect", requestData);
+    }
+
+    /**
+     * 查询视频答题的题目信息
+     * @return RPC响应
+     */
+    public static String queryDailyQuiz(String behaviorId) {
+        String requestData = "[{\"behaviorId\":\""+behaviorId+"\"}]";
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmcustprod.biz.rpc.growthtask.api.GrowthTaskRpcManager.queryDailyQuiz", requestData);
+    }
+
+    /**
+     * 提交视频答题的答案
+     * @param bizDate 从queryDailyQuiz获取的bizDate
+     * @param questionId 问题ID
+     * @param answerId 选择的答案ID
+     * @return RPC响应
+     */
+    public static String pushDailyQuizAnswer(String behaviorId,long bizDate,String answerId, String questionId, String answerStatus) {
+        String extInfo = "{\"answerId\":\"" + answerId + "\",\"answerStatus\":\""+answerStatus+"\",\"questionId\":\"" + questionId + "\"}";
+        String requestData = "[{\"behaviorId\":\""+behaviorId+"\",\"bizDate\":" + bizDate + ",\"extInfo\":" + extInfo + "}]";
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmcustprod.biz.rpc.growthtask.api.GrowthTaskRpcManager.pushDailyTask", requestData);
+    }
+
+    /**
+     * 查询当前可领取的进度球
+     * @return RPC响应
+     */
+    public static String queryScoreProgress() {
+        String requestData = "[{\"needTotalProcess\":\"TRUE\",\"queryGuideInfo\":true,\"switchNewPage\":true}]";
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmcustprod.biz.rpc.home.api.HomeV8RpcManager.queryScoreProgress", requestData);
+    }
+
+    /**
+     * 收集一个或多个进度球
+     * @param ballIdList 包含一个或多个进度球ID的JSONArray
+     * @return RPC响应
+     */
+    public static String collectProgressBall(JSONArray ballIdList) {
+        if (ballIdList == null || ballIdList.length() == 0) {
+            return "{\"success\":false, \"resultView\":\"ballIdList为空\"}";
+        }
+        String requestData = "[{\"ballIdList\":" + ballIdList.toString() + "}]";
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmcustprod.biz.rpc.growthbehavior.apiGrowthBehaviorRpcManager.collectProgressBall", requestData);
+    }
+
+    public static String collectCreditFeedback(String creditFeedbackId) {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmcustprod.biz.rpc.home.creditaccumulate.api.CreditAccumulateRpcManager.collectCreditFeedback", "[{\"collectAll\":false,\"creditFeedbackId\":\"" + creditFeedbackId + "\",\"status\":\"UNCLAIMED\"}]");
+    }
+
+    /**
+     * 芝麻签到 - 通用完成接口（芝麻粒/炼金等）
+     * 对应: com.antgroup.zmxy.zmmemberop.biz.rpc.pointtask.CheckInTaskRpcManager.completeTask
+     *
+     * @param checkInDate yyyyMMdd
+     * @param sceneCode   "zml" 对应芝麻粒福利签到, "alchemy" 对应芝麻炼金签到
+     */
+    public static String zmCheckInCompleteTask(String checkInDate, String sceneCode) {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.pointtask.CheckInTaskRpcManager.completeTask", "[{\"checkInDate\":\"" + checkInDate + "\",\"sceneCode\":\"" + sceneCode + "\"}]");
+    }
+
+    /**
+     * 获取芝麻信用任务列表
+     */
+    public static String CreditAccumulateStrategyRpcManager() {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.creditaccumulate.CreditAccumulateStrategyRpcManager.queryListV3", "[{}]");
+    }
+
+    /**
+     * 芝麻信用领取任务
+     */
+    public static String joinSesameTask(String taskTemplateId) {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.promise.PromiseRpcManager.joinActivity", "[{\"chInfo\":\"seasameList\",\"joinFromOuter\":false,\"sceneCode\":\"zml\",\"templateId\":\"" + taskTemplateId + "\"}]");
+    }
+
+    /**
+     * 芝麻信用 pushActivity：须带 recordId 推完记录；extCheck 通常传空。
+     */
+    public static String finishSesameTask(String recordId, String extCheck) {
+        String body = StringUtil.isEmpty(extCheck)
+                ? "[{\"recordId\":\"" + recordId + "\"}]"
+                : "[{\"promiseActivityExtCheck\":\"" + extCheck + "\",\"recordId\":\"" + recordId + "\"}]";
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.promise.PromiseRpcManager.pushActivity", body);
+    }
+
+    /**
+     * 一键收取芝麻粒
+     */
+    public static String collectAllCreditFeedback() {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmcustprod.biz.rpc.home.creditaccumulate.api.CreditAccumulateRpcManager.collectCreditFeedback", "[{\"collectAll\":true,\"status\":\"UNCLAIMED\"}]");
+    }
+
+    public static String alchemyQueryCheckIn(String scenecode) {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.pointtask.CheckInTaskRpcManager.queryTaskLists", "[{\"sceneCode\":\"" + scenecode + "\",\"version\":\"2025-10-22\"}]");
+    }
+
+    /**
+     * 获取芝麻信用任务列表
+     */
+    public static String queryAvailableSesameTask() {
+        String requestData = "[{\"chInfo\":\"ch_zmxy_zmlsy__chsub_zmsy_jingangwei_lianjin\",\"deliverStatus\":\"\",\"deliveryTemplateId\":\"\",\"sceneCode\":\"DAILY_MUST_DO_CARD\",\"searchGuidePopFlag\":true,\"searchSubscribeTask\":true,\"version\":\"new\"}]";
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.creditaccumulate.CreditAccumulateStrategyRpcManager.queryListV3", requestData);
+    }
+
+    /**
+     * 芝麻信用任务反馈：受理，不等于完成；报文 bizType 固定为 LIFE_RECORD。
+     */
+    public static String feedBackSesameTaskNew(String taskTemplateId) {
+        String requestData = "[{\"actionType\":\"TO_COMPLETE\",\"bizType\":\"LIFE_RECORD\""
+                + ",\"sceneCode\":\"zml\",\"templateId\":\"" + taskTemplateId + "\",\"version\":\"new\"}]";
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.creditaccumulate.CreditAccumulateStrategyRpcManager.taskFeedback", requestData);
+    }
+
+    /**
+     * 查询「最近一次操作任务」：join 被 {@code PROMISE_HAS_PROCESSING_TEMPLATE}（存在进行中的生活记录）拒绝时，
+     * 用它取回那条记录的 {@code recordId} 继续推完。
+     */
+    public static String queryLastOperateTask() {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.creditaccumulate.CreditAccumulateStrategyRpcManager.queryLastOperateTask", "[{\"version\":\"new\"}]");
+    }
+
+    /**
+     * 芝麻树通用触发器
+     * @param operation 操作类型
+     * @param extInfoJson 额外信息JSON字符串
+     * @return RPC响应
+     */
+    private static String sesameTreeTrigger(String operation, String extInfoJson) {
+        String playInfo = "SwbtxJSo8OOUrymAU%2FHnY2jyFRc%2BkCJ3";
+        String refer = "https://render.alipay.com/p/yuyan/180020010001269849/zmTree.html?caprMode=sync&chInfo=chInfo=ch_zmzltf__chsub_xinyongsyyingxiaowei";
+        String requestData = String.format("[{\"operation\":\"%s\",\"playInfo\":\"%s\",\"refer\":\"%s\",\"extInfo\":%s}]",
+                operation, playInfo, refer, extInfoJson);
+        return ApplicationHook.requestString("alipay.promoprod.play.trigger", requestData);
+    }
+
+    /**
+     * 获取芝麻树主页信息
+     * @return RPC响应
+     */
+    public static String getSesameTreeHomePage() {
+        return sesameTreeTrigger("ZHIMA_TREE_HOME_PAGE", "{}");
+    }
+
+    /**
+     * 获取芝麻树任务列表
+     * @return RPC响应
+     */
+    public static String getSesameTreeTaskList() {
+        String extInfo = "{\"batchId\":\"\",\"chInfo\":\"ch_zmzltf__chsub_xinyongsyyingxiaowei\"}";
+        return sesameTreeTrigger("RENT_GREEN_TASK_LIST_QUERY", extInfo);
+    }
+
+    /**
+     * 净化芝麻树（通过点击按钮，消耗净化次数）
+     * @return RPC响应
+     */
+    public static String cleanSesameTreeByClick() {
+        String extInfo = "{\"clickNum\":\"1\",\"treeCode\":\"ZHIMA_TREE\"}";
+        return sesameTreeTrigger("ZHIMA_TREE_CLEAN_AND_PUSH", extInfo);
+    }
+
+    /**
+     * 完成芝麻树任务
+     * @param taskId 任务ID
+     * @return RPC响应
+     */
+    public static String finishSesameTreeTask(String taskId) {
+        String chInfo = "ch_zmzltf__chsub_xinyongsyyingxiaowei";
+        String extInfo = String.format(
+                "{\"chInfo\":\"%s\",\"stageCode\":\"send\",\"taskId\":\"%s\"}",
+                chInfo, taskId);
+        return sesameTreeTrigger("RENT_GREEN_TASK_FINISH", extInfo);
+    }
+
+    /**
+     * 领取芝麻树任务奖励
+     * @param taskId 任务ID
+     * @return RPC响应
+     */
+    public static String receiveSesameTreeTaskReward(String taskId) {
+        String chInfo = "ch_zmzltf__chsub_xinyongsyyingxiaowei";
+        String extInfo = String.format(
+                "{\"chInfo\":\"%s\",\"stageCode\":\"receive\",\"taskId\":\"%s\"}",
+                chInfo, taskId);
+        return sesameTreeTrigger("RENT_GREEN_TASK_FINISH", extInfo);
+    }
+}

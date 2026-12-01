@@ -19,6 +19,7 @@ public enum ModelGroup {
     , GOLDENBEANS("GOLDENBEANS", "金豆", "svg/group/goldenbeans.svg")
     , SPORTS("SPORTS", "运动", "svg/group/sports.svg")
     , MEMBER("MEMBER", "会员", "svg/group/member.svg")
+    , SESAME_CREDIT("SESAME_CREDIT", "芝麻信用", "svg/group/member.svg")
     , GREEN_FINANCE("GREEN_FINANCE", "经营", "svg/group/other.svg")
     , ANSWER_AI("ANSWER_AI", "AI答", "svg/group/other.svg")
     , MAGIC_BOX("MAGIC_BOX", "魔盒", "svg/group/other.svg")

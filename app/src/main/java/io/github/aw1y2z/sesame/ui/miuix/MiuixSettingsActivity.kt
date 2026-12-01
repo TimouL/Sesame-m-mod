@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Store
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.Waves
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -452,6 +453,7 @@ private val GROUP_JUMP_URLS: Map<ModelGroup, String> = mapOf(
     ModelGroup.PROTECT to "alipays://platformapi/startapp?appId=60000002", // 保护地入口在蚂蚁森林内
     ModelGroup.FARM to "alipays://platformapi/startapp?appId=66666674", // 蚂蚁庄园
     ModelGroup.SPORTS to "alipays://platformapi/startapp?appId=20000869", // 支付宝运动
+    ModelGroup.SESAME_CREDIT to "alipays://platformapi/startapp?appId=2021003125697844&url=https%3A%2F%2Frender.alipay.com%2Fp%2Fyuyan%2F180020010001206742%2Findex.html%3FcaprMode%3Dsync%26panelActiveTab%3DBEHAVIOR%26chInfo%3Dch_xyshclubout__chsub_zmxysylc&startMultApp=NO", // 芝麻信用首页（XR 6005 同款）
 )
 
 /**
@@ -462,6 +464,12 @@ private val GROUP_JUMP_URLS: Map<ModelGroup, String> = mapOf(
 internal val FIELD_JUMP_URLS: Map<String, String> = mapOf(
     "gameCenterP2ESignIn" to "alipays://platformapi/startapp?appId=2021003125685383&url=https%3A%2F%2Frender.alipay.com%2Fp%2Fyuyan%2F180020010001206617%2Findex.html%3FcaprMode%3Dsync%26fullPlayToEarn%3Dtrue%26tab%3Dp2e&chInfo=yxzx_mc_xiutxz04&startMultApp=NO",
     "gameCenterP2ETask" to "alipays://platformapi/startapp?appId=2021003125685383&url=https%3A%2F%2Frender.alipay.com%2Fp%2Fyuyan%2F180020010001206617%2Findex.html%3FcaprMode%3Dsync%26fullPlayToEarn%3Dtrue%26tab%3Dp2e&chInfo=yxzx_mc_xiutxz04&startMultApp=NO",
+    "collectSesame" to "alipays://platformapi/startapp?appId=2021003124661203&url=https%3A%2F%2Frender.alipay.com%2Fp%2Fyuyan%2F180020010001206385%2Findex.html%3FcaprMode%3Dsync&adaptManufacturer=ANDROID&widgetBizScene=SMART_ZHIMA_ZML_COLLECT&widgetModelType=WIDGET_SMART_ZHIMA_ANDROID&widgetCardCode=ZML_COLLECT&sceneCode=KF_CHANGSHANG&partnerId=ch_android_widget&chInfo=ch_android_widget_smart_zhima&enableKeepAlive=NO&appInfoInBg=YES", // 芝麻粒领取（XR 6001；已去掉 XR 用户的 shareUserId 与一次性的 widgetRefreshTraceId）
+    "SesameGrowthBehavior" to "alipays://platformapi/startapp?appId=2021003125697844&url=https%3A%2F%2Frender.alipay.com%2Fp%2Fyuyan%2F180020010001206742%2Findex.html%3FcaprMode%3Dsync%26panelActiveTab%3DBEHAVIOR%26chInfo%3Dch_xyshclubout__chsub_zmxysylc&startMultApp=NO", // 攒芝麻分进度（XR 6005，芝麻信用 BEHAVIOR 页）
+    "sesameTree" to "https://ur.alipay.com/_2B7PUWqdwg37T6uv924DTQ", // 芝麻树（XR 6007 短链原样）
+    "sesameTreeAutoExchange" to "https://ur.alipay.com/_2B7PUWqdwg37T6uv924DTQ", // 芝麻树自动兑换（同上，芝麻树页内兑换）
+    "sesameTravelogue" to "alipays://platformapi/startapp?appId=2018073060792690&page=pages%2Fsesame-dog-play-page%2Findex&ReferContainerRtStartId=", // 芝麻粒乐游记（XR 6021 同款）
+    "goldenBeansAutoSesameExchange" to "alipays://platformapi/startapp?appId=2021003124661203&url=https%3A%2F%2Frender.alipay.com%2Fp%2Fyuyan%2F180020010001206385%2Falchemy.html%3FcaprMode%3Dsync%26activeType%3D%26templateId%3D%26chInfo%3Dch_zmxy_lianjin__chsub_zmsy_yinxiaoentrance%26chCategory%3D%26chStrategy%3D&chInfo=ch_zmxy_lianjin__chsub_zmsy_yinxiaoentrance&ReferContainerRtStartId=", // 芝麻粒炼金（XR 6008；字段在金豆模块不动，只补跳转）
 )
 
 /** 用 scheme 打开支付宝内的页面（模块 App 进程直接发 Intent，支付宝未装/被拦时提示） */
@@ -690,6 +698,7 @@ private fun groupIcon(group: ModelGroup): ImageVector = when (group) {
     ModelGroup.GOLDENBEANS -> Icons.Filled.MonetizationOn
     ModelGroup.SPORTS -> Icons.Filled.DirectionsRun
     ModelGroup.MEMBER -> Icons.Filled.CardMembership
+    ModelGroup.SESAME_CREDIT -> Icons.Filled.Verified
     ModelGroup.GREEN_FINANCE -> Icons.Filled.AccountBalance
     ModelGroup.ANSWER_AI -> Icons.Filled.Quiz
     ModelGroup.MAGIC_BOX -> Icons.Filled.CardGiftcard

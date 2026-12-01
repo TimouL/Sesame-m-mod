@@ -80,6 +80,12 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1849" to listOf(
+        "新增「芝麻信用」分组：芝麻粒领取、攒芝麻分进度从会员搬过来",
+        "新增芝麻树：自动做任务领奖励，可选自动兑换",
+        "新增芝麻粒乐游记：自动游玩领芝麻粒",
+        "芝麻信用分组和相关功能行新增跳转图标，点它直达支付宝对应页面"
+    ),
     "0.1848" to listOf(
         "新增农场 500 任务：每轮自动拿活动肥料，500g 和 1000g 的卡都领，每轮只汇总一条日志",
         "保活齿轮移到「保活」标题后面，大小和标题文字一致",
