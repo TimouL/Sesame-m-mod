@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1866" to listOf(
+        "农场 handleTask 按 XR 完整分发补齐：取链接补上 taskJumpUrl（顶层 targetUrl → 顶层 taskJumpUrl → taskDisplayConfig.targetUrl → taskDisplayConfig.taskJumpUrl），以前漏读这个字段、浏览任务一次都没走成 handleTask 的问题修好；其余行为不变"
+    ),
     "0.1865" to listOf(
         "新图标：桌面启动图标、通知小图标、关于页 logo 换成能量泡泡（三颗交错的绿色能量球，深绿渐变底）"
     ),

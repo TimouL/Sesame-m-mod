@@ -17,6 +17,12 @@ import io.github.aw1y2z.sesame.util.Log;
  * {@code mtop.aplatform.taobaolife.get}（bizType achievement.antFinishTask），
  * token/taskType/sceneCode 三者都从 targetUrl 取。
  * 全程纯 RPC，不打开任何页面。美团链已在 0.1863 调试版上证实 TODO→FINISHED。
+ * <p>取链接（0.1866，按 XR 完整分发补齐；见 spec-0.1866 §1）：XR 在农场任务上读的链接
+ * 一共 4 个位置——function U 只读 taskDisplayConfig.targetUrl；function xb 读
+ * （详情对象）.targetUrl || （详情对象）.taskJumpUrl。mod 取两者并集，顺序：
+ * 顶层 targetUrl → 顶层 taskJumpUrl → taskDisplayConfig.targetUrl →
+ * taskDisplayConfig.taskJumpUrl；任一非空即用。0.1864 只查了第 1、3 个，漏了
+ * taskJumpUrl，导致 10:44 轮 handleTask 0 次。
  * <p>本类只做完成上报，不拉任务列表、不找任务、不记调试日志；状态核对由调用方
  * （农场 verifyPendingTasksByList）负责。
  * <p>日志规则（硬性）：永不记 token 值、完整 targetUrl、完整深链。
@@ -52,6 +58,36 @@ public class HandleTaskCall {
         public String sceneCode;
         /** 是否走了淘宝生活分支 */
         public boolean taobaoLife;
+    }
+
+    /**
+     * 按 XR 顺序从任务取链接（0.1866）：顶层 targetUrl → 顶层 taskJumpUrl →
+     * taskDisplayConfig.targetUrl → taskDisplayConfig.taskJumpUrl；任一非空即返回，
+     * 全空返回 ""。XR：function U 只读 taskDisplayConfig.targetUrl；function xb 读
+     * targetUrl || taskJumpUrl（见 spec-0.1866 §1）。农场门控与本类内部提取共用，
+     * 保持一致。
+     */
+    public static String extractTaskUrl(JSONObject task) {
+        if (task == null) {
+            return "";
+        }
+        String url = task.optString("targetUrl", "");
+        if (!url.isEmpty()) {
+            return url;
+        }
+        url = task.optString("taskJumpUrl", "");
+        if (!url.isEmpty()) {
+            return url;
+        }
+        JSONObject dc = task.optJSONObject("taskDisplayConfig");
+        if (dc == null) {
+            return "";
+        }
+        url = dc.optString("targetUrl", "");
+        if (!url.isEmpty()) {
+            return url;
+        }
+        return dc.optString("taskJumpUrl", "");
     }
 
     /** mtop 回告完成：sceneCode 固定 FUGUO，convertTag 为任务 sceneCode */
@@ -256,13 +292,7 @@ public class HandleTaskCall {
     public static Result completeBrowseTask(JSONObject task) {
         Result r = new Result();
         try {
-            String targetUrl = task.optString("targetUrl", "");
-            if (targetUrl.isEmpty()) {
-                JSONObject dc = task.optJSONObject("taskDisplayConfig");
-                if (dc != null) {
-                    targetUrl = dc.optString("targetUrl", "");
-                }
-            }
+            String targetUrl = extractTaskUrl(task);
             if (targetUrl.isEmpty()) {
                 r.success = false;
                 r.reason = "无 targetUrl";

@@ -1711,16 +1711,14 @@ public class AntOrchard extends ModelTask {
             String sceneCode = task.optString("sceneCode");
             String taskId = task.optString("taskId");
 
-            // P0 路由（0.1864）：有 targetUrl 的浏览/跳转类任务先走 XR handleTask 链；
+            // P0 路由（0.1864 建，0.1866 按 XR 完整分发补齐）：有链接的浏览/跳转类任务先走
+            // XR handleTask 链；取链接顺序照 XR（顶层 targetUrl → 顶层 taskJumpUrl →
+            // taskDisplayConfig.targetUrl → taskDisplayConfig.taskJumpUrl），任一非空即走，
+            // 与 HandleTaskCall.extractTaskUrl 共用一处（见 spec-0.1866 §1：U 只读
+            // taskDisplayConfig.targetUrl，xb 读 targetUrl || taskJumpUrl）；
             // 成功 → 打当日标记 + 进 pendingVerify（由 verifyPendingTasksByList 用列表核对），跳过 finishTaskTwice；
             // 失败 → 照现有流程继续（finishTaskTwice 兜底 + 列表核对 + 拉黑逻辑不变）。
-            String targetUrl = task.optString("targetUrl", "");
-            if (targetUrl.isEmpty()) {
-                JSONObject dc = task.optJSONObject("taskDisplayConfig");
-                if (dc != null) {
-                    targetUrl = dc.optString("targetUrl", "");
-                }
-            }
+            String targetUrl = HandleTaskCall.extractTaskUrl(task);
             if (!targetUrl.isEmpty()) {
                 HandleTaskCall.Result r = HandleTaskCall.completeBrowseTask(task);
                 Log.farm("肥料任务🔗handleTask[" + title + "]#sceneCode=" + r.sceneCode
