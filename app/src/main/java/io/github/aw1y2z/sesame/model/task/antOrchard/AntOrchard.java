@@ -60,6 +60,7 @@ public class AntOrchard extends ModelTask {
     private SelectModelField orchardSpreadManureSceneList;
     private IntegerModelField orchardSpreadManureCount;
     private BooleanModelField activityFertilizer;
+    private BooleanModelField activityFertilizer1000;
 
     private BooleanModelField orchardPlantNew;
     private BooleanModelField drawGameCenterAward;
@@ -101,6 +102,16 @@ public class AntOrchard extends ModelTask {
     /** 每轮最多 facade 会话数（安全上限，防服务端异常时空转）。 */
     private static final int MAX_XLIGHT_SESSIONS = 100;
 
+    /** 活动肥料（1000 任务）：SFLBQFDC 家族（2026-12-02 00:33 主应用轮次抓包实证）。 */
+    private static final String XLIGHT_SPACE_CODE_SFLBQFDC = "SFLBQFDC_FEEDS_20250221144710";
+    /** SFLBQFDC 的 finish 参数：iepTaskSceneCode 为空，iepTaskType 即 spaceCode 本身。 */
+    private static final String XLIGHT_SCENE_CODE_SFLBQFDC = "";
+    private static final String XLIGHT_TASK_TYPE_SFLBQFDC = XLIGHT_SPACE_CODE_SFLBQFDC;
+    /** SFLBQFDC 每会话 1 张卡（1000g，rewardId 19300002，与 500g 卡同 id，靠 rewardNumber 区分）。 */
+    private static final int XLIGHT_REWARD_NUMBER_1000 = 1000;
+    /** SFLBQFDC 每轮最多 facade 会话数（实测每日约 50 次，留余量防空转）。 */
+    private static final int MAX_XLIGHT_1000_SESSIONS = 60;
+
     @Override
     public String getName() {
         return NAME;
@@ -129,6 +140,7 @@ public class AntOrchard extends ModelTask {
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("按轮计：开一键施肥5次时精确施肥到该值，设为200则突破到204；未开启时全程单次施肥到该值"));
         modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "500", true));
+        modelFields.addField(activityFertilizer1000 = new BooleanModelField("activityFertilizer1000", "1000", true));
         modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "农场乐园 | 游戏宝箱", true));
         modelFields.addField(receiveOrchardGameStay = new BooleanModelField("receiveOrchardGameStay", "游戏时长任务 | 开启", false));
         //modelFields.addField(driveAnimalType = new ChoiceModelField("driveAnimalType", "驱赶小鸡 | 动作", DriveAnimalType.NONE, DriveAnimalType.nickNames));
@@ -202,6 +214,11 @@ public class AntOrchard extends ModelTask {
                 xlightFertilizer();
             }
 
+            // 活动肥料（1000 任务）：SFLBQFDC 家族，每会话一张 1000g 卡
+            if (activityFertilizer1000.getValue()) {
+                xlightFertilizer1000();
+            }
+
         } catch (Throwable t) {
             Log.err(TAG, "start.run err:", t);
         }
@@ -257,7 +274,7 @@ public class AntOrchard extends ModelTask {
                 }
                 boolean failed500 = false;
                 for (JSONObject card : cards500) {
-                    if (!finishXlightCard(card, result.playingBizId, true)) {
+                    if (!finishXlightCard(card, result.playingBizId, XLIGHT_SCENE_CODE_70000, XLIGHT_TASK_TYPE_70000, true)) {
                         failed500 = true;
                         break;
                     }
@@ -268,7 +285,7 @@ public class AntOrchard extends ModelTask {
                     break;
                 }
                 for (JSONObject card : cards1000) {
-                    if (finishXlightCard(card, result.playingBizId, false)) {
+                    if (finishXlightCard(card, result.playingBizId, XLIGHT_SCENE_CODE_70000, XLIGHT_TASK_TYPE_70000, false)) {
                         count1000++;
                     }
                 }
@@ -287,18 +304,74 @@ public class AntOrchard extends ModelTask {
 
     /**
      * finish 一张 xlight 奖励卡：成功返回 true。
-     * 500g 卡的调用异常记一条 Log.err（失败即停循环，有必要知道原因）；
-     * 1000g 卡的失败（600 频控等）不记、不停，由调用方继续。
+     * logErr 为真时调用异常记一条 Log.err（失败即停循环，有必要知道原因）；
+     * 为假时失败不记、不停，由调用方继续。
      */
-    private boolean finishXlightCard(JSONObject card, String playingBizId, boolean is500) {
+    private boolean finishXlightCard(JSONObject card, String playingBizId, String sceneCode, String taskType, boolean logErr) {
         try {
-            String resp = XlightRpcCall.finish(XLIGHT_SCENE_CODE_70000, XLIGHT_TASK_TYPE_70000, playingBizId, card);
+            String resp = XlightRpcCall.finish(sceneCode, taskType, playingBizId, card);
             return XlightRpcCall.isFinishSuccess(resp);
         } catch (Throwable t) {
-            if (is500) {
+            if (logErr) {
                 Log.err(TAG, "活动肥料 finish err:", t);
             }
             return false;
+        }
+    }
+
+    /**
+     * 活动肥料（1000 任务）：SFLBQFDC 家族，xlight facade + interaction.finish，纯 RPC，无 UI。
+     * 每会话 1 张卡（1000g，rewardId 19300002 与 500g 卡同 id，靠 rewardNumber 区分）；
+     * finish 成功即计 1 次。循环只在 facade 不再返回 playingBizId/卡片、卡片不是 1000g、
+     * 或 finish 失败时停。
+     * 日志：每轮只打一条汇总（1000g×N，共 Xg），中间过程不逐会话打。
+     */
+    private void xlightFertilizer1000() {
+        int count1000 = 0;
+        String stopReason = null;
+        try {
+            for (int i = 0; i < MAX_XLIGHT_1000_SESSIONS; i++) {
+                String resp;
+                try {
+                    resp = XlightRpcCall.facade(XLIGHT_SPACE_CODE_SFLBQFDC);
+                } catch (Throwable t) {
+                    stopReason = "facade 调用异常";
+                    Log.err(TAG, "活动肥料1000 facade err:", t);
+                    break;
+                }
+                if (resp == null || resp.isEmpty()) {
+                    stopReason = "facade 响应为空";
+                    break;
+                }
+                XlightRpcCall.FacadeResult result = XlightRpcCall.parseFacade(resp);
+                if (result == null || result.playingBizId == null || result.playingBizId.isEmpty()) {
+                    stopReason = "facade 未返回 playingBizId";
+                    break;
+                }
+                if (result.cards == null || result.cards.isEmpty()) {
+                    stopReason = "facade 未返回奖励卡片";
+                    break;
+                }
+                JSONObject card = result.cards.get(0);
+                if (card.optInt("rewardNumber", 0) != XLIGHT_REWARD_NUMBER_1000) {
+                    stopReason = "卡片不是 1000g";
+                    break;
+                }
+                if (!finishXlightCard(card, result.playingBizId, XLIGHT_SCENE_CODE_SFLBQFDC, XLIGHT_TASK_TYPE_SFLBQFDC, true)) {
+                    stopReason = "1000g finish 失败";
+                    break;
+                }
+                count1000++;
+                TimeUtil.sleep(1000);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "xlightFertilizer1000 err:", t);
+        }
+        int totalGrams = count1000 * 1000;
+        if (totalGrams > 0) {
+            Log.farm("活动肥料🎖️1000g ×" + count1000 + "，共 " + totalGrams + "g");
+        } else if (stopReason != null) {
+            Log.farm("活动肥料1000⏭️本轮未领到肥料（" + stopReason + "）");
         }
     }
 

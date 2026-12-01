@@ -80,6 +80,10 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1855" to listOf(
+        "农场新增 1000 肥料任务：SFLBQFDC 家族，每轮最多 50 次、每次 1000g，纯协议不用开页面（开关「1000」，默认开）",
+        "1000 任务与 500 任务共用一套 xlight 上报：先拿 playingBizId 再逐卡 finish，失败即停；每轮只打一条汇总日志"
+    ),
     "0.1854" to listOf(
         "小游戏上报更像真人玩：上报前先走支付宝进游戏 + 首帧，再报给厂商（失败不阻断）",
         "修这关我很行报不上：登录包体按 XR 的事件体改（不带 authCode），authCode 只在每次提交时新取；成功按 code 0 认",
