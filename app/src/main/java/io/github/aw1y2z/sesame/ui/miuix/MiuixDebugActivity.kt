@@ -1,0 +1,69 @@
+package io.github.aw1y2z.sesame.ui.miuix
+
+import android.os.Bundle
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import io.github.aw1y2z.sesame.ui.HostBridge
+import io.github.aw1y2z.sesame.util.ToastUtil
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/**
+ * 功能调试页：手动执行调试功能，结果记入模块日志。
+ * <p>入口：配置页「模块功能」卡里的「功能调试」行。
+ */
+class MiuixDebugActivity : MiuixBaseActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setAppContent {
+            DebugPage(this)
+        }
+    }
+}
+
+@Composable
+private fun DebugPage(activity: MiuixDebugActivity) {
+    val context = LocalContext.current
+    Scaffold(
+        topBar = {
+            LogTopBar(
+                title = "功能调试",
+                onBack = { activity.finish() }
+            )
+        },
+        containerColor = MiuixTheme.colorScheme.surface
+    ) { padding ->
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(padding)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            SmallTitle(text = "游戏包地址")
+            CardColumn {
+                ArrowPreference(
+                    title = "测试取包地址",
+                    summary = "调 queryAppInfoGroup 查 3 款未启动游戏的包地址，结果记入日志",
+                    onClick = {
+                        HostBridge.send(context, "debugQueryPackage", null, null, false)
+                        ToastUtil.show(context, "已发送，稍后看日志")
+                    }
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}

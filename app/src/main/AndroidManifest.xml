@@ -114,6 +114,11 @@
             android:resizeableActivity="true" />
 
         <activity
+            android:name=".ui.miuix.MiuixDebugActivity"
+            android:exported="false"
+            android:resizeableActivity="true" />
+
+        <activity
             android:name=".ui.miuix.MiuixAccountSwitchActivity"
             android:exported="false"
             android:resizeableActivity="true" />

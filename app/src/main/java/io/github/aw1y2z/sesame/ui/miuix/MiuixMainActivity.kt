@@ -1247,6 +1247,12 @@ fun ConfigTab(activity: MiuixMainActivity) {
             summary = keepAliveSummary(switchConfig),
             onClick = { context.startActivity(Intent(context, MiuixKeepAliveActivity::class.java)) }
         )
+        // 功能调试入口：手动执行调试功能（目前只有取包地址测试），结果记入模块日志
+        ArrowPreference(
+            title = "功能调试",
+            summary = "手动执行调试功能",
+            onClick = { context.startActivity(Intent(context, MiuixDebugActivity::class.java)) }
+        )
     }
     Spacer(Modifier.height(16.dp))
 }

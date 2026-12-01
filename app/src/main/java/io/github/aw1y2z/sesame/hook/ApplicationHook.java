@@ -148,7 +148,7 @@ public class ApplicationHook extends XposedModule {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink"));
+            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -1764,6 +1764,16 @@ public class ApplicationHook extends XposedModule {
                 if (StringUtil.isEmpty(userId) || Objects.equals(UserIdMap.getCurrentUid(), userId)) {
                     resolveJumpLink(group);
                 }
+                return null;
+            case "debugQueryPackage":
+                // 功能调试页手动触发：查 3 款未启动游戏的包地址，结果记日志；频控走默认 10s 窗口
+                new Thread(() -> {
+                    try {
+                        io.github.aw1y2z.sesame.model.task.antGame.NebulaRpcCall.testQueryPackage();
+                    } catch (Throwable th) {
+                        Log.printStackTrace(TAG, th);
+                    }
+                }, "Sesame-DebugQueryPackage").start();
                 return null;
             default:
                 return "unknown op";
