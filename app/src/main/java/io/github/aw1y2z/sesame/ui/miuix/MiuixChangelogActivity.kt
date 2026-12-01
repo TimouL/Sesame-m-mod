@@ -80,6 +80,12 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1852" to listOf(
+        "修芝麻树任务列表：按真实结构解析（extInfo.taskDetailList.taskDetailList），状态按 taskProcessStatus 认，已领完的不再误判为可领",
+        "芝麻树兑换商品改单选：一棵树只换 1 份，点一下选中、再点取消；标题栏显示已选的 1 个商品",
+        "芝麻树自动兑换改直连兑换接口（ZHIMA_TREE_PLAY_PRIZE_RECEIVE），树满 8 级、选了商品才换；换成功发通知提醒去卡包兑换并手动购买付款；旧版按任务列表找兑换任务的分支已删",
+        "单选字段读旧版多选配置时自动取首个，不会因格式变化丢配置"
+    ),
     "0.1851" to listOf(
         "修芝麻树：首页与任务列表改认触发器 success，任务终于能跑起来了（之前一直被拦在门口）",
         "芝麻树自动兑换不再依赖拯救计划开关，一直可见；树满 8 级时才换，一棵树只换 1 份",

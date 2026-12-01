@@ -65,7 +65,7 @@ public class AntSesameCredit extends ModelTask {
     private BooleanModelField SesameGrowthBehavior;
     private BooleanModelField sesameTree;
     private BooleanModelField sesameTreeAutoExchange;
-    private SelectModelField sesameTreePrizeList;
+    private SelectOneModelField sesameTreePrizeList;
     private SelectOneModelField sesameTreeExchangeStrategy;
     private BooleanModelField sesameTravelogue;
     private BooleanModelField sesameAlchemy;
@@ -84,7 +84,7 @@ public class AntSesameCredit extends ModelTask {
         modelFields.addField(sesameTree = new BooleanModelField("sesameTree", "芝麻树 | 拯救计划", false).setDescription("芝麻树拯救计划"));
         // 0.1851：自动兑换不再依赖拯救计划，始终可见（用户 2026-12-01 决定）
         modelFields.addField(sesameTreeAutoExchange = new BooleanModelField("sesameTreeAutoExchange", "芝麻树 | 自动兑换", false).setDescription("自动兑换选中的商品，兑换后仍需手动购买付款"));
-        modelFields.addField(sesameTreePrizeList = new SelectModelField("sesameTreePrizeList", "芝麻树 | 兑换商品", new LinkedHashSet<>(), AlipaySesameTreePrizeList::getList).setDependsOn("sesameTreeAutoExchange").setDescription("树满 8 级时按顺序换其中 1 份；有库存排前面"));
+        modelFields.addField(sesameTreePrizeList = new SelectOneModelField("sesameTreePrizeList", "芝麻树 | 兑换商品", "", AlipaySesameTreePrizeList::getList).setDependsOn("sesameTreeAutoExchange").setDescription("树满 8 级时换选中的 1 份；有库存排前面"));
         modelFields.addField(sesameTreeExchangeStrategy = new SelectOneModelField("sesameTreeExchangeStrategy", "芝麻树 | 缺货策略", SesameTreeExchangeStrategy.NOTIFY, SesameTreeExchangeStrategy::getList).setDependsOn("sesameTreeAutoExchange").setDescription("首选商品缺货时怎么办"));
         modelFields.addField(SesameGrowthBehavior = new BooleanModelField("SesameGrowthBehavior", "攒芝麻分进度", false).setDescription("领任务、做能做的任务"));
         modelFields.addField(sesameAlchemy = new BooleanModelField("sesameAlchemy", "芝麻炼金 | 消耗芝麻粒炼金", false).setDescription("需消耗芝麻粒，每次6粒，每天可炼30次"));
@@ -276,9 +276,11 @@ public class AntSesameCredit extends ModelTask {
 
     // ================= 芝麻树（直接动作型 + 服务端任务列表型） =================
     //
-    // 注意：芝麻树响应结构未实证（RPC 从未被调用过），以下解析全部走防御式：
-    // 任务数组按常见键逐个试，任务状态按常见取值映射，认不出的只记日志、不调接口。
-    // 首轮上机后按真实结构收紧。
+    // 真实结构已实证（2026-12-01 分身抓包）：
+    // 首页：trees[0] 带 treeLevel/topLevel/availablePrizeList（prizeId/prizeStatus/campId/displayName）；
+    // 任务列表：extInfo.taskDetailList.taskDetailList，状态字段 taskProcessStatus，
+    // 标题在 taskMaterial.title，净化值在 taskMaterial.finishOneTaskGetPurificationValue。
+    // 兑换不走任务列表：树满 8 级时直接调 ZHIMA_TREE_PLAY_PRIZE_RECEIVE（XR 芝麻树.js 备份）。
 
     private void runSesameTree() {
         try {
@@ -389,26 +391,28 @@ public class AntSesameCredit extends ModelTask {
         }
     }
 
-    /** 已选的兑换商品（prizeId 集合）；字段未初始化或值异常时返回空集。 */
-    private Set<String> selectedSesameTreePrizes() {
+    /** 已选的兑换商品（单个 prizeId）；字段未初始化或值异常时返回空串。 */
+    private String selectedSesameTreePrize() {
         try {
             if (sesameTreePrizeList == null) {
-                return new LinkedHashSet<>();
+                return "";
             }
             Object v = sesameTreePrizeList.getValue();
+            if (v instanceof String) {
+                return (String) v;
+            }
+            // 兼容旧版多选存的数组（SelectOneModelField 读时已取首个，这里再兜一层）
             if (v instanceof Set) {
-                Set<String> out = new LinkedHashSet<>();
                 for (Object o : (Set<?>) v) {
-                    if (o != null) {
-                        out.add(o.toString());
+                    if (o != null && !o.toString().isEmpty()) {
+                        return o.toString();
                     }
                 }
-                return out;
             }
         } catch (Throwable t) {
             Log.err(TAG, "sesameTreeSelected err:", t);
         }
-        return new LinkedHashSet<>();
+        return "";
     }
 
     /** 缺货策略当前值；字段未初始化或值为空时默认“仅通知”。 */
@@ -426,171 +430,163 @@ public class AntSesameCredit extends ModelTask {
         return SesameTreeExchangeStrategy.NOTIFY;
     }
 
-    /** 已选里有库存的，按列表优先顺序（有库存在前）。 */
-    private List<String> availableSelectedPrizes(Set<String> selected) {
-        List<String> result = new ArrayList<>();
+    /** 列表里下一个有库存的奖品（排除指定 id；按列表顺序，有库存在前），没有返回空串。 */
+    private String nextAvailableSesameTreePrize(String excludeId) {
         try {
             for (AlipaySesameTreePrizeList opt : AlipaySesameTreePrizeList.getList()) {
-                if (selected.contains(opt.getId())
+                if (!opt.getId().equals(excludeId)
                         && "AVAILABLE".equals(SesameTreePrizeMap.prizeStatus(opt.getId()))) {
-                    result.add(opt.getId());
+                    return opt.getId();
                 }
             }
         } catch (Throwable t) {
-            Log.err(TAG, "sesameTreeAvailable err:", t);
+            Log.err(TAG, "sesameTreeNextAvailable err:", t);
         }
-        return result;
+        return "";
     }
 
-    /** 兑换任务带的商品：prizeId 优先，campId 次之（经映射换算成 prizeId），都没有返回空串。 */
-    private String sesameTreeTaskPrizeId(JSONObject task) {
+    /** 任务标题：先读 taskMaterial.title，再回落到顶层 title/taskName/name。 */
+    private String sesameTreeTaskTitle(JSONObject task) {
         try {
-            String pid = task.optString("prizeId", "");
-            if (pid.isEmpty()) {
-                pid = task.optString("prize_id", "");
+            JSONObject mat = task.optJSONObject("taskMaterial");
+            if (mat != null) {
+                String t = mat.optString("title", "");
+                if (!t.isEmpty()) {
+                    return t;
+                }
             }
-            if (!pid.isEmpty()) {
-                return pid;
+            String t = task.optString("title", "");
+            if (!t.isEmpty()) {
+                return t;
             }
-            String campId = task.optString("campId", "");
-            if (campId.isEmpty()) {
-                campId = task.optString("camp_id", "");
+            t = task.optString("taskName", "");
+            if (!t.isEmpty()) {
+                return t;
             }
-            if (!campId.isEmpty()) {
-                return SesameTreePrizeMap.prizeIdForCampId(campId);
-            }
+            return task.optString("name", "");
         } catch (Throwable ignored) {
         }
         return "";
     }
 
-    /** 所选商品均无库存时的处理：跳过策略只记日志，其余（仅通知/自动换下一个）都发通知。 */
-    private void handleSesameTreeOutOfStock(Set<String> selected, String strategy) {
+    /** 首选商品无库存时的处理：跳过策略只记日志；仅通知策略发通知；自动换下一个在没有下一个可换时也发通知。 */
+    private void handleSesameTreeOutOfStock(String prizeId, String strategy) {
         try {
-            String first = null;
-            for (AlipaySesameTreePrizeList opt : AlipaySesameTreePrizeList.getList()) {
-                if (selected.contains(opt.getId())) {
-                    first = opt.getId();
-                    break;
-                }
-            }
-            String firstName = first == null ? "" : SesameTreePrizeMap.displayName(first);
+            String name = SesameTreePrizeMap.displayName(prizeId);
             if (SesameTreeExchangeStrategy.SKIP.equals(strategy)) {
-                Log.i(TAG, "芝麻树自动兑换：所选商品暂无库存，按策略跳过本轮（首选[" + firstName + "]）");
+                Log.i(TAG, "芝麻树自动兑换：所选商品[" + name + "]暂无库存，按策略跳过本轮");
                 return;
             }
-            // 仅通知与自动换下一个在“没有下一个可换”时都通知用户（让用户决策）
-            NotificationUtil.notifyReward("芝麻树🌳所选商品暂无库存（首选[" + firstName + "]），未自动兑换", "2021002135657012");
-            Log.i(TAG, "芝麻树自动兑换：所选商品暂无库存（首选[" + firstName + "]），已通知");
+            // 仅通知与自动换下一个在“没有下一个可换”时都通知用户（让用户决策；文案照 XR）
+            NotificationUtil.notifyReward("芝麻树🌳" + name + "没货了，来手动选择其他的吧~", "2021002135657012");
+            Log.i(TAG, "芝麻树自动兑换：所选商品[" + name + "]暂无库存，已通知");
         } catch (Throwable t) {
             Log.err(TAG, "sesameTreeOutOfStock err:", t);
         }
     }
 
-    /** 兑换成功通知（兑换后仍需手动购买付款，点通知打开芝麻树小程序）。 */
-    private void notifySesameTreeExchanged(String prizeId) {
+    /** 兑换成功通知（文案照 XR：prizeTitle + “，快来卡包中兑换吧~”；兑换后仍需手动购买付款，点通知打开芝麻树小程序）。 */
+    private void notifySesameTreeExchanged(String prizeTitle) {
         try {
-            String name = SesameTreePrizeMap.displayName(prizeId);
-            NotificationUtil.notifyReward("芝麻树🌳已兑换[" + name + "]，还需手动购买付款", "2021002135657012");
-            Log.other("芝麻树🌳已兑换[" + name + "]#还需手动购买付款");
+            NotificationUtil.notifyReward("芝麻树🌳已兑换[" + prizeTitle + "]，快来卡包中兑换吧~还需手动购买付款", "2021002135657012");
+            Log.other("芝麻树🌳已兑换[" + prizeTitle + "]#快来卡包中兑换吧~还需手动购买付款");
         } catch (Throwable t) {
             Log.err(TAG, "sesameTreeExchanged notify err:", t);
         }
     }
 
     /**
-     * 兑换处理（0.1851⑤，官方规则：树满 8 级才能换，一棵树只换 1 份）。
-     * <p>返回 {finish数, receive数, skip数}。
+     * 兑换处理（0.1852③，官方规则：树满 8 级才能换，一棵树只换 1 份）。
+     * <p>不走任务列表（任务列表里没有兑换任务，0.1851 的任务匹配分支已删）：
+     * 直接调 ZHIMA_TREE_PLAY_PRIZE_RECEIVE（XR 芝麻树.js 备份），参数只用已证实的
+     * campId/prizeId/treeCode。成功看 prizeSendResultDTO[0].status == "SEND_SUCCESS"。
+     * <p>返回 {finish数, receive数, skip数}（兑换成功计 1 个领取）。
      */
-    private int[] handleSesameTreeExchange(List<JSONObject> exchangeTasks, boolean treeComplete) {
+    private int[] handleSesameTreeExchange(boolean treeComplete) {
         int finished = 0;
         int received = 0;
         int skipped = 0;
         try {
             if (!sesameTreeAutoExchange.getValue()) {
-                return new int[]{0, 0, exchangeTasks.size()};
-            }
-            if (exchangeTasks.isEmpty()) {
-                Log.i(TAG, "芝麻树自动兑换：任务列表里未发现可兑换任务");
                 return new int[]{0, 0, 0};
             }
             if (!treeComplete) {
                 Log.i(TAG, "芝麻树自动兑换：树未满级（" + treeLevelText() + "），本轮不兑换，只做任务和净化");
-                return new int[]{0, 0, exchangeTasks.size()};
+                return new int[]{0, 0, 0};
             }
-            Set<String> selected = selectedSesameTreePrizes();
+            String selected = selectedSesameTreePrize();
             if (selected.isEmpty()) {
-                Log.i(TAG, "芝麻树自动兑换：树已满级，但未选兑换商品（请先在商品列表里勾选），本轮不兑换");
-                return new int[]{0, 0, exchangeTasks.size()};
+                Log.i(TAG, "芝麻树自动兑换：树已满级，但未选兑换商品（请先在商品列表里选 1 个），本轮不兑换");
+                return new int[]{0, 0, 0};
             }
             if (Status.hasFlagToday("SesameTree::exchangedToday")) {
                 Log.i(TAG, "芝麻树自动兑换：今日已兑换 1 份（每棵树限 1 份），本轮不再兑换");
-                return new int[]{0, 0, exchangeTasks.size()};
+                return new int[]{0, 0, 0};
             }
             String strategy = strategyValue();
-            List<String> availableSelected = availableSelectedPrizes(selected);
-            if (availableSelected.isEmpty()) {
-                handleSesameTreeOutOfStock(selected, strategy);
-                return new int[]{0, 0, exchangeTasks.size()};
-            }
-            String targetPrizeId = availableSelected.get(0);
-            // 按优先顺序找可做的兑换任务：任务带 prizeId/campId 时精确匹配到目标商品
-            JSONObject chosen = null;
-            String chosenPrizeId = null;
-            for (String pid : availableSelected) {
-                for (JSONObject task : exchangeTasks) {
-                    if (pid.equals(sesameTreeTaskPrizeId(task)) && sesameTreeTaskAction(task) != null) {
-                        chosen = task;
-                        chosenPrizeId = pid;
-                        break;
-                    }
-                }
-                if (chosen != null) {
+            // 所选商品是否还在首页奖品列表里（不在 = 已下架，提醒用户重选）
+            boolean inList = false;
+            for (AlipaySesameTreePrizeList opt : AlipaySesameTreePrizeList.getList()) {
+                if (selected.equals(opt.getId())) {
+                    inList = true;
                     break;
                 }
             }
-            boolean fallback = false;
-            if (chosen == null) {
-                // 回落：任务不带 prizeId 的，按关键字换首选（未精确匹配，待任务列表核对后收紧）
-                for (JSONObject task : exchangeTasks) {
-                    if (sesameTreeTaskPrizeId(task).isEmpty() && sesameTreeTaskAction(task) != null) {
-                        chosen = task;
-                        chosenPrizeId = targetPrizeId;
-                        fallback = true;
-                        break;
+            if (!inList) {
+                NotificationUtil.notifyReward("芝麻树🌳所选商品已不在兑换列表，请重新选择", "2021002135657012");
+                Log.i(TAG, "芝麻树自动兑换：所选商品[" + selected + "]已不在兑换列表，请重新选择");
+                return new int[]{0, 0, 0};
+            }
+            String targetPrizeId = selected;
+            String targetStatus = SesameTreePrizeMap.prizeStatus(selected);
+            if (!"AVAILABLE".equals(targetStatus)) {
+                if (SesameTreeExchangeStrategy.NEXT.equals(strategy)) {
+                    String next = nextAvailableSesameTreePrize(selected);
+                    if (!next.isEmpty()) {
+                        Log.i(TAG, "芝麻树自动兑换：首选[" + SesameTreePrizeMap.displayName(selected)
+                                + "]暂无库存，按策略换下一个有库存的[" + SesameTreePrizeMap.displayName(next) + "]");
+                        targetPrizeId = next;
+                    } else {
+                        handleSesameTreeOutOfStock(selected, strategy);
+                        return new int[]{0, 0, 0};
                     }
+                } else {
+                    handleSesameTreeOutOfStock(selected, strategy);
+                    return new int[]{0, 0, 0};
                 }
             }
-            if (chosen == null) {
-                Log.i(TAG, "芝麻树自动兑换：已选有库存的商品没有可做的兑换任务，本轮不兑换");
-                return new int[]{0, 0, exchangeTasks.size()};
+            String campId = SesameTreePrizeMap.campId(targetPrizeId);
+            if (campId.isEmpty()) {
+                Log.i(TAG, "芝麻树自动兑换：[" + SesameTreePrizeMap.displayName(targetPrizeId) + "]无 campId，本轮不兑换");
+                return new int[]{0, 0, 0};
             }
-            if (fallback) {
-                Log.i(TAG, "芝麻树自动兑换：任务未带 prizeId，按关键字回落兑换[" + SesameTreePrizeMap.displayName(chosenPrizeId) + "]（未精确匹配，待任务列表核对后收紧）");
+            String resp = AntSesameCreditRpcCall.receiveSesameTreePrize(campId, targetPrizeId);
+            if (resp == null || resp.isEmpty()) {
+                Log.i(TAG, "芝麻树自动兑换：兑换请求无响应，本轮不兑换（下轮再试）");
+                return new int[]{0, 0, 0};
             }
-            String taskId = chosen.optString("taskId", "");
-            String action = sesameTreeTaskAction(chosen);
-            if ("receive".equals(action)) {
-                String resp = AntSesameCreditRpcCall.receiveSesameTreeTaskReward(taskId);
-                if (resp != null && !resp.isEmpty()) {
-                    received++;
-                    Status.flagToday("SesameTree::exchangedToday");
-                    notifySesameTreeExchanged(chosenPrizeId);
-                }
-                TimeUtil.sleep(300);
-            } else if ("finish".equals(action)) {
-                String resp = AntSesameCreditRpcCall.finishSesameTreeTask(taskId);
-                if (resp != null && !resp.isEmpty()) {
-                    finished++;
-                    Status.flagToday("SesameTree::exchangedToday");
-                    notifySesameTreeExchanged(chosenPrizeId);
-                }
-                TimeUtil.sleep(300);
+            JSONObject jo = new JSONObject(resp);
+            if (!jo.optBoolean("success", false)) {
+                Log.i(TAG, "芝麻树自动兑换：兑换请求未成功（success=false），本轮不兑换（下轮再试）");
+                return new int[]{0, 0, 0};
+            }
+            JSONObject ext = jo.optJSONObject("extInfo");
+            JSONObject result = ext == null ? null : ext.optJSONObject("zhimaTreePlayPrizeReceiveResult");
+            JSONArray dto = result == null ? null : result.optJSONArray("prizeSendResultDTO");
+            JSONObject first = (dto == null || dto.length() == 0) ? null : dto.optJSONObject(0);
+            if (first == null) {
+                Log.i(TAG, "芝麻树自动兑换：兑换响应无 prizeSendResultDTO，本轮不兑换（下轮再试）");
+                return new int[]{0, 0, 0};
+            }
+            String status = first.optString("status", "");
+            if ("SEND_SUCCESS".equals(status)) {
+                received++;
+                Status.flagToday("SesameTree::exchangedToday");
+                String prizeTitle = first.optString("prizeTitle", SesameTreePrizeMap.displayName(targetPrizeId));
+                notifySesameTreeExchanged(prizeTitle);
             } else {
-                skipped++;
+                Log.i(TAG, "芝麻树自动兑换：兑换未成功（status=" + status + "），本轮不兑换（下轮再试）");
             }
-            // 其余兑换任务本轮不再处理（一棵树只换 1 份）
-            skipped += exchangeTasks.size() - 1;
             return new int[]{finished, received, skipped};
         } catch (Throwable t) {
             Log.err(TAG, "sesameTreeExchange err:", t);
@@ -598,49 +594,42 @@ public class AntSesameCredit extends ModelTask {
         }
     }
 
-    /** 拉一次任务列表并逐条处理，最后重拉列表复核，汇总打一条日志。 */
+    /** 拉一次任务列表并逐条处理，最后重拉列表复核，汇总打一条日志。兑换不走任务列表（0.1852③），任务跑完后直接调兑换接口。 */
     private void doSesameTreeTasks(boolean treeComplete) {
         try {
             JSONArray tasks = fetchSesameTreeTasks();
-            if (tasks == null) {
-                return;
-            }
             int finished = 0;
             int received = 0;
             int skipped = 0;
-            List<JSONObject> exchangeTasks = new ArrayList<>();
-            for (int i = 0; i < tasks.length(); i++) {
-                JSONObject task = tasks.optJSONObject(i);
-                if (task == null) {
-                    continue;
-                }
-                String taskId = task.optString("taskId", "");
-                if (taskId.isEmpty()) {
-                    continue;
-                }
-                // 兑换类任务单独处理（等级门槛 + 优先顺序 + 一棵树只换 1 份）
-                if (isSesameTreeExchangeTask(task)) {
-                    exchangeTasks.add(task);
-                    continue;
-                }
-                String action = sesameTreeTaskAction(task);
-                if ("receive".equals(action)) {
-                    String resp = AntSesameCreditRpcCall.receiveSesameTreeTaskReward(taskId);
-                    if (resp != null && !resp.isEmpty()) {
-                        received++;
+            if (tasks != null) {
+                for (int i = 0; i < tasks.length(); i++) {
+                    JSONObject task = tasks.optJSONObject(i);
+                    if (task == null) {
+                        continue;
                     }
-                    TimeUtil.sleep(300);
-                } else if ("finish".equals(action)) {
-                    String resp = AntSesameCreditRpcCall.finishSesameTreeTask(taskId);
-                    if (resp != null && !resp.isEmpty()) {
-                        finished++;
+                    String taskId = task.optString("taskId", "");
+                    if (taskId.isEmpty()) {
+                        continue;
                     }
-                    TimeUtil.sleep(300);
-                } else {
-                    skipped++;
+                    String action = sesameTreeTaskAction(task);
+                    if ("receive".equals(action)) {
+                        String resp = AntSesameCreditRpcCall.receiveSesameTreeTaskReward(taskId);
+                        if (resp != null && !resp.isEmpty()) {
+                            received++;
+                        }
+                        TimeUtil.sleep(300);
+                    } else if ("finish".equals(action)) {
+                        String resp = AntSesameCreditRpcCall.finishSesameTreeTask(taskId);
+                        if (resp != null && !resp.isEmpty()) {
+                            finished++;
+                        }
+                        TimeUtil.sleep(300);
+                    } else {
+                        skipped++;
+                    }
                 }
             }
-            int[] exchangeResult = handleSesameTreeExchange(exchangeTasks, treeComplete);
+            int[] exchangeResult = handleSesameTreeExchange(treeComplete);
             finished += exchangeResult[0];
             received += exchangeResult[1];
             skipped += exchangeResult[2];
@@ -722,7 +711,26 @@ public class AntSesameCredit extends ModelTask {
         }
     }
 
+    /**
+     * 从任务列表响应里找任务数组。真实结构（2026-12-01 分身抓包）：
+     * extInfo.taskDetailList.taskDetailList（双层嵌套）；其余键只作兼容回落。
+     */
     private JSONArray findSesameTreeTaskArray(JSONObject resp) {
+        JSONObject ext = resp.optJSONObject("extInfo");
+        if (ext != null) {
+            JSONObject inner = ext.optJSONObject("taskDetailList");
+            if (inner != null) {
+                JSONArray arr = inner.optJSONArray("taskDetailList");
+                if (arr != null && arr.length() > 0) {
+                    return arr;
+                }
+            }
+            // 兼容：extInfo.taskDetailList 本身就是数组
+            JSONArray arr = ext.optJSONArray("taskDetailList");
+            if (arr != null && arr.length() > 0) {
+                return arr;
+            }
+        }
         String[] keys = {"taskList", "tasks", "list", "taskVOList", "toDoList", "completeVOS", "toCompleteVOS"};
         for (String k : keys) {
             JSONArray arr = resp.optJSONArray(k);
@@ -744,10 +752,15 @@ public class AntSesameCredit extends ModelTask {
 
     /**
      * 任务状态 → 动作：可领的 receive、可做的 finish、已领完或认不出的跳过。
-     * <p>状态取值未实证，只认常见写法；认不出的记一条日志、不调接口。
+     * <p>状态字段以 taskProcessStatus 为准（实证取值：RECEIVE_SUCCESS 已领完、NOT_DONE 待做、
+     * SIGNUP_COMPLETE 待做、TO_RECEIVE/WAIT_RECEIVE/CAN_RECEIVE 待领）；其余键只作回落。
+     * <p>注意：RECEIVE_SUCCESS 含 RECEIVE，必须先精确匹配为“已领完”，不能误判为可领。
      */
     private String sesameTreeTaskAction(JSONObject task) {
-        String status = task.optString("status", "");
+        String status = task.optString("taskProcessStatus", "");
+        if (status.isEmpty()) {
+            status = task.optString("status", "");
+        }
         if (status.isEmpty()) {
             status = task.optString("taskStatus", "");
         }
@@ -764,6 +777,14 @@ public class AntSesameCredit extends ModelTask {
             return null;
         }
         String s = status.toUpperCase(java.util.Locale.ROOT);
+        // 精确匹配优先：RECEIVE_SUCCESS 是已领完（含 RECEIVE，绝不能落到下面的 receive 分支）
+        if ("RECEIVE_SUCCESS".equals(s)) {
+            return null;
+        }
+        // 待做：NOT_DONE / SIGNUP_COMPLETE（实证取值）→ finish
+        if ("NOT_DONE".equals(s) || "SIGNUP_COMPLETE".equals(s)) {
+            return "finish";
+        }
         if (s.contains("RECEIVE") || "FINISHED".equals(s) || "COMPLETED".equals(s)
                 || s.contains("TO_RECEIVE") || s.contains("WAIT_RECEIVE") || s.contains("CAN_RECEIVE")) {
             return "receive";
@@ -776,15 +797,8 @@ public class AntSesameCredit extends ModelTask {
         if ("RECEIVED".equals(s) || "DONE".equals(s) || s.contains("CLAIMED")) {
             return null;
         }
-        Log.i(TAG, "芝麻树未知任务状态[" + status + "]，跳过");
+        Log.i(TAG, "芝麻树未知任务状态[" + status + "]（" + sesameTreeTaskTitle(task) + "），跳过");
         return null;
-    }
-
-    /** 兑换类任务：标题或类型含“兑换”/EXCHANGE。 */
-    private boolean isSesameTreeExchangeTask(JSONObject task) {
-        String title = task.optString("title", "") + task.optString("taskName", "") + task.optString("name", "");
-        String type = task.optString("taskType", "") + task.optString("type", "");
-        return title.contains("兑换") || type.toUpperCase(java.util.Locale.ROOT).contains("EXCHANGE");
     }
 
     // ================= 芝麻粒乐游记（mtop） =================

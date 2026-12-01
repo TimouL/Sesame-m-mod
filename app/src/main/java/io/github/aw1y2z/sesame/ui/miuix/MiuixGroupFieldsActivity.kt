@@ -244,16 +244,20 @@ private fun sesameTreeAutoExchangeSummary(): String? {
         val fields = ConfigV2.INSTANCE.getModelFields("AntSesameCredit") ?: return null
         val enabled = (fields.get("sesameTreeAutoExchange")?.value as? Boolean) ?: false
         if (!enabled) return null
-        val selected = ((fields.get("sesameTreePrizeList")?.value as? Set<*>)?.mapNotNull { it?.toString() }?.toSet()) ?: emptySet()
+        val selectedId = when (val v = fields.get("sesameTreePrizeList")?.value) {
+            is String -> v.takeIf { it.isNotEmpty() }
+            // 兼容旧版多选存的数组：取首个
+            is Set<*> -> v.mapNotNull { it?.toString() }.firstOrNull()
+            else -> null
+        }
         val strategy = (fields.get("sesameTreeExchangeStrategy")?.value as? String)?.takeIf { it.isNotEmpty() }
             ?: SesameTreeExchangeStrategy.NOTIFY
         val stats = SesameTreeStats.readFresh()
         val treePart = if (stats != null && stats.treeLevel > 0) "树 ${stats.treeLevel} 级 ${Math.round(stats.progress)}%" else null
-        val names = selected.take(2).map { SesameTreePrizeMap.displayName(it) }
-        val selectedPart = if (selected.isEmpty()) {
+        val selectedPart = if (selectedId == null) {
             "未选商品"
         } else {
-            "已选 ${selected.size} 个：" + names.joinToString("、") + if (selected.size > 2) "…" else ""
+            "已选：" + SesameTreePrizeMap.displayName(selectedId)
         }
         val parts = listOfNotNull(treePart, selectedPart, "缺货时${SesameTreeExchangeStrategy.shortLabelOf(strategy)}")
         parts.joinToString(" ｜ ")

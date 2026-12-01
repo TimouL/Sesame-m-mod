@@ -183,6 +183,21 @@ public class AntSesameCreditRpcCall {
     }
 
     /**
+     * 兑换芝麻树奖品（0.1852；参数照 XR 芝麻树.js 备份 function [8]，只接已证实的参数）。
+     * operation=ZHIMA_TREE_PLAY_PRIZE_RECEIVE，extInfo 带 campId/prizeId/treeCode=ZHIMA_TREE。
+     * 复用芝麻树通用触发器（同 playInfo/refer），不另造 RPC。
+     * @param campId 活动 campId（首页奖品列表里取）
+     * @param prizeId 奖品 prizeId
+     * @return RPC响应
+     */
+    public static String receiveSesameTreePrize(String campId, String prizeId) {
+        String extInfo = String.format(
+                "{\"campId\":\"%s\",\"prizeId\":\"%s\",\"treeCode\":\"ZHIMA_TREE\"}",
+                campId, prizeId);
+        return sesameTreeTrigger("ZHIMA_TREE_PLAY_PRIZE_RECEIVE", extInfo);
+    }
+
+    /**
      * 获取芝麻树主页信息
      * @return RPC响应
      */

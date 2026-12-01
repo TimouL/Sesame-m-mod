@@ -109,6 +109,18 @@ public class SesameTreePrizeMap {
         return second < 0 ? "" : value.substring(second + 1);
     }
 
+    /** campId：先读磁盘映射，没有再读种子，都没有返回空串。 */
+    public static String campId(String prizeId) {
+        String v = get(prizeId);
+        if (v == null || v.isEmpty()) {
+            v = SEED.get(prizeId);
+        }
+        if (v == null || v.isEmpty()) {
+            return "";
+        }
+        return campIdOf(v);
+    }
+
     /** 商品名：先读磁盘映射，没有再读种子，都没有返回 prizeId 本身。 */
     public static String displayName(String prizeId) {
         String v = get(prizeId);
