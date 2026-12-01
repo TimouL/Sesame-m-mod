@@ -80,6 +80,12 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1862" to listOf(
+        "handleTask 调试加淘宝生活路：美团的 sceneCode 在 XR 淘宝生活清单里，改走 mtop 淘宝生活上报（token/taskType 从链接取，无链接时兜底），再测能不能做成"
+    ),
+    "0.1861" to listOf(
+        "改 release 构建：默认出 release 包（R8 压缩，包从 21.7MB 压到 3.3MB），release 用 debug 签名以便覆盖升级"
+    ),
     "0.1859" to listOf(
         "修配对通道：app 与支付宝约定的配对回包名字对不上（少了 .mod），app 永远拿不到令牌，功能调试按钮、手动执行、重启等控制操作都发不出去；改后点按钮可正常下发"
     ),

@@ -14,6 +14,9 @@ import io.github.aw1y2z.sesame.util.TimeUtil;
  * <p>链路来自 XR（XRadiant）AlipayThirdJumpTask.js 的反汇编实证（handleTask）：
  * 从任务 targetUrl 取 sceneCode → {@code alipay.antmember.callApp.queryCallAppSchema}
  * 取 userToken → {@code mtop.tmall.farm.orchard.task.notifyAlipayTaskFinish} 回告完成。
+ * <b>例外：</b>sceneCode 在淘宝生活清单里时，XR 不走 query 链，改走 Mtop
+ * {@code mtop.aplatform.taobaolife.get}（bizType achievement.antFinishTask），
+ * token/taskType/sceneCode 三者都从 targetUrl 取。
  * 全程纯 RPC，不打开任何页面。census 实证：2026-12-02 00:33 轮次 queryCallAppSchema 11 次、
  * prize.trigger 0 次——农场浏览任务 XR 实际走的就是这条链。
  * <p>日志规则（硬性）：永不记 token 值、完整 targetUrl、完整深链；只记 sceneCode、taskId、
@@ -32,6 +35,17 @@ public class HandleTaskDebugCall {
             "{\"ttid\":\"1568860058617@taobao_android_10.62.10\","
                     + "\"referer\":\"https://pages-fast.m.taobao.com/wow/z/hdwk/farm-ssr/tmfarm\"}";
 
+    private static final String API_TAOBAO_LIFE = "mtop.aplatform.taobaolife.get";
+    /** 淘宝生活 referer（XR AlipayThirdJumpTask.js function [0] 原样） */
+    private static final String TAOBAO_LIFE_HEADERS =
+            "{\"ttid\":\"1568860058617@taobao_android_10.62.10\","
+                    + "\"referer\":\"https://pages-fast.m.taobao.com/wow/z/tblife/achievement-i/JX4ezmspfN8txPMWyawe\"}";
+    /** XR handleTask 里走淘宝生活 Mtop 的 sceneCode 清单（AlipayThirdJumpTask.js function [4] 原样） */
+    private static final String TAOBAO_LIFE_SCENECODES =
+            " ANTORCHARD_DRAW_TIMES ANTFOREST_ACTIVITY_DRAW_TASK FUGUO ORCHARD "
+                    + "ANTFOREST_VITALITY_TASK ANTFARM_ORCHARD_TASK_V2 ANTORCHARD_DRAW_TIMES_TASK "
+                    + "ANTFOREST_NORMAL_DRAW_TASK "; 
+
     /** mtop 回告完成：sceneCode 固定 FUGUO，convertTag 为任务 sceneCode */
     public static String notifyAlipayTaskFinish(String sceneCode, String userToken) {
         try {
@@ -44,6 +58,106 @@ public class HandleTaskDebugCall {
         } catch (Throwable t) {
             Log.err(TAG, "notifyAlipayTaskFinish err:", t);
             return null;
+        }
+    }
+
+    /** 淘宝生活完成上报（XR function [0] 原样）：bizType 固定，bizParam 为 JSON 字符串 */
+    public static String taobaoLifeFinish(String sceneCode, String taskType, String token) {
+        try {
+            JSONObject bizParam = new JSONObject();
+            bizParam.put("source", "taobao");
+            bizParam.put("token", token == null ? "" : token);
+            bizParam.put("taskType", taskType == null ? "" : taskType);
+            bizParam.put("sceneCode", sceneCode == null ? "" : sceneCode);
+            JSONObject data = new JSONObject();
+            data.put("bizType", "achievement.antFinishTask");
+            data.put("bizParam", bizParam.toString());
+            return MtopCaller.call(ApplicationHook.getClassLoader(), API_TAOBAO_LIFE,
+                    data.toString(), TAOBAO_LIFE_HEADERS, false, false, 15000);
+        } catch (Throwable t) {
+            Log.err(TAG, "taobaoLifeFinish err:", t);
+            return null;
+        }
+    }
+
+    /** sceneCode 是否在 XR 的淘宝生活清单里 */
+    private static boolean isTaobaoLifeScene(String sceneCode) {
+        return sceneCode != null && !sceneCode.isEmpty()
+                && TAOBAO_LIFE_SCENECODES.contains(" " + sceneCode + " ");
+    }
+
+    /** 从 targetUrl 取 token（XR 顺序 userToken → third_token → token） */
+    private static String tokenFromUrl(String targetUrl) {
+        if (targetUrl == null || targetUrl.isEmpty()) {
+            return null;
+        }
+        for (String key : new String[]{"userToken", "third_token", "token"}) {
+            String v = urlParam(targetUrl, key);
+            if (v != null && !v.isEmpty()) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    /** 从 targetUrl 取 taskType（XR 顺序 iepTaskType → taskType → third_task_type） */
+    private static String taskTypeFromUrl(String targetUrl) {
+        if (targetUrl == null || targetUrl.isEmpty()) {
+            return null;
+        }
+        for (String key : new String[]{"iepTaskType", "taskType", "third_task_type"}) {
+            String v = urlParam(targetUrl, key);
+            if (v != null && !v.isEmpty()) {
+                return v;
+            }
+        }
+        return null;
+    }
+
+    /** 任务对象顶层键列表（找 targetUrl 藏在哪；只记键名，不记值） */
+    private static String taskKeys(JSONObject task) {
+        try {
+            JSONArray names = task.names();
+            if (names == null) {
+                return "（无键）";
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < names.length(); i++) {
+                if (i > 0) {
+                    sb.append("、");
+                }
+                sb.append(names.optString(i, "?"));
+            }
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return "（读取失败）";
+        }
+    }
+
+    /** 嵌套对象里有没有含 url/link 的键（只记键名，不记值） */
+    private static String urlLikeKeys(JSONObject task, String field) {
+        try {
+            JSONObject obj = task.optJSONObject(field);
+            if (obj == null) {
+                return "无" + field;
+            }
+            JSONArray names = obj.names();
+            if (names == null) {
+                return field + "=（空）";
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < names.length(); i++) {
+                String k = names.optString(i, "");
+                if (k.toLowerCase().contains("url") || k.toLowerCase().contains("link")) {
+                    if (sb.length() > 0) {
+                        sb.append("、");
+                    }
+                    sb.append(k);
+                }
+            }
+            return sb.length() == 0 ? field + "无url类键" : field + "含：" + sb;
+        } catch (Throwable ignored) {
+            return field + "（读取失败）";
         }
     }
 
@@ -252,6 +366,9 @@ public class HandleTaskDebugCall {
                     + "，次数=" + rightsTimes + "/" + rightsTimesLimit
                     + "，sceneCode字段=" + sceneField
                     + "，targetUrl=" + (targetUrl.isEmpty() ? "无" : "有，长度" + targetUrl.length()));
+            Log.record("handleTask 调试#" + taskName + "：任务顶层键=" + taskKeys(task)
+                    + "；" + urlLikeKeys(task, "taskDisplayConfig")
+                    + "；" + urlLikeKeys(task, "extend"));
 
             String sceneCode = sceneCodeFromUrl(targetUrl);
             String sceneSource;
@@ -265,27 +382,62 @@ public class HandleTaskDebugCall {
                 Log.record("handleTask 调试#" + taskName + "：取不到 sceneCode（url 与字段均无），停止");
                 return;
             }
-            Log.record("handleTask 调试#" + taskName + "：sceneCode=" + sceneCode + "（来源" + sceneSource + "）");
+            Log.record("handleTask 调试#" + taskName + "：sceneCode=" + sceneCode + "（来源" + sceneSource + "）"
+                    + "，淘宝生活清单=" + (isTaobaoLifeScene(sceneCode) ? "是" : "否"));
 
-            String queryResp = CallAppRpcCall.queryCallAppSchema(sceneCode);
-            if (queryResp == null || queryResp.isEmpty()) {
-                Log.record("handleTask 调试#" + taskName + "：queryCallAppSchema 无响应");
-                return;
-            }
-            String token = extractToken(queryResp);
-            boolean queryOk = token != null && !token.isEmpty();
-            Log.record("handleTask 调试#" + taskName + "：queryCallAppSchema "
-                    + (queryOk ? "成功，已取到 token（长度" + token.length() + "）" : "失败，未取到 token"));
-
+            boolean queryOk = false;
             boolean notifyOk = false;
             String notifyResp = null;
-            if (queryOk) {
-                notifyResp = notifyAlipayTaskFinish(sceneCode, token);
-                notifyOk = isMtopSuccess(notifyResp);
-                Log.record("handleTask 调试#" + taskName + "：notifyAlipayTaskFinish "
-                        + (notifyOk ? "成功" : "失败")
-                        + "，响应=" + (notifyResp == null ? "null"
-                                : notifyResp.substring(0, Math.min(300, notifyResp.length()))));
+            if (isTaobaoLifeScene(sceneCode)) {
+                // 淘宝生活路（XR function [0]）：token/taskType/sceneCode 都从 targetUrl 取；
+                // 无 url 时 taskType 用 actionType 兜底，token 用 queryCallAppSchema("ORCHARD") 兜底
+                String token = tokenFromUrl(targetUrl);
+                String taskType = taskTypeFromUrl(targetUrl);
+                String tokenSource = "url";
+                String typeSource = "url";
+                if (taskType == null || taskType.isEmpty()) {
+                    taskType = actionType;
+                    typeSource = "actionType兜底";
+                }
+                if (token == null || token.isEmpty()) {
+                    String qResp = CallAppRpcCall.queryCallAppSchema("ORCHARD");
+                    token = qResp == null ? null : extractToken(qResp);
+                    tokenSource = "query(ORCHARD)兜底";
+                }
+                Log.record("handleTask 调试#" + taskName + "：淘宝生活路，taskType=" + taskType
+                        + "（来源" + typeSource + "），token="
+                        + (token == null || token.isEmpty() ? "无（来源" + tokenSource + "）"
+                                : "有，长度" + token.length() + "（来源" + tokenSource + "）"));
+                if (token == null || token.isEmpty() || taskType == null || taskType.isEmpty()) {
+                    Log.record("handleTask 调试#" + taskName + "：淘宝生活路缺 token/taskType，无法上报，停止");
+                } else {
+                    notifyResp = taobaoLifeFinish(sceneCode, taskType, token);
+                    notifyOk = isMtopSuccess(notifyResp);
+                    Log.record("handleTask 调试#" + taskName + "：taobaoLifeFinish "
+                            + (notifyOk ? "成功" : "失败")
+                            + "，响应=" + (notifyResp == null ? "null"
+                                    : notifyResp.substring(0, Math.min(300, notifyResp.length()))));
+                }
+                queryOk = token != null && !token.isEmpty();
+            } else {
+                String queryResp = CallAppRpcCall.queryCallAppSchema(sceneCode);
+                if (queryResp == null || queryResp.isEmpty()) {
+                    Log.record("handleTask 调试#" + taskName + "：queryCallAppSchema 无响应");
+                    return;
+                }
+                String token = extractToken(queryResp);
+                queryOk = token != null && !token.isEmpty();
+                Log.record("handleTask 调试#" + taskName + "：queryCallAppSchema "
+                        + (queryOk ? "成功，已取到 token（长度" + token.length() + "）" : "失败，未取到 token"));
+
+                if (queryOk) {
+                    notifyResp = notifyAlipayTaskFinish(sceneCode, token);
+                    notifyOk = isMtopSuccess(notifyResp);
+                    Log.record("handleTask 调试#" + taskName + "：notifyAlipayTaskFinish "
+                            + (notifyOk ? "成功" : "失败")
+                            + "，响应=" + (notifyResp == null ? "null"
+                                    : notifyResp.substring(0, Math.min(300, notifyResp.length()))));
+                }
             }
 
             TimeUtil.sleep(2000);
