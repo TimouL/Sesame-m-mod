@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * xlight 广告互动共享 RPC 助手：facade + interaction.finish，纯 RPC，无 UI。
+ * xlight 广告互动共享 RPC 助手：facade + interaction.create/finish，纯 RPC，无 UI。
  * <p>链路（XR §5.5、2026-12-01 11:18 分身轮次抓包实证）：
  * <pre>
  * facade（com.alipay.adexchange.ad.facade.xlightPlugin）
@@ -22,6 +22,9 @@ import java.util.Random;
  * finish 的 playEventInfo 直接用 facade 返回的卡片 JSONObject 原样，不重建字段
  * （抓包证实：finish 请求里的卡片与 facade 响应里的卡片逐字段一致）。
  * 响应里的 rewardPrice 是 0，克数在卡片的 rewardNumber 里。
+ * <p>丰收扩展（BABA_FARM_EXPAND_FEEDS，XR AntOrchard.js [65] Aa 反汇编）走同一 family
+ * 的另一条线：create（spaceCode）→ finish（playBizId + source），不经过 facade，
+ * 也不带 extendInfo/playEventInfo；finish 响应里 rewardInfo[0].rewardPrice 就是克数。
  */
 public final class XlightRpcCall {
 
@@ -30,6 +33,10 @@ public final class XlightRpcCall {
 
     public static final String FACADE_OP = "com.alipay.adexchange.ad.facade.xlightPlugin";
     public static final String FINISH_OP = "com.alipay.adtask.biz.mobilegw.service.interaction.finish";
+    public static final String CREATE_OP = "com.alipay.adtask.biz.mobilegw.service.interaction.create";
+
+    /** 丰收扩展 spaceCode（XR AntOrchard.js [65] Aa）。 */
+    public static final String SPACE_CODE_EXPAND_FEEDS = "BABA_FARM_EXPAND_FEEDS";
 
     /** facade 固定参数（2026-12-01 11:18 分身轮次抓包实证，只换 session 与 spaceCode）。 */
     private static final String UNION_APP_ID = "2060090000304921";
@@ -133,6 +140,83 @@ public final class XlightRpcCall {
             return new JSONObject(resp).optString("errCode", "");
         } catch (Throwable t) {
             return "";
+        }
+    }
+
+    /** 丰收扩展 create 的结果：是否已达每日上限 + 当次现发的 playBizId。 */
+    public static final class CreateResult {
+        public final boolean reachFrequencyLimit;
+        public final String playingBizId;
+
+        public CreateResult(boolean reachFrequencyLimit, String playingBizId) {
+            this.reachFrequencyLimit = reachFrequencyLimit;
+            this.playingBizId = playingBizId;
+        }
+    }
+
+    /**
+     * 丰收扩展 create：spaceCode 固定 BABA_FARM_EXPAND_FEEDS。
+     * 请求体照 XR [65] Aa 的参数片段拼成数组（source + spaceCode）；响应为空或抛异常由调用方处理。
+     */
+    public static String createExpandFeeds() {
+        return ApplicationHook.requestString(CREATE_OP,
+                "[{\"source\":\"staticLinkFeed\",\"spaceCode\":\"" + SPACE_CODE_EXPAND_FEEDS + "\"}]");
+    }
+
+    /**
+     * 解析 create 响应：frequencyLimitInfo.reachFrequencyLimit + interactionInfo.playBizId。
+     * 响应为空、解析失败返回 null。
+     */
+    public static CreateResult parseCreate(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return null;
+        }
+        try {
+            JSONObject root = new JSONObject(resp);
+            JSONObject freq = root.optJSONObject("frequencyLimitInfo");
+            boolean limited = freq != null && freq.optBoolean("reachFrequencyLimit", false);
+            JSONObject info = root.optJSONObject("interactionInfo");
+            String playBizId = info == null ? null : info.optString("playBizId", null);
+            if (playBizId != null && playBizId.isEmpty()) {
+                playBizId = null;
+            }
+            return new CreateResult(limited, playBizId);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 丰收扩展 finish：只带 playBizId + source，不带 extendInfo/playEventInfo
+     * （与 xlight 多阶段任务的 finish 不同，照 XR [65] Aa 的参数片段）。
+     * 返回原始响应字符串（为空或抛异常由调用方处理）。
+     */
+    public static String finishExpand(String playingBizId) {
+        return ApplicationHook.requestString(FINISH_OP,
+                "[{\"playBizId\":\"" + playingBizId + "\",\"source\":\"staticLinkFeed\"}]");
+    }
+
+    /**
+     * 丰收扩展 finish 响应的奖励克数：rewardInfo[0].rewardPrice。
+     * 响应为空、解析失败、无奖励时返回 -1。
+     */
+    public static int parseExpandFinish(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return -1;
+        }
+        try {
+            JSONObject root = new JSONObject(resp);
+            JSONArray rewardInfo = root.optJSONArray("rewardInfo");
+            if (rewardInfo == null || rewardInfo.length() == 0) {
+                return -1;
+            }
+            JSONObject first = rewardInfo.optJSONObject(0);
+            if (first == null) {
+                return -1;
+            }
+            return first.optInt("rewardPrice", -1);
+        } catch (Throwable t) {
+            return -1;
         }
     }
 

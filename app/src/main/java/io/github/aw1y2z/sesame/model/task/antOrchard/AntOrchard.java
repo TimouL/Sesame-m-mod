@@ -61,6 +61,7 @@ public class AntOrchard extends ModelTask {
     private IntegerModelField orchardSpreadManureCount;
     private BooleanModelField activityFertilizer;
     private BooleanModelField activityFertilizer1000;
+    private BooleanModelField activityFertilizerExpand;
 
     private BooleanModelField orchardPlantNew;
     private BooleanModelField drawGameCenterAward;
@@ -112,6 +113,11 @@ public class AntOrchard extends ModelTask {
     /** SFLBQFDC 每轮最多 facade 会话数（实测每日约 50 次，留余量防空转）。 */
     private static final int MAX_XLIGHT_1000_SESSIONS = 60;
 
+    /** 丰收扩展：interaction.create(BABA_FARM_EXPAND_FEEDS) → finish（XR AntOrchard.js [65] Aa）。 */
+    private static final String XLIGHT_SPACE_CODE_EXPAND_FEEDS = "BABA_FARM_EXPAND_FEEDS";
+    /** 丰收扩展每轮最多 create 会话数（XR 每天固定 5 次，留余量防空转）。 */
+    private static final int MAX_XLIGHT_EXPAND_SESSIONS = 10;
+
     @Override
     public String getName() {
         return NAME;
@@ -141,6 +147,7 @@ public class AntOrchard extends ModelTask {
                 .setDescription("按轮计：开一键施肥5次时精确施肥到该值，设为200则突破到204；未开启时全程单次施肥到该值"));
         modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "500", true));
         modelFields.addField(activityFertilizer1000 = new BooleanModelField("activityFertilizer1000", "1000", true));
+        modelFields.addField(activityFertilizerExpand = new BooleanModelField("activityFertilizerExpand", "丰收扩展", true));
         modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "农场乐园 | 游戏宝箱", true));
         modelFields.addField(receiveOrchardGameStay = new BooleanModelField("receiveOrchardGameStay", "游戏时长任务 | 开启", false));
         //modelFields.addField(driveAnimalType = new ChoiceModelField("driveAnimalType", "驱赶小鸡 | 动作", DriveAnimalType.NONE, DriveAnimalType.nickNames));
@@ -217,6 +224,11 @@ public class AntOrchard extends ModelTask {
             // 活动肥料（1000 任务）：SFLBQFDC 家族，每会话一张 1000g 卡
             if (activityFertilizer1000.getValue()) {
                 xlightFertilizer1000();
+            }
+
+            // 丰收扩展：interaction.create(BABA_FARM_EXPAND_FEEDS) → finish，每次 1000g，每天 5 次
+            if (activityFertilizerExpand.getValue()) {
+                xlightFertilizerExpand();
             }
 
         } catch (Throwable t) {
@@ -372,6 +384,71 @@ public class AntOrchard extends ModelTask {
             Log.farm("活动肥料🎖️1000g ×" + count1000 + "，共 " + totalGrams + "g");
         } else if (stopReason != null) {
             Log.farm("活动肥料1000⏭️本轮未领到肥料（" + stopReason + "）");
+        }
+    }
+
+    /**
+     * 丰收扩展：interaction.create(BABA_FARM_EXPAND_FEEDS) → interaction.finish，纯 RPC，无 UI。
+     * 每轮 create→finish 一次得 1000g；循环只在 create 报已达每日上限、未返回 playBizId、
+     * 或 finish 未返回奖励时停。create/finish 参数照 XR AntOrchard.js [65] Aa 的片段
+     * （数组体，未经抓包实证——若上机失败先看本轮日志的 stopReason）。
+     * 日志：每轮只打一条汇总（丰收扩展 ×N，共 Xg），中间过程不逐次打。
+     */
+    private void xlightFertilizerExpand() {
+        int count = 0;
+        int totalGrams = 0;
+        String stopReason = null;
+        try {
+            for (int i = 0; i < MAX_XLIGHT_EXPAND_SESSIONS; i++) {
+                String resp;
+                try {
+                    resp = XlightRpcCall.createExpandFeeds();
+                } catch (Throwable t) {
+                    stopReason = "create 调用异常";
+                    Log.err(TAG, "丰收扩展 create err:", t);
+                    break;
+                }
+                if (resp == null || resp.isEmpty()) {
+                    stopReason = "create 响应为空";
+                    break;
+                }
+                XlightRpcCall.CreateResult created = XlightRpcCall.parseCreate(resp);
+                if (created == null) {
+                    stopReason = "create 响应解析失败";
+                    break;
+                }
+                if (created.reachFrequencyLimit) {
+                    stopReason = "已达每日上限";
+                    break;
+                }
+                if (created.playingBizId == null || created.playingBizId.isEmpty()) {
+                    stopReason = "create 未返回 playBizId";
+                    break;
+                }
+                String finishResp;
+                try {
+                    finishResp = XlightRpcCall.finishExpand(created.playingBizId);
+                } catch (Throwable t) {
+                    stopReason = "finish 调用异常";
+                    Log.err(TAG, "丰收扩展 finish err:", t);
+                    break;
+                }
+                int grams = XlightRpcCall.parseExpandFinish(finishResp);
+                if (grams <= 0) {
+                    stopReason = "finish 未返回奖励";
+                    break;
+                }
+                count++;
+                totalGrams += grams;
+                TimeUtil.sleep(1000);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "xlightFertilizerExpand err:", t);
+        }
+        if (totalGrams > 0) {
+            Log.farm("活动肥料🎖️丰收扩展 ×" + count + "，共 " + totalGrams + "g");
+        } else if (stopReason != null) {
+            Log.farm("丰收扩展⏭️本轮未领到肥料（" + stopReason + "）");
         }
     }
 

@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1857" to listOf(
+        "农场新增丰收扩展任务：interaction.create（BABA_FARM_EXPAND_FEEDS）→ finish，每次 1000g、每天 5 次，纯协议不用开页面（开关「丰收扩展」，默认开）"
+    ),
     "0.1856" to listOf(
         "配置页模块功能新增「功能调试」入口：点进去可手动测试取游戏包地址（调 queryAppInfoGroup 查 3 款未启动游戏），结果记入日志；为以后批量取 136 个包地址做准备"
     ),
