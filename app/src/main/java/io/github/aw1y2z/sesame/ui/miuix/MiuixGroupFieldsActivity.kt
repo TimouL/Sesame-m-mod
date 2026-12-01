@@ -55,6 +55,8 @@ import io.github.aw1y2z.sesame.data.ConfigPreload
 import io.github.aw1y2z.sesame.data.ConfigV2
 import io.github.aw1y2z.sesame.data.AccountSwitchConfig
 import io.github.aw1y2z.sesame.data.MagicBoxP2eStats
+import io.github.aw1y2z.sesame.data.SesameTreeStats
+import io.github.aw1y2z.sesame.entity.SesameTreeExchangeStrategy
 import kotlinx.coroutines.delay
 import io.github.aw1y2z.sesame.data.Model
 import io.github.aw1y2z.sesame.data.ModelConfig
@@ -72,6 +74,7 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.SelectOneModelField
 import io.github.aw1y2z.sesame.util.Log
 import io.github.aw1y2z.sesame.util.StringUtil
 import io.github.aw1y2z.sesame.util.ToastUtil
+import io.github.aw1y2z.sesame.util.idMap.SesameTreePrizeMap
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -222,12 +225,42 @@ private val SESAME_CREDIT_BLOCKS: Map<String, String> = mapOf(
     "sesameTravelogue" to "芝麻粒",
     "sesameTree" to "芝麻树",
     "sesameTreeAutoExchange" to "芝麻树",
+    "sesameTreePrizeList" to "芝麻树",
+    "sesameTreeExchangeStrategy" to "芝麻树",
     "SesameGrowthBehavior" to "芝麻分",
     "sesameAlchemy" to "芝麻炼金",
     "sesameAlchemySign" to "芝麻炼金",
     "sesameAlchemyGrainTask" to "芝麻炼金",
     "pointTreasureBox" to "芝麻积分"
 )
+
+/**
+ * 芝麻树自动兑换行的动态摘要（0.1851⑤）：只在自动兑换开关开时显示，关时返回 null（显示默认说明）。
+ * 格式：树 X 级 Y% ｜ 已选 N 个：商品1、商品2 ｜ 缺货时…
+ * 树进度取任务进程写的最近一次首页快照；没跑过第一轮时不显示树进度部分。
+ */
+private fun sesameTreeAutoExchangeSummary(): String? {
+    return try {
+        val fields = ConfigV2.INSTANCE.getModelFields("AntSesameCredit") ?: return null
+        val enabled = (fields.get("sesameTreeAutoExchange")?.value as? Boolean) ?: false
+        if (!enabled) return null
+        val selected = ((fields.get("sesameTreePrizeList")?.value as? Set<*>)?.mapNotNull { it?.toString() }?.toSet()) ?: emptySet()
+        val strategy = (fields.get("sesameTreeExchangeStrategy")?.value as? String)?.takeIf { it.isNotEmpty() }
+            ?: SesameTreeExchangeStrategy.NOTIFY
+        val stats = SesameTreeStats.readFresh()
+        val treePart = if (stats != null && stats.treeLevel > 0) "树 ${stats.treeLevel} 级 ${Math.round(stats.progress)}%" else null
+        val names = selected.take(2).map { SesameTreePrizeMap.displayName(it) }
+        val selectedPart = if (selected.isEmpty()) {
+            "未选商品"
+        } else {
+            "已选 ${selected.size} 个：" + names.joinToString("、") + if (selected.size > 2) "…" else ""
+        }
+        val parts = listOfNotNull(treePart, selectedPart, "缺货时${SesameTreeExchangeStrategy.shortLabelOf(strategy)}")
+        parts.joinToString(" ｜ ")
+    } catch (e: Exception) {
+        null
+    }
+}
 
 /**
  * 魔盒二级页注册表：魔盒一个模块承载多个独立业务，一级页只留各业务一行入口，
@@ -669,13 +702,26 @@ private fun GroupFieldRow(
                         else -> null
                     }
                 }
+                // 芝麻树自动兑换行带动态摘要（开关开时才显示）：树进度 + 已选商品 + 缺货策略，读统计文件，每 3 秒刷新
+                val isSesameTreeAutoExchangeRow = field.code == "sesameTreeAutoExchange"
+                var treeSummary by remember(field.code) {
+                    mutableStateOf(if (isSesameTreeAutoExchangeRow) sesameTreeAutoExchangeSummary() else null)
+                }
+                if (isSesameTreeAutoExchangeRow) {
+                    LaunchedEffect(field.code) {
+                        while (true) {
+                            delay(3000)
+                            treeSummary = sesameTreeAutoExchangeSummary()
+                        }
+                    }
+                }
                 // 只写内存，落盘统一在 saveAndFinish() / onBackPressed() 完成
                 FieldItem(
                     field = field,
                     onFieldChanged = onDependencyChanged,
                     onGlobalChanged = { activity.globalChanged = true },
                     jumpUrl = FIELD_JUMP_URLS[field.code],
-                    summaryOverride = statsSummary,
+                    summaryOverride = statsSummary ?: treeSummary,
                     disabled = row.disabled,
                     disabledReason = row.disabledReason
                 )

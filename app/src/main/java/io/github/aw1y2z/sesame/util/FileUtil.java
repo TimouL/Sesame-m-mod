@@ -667,6 +667,10 @@ public class FileUtil {
     public static File getMemberCreditSesameTaskListMapFile() {
         return getFile(MAIN_DIRECTORY_FILE, "MemberCreditSesameTask.json");
     }
+
+    public static File getSesameTreePrizeMapFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "SesameTreePrize.json");
+    }
     
     public static File getAntForestVitalityTaskListMapFile() {
         return getFile(MAIN_DIRECTORY_FILE, "AntForestVitalityTask.json");

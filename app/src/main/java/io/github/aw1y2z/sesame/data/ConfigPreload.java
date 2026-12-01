@@ -43,6 +43,7 @@ import io.github.aw1y2z.sesame.util.idMap.VitalityBenefitIdMap;
 import io.github.aw1y2z.sesame.util.idMap.GoldTicketTaskListMap;
 import io.github.aw1y2z.sesame.util.idMap.WelfareFundTaskListMap;
 import io.github.aw1y2z.sesame.util.idMap.ForestHuntIdMap;
+import io.github.aw1y2z.sesame.util.idMap.SesameTreePrizeMap;
 import io.github.aw1y2z.sesame.util.idMap.rpcRequestMap;
 
 /**
@@ -74,6 +75,7 @@ public final class ConfigPreload {
         rpcRequestMap.load();
         ForestHuntIdMap.load();
         MemberCreditSesameTaskListMap.load();
+        SesameTreePrizeMap.load();
         AntForestVitalityTaskListMap.load();
         AntForestHuntTaskListMap.load();
         AntFarmDoFarmTaskListMap.load();

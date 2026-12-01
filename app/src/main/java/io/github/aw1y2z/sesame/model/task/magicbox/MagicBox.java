@@ -628,9 +628,17 @@ public class MagicBox extends ModelTask {
     private static TaskAttemptPolicy.Outcome p2eAttemptPlatformTask(JSONObject task, String statusAtList) {
         String taskId = task.optString("taskId", "").trim();
         String title = task.optString("title", taskId);
+        // 0.1851④：任务列表里没有 taskToken 字段的任务（如 LIGHT_AD_TASK_0 逛一逛商品橱窗），
+        // 空串发给 platformTaskComplete 会被服务端拒 REQ_PARAM_ILLEGAL；先判空，
+        // 不白等 15 秒、不发非法请求，记 UNABLE 当天不再试。
+        String taskToken = task.optString("taskToken", "").trim();
+        if (taskToken.isEmpty()) {
+            Log.magicBox("游戏中心🪙逛一逛[" + title + "]#无taskToken，跳过（当天不再试）");
+            return TaskAttemptPolicy.Outcome.UNABLE;
+        }
         try {
             if ("UN_SIGNUP".equals(statusAtList) && task.optBoolean("needSignUp", false)) {
-                String resp = MagicBoxRpcCall.p2ePlatformTaskSignUp(taskId, task.optString("taskToken", ""));
+                String resp = MagicBoxRpcCall.p2ePlatformTaskSignUp(taskId, taskToken);
                 if (resp == null || resp.isEmpty() || !MessageUtil.checkSuccess(TAG, new JSONObject(resp))) {
                     return TaskAttemptPolicy.Outcome.RETRY;
                 }
@@ -645,7 +653,7 @@ public class MagicBox extends ModelTask {
                 }
                 TimeUtil.sleep((waitSeconds + 1) * 1000L);
             }
-            String completeResp = MagicBoxRpcCall.p2ePlatformTaskComplete(taskId, task.optString("taskToken", ""));
+            String completeResp = MagicBoxRpcCall.p2ePlatformTaskComplete(taskId, taskToken);
             if (completeResp == null || completeResp.isEmpty()) {
                 return TaskAttemptPolicy.Outcome.RETRY;
             }
