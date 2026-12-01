@@ -183,6 +183,8 @@ public class AntOrchard extends ModelTask {
             if (!checkOrchardOpen()) {
                 return;
             }
+            // 0.1869④：本轮计数清零
+            resetRoundCounters();
 
             //初始任务列表
             if (!Status.hasFlagToday("BlackList::initAntOrchard")) {
@@ -233,9 +235,34 @@ public class AntOrchard extends ModelTask {
                 xlightFertilizerExpand();
             }
 
+            // 0.1869④：本轮汇总（只在农场任务开关开着时写，任务轮才有汇总意义）
+            if (orchardListTask.getValue()) {
+                logRoundSummary();
+            }
+
         } catch (Throwable t) {
             Log.err(TAG, "start.run err:", t);
         }
+    }
+
+    /** 0.1869④：本轮计数清零（run() 开头）。 */
+    private static void resetRoundCounters() {
+        roundTasks = 0;
+        roundSuccess = 0;
+        roundBlacklisted = 0;
+        roundManure = 0;
+        roundDraws = 0;
+    }
+
+    /**
+     * 0.1869④：本轮汇总行（共享 farm.log）。待定 = 任务 - 成功 - 拉黑（下限 0），
+     * 含可疑错误未满 3 次、游戏上报推迟核对等本轮未定论的任务。
+     */
+    private static void logRoundSummary() {
+        int pending = Math.max(0, roundTasks - roundSuccess - roundBlacklisted);
+        Log.farm("农场📊本轮汇总#任务" + roundTasks + "#成功" + roundSuccess
+                + "#拉黑" + roundBlacklisted + "#待定" + pending
+                + "#肥料" + roundManure + "g#抽奖" + roundDraws + "次");
     }
 
     /**
@@ -566,6 +593,7 @@ public class AntOrchard extends ModelTask {
                         if (MessageUtil.checkSuccess(TAG, sginRes)) {
                             int incAwardCount = sginRes.optInt("incAwardCount", 0);
                             Log.farm("农场抽抽乐🎖️[" + taskName + "]获得抽奖*" + incAwardCount);
+                            roundDraws += incAwardCount;
                             if (rightsTimesLimit - rightsTimes > 0) {
                                 doublecheck = true;
                             }
@@ -1563,6 +1591,7 @@ public class AntOrchard extends ModelTask {
                     if (MessageUtil.checkResultCode(TAG, awardJo)) {
                         int awardCount = awardJo.getInt("incAwardCount");
                         Log.farm("芭芭农场🎁丰收礼包#获得[" + awardCount + "g肥料]");
+                        roundManure += awardCount;
                     } else {
                         // 领奖收口：先按列表复核"已领到"，未确认才交自动拉黑
                         TaskAward.confirmReceivedOrBlackList("芭芭农场🎁丰收礼包",
@@ -1640,6 +1669,19 @@ public class AntOrchard extends ModelTask {
             } catch (Throwable t) {
                 Log.err(TAG, "orchardListTask re-pull err:", t);
             }
+
+            // 0.1869③：本轮新上报成功的游戏任务移入待核对，下轮清单再定。
+            // 标题已在黑名单里的（本轮核对时已被拉黑）不再移入，不会无限推迟。
+            if (!gameReportedThisRound.isEmpty()) {
+                for (Map.Entry<String, String> item : gameReportedThisRound.entrySet()) {
+                    if (!AntOrchardTaskList.getValue().contains(item.getValue())) {
+                        pendingGameVerifyTasks.put(item.getKey(), item.getValue());
+                    }
+                }
+                Log.farm("肥料任务🎮推迟核对[" + String.join("、", gameReportedThisRound.values())
+                        + "]#下轮清单再定");
+                gameReportedThisRound.clear();
+            }
         } catch (Throwable t) {
             Log.err(TAG, "orchardListTask err:", t);
         }
@@ -1669,6 +1711,7 @@ public class AntOrchard extends ModelTask {
                 int continuousDays = newSignInfo.getInt("currentContinuousCount");
                 int award = newSignInfo.getInt("awardCount");
                 Log.farm("农场任务📅七天签到[第" + continuousDays + "天]#获得[" + award + "g肥料]");
+                roundManure += award;
                 Status.flagToday("orchardSign", userId);
             }
         } catch (Throwable t) {
@@ -1705,6 +1748,7 @@ public class AntOrchard extends ModelTask {
                         MessageUtil.MarkTaskBlackListPermanent("AntOrchard", "AntOrchardTaskList",
                                 "农场肥料任务", title);
                         Log.farm("肥料任务⏭️交易/履约类[" + title + "]#不申报，已永久拉黑");
+                        roundBlacklisted++;
                         continue;
                     }
                     // 本日已按列表核对通过：不再重复上报（省一轮全量重做）。
@@ -1716,6 +1760,7 @@ public class AntOrchard extends ModelTask {
                     if (exhausted && TaskAlternative.verifiedToday(jo.optString("taskId"))) {
                         continue;
                     }
+                    roundTasks++;
                     if (!finishOrchardTask(jo)) {
                         continue;
                     }
@@ -1785,8 +1830,10 @@ public class AntOrchard extends ModelTask {
                                 MiniGameReporter.reportMiniGameByJumpUrl(targetUrl, title, null);
                         if (gr.ok) {
                             Log.farm("肥料任务🎮上报[" + title + "]#厂商进度已上报 "
-                                    + gr.done + "/" + gr.need + "，结果以任务列表为准");
-                            pendingVerifyTasks.put(taskId, title);
+                                    + gr.done + "/" + gr.need + "，结果以任务列表为准，下轮清单核对");
+                            // 0.1869③：游戏上报成功后推迟一轮再核对（防厂商回传慢），
+                            // 不进同轮 pendingVerify，轮末移入 pendingGameVerifyTasks。
+                            gameReportedThisRound.put(taskId, title);
                             return true;
                         }
                         Log.farm("肥料任务🎮跳过[" + title + "]#上报失败（" + gr.reason + "），走原有流程");
@@ -1900,6 +1947,22 @@ public class AntOrchard extends ModelTask {
      */
     private static final LinkedHashMap<String, String> pendingVerifyTasks = new LinkedHashMap<>();
 
+    /**
+     * 0.1869③：上一轮上报成功的游戏任务（{@code taskId -> 标题}），等本轮清单核对。
+     * 厂商回传慢，游戏上报成功后不立即核对，推迟一轮；下轮仍 TODO 才拉黑。
+     */
+    private static final LinkedHashMap<String, String> pendingGameVerifyTasks = new LinkedHashMap<>();
+
+    /** 0.1869③：本轮新上报成功的游戏任务，轮末移入 {@link #pendingGameVerifyTasks}。 */
+    private static final LinkedHashMap<String, String> gameReportedThisRound = new LinkedHashMap<>();
+
+    /** 0.1869④：本轮计数（静态，与 pendingVerifyTasks 同风格；run() 开头清零）。 */
+    private static int roundTasks = 0;
+    private static int roundSuccess = 0;
+    private static int roundBlacklisted = 0;
+    private static int roundManure = 0;
+    private static int roundDraws = 0;
+
     /** 同轮核对配置（见 TaskAlternative.verify） */
     private static final TaskAlternative.VerifyConfig VERIFY_CFG = new TaskAlternative.VerifyConfig(
             "AntOrchard", "AntOrchardTaskList", "农场肥料任务", "肥料任务", true, msg -> Log.farm(msg));
@@ -1973,9 +2036,65 @@ public class AntOrchard extends ModelTask {
      * 核对「已触发但响应不可信」的任务：等几秒后重拉任务列表，**仍未完成**的才计入自动拉黑。
      * <p>为什么以任务列表为准：见 {@link #finishTaskTwice} 的注释——响应会撒谎（回 102 但已做成），
      * 服务端是异步推进状态的，只有任务列表的 {@code taskStatus} 才是最终判据。
+     * <p>0.1869③：先核对上一轮推迟的游戏上报任务（厂商回传慢，推迟一轮）；本轮新上报的
+     * 游戏任务在 {@link #gameReportedThisRound} 里，不参与本次核对，轮末再移入待核对。
+     * 0.1869④：核对结果计入本轮汇总（成功/拉黑）。
      */
     private static void verifyPendingTasksByList() {
-        TaskAlternative.verify(pendingVerifyTasks, VERIFY_CFG, () -> {
+        // ① 上一轮推迟的游戏上报任务：用本轮刚拉的清单核对。只在有推迟任务时才拉清单；
+        // 拉取失败（null）时不核对、不清，留到下轮再核对，避免丢任务。
+        if (!pendingGameVerifyTasks.isEmpty()) {
+            Set<String> stillTodo = stillTodoTaskIds();
+            if (stillTodo != null) {
+                for (Map.Entry<String, String> item
+                        : new LinkedHashMap<>(pendingGameVerifyTasks).entrySet()) {
+                    String key = item.getKey();
+                    String title = item.getValue();
+                    if (stillTodo.contains(key)) {
+                        Log.farm("肥料任务🎮⚠️未完成[" + title + "]#游戏上报后下轮仍未完成，已交给自动拉黑机制");
+                        Log.i("肥料任务🎮⚠️未完成[" + title + "]#游戏上报后下轮仍未完成，已交给自动拉黑机制");
+                        MessageUtil.MarkTaskBlackList("AntOrchard", "AntOrchardTaskList",
+                                "农场肥料任务", title);
+                        roundBlacklisted++;
+                    } else {
+                        TaskAlternative.markVerifiedToday(key);
+                        roundSuccess++;
+                    }
+                    pendingGameVerifyTasks.remove(key);
+                }
+            }
+        }
+        // ② 正常核对本轮已触发的任务（响应不可信，以列表为准）。
+        TaskAlternative.VerifyOutcome outcome = TaskAlternative.verifyDetailed(
+                pendingVerifyTasks, VERIFY_CFG, () -> {
+                    JSONObject jo = new JSONObject(AntOrchardRpcCall.orchardListTask());
+                    if (!MessageUtil.checkResultCode(TAG, jo)) {
+                        return null;
+                    }
+                    JSONArray taskArray = jo.optJSONArray("taskList");
+                    if (taskArray == null) {
+                        return null;
+                    }
+                    Set<String> stillTodo = new HashSet<>();
+                    for (int i = 0; i < taskArray.length(); i++) {
+                        JSONObject task = taskArray.optJSONObject(i);
+                        if (task == null || !TaskStatus.TODO.name().equals(task.optString("taskStatus"))) {
+                            continue;
+                        }
+                        String taskId = task.optString("taskId", "");
+                        if (!taskId.isEmpty()) {
+                            stillTodo.add(taskId);
+                        }
+                    }
+                    return stillTodo;
+                });
+        roundSuccess += outcome.confirmed;
+        roundBlacklisted += outcome.blacklisted;
+    }
+
+    /** 拉一次任务列表，返回仍为 TODO 的 taskId 集合；拉取失败返回 null。 */
+    private static Set<String> stillTodoTaskIds() {
+        try {
             JSONObject jo = new JSONObject(AntOrchardRpcCall.orchardListTask());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return null;
@@ -1996,7 +2115,10 @@ public class AntOrchard extends ModelTask {
                 }
             }
             return stillTodo;
-        });
+        } catch (Throwable t) {
+            Log.err(TAG, "stillTodoTaskIds err:", t);
+            return null;
+        }
     }
 
     /**
@@ -2037,6 +2159,7 @@ public class AntOrchard extends ModelTask {
                     MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOrchardTaskList", title, triggerJo);
                     if (MessageUtil.checkResultCode(TAG, triggerJo)) {
                         Log.farm("肥料领取🎖️任务[" + title + "]奖励#获得[" + awardCount + "g]");
+                        roundManure += awardCount;
                         // 已领到：打当日标记，后续轮次不再逐个核对
                         Status.flagToday("orchard::tbAward::" + taskId, userId);
                     } else {
@@ -2135,6 +2258,7 @@ public class AntOrchard extends ModelTask {
                     String takeResult = AntOrchardRpcCall.extraInfoSet();
                     if (MessageUtil.checkResultCode(TAG, new JSONObject(takeResult))) {
                         Log.farm("每日肥料💩[" + fertilizerNum + "g]");
+                        roundManure += fertilizerNum;
                         // 回读确认服务端已离开「待领取」态才落当日标记；状态未知时宁可不打，下轮再查
                         JSONObject verify = new JSONObject(AntOrchardRpcCall.extraInfoGet());
                         if (MessageUtil.checkResultCode(TAG, verify)

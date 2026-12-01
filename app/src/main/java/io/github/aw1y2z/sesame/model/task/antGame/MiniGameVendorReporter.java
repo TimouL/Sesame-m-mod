@@ -567,6 +567,8 @@ public final class MiniGameVendorReporter {
         String token = "";
         String accountId = "";
         String accessToken = "";
+        /** v3 信封的服务端时间偏移（server_time - 本地 now，XR fn146/fn147 口径）。 */
+        long serverTimeOffset = 0;
         Object data;
         final Map<String, String> extra = new HashMap<>();
         final Map<String, String> params = new HashMap<>();
@@ -1179,41 +1181,45 @@ public final class MiniGameVendorReporter {
 
     // ==================== xwz 族结束 ====================
 
+    /**
+     * gamesapi2（aslk2018）登录：v3 信封（XR GameTask.js fn144/fn145 原样）。
+     * 旧无签名简单体厂商回 code=1 但不记进度，已废弃。响应按 fn146 解析
+     * {ok, d:{uid, token, server_time}}，serverTimeOffset = server_time - now。
+     */
     private static Session loginGamesapi2(Meta meta, String appId, String action,
                                         Map<String, String> headers) {
         try {
-            String gid = MiniGameTaskTable.param(appId, "gid");
-            if (gid.isEmpty()) {
-                Log.i("游戏任务 厂商上报 缺 gid[" + meta.name + "]，无法走 gamesapi2");
-                return null;
-            }
             String authCode = AuthCodeHelper.getAuthCode(appId);
             if (authCode == null || authCode.isEmpty()) {
                 Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
                 return null;
             }
-            // v 为 SDK 协议版本：静态适配表里 6 款游戏带独立 v（1.0.x），其余用游戏 version
-            String v = MiniGameTaskTable.param(appId, "v");
-            if (v.isEmpty()) {
-                v = meta.version;
+            String versionApp = MiniGameTaskTable.param(appId, "versionApp");
+            if (versionApp.isEmpty()) {
+                versionApp = "4.4.5";
             }
             Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
-            loginHeaders.put("content-type", "application/json");
+            loginHeaders.put("content-type", "application/json; charset=utf-8");
+            loginHeaders.put("qy-appid", appId);
+            loginHeaders.put("qy-rid", UUID.randomUUID().toString());
             String loginResp = post(tableUrl(appId, "login", 0,
                             "https://gamesapi2.aslk2018.com/v2/game/login"),
-                    gamesapi2LoginBody(authCode, gid, v, meta.version,
-                            System.currentTimeMillis() + "_" + (RANDOM.nextInt(350) + 1)), loginHeaders);
+                    gamesapi2LoginBody(appId, versionApp, authCode, meta.channel), loginHeaders);
             JSONObject loginJson = new JSONObject(loginResp);
-            JSONObject data = loginJson.optJSONObject("data");
+            JSONObject data = loginJson.optJSONObject("d");
+            String uid = data == null ? "" : data.optString("uid");
             String token = data == null ? "" : data.optString("token");
-            if (loginJson.optInt("code") != 1 || token.isEmpty()) {
+            long serverTime = data == null ? 0 : data.optLong("server_time", 0);
+            if (loginJson.optInt("ok") != 1 || uid.isEmpty() || token.isEmpty()
+                    || serverTime <= 0) {
                 Log.i("游戏任务 gamesapi2 登录失败[" + meta.name + "] " + loginResp);
                 return null;
             }
             Session session = new Session();
+            session.userId = uid;
             session.token = token;
-            session.extra.put("gid", gid);
-            session.extra.put("v", v);
+            session.serverTimeOffset = serverTime - System.currentTimeMillis();
+            session.extra.put("versionApp", versionApp);
             return session;
         } catch (Throwable t) {
             Log.error("游戏任务 厂商上报 gamesapi2 异常: " + t);
@@ -1221,20 +1227,29 @@ public final class MiniGameVendorReporter {
         return null;
     }
 
+    /**
+     * gamesapi2（aslk2018）提交：v3 信封（XR GameTask.js fn147/fn148 原样）。
+     * t = now + serverTimeOffset；头 qy-appid / qy-rid / qy-uid，不带 authorization
+     *（token 在体内）。成功判据为响应含 "ok":1。
+     */
     private static boolean submitGamesapi2(Session session, Meta meta, String appId, String action,
                                            Map<String, String> headers) {
         try {
-            String gid = session.extra("gid");
-            String v = session.extra("v");
+            String versionApp = session.extra("versionApp");
+            if (versionApp.isEmpty()) {
+                versionApp = "4.4.5";
+            }
+            long reportTs = System.currentTimeMillis() + session.serverTimeOffset;
             Map<String, String> reportHeaders = new LinkedHashMap<>(headers);
-            reportHeaders.put("content-type", "application/json");
-            reportHeaders.put("authorization", session.token);
+            reportHeaders.put("content-type", "application/json; charset=utf-8");
+            reportHeaders.put("qy-appid", appId);
+            reportHeaders.put("qy-rid", UUID.randomUUID().toString());
+            reportHeaders.put("qy-uid", session.userId);
             String resp = post(tableUrl(appId, "submit", 0,
                         "https://gamesapi2.aslk2018.com/v2/zfb/taskReport"),
-                    gamesapi2SubmitBody(action, meta.channel, gid, v, meta.version,
-                            System.currentTimeMillis() + "_" + (RANDOM.nextInt(90) + 10)), reportHeaders);
-            JSONObject json = new JSONObject(resp);
-            if (json.optInt("code") == 1) {
+                    gamesapi2SubmitBody(appId, versionApp, session.userId, session.token,
+                            reportTs, action, meta.channel), reportHeaders);
+            if (resp != null && resp.contains("\"ok\":1")) {
                 Log.record("游戏任务 厂商上报[" + meta.name + "]成功");
                 return true;
             }
@@ -2709,6 +2724,56 @@ public final class MiniGameVendorReporter {
     }
 
     /**
+     * v3 登录信封（XR GameTask.js fn145 原样）：{version:3, versionApp, platformType:'alipay',
+     * appid, t, message:{version:3, versionApp, type:'alipay', code, idx:0, launchOptions,
+     * systemInfo, stored_part, hostName, res:{code}}}。qufang 与 aslk2018（gamesapi2）
+     * 共用同一套登录信封，区别只在 hostName 里的 login/game_factory host 与登录 URL。
+     */
+    private static JSONObject buildV3LoginEnvelope(String appId, String versionApp, String authCode,
+                                                   String channel, String loginHost, String reportHost) throws Exception {
+        JSONObject systemInfo = new JSONObject();
+        systemInfo.put("screenWidth", 1080);
+        systemInfo.put("screenHeight", 2400);
+        systemInfo.put("windowWidth", 411);
+        systemInfo.put("windowHeight", 914);
+        systemInfo.put("pixelRatio", 2.625);
+        systemInfo.put("model", Build.MODEL);
+        systemInfo.put("system", Build.VERSION.RELEASE);
+        systemInfo.put("version", alipayVersion());
+        systemInfo.put("language", "zh-Hans");
+        systemInfo.put("isIphoneXSeries", false);
+        JSONObject launchOptions = new JSONObject();
+        launchOptions.put("path", "");
+        launchOptions.put("query", new JSONObject().put("channel", channel));
+        launchOptions.put("referrerInfo", new JSONObject());
+        JSONObject hostName = new JSONObject();
+        hostName.put("login", loginHost);
+        hostName.put("game_factory", reportHost);
+        hostName.put("event", "event-jail-001.qufang.top");
+        hostName.put("more_game", "moregame.qufang.top");
+        hostName.put("static_resources_public", "static-resources-public.qufang.top");
+        JSONObject message = new JSONObject();
+        message.put("version", 3);
+        message.put("versionApp", versionApp);
+        message.put("type", "alipay");
+        message.put("code", authCode);
+        message.put("idx", 0);
+        message.put("launchOptions", launchOptions);
+        message.put("systemInfo", systemInfo);
+        message.put("stored_part", new JSONObject().put("part", new JSONObject().put("syncVersion", 0)));
+        message.put("hostName", hostName);
+        message.put("res", new JSONObject().put("code", authCode));
+        JSONObject login = new JSONObject();
+        login.put("version", 3);
+        login.put("versionApp", versionApp);
+        login.put("platformType", "alipay");
+        login.put("appid", appId);
+        login.put("t", System.currentTimeMillis());
+        login.put("message", message);
+        return login;
+    }
+
+    /**
      * qufang（农场纸牌塔等）：account/login 换 uid/token → increment/basic。
      * signature = "v3_" + SHA1("qyqf-cocos" + "3" + appid + versionApp + uid + token + t + message)。
      */
@@ -2735,45 +2800,8 @@ public final class MiniGameVendorReporter {
         loginHeaders.put("content-type", "application/json; charset=utf-8");
         loginHeaders.put("qy-appid", appId);
         loginHeaders.put("qy-rid", UUID.randomUUID().toString());
-        JSONObject systemInfo = new JSONObject();
-        systemInfo.put("screenWidth", 1080);
-        systemInfo.put("screenHeight", 2400);
-        systemInfo.put("windowWidth", 411);
-        systemInfo.put("windowHeight", 914);
-        systemInfo.put("pixelRatio", 2.625);
-        systemInfo.put("model", Build.MODEL);
-        systemInfo.put("system", Build.VERSION.RELEASE);
-        systemInfo.put("version", alipayVersion());
-        systemInfo.put("language", "zh-Hans");
-        systemInfo.put("isIphoneXSeries", false);
-        JSONObject launchOptions = new JSONObject();
-        launchOptions.put("path", "");
-        launchOptions.put("query", new JSONObject().put("channel", meta.channel));
-        launchOptions.put("referrerInfo", new JSONObject());
-        JSONObject hostName = new JSONObject();
-        hostName.put("login", loginHost);
-        hostName.put("game_factory", reportHost);
-        hostName.put("event", "event-jail-001.qufang.top");
-        hostName.put("more_game", "moregame.qufang.top");
-        hostName.put("static_resources_public", "static-resources-public.qufang.top");
-        JSONObject message = new JSONObject();
-        message.put("version", 3);
-        message.put("versionApp", versionApp);
-        message.put("type", "alipay");
-        message.put("code", authCode);
-        message.put("idx", 0);
-        message.put("launchOptions", launchOptions);
-        message.put("systemInfo", systemInfo);
-        message.put("stored_part", new JSONObject().put("part", new JSONObject().put("syncVersion", 0)));
-        message.put("hostName", hostName);
-        message.put("res", new JSONObject().put("code", authCode));
-        JSONObject login = new JSONObject();
-        login.put("version", 3);
-        login.put("versionApp", versionApp);
-        login.put("platformType", "alipay");
-        login.put("appid", appId);
-        login.put("t", System.currentTimeMillis());
-        login.put("message", message);
+        JSONObject login = buildV3LoginEnvelope(appId, versionApp, authCode, meta.channel,
+                loginHost, reportHost);
         String loginUrl = tableUrl(appId, "login", 0, "https://" + loginHost + "/account/login");
         String loginResp = post(loginUrl, login.toString(), loginHeaders);
         String uid = findString(loginResp, "uid");
@@ -3423,36 +3451,48 @@ public final class MiniGameVendorReporter {
         return body.toString();
     }
 
-    /** gamesapi2 登录体；reqId 由调用方按各自口径生成。 */
-    public static String gamesapi2LoginBody(String authCode, String gid, String v, String version,
-                                            String reqId) {
-        JSONObject body = new JSONObject();
+    /**
+     * gamesapi2 登录体：v3 信封（XR fn145），与 qufang 登录体同形。
+     * hostName 用 qufang 默认 host（fn145 写死的值）。
+     */
+    public static String gamesapi2LoginBody(String appId, String versionApp, String authCode,
+                                            String channel) {
         try {
-            body.put("v", v);
-            body.put("code", authCode);
-            body.put("pf", "zfb");
-            body.put("reqId", reqId);
-            body.put("gid", gid);
-            body.put("version", version);
+            return buildV3LoginEnvelope(appId, versionApp, authCode, channel,
+                    "login-01.qufang.top", "game-factory-jail-001.qufang.top").toString();
         } catch (Throwable ignored) {
         }
-        return body.toString();
+        return "{}";
     }
 
-    /** gamesapi2 行为上报体；reqId 由调用方按各自口径生成。 */
-    public static String gamesapi2SubmitBody(String action, String channel, String gid, String v,
-                                             String version, String reqId) {
-        JSONObject body = new JSONObject();
+    /**
+     * gamesapi2 行为上报体：v3 信封（XR fn147）。
+     * signature = "v3_" + SHA1("qyqf-cocos" + "3" + appid + versionApp + uid + token
+     * + t + message)，message 串化复用 qufangMessage()（与 XR 的 Ba 同形）。
+     */
+    public static String gamesapi2SubmitBody(String appId, String versionApp, String uid,
+                                             String token, long t, String action, String channel) {
         try {
-            body.put("v", v);
-            body.put("version", version);
-            body.put("reqId", reqId);
-            body.put("gid", gid);
-            body.put("action_code", action);
-            body.put("action_finish_channel", channel);
+            JSONObject actionMessage = new JSONObject();
+            actionMessage.put("action_code", action);
+            actionMessage.put("action_finish_channel", channel);
+            actionMessage.put("action_finish_time", t);
+            String signature = "v3_" + sha1("qyqf-cocos" + "3" + appId + versionApp
+                    + uid + token + t + qufangMessage(actionMessage));
+            JSONObject report = new JSONObject();
+            report.put("version", 3);
+            report.put("versionApp", versionApp);
+            report.put("platformType", "alipay");
+            report.put("appid", appId);
+            report.put("uid", uid);
+            report.put("token", token);
+            report.put("t", t);
+            report.put("message", actionMessage);
+            report.put("signature", signature);
+            return report.toString();
         } catch (Throwable ignored) {
         }
-        return body.toString();
+        return "{}";
     }
 
     /** mmhygame 登录体（包体 zfb.login 分支）：{packageType, code, version, type:7}。 */

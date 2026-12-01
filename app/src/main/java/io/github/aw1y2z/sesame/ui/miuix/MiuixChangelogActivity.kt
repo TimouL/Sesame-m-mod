@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1869" to listOf(
+        "农场游戏上报修法：aslk2018 上报改走 XR 的 v3 签名信封（以前无签名的请求厂商收了但不记进度，过关任务总做不成）；通用表上报次数补上除以 every（以前 every 大于 1 的任务会多报）；游戏上报成功后推迟一轮再决定拉不拉黑（防厂商回传慢）；每轮农场结束在农场日志里加一行汇总（任务/成功/拉黑/待定/肥料/抽奖）"
+    ),
     "0.1868" to listOf(
         "农场完成上报修法：finishTask 的 source 与 version 对齐 XR 成功请求的值（先在小号上验证）；失败不再调 doFarmTask 冒充成功，跳过记一条农场日志、仍进待核对拉黑",
         "链接里没有 sceneCode 时不再回落到任务字段（以前会误进淘宝生活路）；取 token 时会往嵌套链接里挖，汽水音乐这类藏在深层链接里的 token 也能拿到；小游戏任务改走游戏上报器；每轮重拉一次清单防漏任务；verify 的未完成行同时记到运行日志"

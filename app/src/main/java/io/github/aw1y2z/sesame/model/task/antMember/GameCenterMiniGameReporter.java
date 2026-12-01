@@ -21,6 +21,7 @@ import java.util.UUID;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.AuthCodeHelper;
+import io.github.aw1y2z.sesame.model.task.antGame.MiniGameTaskTable;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.TimeUtil;
@@ -446,34 +447,56 @@ public class GameCenterMiniGameReporter {
         return "0".equals(valueByPath(resp, "code"));
     }
 
+    /**
+     * gamesapi2（aslk2018）：v3 签名信封（XR GameTask.js fn144–fn148 原样）。
+     * 旧无签名简单体厂商回 code=1 但不记进度，已废弃。登录响应按 fn146 解析
+     * {ok, d:{uid, token, server_time}}；提交 t = now + serverTimeOffset，头
+     * qy-appid / qy-rid / qy-uid，不带 authorization（token 在体内）。
+     */
     private static int reportGamesapi2(Spec spec, int times) {
         String code = authCode(spec.appId);
         if (code.isEmpty()) {
             Log.i("游戏中心🎮[" + spec.title + "]登录未取到authCode，跳过");
             return 0;
         }
+        String versionApp = MiniGameTaskTable.param(spec.appId, "versionApp");
+        if (versionApp.isEmpty()) {
+            versionApp = "4.4.5";
+        }
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Content-Type", "application/json");
         headers.put("x-release-type", "ONLINE");
         headers.put("User-Agent", userAgent());
+        headers.put("qy-appid", spec.appId);
+        headers.put("qy-rid", UUID.randomUUID().toString());
         String loginResp = http("https://gamesapi2.aslk2018.com/v2/game/login", headers,
-                MiniGameVendorReporter.gamesapi2LoginBody(code, spec.gid, spec.version, spec.version,
-                        System.currentTimeMillis() + "_" + (new Random().nextInt(90) + 10)), "POST");
-        String token = valueByPath(loginResp, "data", "token");
-        if (token.isEmpty()) {
+                MiniGameVendorReporter.gamesapi2LoginBody(spec.appId, versionApp, code,
+                        channelOf(spec)), "POST");
+        String ok = valueByPath(loginResp, "ok");
+        String uid = valueByPath(loginResp, "d", "uid");
+        String token = valueByPath(loginResp, "d", "token");
+        long serverTime = 0;
+        try {
+            serverTime = Long.parseLong(valueByPath(loginResp, "d", "server_time"));
+        } catch (NumberFormatException ignored) {
+        }
+        if (!"1".equals(ok) || uid.isEmpty() || token.isEmpty() || serverTime <= 0) {
             Log.i("游戏中心🎮[" + spec.title + "]登录失败：" + trim(loginResp));
             return 0;
         }
+        long serverTimeOffset = serverTime - System.currentTimeMillis();
 
-        headers.put("authorization", token);
+        headers.put("qy-uid", uid);
         headers.put("referer", referer(spec.appId, spec.version));
         int done = 0;
         for (int i = 0; i < times; i++) {
-            String body = MiniGameVendorReporter.gamesapi2SubmitBody(spec.action, channelOf(spec),
-                    spec.gid, spec.version, spec.version,
-                    System.currentTimeMillis() + "_" + (new Random().nextInt(90) + 10));
+            // 每轮上报都换一个 qy-rid（XR fn144 每次调用都取新 UUID）
+            headers.put("qy-rid", UUID.randomUUID().toString());
+            long reportTs = System.currentTimeMillis() + serverTimeOffset;
+            String body = MiniGameVendorReporter.gamesapi2SubmitBody(spec.appId, versionApp, uid,
+                    token, reportTs, spec.action, channelOf(spec));
             String resp = http("https://gamesapi2.aslk2018.com/v2/zfb/taskReport", headers, body, "POST");
-            if (resp != null && resp.contains("\"code\":1")) {
+            if (resp != null && resp.contains("\"ok\":1")) {
                 done++;
                 progress(spec, done, times);
             } else {

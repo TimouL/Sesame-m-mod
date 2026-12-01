@@ -173,11 +173,14 @@ public class MiniGameReporter {
         }
         // 通用表兜底（与 byff GameCenter.reportVendorMiniGame 一致）
         if (MiniGameVendorReporter.supports(appId)) {
-            int need = GameCenterMiniGameReporter.requiredTimes(desc);
             String action = MiniGameVendorReporter.resolveAction(appId, name + " " + desc);
+            int target = GameCenterMiniGameReporter.requiredTimes(desc);
+            int every = MiniGameTaskTable.everyOf(appId, action);
+            int need = Math.max(1, (target + every - 1) / every);
             Log.i(TAG, "游戏中心🎮[" + name + "]厂商上报开始(通用表)："
                     + MiniGameVendorReporter.vendorName(appId)
-                    + " action=" + action + " 次数=" + need + " 描述=" + desc);
+                    + " action=" + action + " 次数=" + need + " 目标=" + target + " every=" + every
+                    + " 描述=" + desc);
             int done = 0;
             try {
                 done = MiniGameVendorReporter.report(appId, name,

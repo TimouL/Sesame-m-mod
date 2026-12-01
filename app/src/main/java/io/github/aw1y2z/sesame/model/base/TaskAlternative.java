@@ -276,8 +276,23 @@ public final class TaskAlternative {
      * @return 是否有任务确认完成
      */
     public static boolean verify(Map<String, String> pending, VerifyConfig cfg, TaskListSnapshot snapshot) {
+        return verifyDetailed(pending, cfg, snapshot).confirmed > 0;
+    }
+
+    /** 同轮核对的计数版（0.1869④汇总行用）：返回确认完成数与拉黑数。 */
+    public static final class VerifyOutcome {
+        public final int confirmed;
+        public final int blacklisted;
+        public VerifyOutcome(int confirmed, int blacklisted) {
+            this.confirmed = confirmed;
+            this.blacklisted = blacklisted;
+        }
+    }
+
+    public static VerifyOutcome verifyDetailed(Map<String, String> pending, VerifyConfig cfg,
+                                               TaskListSnapshot snapshot) {
         if (pending == null || pending.isEmpty()) {
-            return false;
+            return new VerifyOutcome(0, 0);
         }
         Map<String, String> batch = new LinkedHashMap<>(pending);
         pending.clear();
@@ -285,9 +300,10 @@ public final class TaskAlternative {
             TimeUtil.sleep(3000);
             Set<String> stillTodo = snapshot.stillTodo();
             if (stillTodo == null) {
-                return false;
+                return new VerifyOutcome(0, 0);
             }
-            boolean changed = false;
+            int confirmed = 0;
+            int blacklisted = 0;
             for (Map.Entry<String, String> item : batch.entrySet()) {
                 String key = item.getKey();
                 String title = item.getValue();
@@ -296,16 +312,17 @@ public final class TaskAlternative {
                     Log.i(cfg.logPrefix + "⚠️未完成[" + title + "]，已交给自动拉黑机制");
                     MessageUtil.MarkTaskBlackList(cfg.moduleName, cfg.taskListField, cfg.listDisplay,
                             cfg.blacklistByTitle ? title : key);
+                    blacklisted++;
                 } else {
                     // 核对通过是过程、不是结果：结果由调用方的完成/领取行表达，这里再记一条只会重复
                     markVerifiedToday(key);
-                    changed = true;
+                    confirmed++;
                 }
             }
-            return changed;
+            return new VerifyOutcome(confirmed, blacklisted);
         } catch (Throwable t) {
             Log.err("TaskAlternative", "verify err:", t);
-            return false;
+            return new VerifyOutcome(0, 0);
         }
     }
 }

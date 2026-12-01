@@ -14,6 +14,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Random;
+import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -37,6 +38,11 @@ public enum GameTask {
     private volatile String cachedToken; // 缓存登录Token
     /** 上次登录成功的时刻：窗口内复用 Token，避免同一游戏每轮/每次上报都重新登录 */
     private volatile long cachedTokenAt;
+    /** v3 信封的 uid（登录响应 d.uid）与服务端时间偏移（server_time - 本地 now，XR fn146/fn147 口径） */
+    private volatile String cachedUid;
+    private volatile long cachedServerTimeOffset;
+    /** v3 信封的 versionApp：qufang 客户端版本（与 MiniGameVendorReporter 的 qufang 默认一致） */
+    private static final String VERSION_APP = "4.4.5";
 
     /**
      * 外网游戏服的连接/读取超时。
@@ -87,30 +93,22 @@ public enum GameTask {
     }
 
     /**
-     * 第一步：登录获取 Token 并缓存
+     * 第一步：登录获取 Token 并缓存（v3 信封，XR GameTask.js fn144–fn146 原样）。
+     * 旧无签名简单体厂商回 code=1 但不记进度，已废弃。响应按 {ok, d:{uid, token, server_time}} 解析。
      */
     private String login() {
         try {
             String authCode = AuthCodeHelper.getAuthCode(appId);
+            if (authCode == null || authCode.isEmpty()) {
+                Log.i("游戏任务⏭️[" + title + "]#取不到授权码，跳过厂商上报");
+                return null;
+            }
             // 小程序标记（紧邻的 alipayMiniMark 请求头）在当前支付宝版本上必然为空：
             // 承载它的宿主类 H5HttpUtils 已不存在（AlipayMiniMarkHelper 探测两个候选类名都找不到，
             // 并会在日志里说明一次）。这里直接用空串，省掉逐游戏的反射调用；
             // 将来某版支付宝恢复该能力时，把空串换回 AlipayMiniMarkHelper.getAlipayMiniMark(appId, version) 即可。
             String mark = "";
-            String reqId = System.currentTimeMillis() + "_" + new Random().nextInt(350) + 1;
-
-            JSONObject bodyJson = new JSONObject();
-            bodyJson.put("v", version);
-            // 注：authCode 在当前支付宝版本上必然为 null（AuthCodeHelper 自建实例未走宿主依赖注入，
-            // 其内部 facade 为 null 会抛 NPE），但实测游戏服并不校验该字段、登录仍能拿到 token；
-            // 真正生效的凭据是下面的 header「alipayMiniMark」。若将来出现登录失败，优先怀疑这里。
-            bodyJson.put("code", authCode);
-            bodyJson.put("pf", "zfb");
-            bodyJson.put("reqId", reqId);
-            bodyJson.put("gid", gid);
-            bodyJson.put("version", version);
-            String body = bodyJson.toString();
-
+            String body = MiniGameVendorReporter.gamesapi2LoginBody(appId, VERSION_APP, authCode, channel);
 
             // 建立HTTP连接
             URL url = new URL("https://gamesapi2.aslk2018.com/v2/game/login");
@@ -124,6 +122,8 @@ public enum GameTask {
             conn.setRequestProperty("alipayMiniMark", mark);
             conn.setRequestProperty("User-Agent", getDynamicUA());
             conn.setRequestProperty("x-release-type", "ONLINE");
+            conn.setRequestProperty("qy-appid", appId);
+            conn.setRequestProperty("qy-rid", UUID.randomUUID().toString());
 
             // 写入请求体
             try (OutputStreamWriter writer = new OutputStreamWriter(conn.getOutputStream(), StandardCharsets.UTF_8)) {
@@ -147,20 +147,26 @@ public enum GameTask {
             }
 
 
-            // 解析响应JSON
+            // 解析响应JSON：{ok, d:{uid, token, server_time}}
             JSONObject resJson = new JSONObject(responseText.toString());
-            if (resJson.optInt("code") == 1) {
-                JSONObject data = resJson.optJSONObject("data");
+            if (resJson.optInt("ok") == 1) {
+                JSONObject data = resJson.optJSONObject("d");
                 if (data != null) {
-                    this.cachedToken = data.optString("token");
-                    this.cachedTokenAt = System.currentTimeMillis();
-                    // 登录是过程信息（每个游戏各自登录一次），进运行日志，不占「其他记录」
-                    Log.record("登录成功✅Token已获取[" + title + "]");
-                    return this.cachedToken;
+                    String uid = data.optString("uid");
+                    String token = data.optString("token");
+                    long serverTime = data.optLong("server_time", 0);
+                    if (!uid.isEmpty() && !token.isEmpty() && serverTime > 0) {
+                        this.cachedUid = uid;
+                        this.cachedToken = token;
+                        this.cachedServerTimeOffset = serverTime - System.currentTimeMillis();
+                        this.cachedTokenAt = System.currentTimeMillis();
+                        // 登录是过程信息（每个游戏各自登录一次），进运行日志，不占「其他记录」
+                        Log.record("登录成功✅Token已获取[" + title + "]");
+                        return this.cachedToken;
+                    }
                 }
-            } else {
-                Log.error("登录接口⚠️报错(Code" + respCode + "):" + responseText);
             }
+            Log.error("登录接口⚠️报错(Code" + respCode + "):" + responseText);
         } catch (Exception e) {
             Log.error("登录过程🚨抛出异常:" + e.getMessage());
         }
@@ -304,18 +310,14 @@ public enum GameTask {
         try {
             // 同 login()：当前宿主没有 H5HttpUtils，标记必然为空，直接用空串（header 值不变）
             String mark = "";
-            String reqId = System.currentTimeMillis() + "_" + (new Random().nextInt(90) + 10); // 10-99随机数
-
-            // 构建请求体
-            JSONObject bodyJson = new JSONObject();
-            bodyJson.put("v", version);
-            bodyJson.put("version", version);
-            bodyJson.put("reqId", reqId);
-            bodyJson.put("gid", gid);
-            bodyJson.put("action_code", action);
-            bodyJson.put("action_finish_channel",
-                    channelOverride != null && !channelOverride.isEmpty() ? channelOverride : channel);
-            String body = bodyJson.toString();
+            String useChannel = channelOverride != null && !channelOverride.isEmpty() ? channelOverride : channel;
+            // v3 信封（XR GameTask.js fn147/fn148 原样）：t = now + serverTimeOffset；
+            // 头 qy-appid / qy-rid / qy-uid，不带 authorization（token 在体内）
+            long reportTs = System.currentTimeMillis() + cachedServerTimeOffset;
+            String body = MiniGameVendorReporter.gamesapi2SubmitBody(appId, VERSION_APP,
+                    cachedUid == null ? "" : cachedUid,
+                    cachedToken == null ? "" : cachedToken,
+                    reportTs, action, useChannel);
 
             // 建立HTTP连接
             URL url = new URL("https://gamesapi2.aslk2018.com/v2/zfb/taskReport");
@@ -325,7 +327,9 @@ public enum GameTask {
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setDoOutput(true);
-            conn.setRequestProperty("authorization", this.cachedToken);
+            conn.setRequestProperty("qy-appid", appId);
+            conn.setRequestProperty("qy-rid", UUID.randomUUID().toString());
+            conn.setRequestProperty("qy-uid", cachedUid == null ? "" : cachedUid);
             conn.setRequestProperty("alipayMiniMark", mark);
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("User-Agent", getDynamicUA());
@@ -353,9 +357,9 @@ public enum GameTask {
                 conn.disconnect();
             }
 
-            // 解析响应
-            JSONObject resJson = new JSONObject(responseText.toString());
-            if (resJson.optInt("code") == 1) {
+            // 解析响应：v3 协议成功判据为含 "ok":1（旧 code==1 是简单体协议的判据）
+            String respText = responseText.toString();
+            if (respText.contains("\"ok\":1")) {
                 if (current % this.requestsPerEgg == 0) {
                     Log.i("游戏进度📈"+ gameType +"[" + current + "/" + total + "](达成" + (current/this.requestsPerEgg) + "个)");
                 }
@@ -363,7 +367,8 @@ public enum GameTask {
             } else {
                 // Token 可能已失效：清缓存，下次调用重新登录（复用的前提是失败能自愈）
                 cachedToken = null;
-                Log.error("⚠️ 第 " + current + " 次上报业务失败 (HTTP " + respCode + "): " + responseText);
+                cachedUid = null;
+                Log.error("⚠️ 第 " + current + " 次上报业务失败 (HTTP " + respCode + "): " + respText);
                 return false;
             }
         } catch (IOException e) {
