@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1867" to listOf(
+        "风控日志补任务归属：以前多模块并发跑时，一个任务收尾会把别的正在跑的任务的归属一起清掉，风控日志里分组/模块/子任务全空、看不出是哪个任务触发的；改成归属按线程隔离（另留全局快照给 UI 线程的异步弹窗兜底），会员任务列表拉取的两处 1009 也显式记上子任务名；只改日志归属，不改任务逻辑、不触发停试"
+    ),
     "0.1866" to listOf(
         "农场 handleTask 按 XR 完整分发补齐：取链接补上 taskJumpUrl（顶层 targetUrl → 顶层 taskJumpUrl → taskDisplayConfig.targetUrl → taskDisplayConfig.taskJumpUrl），以前漏读这个字段、浏览任务一次都没走成 handleTask 的问题修好；其余行为不变"
     ),

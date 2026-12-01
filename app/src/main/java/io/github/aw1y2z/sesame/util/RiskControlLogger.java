@@ -13,6 +13,13 @@ package io.github.aw1y2z.sesame.util;
  * （如冲鸭的「报名 / 查询状态 / 查余额」）。弹窗是异步的（UI 线程），
  * 归属取「弹窗出现时正在跑的任务」，绝大多数时候就是触发者，偶有错位。
  *
+ * <p>归属按线程隔离：各模块在线程池里是并发跑的（池核心数 = 模型数），
+ * 归属如果只用一个全局静态变量，一个任务收尾时的 clear() 会把正在跑的
+ * 别的任务的归属一起抹掉，日志行就全空了（2026-12-02 的两条 1009 就是
+ * 这样丢的）。所以 setTask/setSubTask/setStep 同时写两份：本线程的
+ * ThreadLocal（任务线程上的事件优先用它）+ 全局静态快照（UI 线程上的
+ * 异步弹窗事件兜底用，取「弹窗出现时正在跑的任务」）。
+ *
  * <p>日志行格式（XLog 会在行首补「HH:mm:ss.SSS RISKCONTROL: 」）：
  * {@code 账号 | 分组 | 模块 | 子任务 | 步骤 | 事件类型 | 原文案/错误码 | 处理结果}
  * 各段里的竖线与换行会被替换掉，保证按「 | 」切分稳定。
@@ -65,43 +72,68 @@ public final class RiskControlLogger {
 
     private static volatile Context current = new Context("", "", "", "", "");
 
+    /**
+     * 本线程的归属（主用）：任务线程起跑时登记，收尾时清空。
+     * 各模块并发跑在不同池线程上，归属必须按线程隔离，否则一个任务的
+     * clear() 会抹掉别的正在跑的任务的归属（2026-12-02 两条 1009 全空
+     * 就是这个原因）。静态 {@link #current} 只留作快照兜底，给没有本线程
+     * 归属的调用方（如 UI 线程上的异步弹窗事件）用。
+     */
+    private static final ThreadLocal<Context> LOCAL = new ThreadLocal<>();
+
     /** 本线程在当前这次任务尝试里是否已记过一条明确的风控事件（供疑似启发式用）。 */
     private static final ThreadLocal<Boolean> RISK_EVENT_LOGGED = new ThreadLocal<>();
 
     /** 任务线程起跑时登记：分组 + 模块（子任务与步骤清空），并快照当时账号。 */
     public static void setTask(String group, String module) {
-        current = new Context(
+        Context c = new Context(
                 Log.getThreadAccountLabel(),
                 group == null ? "" : group,
                 module == null ? "" : module,
                 "", "");
+        LOCAL.set(c);
+        current = c;
     }
 
     /** 子业务入口登记：模块名改成子业务（如魔盒里的「冲鸭 / 玩赚 / 游戏中心」）。 */
     public static void setModule(String module) {
-        Context c = current;
-        current = new Context(c.account, c.group, module == null ? "" : module, c.subTask, c.step);
+        Context c = resolve();
+        Context next = new Context(c.account, c.group, module == null ? "" : module, c.subTask, c.step);
+        LOCAL.set(next);
+        current = next;
     }
 
     /** 一次任务尝试开始时登记子任务（任务标题），步骤清空。 */
     public static void setSubTask(String subTask) {
-        Context c = current;
-        current = new Context(c.account, c.group, c.module, subTask == null ? "" : subTask, "");
+        Context c = resolve();
+        Context next = new Context(c.account, c.group, c.module, subTask == null ? "" : subTask, "");
+        LOCAL.set(next);
+        current = next;
     }
 
     /** 子任务内部登记当前步骤（如「报名 / 查询状态 / 查余额」）。 */
     public static void setStep(String step) {
-        Context c = current;
-        current = new Context(c.account, c.group, c.module, c.subTask, step == null ? "" : step);
+        Context c = resolve();
+        Context next = new Context(c.account, c.group, c.module, c.subTask, step == null ? "" : step);
+        LOCAL.set(next);
+        current = next;
     }
 
     /** 任务线程收尾时清空归属，避免空闲期的弹窗错归到上一轮。 */
     public static void clear() {
+        LOCAL.remove();
         current = new Context("", "", "", "", "");
     }
 
+    /** 当前归属：本线程的优先，没有本线程归属时回落到全局快照。 */
     public static Context snapshot() {
-        return current;
+        return resolve();
+    }
+
+    /** 取本线程归属，没有时回落到全局快照（UI 线程异步事件用）。 */
+    private static Context resolve() {
+        Context c = LOCAL.get();
+        return c != null ? c : current;
     }
 
     /**
@@ -113,7 +145,10 @@ public final class RiskControlLogger {
      */
     public static void log(Type type, String detail, String result) {
         try {
-            Context c = current;
+            // 归属取本线程的（任务线程上的事件）；没有本线程归属时（如 UI 线程的
+            // 异步弹窗）回落到全局快照。绝不能只读全局静态：并发跑的任务收尾时会
+            // 把它清掉，别的正在跑的任务的事件就全空了。
+            Context c = resolve();
             String account = c.account;
             if (account == null || account.isEmpty()) {
                 account = Log.getThreadAccountLabel();

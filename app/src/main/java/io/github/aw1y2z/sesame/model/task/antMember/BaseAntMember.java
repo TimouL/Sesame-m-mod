@@ -162,6 +162,9 @@ public abstract class BaseAntMember extends ModelTask {
                     // 1009 是服务端限流：命中后通常持续数小时，重试只会延长风控窗口，当日直接停手
                     Status.flagToday(FLAG_SIGN_PAGE_TASK_FAILED);
                     Log.record("会员任务⏭️任务列表被限流(1009)，今日不再重试");
+                    // 列表拉取不走 TaskAttemptPolicy，子任务栏要在这里显式登记，
+                    // 否则风控日志里看不出是哪个任务触发的。
+                    io.github.aw1y2z.sesame.util.RiskControlLogger.setSubTask("会员任务列表");
                     io.github.aw1y2z.sesame.util.RiskControlLogger.log(
                             io.github.aw1y2z.sesame.util.RiskControlLogger.Type.RATE_LIMIT_1009,
                             "会员任务列表被限流(1009)", "当日跳过");
@@ -283,6 +286,8 @@ public abstract class BaseAntMember extends ModelTask {
                 if (isRiskControl(jo)) {
                     Status.flagToday(FLAG_QUERY_ALL_TASK_FAILED);
                     Log.record("会员任务⏭️可领任务列表被限流(1009)，今日不再重试");
+                    // 同上：列表拉取不走 TaskAttemptPolicy，子任务栏在这里显式登记。
+                    io.github.aw1y2z.sesame.util.RiskControlLogger.setSubTask("可领任务列表");
                     io.github.aw1y2z.sesame.util.RiskControlLogger.log(
                             io.github.aw1y2z.sesame.util.RiskControlLogger.Type.RATE_LIMIT_1009,
                             "可领任务列表被限流(1009)", "当日跳过");
