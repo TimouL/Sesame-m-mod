@@ -9,6 +9,8 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
+import io.github.aw1y2z.sesame.BuildConfig;
+
 import java.security.SecureRandom;
 import java.util.Locale;
 
@@ -21,7 +23,9 @@ public final class HostBridge {
     private static final String TAG = "HostBridge";
     private static final String HOST_PACKAGE = "com.eg.android.AlipayGphone";
     private static final String ACTION_PAIR_REQUEST = HOST_PACKAGE + ".sesame.pair.request";
-    private static final String ACTION_PAIR_RESULT = "io.github.aw1y2z.sesame.pair.result";
+    // 必须与宿主侧 ApplicationHook.ACTION_PAIR_RESULT 一致（MODULE_PACKAGE_NAME + ".pair.result"）：
+    // 之前这里写死成不带 .mod 的旧包名，配对回包永远收不到，令牌拿不到，所有控制操作都被丢掉。
+    private static final String ACTION_PAIR_RESULT = BuildConfig.APPLICATION_ID + ".pair.result";
     private static final String ACTION_CONTROL = HOST_PACKAGE + ".sesame.control";
     private static final String SP_NAME = "host_bridge";
     private static final String KEY_TOKEN = "token";

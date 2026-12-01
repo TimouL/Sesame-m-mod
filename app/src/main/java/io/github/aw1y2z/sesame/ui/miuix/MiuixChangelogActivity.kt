@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1859" to listOf(
+        "修配对通道：app 与支付宝约定的配对回包名字对不上（少了 .mod），app 永远拿不到令牌，功能调试按钮、手动执行、重启等控制操作都发不出去；改后点按钮可正常下发"
+    ),
     "0.1858" to listOf(
         "功能调试新增「测试逛一逛美团」：对美团任务跑 XR 的 handleTask 链（query 取 token → notify 回告完成），验证浏览任务能否不靠伪申报做成，结果记入日志"
     ),
