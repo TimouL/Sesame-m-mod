@@ -44,8 +44,8 @@ public final class KeepAlive {
     /** 兜底闹钟拉起的延迟：1 秒 */
     public static final long FALLBACK_WAKE_DELAY_MILLIS = 1000L;
 
-    /** 守护服务前台通知 id（与宿主侧 NotificationUtil 的 99 区分开） */
-    public static final int NOTIFICATION_ID = 1001;
+    /** 守护服务前台通知 id（与宿主侧 NotificationUtil 的 199 区分开） */
+    public static final int NOTIFICATION_ID = 1999;
     /** 守护服务通知 channel id */
     public static final String CHANNEL_ID = MODULE_PACKAGE_NAME + ".keepalive";
     /** 心跳/重启闹钟 PendingIntent 的 requestCode */

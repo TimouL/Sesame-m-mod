@@ -19,6 +19,7 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.model.task.antGame.GameTask;
+import io.github.aw1y2z.sesame.model.task.callapp.HandleTaskCall;
 import io.github.aw1y2z.sesame.model.task.xlight.XlightRpcCall;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
@@ -1709,6 +1710,29 @@ public class AntOrchard extends ModelTask {
             String actionType = task.getString("actionType");
             String sceneCode = task.optString("sceneCode");
             String taskId = task.optString("taskId");
+
+            // P0 路由（0.1864）：有 targetUrl 的浏览/跳转类任务先走 XR handleTask 链；
+            // 成功 → 打当日标记 + 进 pendingVerify（由 verifyPendingTasksByList 用列表核对），跳过 finishTaskTwice；
+            // 失败 → 照现有流程继续（finishTaskTwice 兜底 + 列表核对 + 拉黑逻辑不变）。
+            String targetUrl = task.optString("targetUrl", "");
+            if (targetUrl.isEmpty()) {
+                JSONObject dc = task.optJSONObject("taskDisplayConfig");
+                if (dc != null) {
+                    targetUrl = dc.optString("targetUrl", "");
+                }
+            }
+            if (!targetUrl.isEmpty()) {
+                HandleTaskCall.Result r = HandleTaskCall.completeBrowseTask(task);
+                Log.farm("肥料任务🔗handleTask[" + title + "]#sceneCode=" + r.sceneCode
+                        + "#淘宝生活=" + (r.taobaoLife ? "是" : "否")
+                        + "#" + (r.success ? "回告成功" : "失败（" + r.reason + "）"));
+                if (r.success) {
+                    TaskAlternative.markVerifiedToday(taskId);
+                    pendingVerifyTasks.put(taskId, title);
+                    return true;
+                }
+                // 失败则继续走下面的 finishTaskTwice（行为不变）
+            }
 
             // 处理广告任务（VISIT、XLIGHT类型）
             if ("VISIT".equals(actionType) || "XLIGHT".equals(actionType)) {

@@ -80,6 +80,10 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1864" to listOf(
+        "农场浏览任务改走 handleTask 链：有链接的任务（美团、快手等）先调 query 取 token 再 notify 回告完成，不再先调 finishTask 伪申报、再拉黑；淘宝生活清单里的走 mtop 淘宝生活上报；失败仍走老路兜底",
+        "通知 id 与通道错开：任务通知 99→199、保活通知 1001→1999、奖励通知从 30000 起数，通道改带 .mod 后缀，不再与官方 M、XR 互相顶掉；任务与奖励通知改用 mod 自己的 logo"
+    ),
     "0.1863" to listOf(
         "handleTask 调试：美团任务的链接藏在 taskDisplayConfig.targetUrl 里（顶层没有），改从这里读链接再跑淘宝生活上报"
     ),

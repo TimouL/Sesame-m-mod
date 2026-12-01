@@ -3,7 +3,10 @@ package io.github.aw1y2z.sesame.util;
 import android.app.*;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Resources;
+import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
 import java.util.Set;
@@ -11,12 +14,15 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import lombok.Getter;
+import io.github.aw1y2z.sesame.R;
 import io.github.aw1y2z.sesame.data.RuntimeInfo;
+import io.github.aw1y2z.sesame.keepalive.KeepAlive;
 
 public class NotificationUtil {
     private static Context context;
-    private static final int NOTIFICATION_ID = 99;
-    private static final String CHANNEL_ID = "io.github.aw1y2z.sesame.ANTFOREST_NOTIFY_CHANNEL";
+    /** 任务状态通知 id：199（与官方 M 的 99、XR 的 107 错开） */
+    private static final int NOTIFICATION_ID = 199;
+    private static final String CHANNEL_ID = "io.github.aw1y2z.sesame.mod.ANTFOREST_NOTIFY_CHANNEL";
     private static NotificationManager mNotifyManager;
     private static Notification.Builder builder;
 
@@ -30,15 +36,45 @@ public class NotificationUtil {
     private static final Set<String> runningTasks = ConcurrentHashMap.newKeySet();
 
     /**
-     * 奖励事件通知（XR 式）：拿到有价值奖励时单独发一条提醒，与常驻的状态通知（id 99）互补。
-     * <p>id 从 20000 起自增（照抄 XR 的 AtomicInteger 做法），永不覆盖 99/1001/1002；
+     * 奖励事件通知（XR 式）：拿到有价值奖励时单独发一条提醒，与常驻的状态通知（id 199）互补。
+     * <p>id 从 30000 起自增（与 XR 的 20000 起错开），永不覆盖 199/1999；
      * 独立 channel「芝麻粒奖励提醒」（IMPORTANCE_DEFAULT，事件要能提醒到用户）；
      * 标题沿用固定标题机制（smm 大号/小号，事件文本不进标题），事件文本只放内容行 + BigText 展开区；
-     * 点完自动消失（autoCancel，与 99 的常驻相反），点击跳目标页（无目标时回落 99 的默认跳转）。
+     * 点完自动消失（autoCancel，与 199 的常驻相反），点击跳目标页（无目标时回落 199 的默认跳转）。
      * <p>无用户开关：与 XR 一致，由模块总开关 gate。
      */
-    private static final AtomicInteger rewardIdCounter = new AtomicInteger(20000);
-    private static final String REWARD_CHANNEL_ID = "io.github.aw1y2z.sesame.REWARD_NOTIFY_CHANNEL";
+    private static final AtomicInteger rewardIdCounter = new AtomicInteger(30000);
+    private static final String REWARD_CHANNEL_ID = "io.github.aw1y2z.sesame.mod.REWARD_NOTIFY_CHANNEL";
+
+    /**
+     * mod 自己的 logo：本类代码跑在支付宝进程里，支付宝的 Resources 解不了 mod 的 drawable，
+     * 须从 mod 自己的包取资源（getResourcesForApplication）解成 Bitmap。
+     * 取不到（如 mod 未装到当前用户）返回 null，调用方回落系统通用图标，保证通知一定能发。
+     */
+    private static Bitmap modLogoBitmap(Context context) {
+        try {
+            Resources modRes = context.getPackageManager()
+                    .getResourcesForApplication(KeepAlive.MODULE_PACKAGE_NAME);
+            return BitmapFactory.decodeResource(modRes, R.drawable.logo);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 给通知换上 mod 自己的 logo：small icon 用 Icon.createWithBitmap（minSdk 26），
+     * large icon 直接用 Bitmap。取不到 logo 时回落系统通用图标。
+     */
+    private static void applyModLogo(Notification.Builder builder, Context context) {
+        Bitmap logo = modLogoBitmap(context);
+        if (logo != null) {
+            builder.setSmallIcon(Icon.createWithBitmap(logo));
+            builder.setLargeIcon(logo);
+            return;
+        }
+        builder.setSmallIcon(android.R.drawable.sym_def_app_icon)
+                .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), android.R.drawable.sym_def_app_icon));
+    }
 
     public static void notifyReward(String text, String targetAppId) {
         try {
@@ -71,9 +107,8 @@ public class NotificationUtil {
             } else {
                 rb = new Notification.Builder(context).setPriority(Notification.PRIORITY_DEFAULT);
             }
-            rb.setSmallIcon(android.R.drawable.sym_def_app_icon)
-                    .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), android.R.drawable.sym_def_app_icon))
-                    .setSubText("芝麻粒")
+            applyModLogo(rb, context);
+            rb.setSubText("芝麻粒")
                     .setContentTitle(titleText)
                     .setContentText(text)
                     .setStyle(new Notification.BigTextStyle().bigText(text))
@@ -177,9 +212,8 @@ public class NotificationUtil {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 builder.setCategory(Notification.CATEGORY_NAVIGATION);
             }
+            applyModLogo(builder, context);
             builder
-                    .setSmallIcon(android.R.drawable.sym_def_app_icon)
-                    .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), android.R.drawable.sym_def_app_icon))
                     .setSubText("芝麻粒")
                     .setAutoCancel(false)
                     .setContentIntent(pi);
