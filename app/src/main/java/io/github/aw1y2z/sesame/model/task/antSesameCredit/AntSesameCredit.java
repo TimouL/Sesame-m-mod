@@ -14,6 +14,7 @@ import io.github.aw1y2z.sesame.entity.AlipayMemberCreditSesameTaskList;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
 import io.github.aw1y2z.sesame.model.task.antOrchard.AntOrchard;
 import io.github.aw1y2z.sesame.model.task.antOrchard.AntOrchardRpcCall;
+import io.github.aw1y2z.sesame.model.task.antMember.AntMemberRpcCall;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.Status;
@@ -21,6 +22,7 @@ import io.github.aw1y2z.sesame.util.StringUtil;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 import io.github.aw1y2z.sesame.util.idMap.MemberCreditSesameTaskListMap;
 
+import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -54,17 +56,26 @@ public class AntSesameCredit extends ModelTask {
     private BooleanModelField sesameTree;
     private BooleanModelField sesameTreeAutoExchange;
     private BooleanModelField sesameTravelogue;
+    private BooleanModelField sesameAlchemy;
+    private BooleanModelField sesameAlchemySign;
+    private BooleanModelField sesameAlchemyGrainTask;
+    private BooleanModelField pointTreasureBox;
 
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
-        modelFields.addField(collectSesame = new BooleanModelField("collectSesame", "芝麻粒 | 领取", false));
+        // 字段顺序 = 分组页分块顺序（C2）：芝麻粒 → 芝麻树 → 芝麻分 → 芝麻炼金 → 芝麻积分
+        modelFields.addField(collectSesame = new BooleanModelField("collectSesame", "芝麻粒 | 领取", false).setDescription("做芝麻粒任务并领取奖励"));
         modelFields.addField(AutoMemberCreditSesameTaskList = new BooleanModelField("AutoMemberCreditSesameTaskList", "芝麻粒任务 | 自动黑名单", true).setDependsOn("collectSesame"));
         modelFields.addField(MemberCreditSesameTaskList = new SelectModelField("MemberCreditSesameTaskList", "芝麻粒任务 | 黑名单列表", new LinkedHashSet<>(), AlipayMemberCreditSesameTaskList::getList).setDependsOn("AutoMemberCreditSesameTaskList"));
-        modelFields.addField(SesameGrowthBehavior = new BooleanModelField("SesameGrowthBehavior", "攒芝麻分进度", false));
-        modelFields.addField(sesameTree = new BooleanModelField("sesameTree", "芝麻树 | 拯救计划", false));
-        modelFields.addField(sesameTreeAutoExchange = new BooleanModelField("sesameTreeAutoExchange", "芝麻树 | 自动兑换", false).setDependsOn("sesameTree"));
-        modelFields.addField(sesameTravelogue = new BooleanModelField("sesameTravelogue", "芝麻粒 | 乐游记", false));
+        modelFields.addField(sesameTravelogue = new BooleanModelField("sesameTravelogue", "芝麻粒 | 乐游记", false).setDescription("8500颗一个奖品/城市，每天可5个城市分别10次，每次消耗5颗"));
+        modelFields.addField(sesameTree = new BooleanModelField("sesameTree", "芝麻树 | 拯救计划", false).setDescription("芝麻树拯救计划"));
+        modelFields.addField(sesameTreeAutoExchange = new BooleanModelField("sesameTreeAutoExchange", "芝麻树 | 自动兑换", false).setDependsOn("sesameTree").setDescription("自动兑换选中的商品，兑换后仍需手动购买付款"));
+        modelFields.addField(SesameGrowthBehavior = new BooleanModelField("SesameGrowthBehavior", "攒芝麻分进度", false).setDescription("领任务、做能做的任务"));
+        modelFields.addField(sesameAlchemy = new BooleanModelField("sesameAlchemy", "芝麻炼金 | 消耗芝麻粒炼金", false).setDescription("需消耗芝麻粒，每次6粒，每天可炼30次"));
+        modelFields.addField(sesameAlchemySign = new BooleanModelField("sesameAlchemySign", "芝麻炼金 | 签到", false).setDescription("炼金页每日签到"));
+        modelFields.addField(sesameAlchemyGrainTask = new BooleanModelField("sesameAlchemyGrainTask", "芝麻粒 | 芝麻炼金任务", false).setDescription("做炼金页的任务"));
+        modelFields.addField(pointTreasureBox = new BooleanModelField("pointTreasureBox", "芝麻积分 | 宝箱", false).setDescription("芝麻积分主页宝箱，待领取时打开"));
         return modelFields;
     }
 
@@ -84,12 +95,12 @@ public class AntSesameCredit extends ModelTask {
             MemberCreditSesameTaskListMap.load();
             //初始任务列表
             if (!Status.hasFlagToday("BlackList::initSesameCredit")) {
-                initSesameTaskListMap(AutoMemberCreditSesameTaskList.getValue(), collectSesame.getValue());
+                initSesameTaskListMap(AutoMemberCreditSesameTaskList.getValue(), collectSesame.getValue(), sesameAlchemyGrainTask.getValue());
                 Status.flagToday("BlackList::initSesameCredit");
             } else if (MemberCreditSesameTaskListMap.getMap().isEmpty() && !Status.hasFlagToday("BlackList::initSesameCreditRecover")) {
                 // 当天已初始化过、映射却为空：补拉一次，否则配置页候选项会一直是空的
                 Status.flagToday("BlackList::initSesameCreditRecover");
-                initSesameTaskListMap(AutoMemberCreditSesameTaskList.getValue(), collectSesame.getValue());
+                initSesameTaskListMap(AutoMemberCreditSesameTaskList.getValue(), collectSesame.getValue(), sesameAlchemyGrainTask.getValue());
             }
 
             if (collectSesame.getValue()) {
@@ -110,6 +121,16 @@ public class AntSesameCredit extends ModelTask {
             if (sesameTravelogue.getValue()) {
                 runTravelogue();
             }
+
+            //芝麻炼金（签到 + 限时补贴 + 炼金循环 + 阶段奖励），金豆部分在 GoldenBeans，不在这里
+            if (sesameAlchemySign.getValue() || sesameAlchemy.getValue()) {
+                runSesameAlchemy();
+            }
+
+            //芝麻积分宝箱
+            if (pointTreasureBox.getValue()) {
+                runPointTreasureBox();
+            }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
@@ -118,7 +139,7 @@ public class AntSesameCredit extends ModelTask {
     /**
      * 初始化芝麻粒任务黑名单候选项（从 AntMember.initMemberTaskListMap 拆出的芝麻部分）。
      */
-    public static void initSesameTaskListMap(boolean AutoMemberCreditSesameTaskList, boolean collectSesame) {
+    public static void initSesameTaskListMap(boolean AutoMemberCreditSesameTaskList, boolean collectSesame, boolean sesameAlchemyGrainTask) {
         try {
             //初始化MemberCreditSesameTaskListMap
             MemberCreditSesameTaskListMap.load();
@@ -186,6 +207,31 @@ public class AntSesameCredit extends ModelTask {
 
                     // 2~4. 批量写回黑/白名单并保存
                     MessageUtil.syncTaskBlackList("会员芝麻信用任务芝麻粒", "MemberCreditSesameTaskList", blackList, whiteList, MemberCreditSesameTaskList);
+                }
+            }
+
+            // 攒粒任务（炼金页）标题同步，受「芝麻粒|芝麻炼金任务」开关控制（照 gr initMemberTaskListMap 的 sesameAlchemyGrainTask 分支）：
+            // 炼金页任务列表（version=alchemy）里的待完成任务标题并进黑名单候选项，与 collectSesame 的同步相互独立。
+            if (sesameAlchemyGrainTask) {
+                try {
+                    JSONObject alchemyJo = new JSONObject(AntMemberRpcCall.alchemyQueryTasks());
+                    TimeUtil.sleep(300);
+                    if (MessageUtil.checkResultCode(TAG, alchemyJo) && alchemyJo.has("data")) {
+                        JSONObject alchemyData = alchemyJo.getJSONObject("data");
+                        if (alchemyData.has("toCompleteVOS")) {
+                            JSONArray alchemyTasks = alchemyData.getJSONArray("toCompleteVOS");
+                            for (int i = 0; i < alchemyTasks.length(); i++) {
+                                String grainTitle = alchemyTasks.getJSONObject(i).optString("title");
+                                if (!grainTitle.isEmpty()) {
+                                    MemberCreditSesameTaskListMap.add(grainTitle, grainTitle);
+                                }
+                            }
+                        }
+                    }
+                    MemberCreditSesameTaskListMap.save();
+                    Log.record("同步任务🉑会员芝麻信用任务芝麻粒列表（炼金页）");
+                } catch (Throwable t) {
+                    Log.err(TAG, "initSesameTaskListMap.alchemyGrain err:", t);
                 }
             }
         } catch (Throwable t) {
@@ -1480,6 +1526,358 @@ public class AntSesameCredit extends ModelTask {
             }
         }
         return recordId;
+    }
+
+    // ================= 芝麻炼金（照 gr SesameAlchemy，只接炼金部分，不碰金豆） =================
+    //
+    // 注意：炼金签到 sceneCode 是 "alchemy"，与现有芝麻粒签到 sceneCode "zml"（CheckInTaskRpcManager）
+    // 是两个不同的签到，必须分开接、分别去重；doSesameAlchemy 那个方法名有误导性，它只是 zml 签到。
+    // 炼金次数/上限不写死，全部读 queryHome 响应（alchemyNum 剩余次数、alchemyDailyCap 每日上限）；
+    // gr 注释称每次 5 粒/每日 25 次，XR 6008 描述称每次 6 粒/每天 30 次，以服务端下发的实际值为准。
+
+    private void runSesameAlchemy() {
+        try {
+            // 每日签到（场景码 alchemy，独立去重防重复请求）
+            if (sesameAlchemySign.getValue() && !Status.hasFlagToday("SesameAlchemy::alchemySign")) {
+                if (alchemySign()) {
+                    Status.flagToday("SesameAlchemy::alchemySign");
+                }
+                TimeUtil.sleep(500);
+            }
+
+            // 自动炼金（每轮检查，无当日标记）
+            if (sesameAlchemy.getValue()) {
+                // 限时补贴任务（早/中/晚饭，时段内完成，跟随自动炼金执行）
+                if (!Status.hasFlagToday("SesameAlchemy::timeLimited")) {
+                    if (timeLimitedTask()) {
+                        Status.flagToday("SesameAlchemy::timeLimited");
+                    }
+                    TimeUtil.sleep(500);
+                }
+                doAlchemyLoop();
+            }
+
+            // 阶段奖励（炼金次数达标后的次日礼包）
+            if (sesameAlchemy.getValue() && !Status.hasFlagToday("SesameAlchemy::stageAward")) {
+                if (claimStageAward()) {
+                    Status.flagToday("SesameAlchemy::stageAward");
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "runSesameAlchemy err:", t);
+        }
+    }
+
+    /**
+     * 炼金每日签到：queryTaskLists(sceneCode=alchemy) 当日 CAN_COMPLETE 时 completeTask。
+     *
+     * @return true=已处理完（成功或无可签），false=本轮失败待重试
+     */
+    private boolean alchemySign() {
+        try {
+            JSONObject checkInJo = new JSONObject(AntSesameCreditRpcCall.alchemyQueryCheckIn("alchemy"));
+            TimeUtil.sleep(500);
+            if (!MessageUtil.checkResultCode(TAG, checkInJo)) {
+                return false;
+            }
+            JSONObject data = checkInJo.optJSONObject("data");
+            JSONObject currentDay = data == null ? null : data.optJSONObject("currentDateCheckInTaskVO");
+            if (currentDay == null) {
+                return true;
+            }
+            String status = currentDay.optString("status");
+            if (!"CAN_COMPLETE".equals(status)) {
+                return true;
+            }
+            String checkInDate = currentDay.optString("checkInDate");
+            if (checkInDate.isEmpty()) {
+                return true;
+            }
+            JSONObject completeJo = new JSONObject(AntSesameCreditRpcCall.zmCheckInCompleteTask(checkInDate, "alchemy"));
+            TimeUtil.sleep(500);
+            if (MessageUtil.checkResultCode(TAG, completeJo)) {
+                int num = 0;
+                JSONObject prize = completeJo.optJSONObject("data");
+                if (prize != null) {
+                    num = prize.optInt("zmlNum", prize.optJSONObject("prize") != null ? prize.optJSONObject("prize").optInt("num", 0) : 0);
+                    if (num == 0) {
+                        num = prize.optInt("awardPoint", 0);
+                    }
+                }
+                Log.other("芝麻炼金📅签到#获得[" + num + "]");
+                return true;
+            }
+            return false;
+        } catch (Throwable t) {
+            Log.err(TAG, "alchemySign err:", t);
+            return false;
+        }
+    }
+
+    /**
+     * 限时补贴任务（早/中/晚饭）：当天时段内 state=1 时 completeTask。
+     *
+     * @return true=已处理完（成功或无任务），false=本轮失败待重试
+     */
+    private boolean timeLimitedTask() {
+        try {
+            JSONObject jo = new JSONObject(AntMemberRpcCall.alchemyQueryTimeLimitedTask());
+            TimeUtil.sleep(500);
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return false;
+            }
+            JSONObject data = jo.optJSONObject("data");
+            JSONObject taskVO = data == null ? null : data.optJSONObject("timeLimitedTaskVO");
+            if (taskVO == null || taskVO.optBoolean("tomorrow", false)) {
+                return true;
+            }
+            int startHour = taskVO.optInt("startHour", -1);
+            int endHour = taskVO.optInt("endHour", -1);
+            int state = taskVO.optInt("state", 0);
+            String templateId = taskVO.optString("templateId");
+            if (templateId.isEmpty() || state != 1) {
+                return true;
+            }
+            // 仅在任务时段内提交（如晚饭补贴 19~21 时）
+            int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+            if (startHour >= 0 && endHour > startHour && (hour < startHour || hour >= endHour)) {
+                return true;
+            }
+            String title = taskVO.optString("longTitle", taskVO.optString("shortTitle", "限时补贴"));
+            JSONObject completeJo = new JSONObject(AntMemberRpcCall.alchemyCompleteTimeLimitedTask(templateId));
+            TimeUtil.sleep(500);
+            if (MessageUtil.checkResultCode(TAG, completeJo)) {
+                JSONObject completeData = completeJo.optJSONObject("data");
+                // 奖励以 completeTask 响应 data.zmlNum 为准，缺失回退 queryTask 的 rewardAmount
+                int award = completeData != null ? completeData.optInt("zmlNum", taskVO.optInt("rewardAmount", 0)) : taskVO.optInt("rewardAmount", 0);
+                Log.other("芝麻炼金⏰限时补贴[" + title + "]#获得[" + award + "芝麻粒]");
+            }
+            return true;
+        } catch (Throwable t) {
+            Log.err(TAG, "timeLimitedTask err:", t);
+            return false;
+        }
+    }
+
+    /**
+     * 自动炼金：每轮检查（无当日标记），有剩余次数即循环炼金；
+     * 体力不足（staminaExhausted/staminaCurrent 不足）或满级（levelFull）时停止。
+     */
+    private void doAlchemyLoop() {
+        try {
+            JSONObject home = new JSONObject(AntMemberRpcCall.alchemyQueryHome());
+            TimeUtil.sleep(500);
+            if (!MessageUtil.checkResultCode(TAG, home)) {
+                return;
+            }
+            JSONObject data = home.optJSONObject("data");
+            if (data == null) {
+                return;
+            }
+            int remaining = data.optInt("alchemyNum", 0);
+            if (data.optBoolean("capReached", false)) {
+                remaining = 0;
+            }
+            if (remaining <= 0) {
+                // 今日次数已用完，无操作
+                return;
+            }
+            // 体力不够不炼金（staminaExhausted 为服务端体力耗尽标志）
+            int staminaCurrent = data.optInt("staminaCurrent", -1);
+            if (data.optBoolean("staminaExhausted", false) || staminaCurrent == 0) {
+                Log.i(TAG, "体力不足#剩余体力[" + staminaCurrent + "]，本轮跳过炼金");
+                return;
+            }
+            // 炼金前使用可用道具（如 BOTTLE 瓶子）
+            useAlchemyItems();
+
+            long goldGot = 0;
+            int done = 0;
+            int levelUpCount = 0;
+            boolean levelFullStopped = false;
+            int dailyCap = data.optInt("alchemyDailyCap", 0);
+            int staminaCost = -1; // 单次炼金体力消耗，首次响应校准（观测值 5）
+            // 死循环保护：剩余次数 + 富余量
+            int guard = remaining + 5;
+            while (remaining > 0 && guard-- > 0) {
+                // 体力不够下一次炼金时停止
+                if (staminaCost > 0 && staminaCurrent >= 0 && staminaCurrent < staminaCost) {
+                    Log.i(TAG, "体力不足#剩余体力[" + staminaCurrent + "]#本轮已炼[" + done + "次]，停止");
+                    break;
+                }
+                JSONObject alchemyJo = new JSONObject(AntMemberRpcCall.doAlchemy());
+                TimeUtil.sleep(500);
+                if (!MessageUtil.checkResultCode(TAG, alchemyJo)) {
+                    break;
+                }
+                JSONObject alchemyData = alchemyJo.optJSONObject("data");
+                if (alchemyData == null || !alchemyData.optBoolean("success", true)) {
+                    break;
+                }
+                // 用响应的累计已炼次数回校剩余次数（炼金响应 .alchemyNum=累计，与 queryHome 语义相反），
+                // 防止本地计数漂移（如用户在 App 内手动炼金插队消耗次数导致多发一次失败请求）
+                if (dailyCap > 0 && alchemyData.has("alchemyNum")) {
+                    int left = dailyCap - alchemyData.optInt("alchemyNum", 0);
+                    if (left >= 0 && left < remaining) {
+                        remaining = left;
+                    }
+                }
+                // 满级不再炼金（服务端可能仍下发剩余次数，继续炼无效）
+                if (alchemyData.optBoolean("levelFull", false)) {
+                    levelFullStopped = true;
+                    break;
+                }
+                goldGot += alchemyData.optLong("goldNum", 0);
+                done++;
+                if (alchemyData.optBoolean("levelUp", false)) {
+                    levelUpCount++;
+                }
+                remaining--;
+                // 校准体力消耗并更新剩余体力（响应 staminaCurrent 为炼金后剩余值）
+                staminaCost = alchemyData.optInt("staminaUsedV2", staminaCost > 0 ? staminaCost : 5);
+                staminaCurrent = alchemyData.optInt("staminaCurrent", staminaCurrent);
+            }
+            // 炼金后重新查询主页拿最新状态（金币余额/等级/芝麻粒余额）
+            JSONObject newHome = new JSONObject(AntMemberRpcCall.alchemyQueryHome());
+            TimeUtil.sleep(500);
+            if (MessageUtil.checkResultCode(TAG, newHome) && newHome.optJSONObject("data") != null) {
+                data = newHome.optJSONObject("data");
+            }
+            if (done > 0) {
+                summaryAlchemy(data, done, goldGot, levelUpCount);
+            }
+            if (levelFullStopped) {
+                Log.i(TAG, "已满级#本轮炼金[" + done + "次]后停止");
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "doAlchemyLoop err:", t);
+        }
+    }
+
+    /**
+     * 使用炼金可用道具（queryAvailableItems bizScene=ALCHEMY，逐个 useItem）。
+     */
+    private void useAlchemyItems() {
+        try {
+            JSONObject jo = new JSONObject(AntMemberRpcCall.alchemyQueryAvailableItems());
+            TimeUtil.sleep(500);
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return;
+            }
+            JSONObject data = jo.optJSONObject("data");
+            JSONArray items = data == null ? null : data.optJSONArray("items");
+            if (items == null) {
+                return;
+            }
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null) {
+                    continue;
+                }
+                String itemId = item.optString("itemId");
+                String itemType = item.optString("itemType");
+                if (itemId.isEmpty()) {
+                    continue;
+                }
+                JSONObject useJo = new JSONObject(AntMemberRpcCall.alchemyUseItem(itemId, itemType));
+                TimeUtil.sleep(500);
+                if (MessageUtil.checkResultCode(TAG, useJo)) {
+                    Log.other("芝麻炼金🧪使用道具[" + itemType + "]");
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "useAlchemyItems err:", t);
+        }
+    }
+
+    /**
+     * 炼金概况输出：一条日志带炼金次数/产出/等级/余额。
+     */
+    private void summaryAlchemy(JSONObject data, int done, long goldGot, int levelUpCount) {
+        try {
+            if (data == null) {
+                return;
+            }
+            long goldBalance = data.optLong("goldBalance", 0);
+            int level = data.optInt("currentLevel", 0);
+            long zmlBalance = data.optLong("zmlBalance", 0);
+            int finishCount = data.optInt("finishAlchemyCount", 0);
+            Log.other("芝麻炼金⚗️炼金[" + done + "次]#获得[" + goldGot + "金币]#今日累计[" + finishCount + "次]"
+                    + (levelUpCount > 0 ? "#升级[" + levelUpCount + "级→lv" + level + "]" : "")
+                    + "#金币余额[" + goldBalance + "]#芝麻粒余额[" + zmlBalance + "]");
+        } catch (Throwable t) {
+            Log.err(TAG, "summaryAlchemy err:", t);
+        }
+    }
+
+    /**
+     * 炼金阶段奖励：queryEntryList 中 ALCHEMY_STAGE_REWARD.awardAvailable 时 claimAward。
+     *
+     * @return true=已处理完（成功或无可领），false=本轮失败待重试
+     */
+    private boolean claimStageAward() {
+        try {
+            JSONObject jo = new JSONObject(AntMemberRpcCall.alchemyQueryEntryList());
+            TimeUtil.sleep(500);
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return false;
+            }
+            JSONObject data = jo.optJSONObject("data");
+            JSONArray entryList = data == null ? null : data.optJSONArray("entryList");
+            if (entryList == null) {
+                return true;
+            }
+            for (int i = 0; i < entryList.length(); i++) {
+                JSONObject entry = entryList.optJSONObject(i);
+                if (entry == null || !"ALCHEMY_STAGE_REWARD".equals(entry.optString("entryCode"))) {
+                    continue;
+                }
+                JSONObject nextDayAwardDTO = entry.optJSONObject("nextDayAwardDTO");
+                if (nextDayAwardDTO == null || !nextDayAwardDTO.optBoolean("awardAvailable", false)) {
+                    return true;
+                }
+                JSONObject claimJo = new JSONObject(AntMemberRpcCall.alchemyClaimAward());
+                TimeUtil.sleep(500);
+                if (MessageUtil.checkResultCode(TAG, claimJo)) {
+                    Log.other("芝麻炼金🏆阶段奖励#获得[" + nextDayAwardDTO.optInt("pointValue", 0) + "]");
+                }
+                return true;
+            }
+            return true;
+        } catch (Throwable t) {
+            Log.err(TAG, "claimStageAward err:", t);
+            return false;
+        }
+    }
+
+    // ================= 芝麻积分宝箱（照 gr SesameAlchemy.pointTreasureBox） =================
+
+    /**
+     * 芝麻积分主页宝箱：hasBox 且 status=WAIT_CLAIM 时打开，打开后进倒计时（HANGING）。
+     */
+    private void runPointTreasureBox() {
+        try {
+            JSONObject jo = new JSONObject(AntMemberRpcCall.queryPointTreasureBox());
+            TimeUtil.sleep(500);
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return;
+            }
+            JSONObject data = jo.optJSONObject("data");
+            if (data == null || !data.optBoolean("hasBox", false)) {
+                return;
+            }
+            if (!"WAIT_CLAIM".equals(data.optString("status"))) {
+                return;
+            }
+            JSONObject openJo = new JSONObject(AntMemberRpcCall.openPointTreasureBox());
+            TimeUtil.sleep(500);
+            if (MessageUtil.checkResultCode(TAG, openJo)) {
+                JSONObject openData = openJo.optJSONObject("data");
+                Log.other("芝麻积分🎁宝箱#获得[" + (openData != null ? openData.optInt("rewardAmount", data.optInt("rewardAmount", 0)) : data.optInt("rewardAmount", 0)) + "芝麻粒]");
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "runPointTreasureBox err:", t);
+        }
     }
 
     private void CheckInTaskRpcManager() {

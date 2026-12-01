@@ -43,6 +43,7 @@ public class goldenbeans extends ModelTask {
     private IntegerModelField goldenBeansManureExchangeLimit;
     private BooleanModelField goldenBeansAutoSesameExchange;
     private IntegerModelField goldenBeansSesameExchangeLimit;
+    private IntegerModelField goldenBeansSesameExchangeReserve;
     private BooleanModelField goldenBeansMallExchange;
     private SelectAndCountModelField GoldenBeansMallItemList;
     private IntegerModelField executeInterval;
@@ -72,6 +73,8 @@ public class goldenbeans extends ModelTask {
         modelFields.addField(goldenBeansManureExchangeLimit = new IntegerModelField("goldenBeansManureExchangeLimit", "金豆夺宝 | 肥料换豆单日上限(0不限)", 0, 0, null).setDependsOn("goldenBeansAutoManureExchange"));
         modelFields.addField(goldenBeansAutoSesameExchange = new BooleanModelField("goldenBeansAutoSesameExchange", "金豆夺宝 | 自动芝麻粒换豆", false));
         modelFields.addField(goldenBeansSesameExchangeLimit = new IntegerModelField("goldenBeansSesameExchangeLimit", "金豆夺宝 | 芝麻粒换豆单日上限(0不限)", 0, 0, null).setDependsOn("goldenBeansAutoSesameExchange"));
+        // 0.1850：剩余芝麻粒下限（照 gr sesameAlchemyReserveZml）。只放金豆模块，不进芝麻信用分组。
+        modelFields.addField(goldenBeansSesameExchangeReserve = new IntegerModelField("goldenBeansSesameExchangeReserve", "金豆夺宝 | 芝麻粒换豆剩余下限(0不限)", 0, 0, null).setDependsOn("goldenBeansAutoSesameExchange"));
         modelFields.addField(goldenBeansMallExchange = new BooleanModelField("goldenBeansMallExchange", "金豆夺宝 | 商城兑换权益", false));
         modelFields.addField(GoldenBeansMallItemList = new SelectAndCountModelField("GoldenBeansMallItemList", "金豆夺宝 | 商城可兑列表", new LinkedHashMap<>(), AlipayGoldenBeansMallItem::getList, "请填写每日兑换次数(0为不限)", 0, 99).setDependsOn("goldenBeansMallExchange"));
         modelFields.addField(executeInterval = new IntegerModelField("executeInterval", "操作间隔(毫秒)", 500, 500, null));
@@ -140,7 +143,7 @@ public class goldenbeans extends ModelTask {
                 GoldenBeansExchange.exchangeManure(interval, dailyLimit(goldenBeansManureExchangeLimit));
             }
             if (sesameEnabled) {
-                GoldenBeansExchange.exchangeSesame(interval, dailyLimit(goldenBeansSesameExchangeLimit));
+                GoldenBeansExchange.exchangeSesame(interval, dailyLimit(goldenBeansSesameExchangeLimit), dailyLimit(goldenBeansSesameExchangeReserve));
             }
 
             // 商城可兑列表无条件同步（供配置页勾选），兑换才受开关控制

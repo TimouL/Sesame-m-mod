@@ -557,10 +557,57 @@ public class AntMemberRpcCall {
     }
 
     /**
+     * 芝麻炼金 - 查询主页入口列表（签到/限时补贴/阶段奖励/游戏奖励）
+     * 响应 entryList: entryCode=ALCHEMY_STAGE_REWARD 时 nextDayAwardDTO.awardAvailable 标识阶段奖励可领
+     * （0.1850 补：照 gr AlchemyRpcCall.queryEntryList，原样照抄 op 与参数）
+     */
+    public static String alchemyQueryEntryList() {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.AlchemyRpcManager.queryEntryList", "[{\"version\":\"2025-10-22\"}]");
+    }
+
+    /**
+     * 芝麻炼金 - 查询可用道具（如 BOTTLE 瓶子，用后获得免耗/体力）
+     * （0.1850 补：照 gr AlchemyRpcCall.queryAvailableItems，原样照抄 op 与参数）
+     */
+    public static String alchemyQueryAvailableItems() {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.ItemRpcManager.queryAvailableItems", "[{\"bizScene\":\"ALCHEMY\"}]");
+    }
+
+    /**
+     * 芝麻炼金 - 使用道具
+     * @param itemId 道具 id，取自 queryAvailableItems 响应 items[].itemId
+     * @param itemType 道具类型（如 BOTTLE）
+     * （0.1850 补：照 gr AlchemyRpcCall.useItem，原样照抄 op 与参数）
+     */
+    public static String alchemyUseItem(String itemId, String itemType) {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.ItemRpcManager.useItem",
+                "[{\"itemId\":\"" + itemId + "\",\"itemType\":\"" + itemType + "\"}]");
+    }
+
+    /**
+     * 芝麻积分 - 查询主页宝箱
+     * 响应 data: hasBox 是否有宝箱 / status（WAIT_CLAIM 可领取，HANGING 倒计时中）/ rewardAmount 奖励 / countdownSeconds
+     * （0.1850 补：照 gr AlchemyRpcCall.queryPointTreasureBox，原样照抄 op 与参数）
+     */
+    public static String queryPointTreasureBox() {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.PointHomeRpcManager.queryTreasureBox", "[{}]");
+    }
+
+    /**
+     * 芝麻积分 - 开启主页宝箱
+     * 响应 data: status（HANGING 进入倒计时）/ rewardAmount 奖励 / countdownSeconds 下次可开秒数
+     * （0.1850 补：照 gr AlchemyRpcCall.openPointTreasureBox，原样照抄 op 与参数）
+     */
+    public static String openPointTreasureBox() {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.PointHomeRpcManager.openTreasureBox", "[{}]");
+    }
+
+    /**
      * 芝麻炼金 - 执行炼金动作
+     * 参数照 gr AlchemyRpcCall.alchemy（[{"outerNewHand":false}]）；此前 "[null]" 从未被调用过，未实证，改成 gr 实证过的参数。
      */
     public static String doAlchemy() {
-        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.AlchemyRpcManager.alchemy", "[null]");
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.AlchemyRpcManager.alchemy", "[{\"outerNewHand\":false}]");
     }
 
     // ================= 保障金相关RPC方法 =================

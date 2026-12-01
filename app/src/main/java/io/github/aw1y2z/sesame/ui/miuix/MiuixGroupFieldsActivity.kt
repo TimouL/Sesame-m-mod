@@ -72,6 +72,7 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.SelectOneModelField
 import io.github.aw1y2z.sesame.util.Log
 import io.github.aw1y2z.sesame.util.StringUtil
 import io.github.aw1y2z.sesame.util.ToastUtil
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -211,6 +212,24 @@ private sealed interface GroupFieldsRow {
 }
 
 /**
+ * 芝麻信用分组的分块：字段编码 → 块标题（C2，照 XR 按相关性分块，只做芝麻分组）。
+ * 分组页按此表在块首插一个 Header 行，同一块的字段进同一张卡；未列出的字段不分块。
+ */
+private val SESAME_CREDIT_BLOCKS: Map<String, String> = mapOf(
+    "collectSesame" to "芝麻粒",
+    "AutoMemberCreditSesameTaskList" to "芝麻粒",
+    "MemberCreditSesameTaskList" to "芝麻粒",
+    "sesameTravelogue" to "芝麻粒",
+    "sesameTree" to "芝麻树",
+    "sesameTreeAutoExchange" to "芝麻树",
+    "SesameGrowthBehavior" to "芝麻分",
+    "sesameAlchemy" to "芝麻炼金",
+    "sesameAlchemySign" to "芝麻炼金",
+    "sesameAlchemyGrainTask" to "芝麻炼金",
+    "pointTreasureBox" to "芝麻积分"
+)
+
+/**
  * 魔盒二级页注册表：魔盒一个模块承载多个独立业务，一级页只留各业务一行入口，
  * 字段本体与手动执行单元都按业务下沉到各自二级页（执行弹层在一级页列全部、二级页只列本业务）。
  */
@@ -276,6 +295,8 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
         val modelConfigs = Model.getGroupModelConfig(group).values.filter { it.fields.isNotEmpty() }
         // 分组独立后单模型组的小节标题与顶栏组名重复；多模型组才需要标题区分
         val showHeader = modelConfigs.size > 1
+        // 芝麻信用分块的当前块（C2）：按可见字段的块归属插 Header，过滤掉的字段不产生空块
+        var currentBlock: String? = null
         modelConfigs.forEach { mc ->
             val fields = mc.fields.values.toList()
             if (showHeader) {
@@ -296,6 +317,14 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 }
             }
             visibleFields.forEachIndexed { index, field ->
+                // 芝麻信用分块（C2）：块变了就插一个块标题行；子项（dependsOn 的）仍跟在父项下面
+                if (group == ModelGroup.SESAME_CREDIT) {
+                    val block = SESAME_CREDIT_BLOCKS[field.code]
+                    if (block != null && block != currentBlock) {
+                        list.add(GroupFieldsRow.Header(key = "header:sesame:$block", title = block))
+                        currentBlock = block
+                    }
+                }
                 val disabled = field.isDisabled(mc)
                 list.add(
                     GroupFieldsRow.Field(
@@ -337,19 +366,34 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
         )
     }
 
+    // 搜索框默认收起：顶栏放大镜图标点一下才显示；再点或点叉收起并清空（C4，照目录页模式）。
+    // 从二级页搜索结果跳进来时（initialQuery 非空）默认展开，进页面即过滤。
+    var showSearch by remember { mutableStateOf(!initialQuery.isNullOrBlank()) }
+    var searchQuery by remember { mutableStateOf(initialQuery ?: "") }
+
     Scaffold(
         topBar = {
             LogTopBar(
                 title = activeSubpage?.title ?: group.getName(),
                 onBack = { activity.saveAndFinish() },
-                onExecute = onExecute
+                onExecute = onExecute,
+                actions = {
+                    IconButton(onClick = {
+                        showSearch = !showSearch
+                        if (!showSearch) searchQuery = ""
+                    }) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "搜索",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
             )
         },
         containerColor = MiuixTheme.colorScheme.surface
     ) { padding ->
-        // 搜索框：与四级页一致，按字段名/编码/描述过滤，并隐藏无匹配的分区
-        // 带 initialQuery 进来时（二级页搜索结果跳转）直接以它为初始值，进页面即过滤
-        var searchQuery by remember { mutableStateOf(initialQuery ?: "") }
         // 按分区（Header）归组：一个分组 = 一张 CardColumn（四角 16dp 圆角、行无缝），
         // 与一级页「一张卡里排多行」完全一致；行作为 Card 的子项，背景/裁剪/按压观感都由它负责。
         // 注意：必须在这里算（@Composable 上下文），不能放进 LazyColumn 的 content lambda
@@ -421,37 +465,42 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // 搜索框（与四级页 MiuixSelectionEditActivity 一致）
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    label = "",
-                    modifier = Modifier.weight(1f),
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = "搜索",
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(start = 12.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            Text(
-                                "×",
-                                fontSize = 16.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                modifier = Modifier.padding(end = 12.dp).clickable { searchQuery = "" }
+            // 搜索框（C4：点顶栏放大镜才显示；点叉收起并清空。与四级页 MiuixSelectionEditActivity 一致）
+            if (showSearch) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = "",
+                        modifier = Modifier.weight(1f),
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "搜索",
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(start = 12.dp)
                             )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                Text(
+                                    "×",
+                                    fontSize = 16.sp,
+                                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                    modifier = Modifier.padding(end = 12.dp).clickable {
+                                        searchQuery = ""
+                                        showSearch = false
+                                    }
+                                )
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
             LazyColumn(
                 modifier = Modifier
@@ -469,7 +518,12 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                     val (title, fields) = sections[index]
                     title?.let { SmallTitle(text = it) }
                     CardColumn {
-                        fields.forEach { fieldRow ->
+                        fields.forEachIndexed { fieldIndex, fieldRow ->
+                            // 芝麻信用分块内各行之间加分隔线（C2，照 XR 的做法；只做芝麻分组）。
+                            // Miuix 的 Card/行本身不画分隔线，这里用 HorizontalDivider，左端对齐行标题起始（16.dp）。
+                            if (fieldIndex > 0 && group == ModelGroup.SESAME_CREDIT) {
+                                HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+                            }
                             key(fieldRow.key) {
                                 GroupFieldRow(
                                     activity = activity,
