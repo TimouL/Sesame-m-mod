@@ -19,6 +19,7 @@ import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
+import io.github.aw1y2z.sesame.data.modelFieldExt.StringModelField;
 import io.github.aw1y2z.sesame.entity.AlipayChongyaTaskList;
 import io.github.aw1y2z.sesame.entity.AlipayMagicBoxP2eTaskList;
 import io.github.aw1y2z.sesame.entity.AlipayWanzhuanTaskList;
@@ -29,6 +30,7 @@ import io.github.aw1y2z.sesame.data.task.ExecUnit;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
+import io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter;
 import io.github.aw1y2z.sesame.util.FileUtil;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
@@ -48,6 +50,8 @@ public class MagicBox extends ModelTask {
     private BooleanModelField gameCenterP2ETask;
     private BooleanModelField gameCenterP2EGameBrowse;
     private BooleanModelField gameCenterP2EMiniGame;
+    private BooleanModelField miniGameTableAutoUpdate;
+    private StringModelField miniGameTableUpdateUrl;
     private BooleanModelField gameCenterP2EMilestone;
     private BooleanModelField AutoMagicBoxP2eTaskList;
     private SelectModelField MagicBoxP2eTaskList;
@@ -80,6 +84,9 @@ public class MagicBox extends ModelTask {
         modelFields.addField(gameCenterP2ETask = new BooleanModelField("gameCenterP2ETask", "游戏中心 | 赚现金任务", false));
         modelFields.addField(gameCenterP2EGameBrowse = new BooleanModelField("gameCenterP2EGameBrowse", "游戏中心 | 赚现金游戏时长任务", true).setDependsOn("gameCenterP2ETask"));
         modelFields.addField(gameCenterP2EMiniGame = new BooleanModelField("gameCenterP2EMiniGame", "游戏中心 | 赚现金小游戏过关", false).setDependsOn("gameCenterP2ETask"));
+        // 0.1854⑦ 小游戏表快照自动更新：开关默认关；URL 为空时不拉取；每天最多拉一次，失败保留旧表
+        modelFields.addField(miniGameTableAutoUpdate = new BooleanModelField("miniGameTableAutoUpdate", "小游戏表 | 自动更新快照", false).setDependsOn("gameCenterP2ETask"));
+        modelFields.addField(miniGameTableUpdateUrl = new StringModelField("miniGameTableUpdateUrl", "小游戏表 | 快照更新地址（拉取失败保留旧表）", "").setDependsOn("miniGameTableAutoUpdate"));
         modelFields.addField(gameCenterP2EMilestone = new BooleanModelField("gameCenterP2EMilestone", "游戏中心 | 赚现金累计任务奖励", true).setDependsOn("gameCenterP2ETask"));
         modelFields.addField(AutoMagicBoxP2eTaskList = new BooleanModelField("AutoMagicBoxP2eTaskList", "游戏中心 | 赚现金自动黑名单", true).setDependsOn("gameCenterP2ETask"));
         modelFields.addField(MagicBoxP2eTaskList = new SelectModelField("MagicBoxP2eTaskList", "游戏中心 | 赚现金黑名单列表", new LinkedHashSet<>(), AlipayMagicBoxP2eTaskList::getList).setDependsOn("AutoMagicBoxP2eTaskList"));
@@ -125,6 +132,8 @@ public class MagicBox extends ModelTask {
             }
             if (gameCenterP2ETask.getValue() && ExecContext.isSelected("gameCenterP2ETask")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("游戏中心");
+                // 0.1854⑦：每轮开始时检查小游戏表快照更新（开关开且 URL 非空时每天最多拉一次）
+                MiniGameReporter.maybeAutoUpdateTable(miniGameTableAutoUpdate.getValue(), miniGameTableUpdateUrl.getValue());
                 p2eDoViewTasks(ExecContext.isForce(), gameCenterP2EGameBrowse.getValue(), gameCenterP2EMiniGame.getValue(), AutoMagicBoxP2eTaskList.getValue(), gameCenterP2EMilestone.getValue());
             }
             if (chongyaSignIn.getValue() && ExecContext.isSelected("chongyaSignIn")) {

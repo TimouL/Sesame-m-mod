@@ -49,11 +49,17 @@ import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
  * 只能向支付宝上报「已进入游戏、已出首帧」，不会产生游戏内进度；服务端校验的
  * {@code action_code}（通关/消除/升级/道具…）必须由厂商服务器接收。
  * 本类按已验证协议的适配器表，对相应 SDK 族补上「登录 → 行为上报」。
+ * 0.1854 起，enterGame + 首帧由 {@code MiniGameReporter} 在调本类之前先走
+ * （见 MiniGameReporter.establishGameSession），本类只负责厂商侧登录 + 行为上报。
+ * <p>0.1854③：一次登录、多次提交——{@link #report} 只登录一次，会话（{@code Session}）复用；
+ * 提交失败清会话、下次循环重登；失败不立即 break，循环结束按成功次数返回。
+ * 每次登录现取一个新 authCode（一次性，不复用、不缓存）；dianli100 例外，每次提交都重登。
  *
  * <p>各厂商协议实现：
  * <ul>
  *     <li>haligame：{@code get_openid.php} 换 {@code open_id} → {@code user_action_submit.php}</li>
- *     <li>dianwanshidai（你是真厉害等 12 款）：{@code user/login} 换 {@code openid} → {@code ZfbSop/behavior}</li>
+ *     <li>dianwanshidai（你是真厉害等 12 款）：{@code user/login} 换 {@code openid} → {@code ZfbSop/behavior}；
+ *         登录包体为事件体（不带 authCode），提交时每次新取 authCode（0.1854②，按 XR）</li>
  *     <li>yyxxgame：无需登录，直接带支付宝 UID 上报，{@code sign=md5(参数串+"undefined")}</li>
  *     <li>nebula737（一步两步）：{@code account/user/detail} 登录 → {@code behavior/report}，
  *         两者都要求 {@code md5(按 key 排序的 urlencode 参数串 + "&" + appKey)}</li>
@@ -549,16 +555,186 @@ public final class MiniGameVendorReporter {
     }
 
     /**
-     * 登录厂商服务器并上报行为；action 优先用阶梯任务下发的动作码，times 为还需上报次数
-     * （阶梯进度差，一次上报推进 1 个进度）。
+     * 厂商会话（0.1854③）：一次登录的产物，供多次提交复用。
+     * openId/userId/token/accountId/accessToken 是各厂商登录后返回的身份；
+     * data 放厂商特有的会话对象（如 XWZ 的 XwzSession）；extra 放其余会话字段
+     * （如 tomato 的 uuid/gid、qmhd87 的 installId/noise）；params 放整包提交参数
+     * （如 flourish 的 loginParams）。
      */
-    public static boolean report(String appId, String title, String channel, String action, int times,
-                                 String listTitle) {
+    private static final class Session {
+        String openId = "";
+        String userId = "";
+        String token = "";
+        String accountId = "";
+        String accessToken = "";
+        Object data;
+        final Map<String, String> extra = new HashMap<>();
+        final Map<String, String> params = new HashMap<>();
+
+        String extra(String key) {
+            String v = extra.get(key);
+            return v == null ? "" : v;
+        }
+    }
+
+    /** 该厂商是否每次提交都要重新登录（每次动作重新取 authCode 的厂商）。 */
+    private static boolean loginPerAction(Vendor vendor) {
+        // dianli100：每次动作都重新取 authCode（submit 里现取 reportCode），会话不复用
+        return vendor == Vendor.DIANLI100;
+    }
+
+    /**
+     * 登录一次，返回会话；失败返回 null（调用方 break，不再尝试）。
+     * 需要 authCode 的厂商在各自 loginXxx 里现取一个新码（一次性，不复用、不缓存）。
+     */
+    private static Session login(Vendor vendor, Meta meta, String appId, String action,
+                                 Map<String, String> headers) {
+        try {
+            switch (vendor) {
+                case HALIGAME:
+                    return loginHaligame(meta, appId, action, headers);
+                case DIANWANSHIDAI:
+                    return loginDianwanshidai(meta, appId, action, headers);
+                case YYXX:
+                    return loginYyxx(meta, appId, action, headers);
+                case NEBULA:
+                    return loginNebula(meta, appId, action, headers);
+                case CPCHX:
+                    return loginCpchx(meta, appId, action, headers);
+                case HNYC:
+                    return loginHnyc(meta, appId, action, headers);
+                case DIANLI100:
+                    return loginDianli100(meta, appId, action, headers);
+                case D3GAMES:
+                    return loginD3games(meta, appId, action, headers);
+                case FLYSHEEP:
+                    return loginFlysheep(meta, appId, action, headers);
+                case GAMESAPI2:
+                    return loginGamesapi2(meta, appId, action, headers);
+                case TOMATO:
+                    return loginTomato(meta, appId, action, headers);
+                case RAYIANTWAY:
+                    return loginRaiyantway(meta, appId, action, headers);
+                case FLOURISH:
+                    return loginFlourish(meta, appId, action, headers);
+                case DEVOURAD:
+                    return loginDevourad(meta, appId, action, headers);
+                case MICROFUN:
+                    return loginMicrofun(meta, appId, action, headers);
+                case QUFANG:
+                    return loginQufang(meta, appId, action, headers);
+                case QMHD87:
+                    return loginQmhd87(meta, appId, action, headers);
+                case LUMOSFUN:
+                    return loginLumosfun(meta, appId, action, headers);
+                case MMHYGAME:
+                    return loginMmhygame(meta, appId, action, headers);
+                case TRUEPLAY:
+                    return loginTrueplay(meta, appId, action, headers);
+                case IGAME58:
+                    return loginIgame58(meta, appId, action, headers);
+                case SOULGAME:
+                    return loginSoulgame(meta, appId, action, headers);
+                case QXYGAME:
+                    return loginQxygame(meta, appId, action, headers);
+                case MIHUANGAME:
+                    return loginMihuangame(meta, appId, action, headers);
+                case SHRYOU:
+                    return loginShryou(meta, appId, action, headers);
+                case XWZ:
+                    return loginXwz(meta, appId, action, headers);
+                default:
+                    return null;
+            }
+        } catch (Throwable t) {
+            Log.i("游戏任务 厂商登录异常[" + meta.name + "]: " + t);
+            return null;
+        }
+    }
+
+    /**
+     * 用已登录的会话提交一次行为；成功返回 true。
+     * 失败时调用方清会话、下次循环重登（0.1854⑤），不要在这里 break。
+     */
+    private static boolean submit(Session session, Vendor vendor, Meta meta, String appId, String action,
+                                  Map<String, String> headers) {
+        try {
+            switch (vendor) {
+                case HALIGAME:
+                    return submitHaligame(session, meta, appId, action, headers);
+                case DIANWANSHIDAI:
+                    return submitDianwanshidai(session, meta, appId, action, headers);
+                case YYXX:
+                    return submitYyxx(session, meta, appId, action, headers);
+                case NEBULA:
+                    return submitNebula(session, meta, appId, action, headers);
+                case CPCHX:
+                    return submitCpchx(session, meta, appId, action, headers);
+                case HNYC:
+                    return submitHnyc(session, meta, appId, action, headers);
+                case DIANLI100:
+                    return submitDianli100(session, meta, appId, action, headers);
+                case D3GAMES:
+                    return submitD3games(session, meta, appId, action, headers);
+                case FLYSHEEP:
+                    return submitFlysheep(session, meta, appId, action, headers);
+                case GAMESAPI2:
+                    return submitGamesapi2(session, meta, appId, action, headers);
+                case TOMATO:
+                    return submitTomato(session, meta, appId, action, headers);
+                case RAYIANTWAY:
+                    return submitRaiyantway(session, meta, appId, action, headers);
+                case FLOURISH:
+                    return submitFlourish(session, meta, appId, action, headers);
+                case DEVOURAD:
+                    return submitDevourad(session, meta, appId, action, headers);
+                case MICROFUN:
+                    return submitMicrofun(session, meta, appId, action, headers);
+                case QUFANG:
+                    return submitQufang(session, meta, appId, action, headers);
+                case QMHD87:
+                    return submitQmhd87(session, meta, appId, action, headers);
+                case LUMOSFUN:
+                    return submitLumosfun(session, meta, appId, action, headers);
+                case MMHYGAME:
+                    return submitMmhygame(session, meta, appId, action, headers);
+                case TRUEPLAY:
+                    return submitTrueplay(session, meta, appId, action, headers);
+                case IGAME58:
+                    return submitIgame58(session, meta, appId, action, headers);
+                case SOULGAME:
+                    return submitSoulgame(session, meta, appId, action, headers);
+                case QXYGAME:
+                    return submitQxygame(session, meta, appId, action, headers);
+                case MIHUANGAME:
+                    return submitMihuangame(session, meta, appId, action, headers);
+                case SHRYOU:
+                    return submitShryou(session, meta, appId, action, headers);
+                case XWZ:
+                    return submitXwz(session, meta, appId, action, headers);
+                default:
+                    return false;
+            }
+        } catch (Throwable t) {
+            Log.i("游戏任务 厂商上报异常[" + meta.name + "]: " + t);
+            return false;
+        }
+    }
+
+    /**
+     * 登录厂商服务器并上报行为；action 优先用阶梯任务下发的动作码，times 为还需上报次数
+     * （阶梯进度差，一次上报推进 1 个进度）。返回实际成功上报次数（0.1854③⑤）。
+     * <p>0.1854③：一次登录、多次提交——登录只做一次，会话复用；提交失败清会话、下次循环重登；
+     * 0.1854④：提交间隔 1200ms；0.1854⑤：失败不立即 break，计次后继续循环，循环结束按 done 数返回，
+     * 调用方按现有 DONE/RETRY/UNABLE 映射。
+     */
+    public static int report(String appId, String title, String channel, String action, int times,
+                             String listTitle) {
         Meta meta = metaOf(appId);
         if (meta == null) {
             // 未适配游戏进入学习模式：探活已知族端点，日志用于补充适配
             learnMode(appId, title, channel, action);
-            return false;
+            return 0;
         }
         if (channel != null && !channel.isEmpty()) {
             meta.channel = channel;
@@ -569,19 +745,12 @@ public final class MiniGameVendorReporter {
         }
         if (action.isEmpty()) {
             Log.i("游戏任务 厂商上报[" + meta.name + "] 跳过：任务标题无法确定动作码，title=" + title);
-            return false;
+            return 0;
         }
         Log.i("游戏任务 厂商上报[" + meta.name + "]#vendor=" + meta.vendor
                 + "，channel=" + meta.channel + "，action=" + action + "，times=" + times
                 + "（登录与上报的完整链接/请求体/响应见下方 厂商请求/厂商响应）");
         try {
-            // 先取授权码（可能顺带初始化 appId 上下文），再在 baseHeaders 里现取 minimark
-            String authCode = AuthCodeHelper.getAuthCode(appId);
-            // shryou 的登录链是 SDK 私有加密，拿不到 authCode 也能按学习到的 uid 上报
-            if ((authCode == null || authCode.isEmpty()) && meta.vendor != Vendor.SHRYOU) {
-                Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
-                return false;
-            }
             Map<String, String> headers = baseHeaders(meta, appId);
             // 厂商一次上报就推进 1 个阶梯进度；动作码里的 every_N 表示这 1 个进度等价于 N 次游戏行为
             // （如 qyj_game_pass_level_every_3：1 次上报=3 关），因此提交次数就是进度差，不能再乘 N。
@@ -589,101 +758,37 @@ public final class MiniGameVendorReporter {
             int n = Math.max(1, times);
             // 仅有登录、没有行为上报接口的 SDK 族：只登录一次，不进入 times 循环
             if (meta.vendor == Vendor.TUYOO || meta.vendor == Vendor.YXMNYS) {
-                return meta.vendor == Vendor.TUYOO
+                String authCode = AuthCodeHelper.getAuthCode(appId);
+                if (authCode == null || authCode.isEmpty()) {
+                    Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+                    return 0;
+                }
+                boolean ok = meta.vendor == Vendor.TUYOO
                         ? loginTuyoo(meta, appId, authCode, headers)
                         : loginYxmys(meta, appId, authCode, headers);
+                return ok ? n : 0;
             }
             Log.i("游戏任务🎮厂商上报[" + meta.name + "]任务列表["
                     + MessageUtil.getTaskListName(listTitle) + "]，厂商=" + meta.vendor + "，次数=" + n
                     + (every > 1 ? "（每次上报=" + every + "次游戏行为）" : "") + "，开始登录并提交");
-            boolean ok = false;
+            int done = 0;
+            Session session = null;
             for (int i = 0; i < n; i++) {
-                if (n > 1) {
+                // 一次登录、多次提交：无会话或每次动作重登的厂商先登录；登录失败直接结束本轮
+                if (session == null || loginPerAction(meta.vendor)) {
+                    session = login(meta.vendor, meta, appId, action, headers);
+                    if (session == null) {
+                        Log.i("游戏任务🎮厂商上报[" + meta.name + "]登录失败，本轮不再尝试");
+                        break;
+                    }
                 }
-                boolean once;
-                switch (meta.vendor) {
-                    case HALIGAME:
-                        once = reportHaligame(meta, appId, action, authCode, headers);
-                        break;
-                    case DIANWANSHIDAI:
-                        once = reportDianwanshidai(meta, appId, action, authCode, headers);
-                        break;
-                    case YYXX:
-                        once = reportYyxx(meta, appId, action, headers);
-                        break;
-                    case NEBULA:
-                        once = reportNebula(meta, appId, action, authCode, headers);
-                        break;
-                    case CPCHX:
-                        once = reportCpchx(meta, appId, action, authCode, headers);
-                        break;
-                    case HNYC:
-                        once = reportHnyc(meta, appId, action, authCode, headers);
-                        break;
-                    case DIANLI100:
-                        once = reportDianli100(meta, appId, action, authCode, headers);
-                        break;
-                    case D3GAMES:
-                        once = reportD3games(meta, appId, action, authCode, headers);
-                        break;
-                    case FLYSHEEP:
-                        once = reportFlysheep(meta, appId, action, authCode, headers);
-                        break;
-                    case GAMESAPI2:
-                        once = reportGamesapi2(meta, appId, action, authCode, headers);
-                        break;
-                    case TOMATO:
-                        once = reportTomato(meta, appId, action, authCode, headers);
-                        break;
-                    case RAYIANTWAY:
-                        once = reportRaiyantway(meta, appId, action, authCode, headers);
-                        break;
-                    case FLOURISH:
-                        once = reportFlourish(meta, appId, action, authCode, headers);
-                        break;
-                    case DEVOURAD:
-                        once = reportDevourad(meta, appId, action, authCode, headers);
-                        break;
-                    case MICROFUN:
-                        once = reportMicrofun(meta, appId, action, authCode, headers);
-                        break;
-                    case QUFANG:
-                        once = reportQufang(meta, appId, action, authCode, headers);
-                        break;
-                    case QMHD87:
-                        once = reportQmhd87(meta, appId, action, authCode, headers);
-                        break;
-                    case LUMOSFUN:
-                        once = reportLumosfun(meta, appId, action, authCode, headers);
-                        break;
-                    case MMHYGAME:
-                        once = reportMmhygame(meta, appId, action, authCode, headers);
-                        break;
-                    case TRUEPLAY:
-                        once = reportTrueplay(meta, appId, action, authCode, headers);
-                        break;
-                    case IGAME58:
-                        once = reportIgame58(meta, appId, action, authCode, headers);
-                        break;
-                    case SOULGAME:
-                        once = reportSoulgame(meta, appId, action, authCode, headers);
-                        break;
-                    case QXYGAME:
-                        once = reportQxygame(meta, appId, action, authCode, headers);
-                        break;
-                    case MIHUANGAME:
-                        once = reportMihuangame(meta, appId, action, authCode, headers);
-                        break;
-                    case SHRYOU:
-                        once = reportShryou(meta, appId, action, headers);
-                        break;
-                    case XWZ:
-                        once = reportXwz(meta, appId, action, authCode);
-                        break;
-                    default:
-                        return ok;
+                boolean once = submit(session, meta.vendor, meta, appId, action, headers);
+                if (once) {
+                    done++;
+                } else {
+                    // 提交失败清会话，下次循环重登；不立即 break，继续把剩余次数跑完
+                    session = null;
                 }
-                ok |= once;
                 String progressMessage = "游戏任务🎮厂商上报[" + meta.name + "]"
                         + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
                         + (once ? " 成功" : " 失败");
@@ -692,18 +797,15 @@ public final class MiniGameVendorReporter {
                 } else {
                     Log.i(progressMessage);
                 }
-                if (!once) {
-                    break;
-                }
                 if (i + 1 < n) {
-                    Thread.sleep(500);
+                    Thread.sleep(1200);
                 }
             }
-            return ok;
+            return done;
         } catch (Throwable t) {
             Log.i("游戏任务 厂商上报异常[" + meta.name + "]: " + t);
             Log.i("游戏任务🎮厂商上报[" + meta.name + "] 异常: " + t);
-            return false;
+            return 0;
         }
     }
 
@@ -1014,9 +1116,26 @@ public final class MiniGameVendorReporter {
     }
 
     /** xwz 上报：AlipayIncrementSubmit 一次推进 1 个进度。 */
-    private static boolean reportXwz(Meta meta, String appId, String action, String authCode) {
+    private static Session loginXwz(Meta meta, String appId, String action,
+                                  Map<String, String> headers) {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
+        XwzSession sess = xwzSession(appId, authCode, meta);
+        if (sess == null) {
+            return null;
+        }
+        Session session = new Session();
+        session.data = sess;
+        return session;
+    }
+
+    private static boolean submitXwz(Session session, Meta meta, String appId, String action,
+                                     Map<String, String> headers) {
         try {
-            XwzSession sess = xwzSession(appId, authCode, meta);
+            XwzSession sess = (XwzSession) session.data;
             if (sess == null) {
                 return false;
             }
@@ -1042,9 +1161,9 @@ public final class MiniGameVendorReporter {
             p.put("tick", String.valueOf(System.currentTimeMillis() / 1000));
             p.put("tick_one_key", System.currentTimeMillis() + "__" + (1 + RANDOM.nextInt(10000000)));
             p.put("f_c", fC);
-            Map<String, String> headers = new LinkedHashMap<>();
-            headers.put("Content-Type", "application/x-www-form-urlencoded");
-            String resp = post(xwzBase(appId) + "1.0.7/alipay/AliCall", xwzSign(p, "1.0.7", fC), headers);
+            Map<String, String> submitHeaders = new LinkedHashMap<>();
+            submitHeaders.put("Content-Type", "application/x-www-form-urlencoded");
+            String resp = post(xwzBase(appId) + "1.0.7/alipay/AliCall", xwzSign(p, "1.0.7", fC), submitHeaders);
             JSONObject json = new JSONObject(resp);
             if (json.optInt("code") == 0) {
                 Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action
@@ -1060,13 +1179,18 @@ public final class MiniGameVendorReporter {
 
     // ==================== xwz 族结束 ====================
 
-    private static boolean reportGamesapi2(Meta meta, String appId, String action, String authCode,
-                                           Map<String, String> headers) {
+    private static Session loginGamesapi2(Meta meta, String appId, String action,
+                                        Map<String, String> headers) {
         try {
             String gid = MiniGameTaskTable.param(appId, "gid");
             if (gid.isEmpty()) {
                 Log.i("游戏任务 厂商上报 缺 gid[" + meta.name + "]，无法走 gamesapi2");
-                return false;
+                return null;
+            }
+            String authCode = AuthCodeHelper.getAuthCode(appId);
+            if (authCode == null || authCode.isEmpty()) {
+                Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+                return null;
             }
             // v 为 SDK 协议版本：静态适配表里 6 款游戏带独立 v（1.0.x），其余用游戏 version
             String v = MiniGameTaskTable.param(appId, "v");
@@ -1084,11 +1208,27 @@ public final class MiniGameVendorReporter {
             String token = data == null ? "" : data.optString("token");
             if (loginJson.optInt("code") != 1 || token.isEmpty()) {
                 Log.i("游戏任务 gamesapi2 登录失败[" + meta.name + "] " + loginResp);
-                return false;
+                return null;
             }
+            Session session = new Session();
+            session.token = token;
+            session.extra.put("gid", gid);
+            session.extra.put("v", v);
+            return session;
+        } catch (Throwable t) {
+            Log.error("游戏任务 厂商上报 gamesapi2 异常: " + t);
+        }
+        return null;
+    }
+
+    private static boolean submitGamesapi2(Session session, Meta meta, String appId, String action,
+                                           Map<String, String> headers) {
+        try {
+            String gid = session.extra("gid");
+            String v = session.extra("v");
             Map<String, String> reportHeaders = new LinkedHashMap<>(headers);
             reportHeaders.put("content-type", "application/json");
-            reportHeaders.put("authorization", token);
+            reportHeaders.put("authorization", session.token);
             String resp = post(tableUrl(appId, "submit", 0,
                         "https://gamesapi2.aslk2018.com/v2/zfb/taskReport"),
                     gamesapi2SubmitBody(action, meta.channel, gid, v, meta.version,
@@ -1135,36 +1275,52 @@ public final class MiniGameVendorReporter {
     }
 
     /** haligame：get_openid → user_action_submit，URL 以静态表为准。 */
-    private static boolean reportHaligame(Meta meta, String appId, String action, String authCode,
-                                          Map<String, String> headers) throws Exception {
+    private static Session loginHaligame(Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String loginUrl = tableUrl(appId, "login", 0, "https://zf.haligame.com/ajax/get_openid.php");
-        String submitUrl = tableUrl(appId, "submit", 0, "https://zf.haligame.com/ajax/user_action_submit.php");
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
         String openIdResp = post(loginUrl, haligameLoginBody(authCode), jsonHeaders);
         String openId = findString(openIdResp, "open_id", "openid", "openId");
         if (openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#haligame 未取到 open_id，响应=" + openIdResp);
-            return false;
+            return null;
         }
+        Session session = new Session();
+        session.openId = openId;
+        return session;
+    }
+
+    private static boolean submitHaligame(Session session, Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+        String submitUrl = tableUrl(appId, "submit", 0, "https://zf.haligame.com/ajax/user_action_submit.php");
         Map<String, String> formHeaders = new LinkedHashMap<>(headers);
         formHeaders.put("content-type", "application/x-www-form-urlencoded");
-        String resp = post(submitUrl, haligameSubmitBody(action, meta.channel, openId, false), formHeaders);
+        String resp = post(submitUrl, haligameSubmitBody(action, meta.channel, session.openId, false), formHeaders);
         // 成功格式 {"code":"10000","msg":"Success"}（code 是字符串）
         boolean ok = resp.contains("\"code\":\"10000\"");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
         return ok;
     }
 
-    /** dianwanshidai：user/login → ZfbSop/behavior。 */
-    private static boolean reportDianwanshidai(Meta meta, String appId, String action, String authCode,
-                                               Map<String, String> headers) throws Exception {
+    /** dianwanshidai：user/login → ZfbSop/behavior（0.1854②，按 XR 事件体）。 */
+    private static Session loginDianwanshidai(Meta meta, String appId, String action,
+                                              Map<String, String> headers) throws Exception {
+        // 登录包体是事件体，不带 authCode（XR 的登录 buildData [210]）；
+        // openId 首登为空（XR 填上轮会话的 openId，mod 不缓存，首登恒为空）。
+        // EventFinishDate 格式为 yyyy-MM-dd（XR 的 DateUtil.formatDate()，未实证，见上机验证清单）。
         JSONObject login = new JSONObject();
-        login.put("openid", "");
-        login.put("code", authCode);
-        JSONObject query = new JSONObject();
-        query.put("channel", "");
-        login.put("query", query);
+        login.put("openId", "");
+        login.put("eventId", action);
+        login.put("EventFinishChannel", meta.channel);
+        login.put("AlipayUserId", "");
+        login.put("EventFinishDate", new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date()));
+        login.put("OutBizNo", "SB_" + (System.currentTimeMillis() / 1000));
         Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
         loginHeaders.put("content-type", "application/json; charset=utf-8");
         loginHeaders.put("appid", appId);
@@ -1174,22 +1330,59 @@ public final class MiniGameVendorReporter {
                         "https://platformv2.dianwanshidai.com/api_v2/v1/user/login"),
                 login.toString(), loginHeaders);
         String openId = findString(loginResp, "openid", "open_id", "openId");
-        if (openId.isEmpty()) {
+        // 成功判定是 code "0"（XR 的 extractor 只在 code=='0' 时取 openId）
+        if (openId.isEmpty() || !isCodeZero(loginResp)) {
             Log.i("游戏任务⏭️[" + meta.name + "]#dianwanshidai 未取到 openid，响应=" + loginResp);
+            return null;
+        }
+        Session session = new Session();
+        session.openId = openId;
+        return session;
+    }
+
+    private static boolean submitDianwanshidai(Session session, Meta meta, String appId, String action,
+                                               Map<String, String> headers) throws Exception {
+        // 提交：每次新取一个 authCode（一次性），发给 /ZfbSop/behavior（XR 的提交 buildData [212]）
+        String code = AuthCodeHelper.getAuthCode(appId);
+        if (code == null || code.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#dianwanshidai 未取到 authCode");
             return false;
         }
+        JSONObject body = new JSONObject();
+        body.put("userType", "31");
+        body.put("appId", appId);
+        body.put("code", code);
+        Map<String, String> submitHeaders = new LinkedHashMap<>(headers);
+        submitHeaders.put("content-type", "application/json; charset=utf-8");
+        submitHeaders.put("appid", appId);
+        submitHeaders.put("app-id", appId);
+        submitHeaders.put("bgid", meta.companyId);
         String resp = post(tableUrl(appId, "submit", 0,
                         "https://platformv2.dianwanshidai.com/api_v2/v1/ZfbSop/behavior"),
-                dianwanshidaiSubmitBody(openId, action, meta.channel), loginHeaders);
-        // 成功格式 {"code":200,"msg":"上报成功"}
-        boolean ok = resp.contains("\"code\":200");
+                body.toString(), submitHeaders);
+        // 成功格式 {"code":"0",...}（XR：code=='0' 才算成功，不是 200）
+        boolean ok = isCodeZero(resp);
         logReportResult(meta, ok);
         return ok;
     }
 
+    /** 响应 code 是否为 "0"（字符串 "0" 或数字 0 都认，findString 的 optString 会统一转成 "0"）。 */
+    private static boolean isCodeZero(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return false;
+        }
+        return "0".equals(findString(resp, "code"));
+    }
+
     /** yyxxgame：无登录，直接带支付宝 UID + md5 签名上报。域名按表 param[reportHost] 取
      *  （源星战域实测走 yxdasapi.yxzygame.com，与 yyxxgame 同模板仅换域名），缺省回落 fumodasapi。 */
-    private static boolean reportYyxx(Meta meta, String appId, String action,
+    private static Session loginYyxx(Meta meta, String appId, String action,
+                                    Map<String, String> headers) {
+        // 无需登录：上报时直接带支付宝 UID，返回空会话（非 null，表示登录成功）
+        return new Session();
+    }
+
+    private static boolean submitYyxx(Session session, Meta meta, String appId, String action,
                                       Map<String, String> headers) throws Exception {
         // JSONObject.put(key, null) 会移除该键，服务端随即报 field "user_id" is not set，
         // 故先取 hook 的 UID，取不到再回落到模块缓存的当前 UID。
@@ -1243,8 +1436,13 @@ public final class MiniGameVendorReporter {
     }
 
     /** nebula737（一步两步）：account/user/detail 登录 → behavior/report。 */
-    private static boolean reportNebula(Meta meta, String appId, String action, String authCode,
-                                        Map<String, String> headers) throws Exception {
+    private static Session loginNebula(Meta meta, String appId, String action,
+                                      Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         Map<String, String> params = new LinkedHashMap<>();
         params.put("app_id", meta.nebulaAppId);
         params.put("channel_id", meta.channelId);
@@ -1278,15 +1476,25 @@ public final class MiniGameVendorReporter {
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
         String loginUrl = tableUrl(appId, "login", 0, "https://gate-nebula.737.com/account/user/detail");
-        String submitUrl = tableUrl(appId, "submit", 0,
-                "https://api-combine.feiyu.com/v1/alipayMiniGame/behavior/report");
         String loginResp = post(loginUrl, login.toString(), jsonHeaders);
         String openId = findString(loginResp, "open_id", "openId");
         String userId = findString(loginResp, "user_id", "userId");
         if (openId.isEmpty() || userId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#nebula 登录未取到 open_id/user_id，响应=" + loginResp);
-            return false;
+            return null;
         }
+        Session session = new Session();
+        session.openId = openId;
+        session.userId = userId;
+        return session;
+    }
+
+    private static boolean submitNebula(Session session, Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+        jsonHeaders.put("content-type", "application/json; charset=utf-8");
+        String submitUrl = tableUrl(appId, "submit", 0,
+                "https://api-combine.feiyu.com/v1/alipayMiniGame/behavior/report");
         Map<String, String> report = new LinkedHashMap<>();
         report.put("action_code", action);
         report.put("action_finish_channel", meta.channel);
@@ -1294,9 +1502,9 @@ public final class MiniGameVendorReporter {
                 .format(new Date()));
         report.put("app_id", meta.nebulaAppId);
         report.put("channel_id", meta.channelId);
-        report.put("open_id", openId);
+        report.put("open_id", session.openId);
         report.put("out_biz_no", randomHex(32));
-        report.put("user_id", userId);
+        report.put("user_id", session.userId);
         JSONObject body = new JSONObject();
         for (Map.Entry<String, String> entry : report.entrySet()) {
             body.put(entry.getKey(), entry.getValue());
@@ -1314,8 +1522,13 @@ public final class MiniGameVendorReporter {
     }
 
     /** cpchxapi：auth/login-ali 换 JWT → analytics/ali-report（Bearer 鉴权）。 */
-    private static boolean reportCpchx(Meta meta, String appId, String action, String authCode,
-                                       Map<String, String> headers) throws Exception {
+    private static Session loginCpchx(Meta meta, String appId, String action,
+                                     Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
         String loginResp = post(tableUrl(appId, "login", 0,
@@ -1324,10 +1537,19 @@ public final class MiniGameVendorReporter {
         String token = findString(loginResp, "token");
         if (token.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#cpchx 未取到 token，响应=" + loginResp);
-            return false;
+            return null;
         }
+        Session session = new Session();
+        session.token = token;
+        return session;
+    }
+
+    private static boolean submitCpchx(Session session, Meta meta, String appId, String action,
+                                       Map<String, String> headers) throws Exception {
+        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+        jsonHeaders.put("content-type", "application/json; charset=utf-8");
         Map<String, String> reportHeaders = new LinkedHashMap<>(jsonHeaders);
-        reportHeaders.put("authorization", "Bearer " + token);
+        reportHeaders.put("authorization", "Bearer " + session.token);
         String resp = post(tableUrl(appId, "submit", 0,
                         "https://cpchxapi.dianwanshidai.com/app-api/game/analytics/ali-report"),
                 cpchxSubmitBody(action, meta.channel), reportHeaders);
@@ -1343,8 +1565,13 @@ public final class MiniGameVendorReporter {
      * 本协议：全程无 sign、无时间戳、无设备指纹、无 clientSendBI（clientSendBI 由
      * 游戏自身 JS 生成，不属于本类提报链路）。登录只换 authCode，上报只换 yxtChannelUserId。
      */
-    private static boolean reportHnyc(Meta meta, String appId, String action, String authCode,
-                                      Map<String, String> headers) throws Exception {
+    private static Session loginHnyc(Meta meta, String appId, String action,
+                                    Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         // action 形如 wdhysj_game_dingdan_every_2，前缀即 yxtGame 目录名
         int index = action.indexOf("_game_");
         String game = index > 0 ? action.substring(0, index) : "wdhysj";
@@ -1362,13 +1589,26 @@ public final class MiniGameVendorReporter {
         String yxtChannelUserId = findString(loginResp, "yxtChannelUserId");
         if (yxtChannelUserId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#hnyc 未取到 yxtChannelUserId，响应=" + loginResp);
-            return false;
+            return null;
         }
+        Session session = new Session();
+        session.openId = yxtChannelUserId;
+        return session;
+    }
+
+    private static boolean submitHnyc(Session session, Meta meta, String appId, String action,
+                                      Map<String, String> headers) throws Exception {
+        int index = action.indexOf("_game_");
+        String game = index > 0 ? action.substring(0, index) : "wdhysj";
+        String segments = "yxtGame/" + game + "/yxtChannel/myxyx/yxtSubChannel/myxyx";
+        String hnycBase = "https://h5sdk.hnycgames.cn";
+        Map<String, String> formHeaders = new LinkedHashMap<>(headers);
+        formHeaders.put("content-type", "application/x-www-form-urlencoded");
 
         // 2. 行为上报：body 只有 action_code + channel + yxtChannelUserId 三个字段
         String reportBody = "action_code=" + URLEncoder.encode(action, "UTF-8")
                 + "&channel=" + URLEncoder.encode(meta.channel, "UTF-8")
-                + "&yxtChannelUserId=" + URLEncoder.encode(yxtChannelUserId, "UTF-8");
+                + "&yxtChannelUserId=" + URLEncoder.encode(session.openId, "UTF-8");
         String submitUrl = tableUrl(appId, "submit", 0,
                 hnycBase + "/channel/index/yxtMethod/reportaction/" + segments);
         String resp = post(submitUrl, reportBody, formHeaders);
@@ -1385,16 +1625,19 @@ public final class MiniGameVendorReporter {
      * GameTask.js：登录体 {@code {type:7, code:authCode, version, packageType:2}}；
      * 上报体 {@code {eventId:action, eventChannel:channel}}。
      */
-    private static boolean reportMmhygame(Meta meta, String appId, String action, String authCode,
-                                          Map<String, String> headers) throws Exception {
+    private static Session loginMmhygame(Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String gameName = MiniGameTaskTable.param(appId, "gameName");
         String loginUrl = gameName.isEmpty() ? tableUrl(appId, "login", 0, "")
                 : "https://" + gameName + ".xyx.mmhygame.com/" + gameName + "/login";
-        String submitUrl = gameName.isEmpty() ? tableUrl(appId, "submit", 0, "")
-                : "https://" + gameName + ".xyx.mmhygame.com/" + gameName + "/api/reqZfbGameEvent";
-        if (loginUrl.isEmpty() || submitUrl.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 静态表缺少登录/提交 URL");
-            return false;
+        if (loginUrl.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 静态表缺少登录 URL");
+            return null;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
@@ -1403,8 +1646,24 @@ public final class MiniGameVendorReporter {
         if (openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 未取到 openid，响应=" + loginResp);
 
+            return null;
+        }
+        Session session = new Session();
+        session.openId = openId;
+        return session;
+    }
+
+    private static boolean submitMmhygame(Session session, Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+        String gameName = MiniGameTaskTable.param(appId, "gameName");
+        String submitUrl = gameName.isEmpty() ? tableUrl(appId, "submit", 0, "")
+                : "https://" + gameName + ".xyx.mmhygame.com/" + gameName + "/api/reqZfbGameEvent";
+        if (submitUrl.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 静态表缺少提交 URL");
             return false;
         }
+        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+        jsonHeaders.put("content-type", "application/json; charset=utf-8");
         String resp = post(submitUrl, mmhygameSubmitBody(action, meta.channel), jsonHeaders);
         boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
@@ -1417,15 +1676,20 @@ public final class MiniGameVendorReporter {
      * trueplay（无尽探险队）：biu-ccb 换 token → mGame/login 换 uid → userAction(GET)。
      * 签名 na[24]：去 sign、排序 k=v&amp;，{@code md5(site + 串 + siteKey)} 小写。
      */
-    private static boolean reportTrueplay(Meta meta, String appId, String action, String authCode,
-                                          Map<String, String> headers) throws Exception {
+    private static Session loginTrueplay(Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String site = MiniGameTaskTable.param(appId, "site");
         String siteKey = MiniGameTaskTable.param(appId, "siteKey");
         String aid = MiniGameTaskTable.param(appId, "aid");
         String sdkAppId = MiniGameTaskTable.param(appId, "sdkAppId");
         if (site.isEmpty() || siteKey.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#trueplay 静态表缺少 site/siteKey");
-            return false;
+            return null;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("accept-charset", "UTF-8");
@@ -1443,7 +1707,7 @@ public final class MiniGameVendorReporter {
         String token = findString(biuResp, "token", "biuToken");
         if (token.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#trueplay biu-ccb 未取到 token，响应=" + biuResp);
-            return false;
+            return null;
         }
 
         Map<String, String> login = new LinkedHashMap<>();
@@ -1464,13 +1728,27 @@ public final class MiniGameVendorReporter {
         String uid = findString(loginResp, "uid", "userId", "user_id");
         if (uid.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#trueplay 未取到 uid，响应=" + loginResp);
-            return false;
+            return null;
         }
+        Session session = new Session();
+        session.userId = uid;
+        session.extra.put("site", site);
+        session.extra.put("siteKey", siteKey);
+        session.extra.put("aid", aid);
+        session.extra.put("channelId", channelId);
+        return session;
+    }
 
+    private static boolean submitTrueplay(Session session, Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+        String site = session.extra("site");
+        String siteKey = session.extra("siteKey");
+        String aid = session.extra("aid");
+        String channelId = session.extra("channelId");
         Map<String, String> query = new LinkedHashMap<>();
         query.put("site", site);
         query.put("aid", aid);
-        query.put("uid", uid);
+        query.put("uid", session.userId);
         query.put("device", java.util.UUID.randomUUID().toString().replace("-", ""));
         query.put("action_code", action);
         query.put("action_finish_channel", meta.channel);
@@ -1512,13 +1790,17 @@ public final class MiniGameVendorReporter {
     }
 
     /** igame58（货柜消消消等）：GET getOpenId 换 openid → POST ali/action/submit。 */
-    private static boolean reportIgame58(Meta meta, String appId, String action, String authCode,
-                                         Map<String, String> headers) throws Exception {
+    private static Session loginIgame58(Meta meta, String appId, String action,
+                                       Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String loginUrl = tableUrl(appId, "login", 0, "");
-        String submitUrl = tableUrl(appId, "submit", 0, "");
-        if (loginUrl.isEmpty() || submitUrl.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#igame58 静态表缺少登录/提交 URL");
-            return false;
+        if (loginUrl.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#igame58 静态表缺少登录 URL");
+            return null;
         }
         String umid = MiniGameTaskTable.param(appId, "umid");
         StringBuilder query = new StringBuilder("?code=")
@@ -1531,16 +1813,29 @@ public final class MiniGameVendorReporter {
         String openId = findString(loginResp, "openId", "openid", "open_id", "data");
         if (openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#igame58 未取到 openid，响应=" + loginResp);
+            return null;
+        }
+        Session session = new Session();
+        session.openId = openId;
+        session.extra.put("umid", umid);
+        return session;
+    }
+
+    private static boolean submitIgame58(Session session, Meta meta, String appId, String action,
+                                         Map<String, String> headers) throws Exception {
+        String submitUrl = tableUrl(appId, "submit", 0, "");
+        if (submitUrl.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#igame58 静态表缺少提交 URL");
             return false;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
         jsonHeaders.put("device", "{}");
-        jsonHeaders.put("openid", openId);
+        jsonHeaders.put("openid", session.openId);
         jsonHeaders.put("usertag", "");
         jsonHeaders.put("uuid", java.util.UUID.randomUUID().toString().replace("-", ""));
         jsonHeaders.put("versioncode", "0");
-        String resp = post(submitUrl, igame58SubmitBody(action, meta.channel, true, umid), jsonHeaders);
+        String resp = post(submitUrl, igame58SubmitBody(action, meta.channel, true, session.extra("umid")), jsonHeaders);
         boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
@@ -1552,13 +1847,17 @@ public final class MiniGameVendorReporter {
      * soulgame（超元火柴人）：ThreeLogin 换 userId → alipay_qg_report_game_action。
      * 签名 oa[26]：{@code md5("S1G20A4I" + 排序后各值拼接).toUpperCase()}，排除 sig/ext。
      */
-    private static boolean reportSoulgame(Meta meta, String appId, String action, String authCode,
-                                          Map<String, String> headers) throws Exception {
+    private static Session loginSoulgame(Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String loginUrl = tableUrl(appId, "login", 0, "");
-        String submitUrl = tableUrl(appId, "submit", 0, "");
-        if (loginUrl.isEmpty() || submitUrl.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#soulgame 静态表缺少登录/提交 URL");
-            return false;
+        if (loginUrl.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#soulgame 静态表缺少登录 URL");
+            return null;
         }
         Map<String, String> formHeaders = new LinkedHashMap<>(headers);
         formHeaders.put("content-type", "application/x-www-form-urlencoded");
@@ -1580,10 +1879,24 @@ public final class MiniGameVendorReporter {
         String userId = findString(loginResp, "userId", "user_id", "uid");
         if (userId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#soulgame 未取到 userId，响应=" + loginResp);
+            return null;
+        }
+        Session session = new Session();
+        session.userId = userId;
+        return session;
+    }
+
+    private static boolean submitSoulgame(Session session, Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+        String submitUrl = tableUrl(appId, "submit", 0, "");
+        if (submitUrl.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#soulgame 静态表缺少提交 URL");
             return false;
         }
+        Map<String, String> formHeaders = new LinkedHashMap<>(headers);
+        formHeaders.put("content-type", "application/x-www-form-urlencoded");
         Map<String, String> report = new LinkedHashMap<>();
-        report.put("userId", userId);
+        report.put("userId", session.userId);
         report.put("openId", "");
         report.put("action_code", action);
         report.put("action_finish_channel", meta.channel);
@@ -1617,20 +1930,21 @@ public final class MiniGameVendorReporter {
      * {@code <base><gameId>GetUserId.php} 换 userId → {@code <base><gameId>UpTask.php}。
      * 基础域名（loginUrl/submitUrl）与 gameId 均取自静态表（表值兜底）。
      */
-    private static boolean reportQxygame(Meta meta, String appId, String action, String authCode,
-                                         Map<String, String> headers) throws Exception {
+    private static Session loginQxygame(Meta meta, String appId, String action,
+                                       Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String gameId = MiniGameTaskTable.param(appId, "gameId");
         String base = tableUrl(appId, "login", 0, "https://qxygame.zhangle.fun/");
-        String submitBase = tableUrl(appId, "submit", 0, "https://qxygame.zhangle.fun/");
-        if (gameId.isEmpty() || base.isEmpty() || submitBase.isEmpty()) {
+        if (gameId.isEmpty() || base.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#qxygame 静态表缺少 gameId/登录域名");
-            return false;
+            return null;
         }
         if (!base.endsWith("/")) {
             base += "/";
-        }
-        if (!submitBase.endsWith("/")) {
-            submitBase += "/";
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
@@ -1640,8 +1954,27 @@ public final class MiniGameVendorReporter {
         String userId = findString(loginResp, "userId", "uid", "user_id", "uuid", "openid", "open_id", "data");
         if (userId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#qxygame 未取到 userId，响应=" + loginResp);
+            return null;
+        }
+        Session session = new Session();
+        session.userId = userId;
+        session.extra.put("gameId", gameId);
+        return session;
+    }
+
+    private static boolean submitQxygame(Session session, Meta meta, String appId, String action,
+                                         Map<String, String> headers) throws Exception {
+        String gameId = session.extra("gameId");
+        String submitBase = tableUrl(appId, "submit", 0, "https://qxygame.zhangle.fun/");
+        if (submitBase.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#qxygame 静态表缺少提交域名");
             return false;
         }
+        if (!submitBase.endsWith("/")) {
+            submitBase += "/";
+        }
+        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+        jsonHeaders.put("content-type", "application/json; charset=utf-8");
         String alipayUserId = ApplicationHook.getUserId();
         if (alipayUserId == null || alipayUserId.isEmpty()) {
             alipayUserId = UserIdMap.getCurrentUid();
@@ -1649,7 +1982,7 @@ public final class MiniGameVendorReporter {
         JSONObject report = new JSONObject();
         report.put("action_finish_date", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss",
                 Locale.CHINA).format(new Date()));
-        report.put("uuid", userId);
+        report.put("uuid", session.userId);
         report.put("alipay_user_id", alipayUserId == null ? "" : alipayUserId);
         report.put("action_code", action);
         report.put("channel", meta.channel);
@@ -1665,14 +1998,18 @@ public final class MiniGameVendorReporter {
      * mihuangame（赵云与阿斗）：user/login 取 authentication →
      * alipay/submit 上报 action_code（token 放请求头 authentication）。
      */
-    private static boolean reportMihuangame(Meta meta, String appId, String action, String authCode,
-                                            Map<String, String> headers) throws Exception {
+    private static Session loginMihuangame(Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String loginUrl = MiniGameTaskTable.param(appId, "loginUrl");
-        String submitUrl = MiniGameTaskTable.param(appId, "submitUrl");
         String channelAppId = MiniGameTaskTable.param(appId, "channelAppId");
-        if (loginUrl.isEmpty() || submitUrl.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#mihuangame 静态表缺少 loginUrl/submitUrl");
-            return false;
+        if (loginUrl.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#mihuangame 静态表缺少 loginUrl");
+            return null;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
@@ -1680,10 +2017,24 @@ public final class MiniGameVendorReporter {
         String token = findString(loginResp, "authentication");
         if (token.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#mihuangame 未取到 authentication，响应=" + loginResp);
+            return null;
+        }
+        Session session = new Session();
+        session.token = token;
+        return session;
+    }
+
+    private static boolean submitMihuangame(Session session, Meta meta, String appId, String action,
+                                            Map<String, String> headers) throws Exception {
+        String submitUrl = MiniGameTaskTable.param(appId, "submitUrl");
+        if (submitUrl.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#mihuangame 静态表缺少 submitUrl");
             return false;
         }
+        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+        jsonHeaders.put("content-type", "application/json; charset=utf-8");
         Map<String, String> submitHeaders = new LinkedHashMap<>(jsonHeaders);
-        submitHeaders.put("authentication", token);
+        submitHeaders.put("authentication", session.token);
         String resp = post(submitUrl, mihuangameSubmitBody(action, meta.channel,
                 System.currentTimeMillis()), submitHeaders);
         String trimmed = resp == null ? "" : resp.trim();
@@ -1778,8 +2129,13 @@ public final class MiniGameVendorReporter {
     }
 
     /** dianli100（农场对对碰）：farm/openid 登录 → farm/action/report，上报重新取 authCode。 */
-    private static boolean reportDianli100(Meta meta, String appId, String action, String authCode,
-                                           Map<String, String> headers) throws Exception {
+    private static Session loginDianli100(Meta meta, String appId, String action,
+                                         Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String gameId = MiniGameTaskTable.param(appId, "gameId");
         String base = tableUrl(appId, "login", 0, "https://alifunc.dianli100.com/majiang/alipay/")
                 + (gameId.isEmpty() ? "farm" : gameId);
@@ -1791,14 +2147,25 @@ public final class MiniGameVendorReporter {
         String openId = findString(loginResp, "data");
         if (openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#dianli100 未取到 openid，响应=" + loginResp);
-            return false;
+            return null;
         }
+        Session session = new Session();
+        session.openId = openId;
+        session.extra.put("gameId", gameId);
+        return session;
+    }
+
+    private static boolean submitDianli100(Session session, Meta meta, String appId, String action,
+                                           Map<String, String> headers) throws Exception {
         // 每个动作上报都带一个刚生成的新 authCode，与登录时不同
         String reportCode = AuthCodeHelper.getAuthCode(appId);
         if (reportCode == null || reportCode.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#dianli100 上报取不到授权码");
             return false;
         }
+        String gameId = session.extra("gameId");
+        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+        jsonHeaders.put("content-type", "application/json; charset=utf-8");
         JSONObject report = new JSONObject();
         report.put("authCode", reportCode);
         report.put("channel", meta.channel);
@@ -1809,7 +2176,7 @@ public final class MiniGameVendorReporter {
         // 成功格式 {"code":200,"msg":"success","data":...}
         boolean ok = resp.contains("\"code\":200");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + " openid=" + openId);
+                + " openid=" + session.openId);
         logReportResult(meta, ok);
         return ok;
     }
@@ -1819,15 +2186,19 @@ public final class MiniGameVendorReporter {
      * 签名 md5(按 key 排序拼接 k=v（无分隔符，排除 ver/sign/空值/"0" 值）+ appKey)，
      * 密钥即静态表 appKey（森林环游记=465d2fe840abb7bfdc2d69cf1f39be28）。
      */
-    private static boolean reportD3games(Meta meta, String appId, String action, String authCode,
-                                         Map<String, String> headers) throws Exception {
+    private static Session loginD3games(Meta meta, String appId, String action,
+                                       Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String host = MiniGameTaskTable.param(appId, "reportHost");
         if (host.isEmpty()) {
             host = "api-slhyj.d3games.com";
         }
         String base = "https://" + host + "/api";
         String loginUrl = tableUrl(appId, "login", 0, base + "/login");
-        String submitUrl = tableUrl(appId, "submit", 0, base + "/ali/incrementgameaction/submit");
         String gameId = MiniGameTaskTable.param(appId, "gameId");
         Map<String, String> formHeaders = new LinkedHashMap<>(headers);
         formHeaders.put("content-type", "application/x-www-form-urlencoded");
@@ -1867,8 +2238,25 @@ public final class MiniGameVendorReporter {
         String token = findString(loginResp, "token");
         if (uid.isEmpty() || token.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#d3games 登录未取到 uid/token，响应=" + loginResp);
-            return false;
+            return null;
         }
+        Session session = new Session();
+        session.userId = uid;
+        session.openId = openId;
+        session.token = token;
+        session.extra.put("host", host);
+        session.extra.put("gameId", gameId);
+        return session;
+    }
+
+    private static boolean submitD3games(Session session, Meta meta, String appId, String action,
+                                         Map<String, String> headers) throws Exception {
+        String host = session.extra("host");
+        String gameId = session.extra("gameId");
+        String base = "https://" + host + "/api";
+        String submitUrl = tableUrl(appId, "submit", 0, base + "/ali/incrementgameaction/submit");
+        Map<String, String> formHeaders = new LinkedHashMap<>(headers);
+        formHeaders.put("content-type", "application/x-www-form-urlencoded");
         // 上报：uid 是数字，openid 是支付宝 UID，time_stamp 单位秒
         Map<String, String> reportParams = new LinkedHashMap<>();
         reportParams.put("ver", "2.0.1");
@@ -1878,9 +2266,9 @@ public final class MiniGameVendorReporter {
         reportParams.put("time_stamp", String.valueOf(System.currentTimeMillis() / 1000));
         reportParams.put("action_code", action);
         reportParams.put("action_finish_channel", meta.channel);
-        reportParams.put("uid", uid);
-        reportParams.put("openid", openId);
-        reportParams.put("token", token);
+        reportParams.put("uid", session.userId);
+        reportParams.put("openid", session.openId);
+        reportParams.put("token", session.token);
         JSONObject report = new JSONObject();
         for (Map.Entry<String, String> entry : reportParams.entrySet()) {
             if ("uid".equals(entry.getKey())) {
@@ -1899,8 +2287,13 @@ public final class MiniGameVendorReporter {
     }
 
     /** flysheeep：get_ali_token 换 token/openid → ali_submit_v3。 */
-    private static boolean reportFlysheep(Meta meta, String appId, String action, String authCode,
-                                          Map<String, String> headers) throws Exception {
+    private static Session loginFlysheep(Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json");
         JSONObject login = new JSONObject();
@@ -1914,18 +2307,29 @@ public final class MiniGameVendorReporter {
         String userId = findString(loginResp, "user_id", "userId");
         if (token.isEmpty() || openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#flysheeep 登录未取到 token/openid，响应=" + loginResp);
-            return false;
+            return null;
         }
+        Session session = new Session();
+        session.token = token;
+        session.openId = openId;
+        session.userId = userId;
+        return session;
+    }
+
+    private static boolean submitFlysheep(Session session, Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+        jsonHeaders.put("content-type", "application/json");
         JSONObject report = new JSONObject();
         report.put("appid", appId);
-        report.put("openid", openId);
+        report.put("openid", session.openId);
         report.put("action_code", action);
         report.put("action_finish_channel", meta.channel);
-        if (!userId.isEmpty()) {
-            report.put("user_id", userId);
+        if (!session.userId.isEmpty()) {
+            report.put("user_id", session.userId);
         }
-        report.put("token", token);
-        report.put("biz_no", openId + "_" + action + "_" + System.currentTimeMillis());
+        report.put("token", session.token);
+        report.put("biz_no", session.openId + "_" + action + "_" + System.currentTimeMillis());
         String resp = post(tableUrl(appId, "submit", 0,
                 "https://api.flysheeep.com/api/ali/ali_submit_v3"), report.toString(), jsonHeaders);
         boolean ok = new JSONObject(resp).optInt("code", -1) == 200;
@@ -1940,40 +2344,21 @@ public final class MiniGameVendorReporter {
      * → init/platform/event/push。
      * 签名 md5(全部字段（除 sign）按 key 排序 k=v 用 & 连接（含空值，值不编码）+ secret)。
      */
-    private static boolean reportTomato(Meta meta, String appId, String action, String authCode,
-                                        Map<String, String> headers) throws Exception {
+    private static Session loginTomato(Meta meta, String appId, String action,
+                                      Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String base = "https://ssbhc-minigame-sdk.tomatogames.com";
         String initUrl = tableUrl(appId, "login", 0, base + "/init/v2/sdk/initDevices");
-        String pushUrl = tableUrl(appId, "submit", 0, base + "/init/platform/event/push");
         String secret = MiniGameTaskTable.param(appId, "secret");
-        String gameId = MiniGameTaskTable.param(appId, "gameId");
-        String platformKey = MiniGameTaskTable.param(appId, "platformKey");
-        String sdkChannel = MiniGameTaskTable.param(appId, "sdkChannel");
-        String cid = MiniGameTaskTable.param(appId, "cid");
         String uuid = deviceUuid();
         String gid = String.format(Locale.ROOT, "%010d-%d",
                 (RANDOM.nextLong() & Long.MAX_VALUE) % 10000000000L, System.currentTimeMillis());
         // 设备/渠道基础字段（initDevices / login / push 共用）
-        Map<String, String> base2 = new LinkedHashMap<>();
-        base2.put("advertisingId", uuid);
-        base2.put("androidId", uuid);
-        base2.put("channel", sdkChannel);
-        base2.put("cid", cid);
-        base2.put("device_no", uuid);
-        base2.put("gameId", gameId);
-        base2.put("gid", gid);
-        base2.put("idfa", uuid);
-        base2.put("idfv", uuid);
-        base2.put("imei", uuid);
-        base2.put("ip", "");
-        base2.put("mac", "");
-        base2.put("model", Build.MODEL);
-        base2.put("network_type", "4g");
-        base2.put("oaid", uuid);
-        base2.put("sdk_version", "1.0.0");
-        base2.put("type", "0");
-        base2.put("udid", alipayVersion());
-        base2.put("version", "1.0.171");
+        Map<String, String> base2 = tomatoBase2(appId, uuid, gid);
         // 1) initDevices
         Map<String, String> initParams = new LinkedHashMap<>(base2);
         initParams.put("afContent", "");
@@ -1984,7 +2369,7 @@ public final class MiniGameVendorReporter {
         String initResp = postForm(initUrl, initParams, headers);
         if (!initResp.contains("\"code\":\"1\"")) {
             Log.i("游戏任务⏭️[" + meta.name + "]#tomato initDevices 失败，响应=" + initResp);
-            return false;
+            return null;
         }
         // 2) zfbMiniGame 登录（extension 里塞 authCode）
         Map<String, String> loginParams = new LinkedHashMap<>(base2);
@@ -2001,8 +2386,23 @@ public final class MiniGameVendorReporter {
         String channelUserId = findString(loginResp, "channelUserId");
         if (channelUserId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#tomato 登录未取到 channelUserId，响应=" + loginResp);
-            return false;
+            return null;
         }
+        Session session = new Session();
+        session.openId = channelUserId;
+        session.extra.put("uuid", uuid);
+        session.extra.put("gid", gid);
+        return session;
+    }
+
+    private static boolean submitTomato(Session session, Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String base = "https://ssbhc-minigame-sdk.tomatogames.com";
+        String pushUrl = tableUrl(appId, "submit", 0, base + "/init/platform/event/push");
+        String secret = MiniGameTaskTable.param(appId, "secret");
+        String platformKey = MiniGameTaskTable.param(appId, "platformKey");
+        // 登录时生成的 uuid/gid 要和 initDevices/login 用同一套，push 才能认
+        Map<String, String> base2 = tomatoBase2(appId, session.extra("uuid"), session.extra("gid"));
         // 3) event/push（JSON 请求体；pushParams 是 JSON 字符串，openId=channelUserId）
         String pushParams = new JSONObject()
                 .put("eventId", action)
@@ -2010,7 +2410,7 @@ public final class MiniGameVendorReporter {
                 .put("isCustom", true)
                 .put("eventFinishDate", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
                         .format(new Date()))
-                .put("openId", channelUserId)
+                .put("openId", session.openId)
                 .toString();
         Map<String, String> pushSign = new LinkedHashMap<>(base2);
         pushSign.put("platformKey", platformKey);
@@ -2031,18 +2431,50 @@ public final class MiniGameVendorReporter {
         return ok;
     }
 
+    /** tomato 设备/渠道基础字段（initDevices / login / push 共用；uuid/gid 登录时生成、会话里携带）。 */
+    private static Map<String, String> tomatoBase2(String appId, String uuid, String gid) {
+        String gameId = MiniGameTaskTable.param(appId, "gameId");
+        String sdkChannel = MiniGameTaskTable.param(appId, "sdkChannel");
+        String cid = MiniGameTaskTable.param(appId, "cid");
+        Map<String, String> base2 = new LinkedHashMap<>();
+        base2.put("advertisingId", uuid);
+        base2.put("androidId", uuid);
+        base2.put("channel", sdkChannel);
+        base2.put("cid", cid);
+        base2.put("device_no", uuid);
+        base2.put("gameId", gameId);
+        base2.put("gid", gid);
+        base2.put("idfa", uuid);
+        base2.put("idfv", uuid);
+        base2.put("imei", uuid);
+        base2.put("ip", "");
+        base2.put("mac", "");
+        base2.put("model", Build.MODEL);
+        base2.put("network_type", "4g");
+        base2.put("oaid", uuid);
+        base2.put("sdk_version", "1.0.0");
+        base2.put("type", "0");
+        base2.put("udid", alipayVersion());
+        base2.put("version", "1.0.171");
+        return base2;
+    }
+
     /**
      * flourish（斗破苍穹）：QuickGame/login 换 openid/token → callMethod(incrementGameAction)。
      * 签名为变体 A：排除嵌套字段后按 key 排序，k=v 用 & 连接，末尾直拼 appKey 再 MD5。
      */
-    private static boolean reportFlourish(Meta meta, String appId, String action, String authCode,
-                                          Map<String, String> headers) throws Exception {
+    private static Session loginFlourish(Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String loginUrl = tableUrl(appId, "login", 0, "https://sdk.flourish-fs.com/QuickGame/login");
-        String submitUrl = tableUrl(appId, "submit", 0, "https://sdk.flourish-fs.com/QuickGame/callMethod");
         String appKey = MiniGameTaskTable.param(appId, "appKey");
         if (appKey.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#flourish 缺 appKey（表 param），跳过");
-            return false;
+            return null;
         }
         String userId = ApplicationHook.getUserId();
         if (userId == null || userId.isEmpty()) {
@@ -2050,7 +2482,7 @@ public final class MiniGameVendorReporter {
         }
         if (userId == null || userId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#flourish 未取到支付宝 UID，跳过");
-            return false;
+            return null;
         }
         String launchOptions = new JSONObject().put("channel", meta.channel).toString();
         Map<String, String> loginParams = new LinkedHashMap<>();
@@ -2082,9 +2514,23 @@ public final class MiniGameVendorReporter {
         String uname = findString(loginResp, "uname");
         if (!loginResp.contains("\"code\":0") || openId.isEmpty() || accessToken.isEmpty() || uid.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#flourish 登录未取到 openid/token，响应=" + loginResp);
-            return false;
+            return null;
         }
+        Session session = new Session();
+        session.openId = openId;
+        session.accessToken = accessToken;
+        session.userId = uid;
+        session.extra.put("refreshToken", refreshToken);
+        session.extra.put("uname", uname);
+        // 上报复用登录参数（去掉 sign/launch_options 后补 token 再签名）
+        session.params.putAll(loginParams);
+        return session;
+    }
 
+    private static boolean submitFlourish(Session session, Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+        String submitUrl = tableUrl(appId, "submit", 0, "https://sdk.flourish-fs.com/QuickGame/callMethod");
+        String appKey = MiniGameTaskTable.param(appId, "appKey");
         JSONObject event = new JSONObject();
         event.put("launch_options", new JSONObject().put("channel", meta.channel));
         event.put("event", "alipay_game_action");
@@ -2098,15 +2544,15 @@ public final class MiniGameVendorReporter {
         event.put("role_level", 1);
         event.put("combat_power", "1669");
 
-        Map<String, String> reportParams = new LinkedHashMap<>(loginParams);
+        Map<String, String> reportParams = new LinkedHashMap<>(session.params);
         reportParams.remove("sign");
         reportParams.remove("launch_options");
         reportParams.put("timestamp", String.valueOf(System.currentTimeMillis() / 1000));
-        reportParams.put("access_token", accessToken);
-        reportParams.put("refresh_token", refreshToken);
-        reportParams.put("openid", openId);
-        reportParams.put("uid", uid);
-        reportParams.put("uname", uname);
+        reportParams.put("access_token", session.accessToken);
+        reportParams.put("refresh_token", session.extra("refreshToken"));
+        reportParams.put("openid", session.openId);
+        reportParams.put("uid", session.userId);
+        reportParams.put("uname", session.extra("uname"));
         reportParams.put("method", "incrementGameAction");
         reportParams.put("channel_params", event.toString());
         reportParams.put("sign", flourishSign(reportParams, appKey));
@@ -2158,12 +2604,17 @@ public final class MiniGameVendorReporter {
     }
 
     /** devourad：alipay/gameLogin → gameReport，MD5(appid + appSecret + 参数直拼)。 */
-    private static boolean reportDevourad(Meta meta, String appId, String action, String authCode,
-                                          Map<String, String> headers) throws Exception {
+    private static Session loginDevourad(Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String secret = MiniGameTaskTable.param(appId, "appKey");
         if (secret.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#devourad 缺 appKey（表 param），跳过");
-            return false;
+            return null;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
@@ -2171,9 +2622,19 @@ public final class MiniGameVendorReporter {
         String openId = findString(loginResp, "open_id", "openid");
         if (openId.isEmpty() || !loginResp.contains("\"code\":1")) {
             Log.i("游戏任务⏭️[" + meta.name + "]#devourad 登录失败，响应=" + loginResp);
-            return false;
+            return null;
         }
-        String resp = devouradSubmit(appId, secret, meta.channel, action, openId, jsonHeaders);
+        Session session = new Session();
+        session.openId = openId;
+        return session;
+    }
+
+    private static boolean submitDevourad(Session session, Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+        String secret = MiniGameTaskTable.param(appId, "appKey");
+        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+        jsonHeaders.put("content-type", "application/json; charset=utf-8");
+        String resp = devouradSubmit(appId, secret, meta.channel, action, session.openId, jsonHeaders);
         boolean ok = resp.contains("\"code\":1");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
@@ -2184,17 +2645,20 @@ public final class MiniGameVendorReporter {
     /** microfun（浪漫餐厅）：getDeviceInfo 换 openid → uploadActionNew，无签名。
      *  静态表标注 loginMethod=GET（code 走 query），实测服务端对 POST JSON 体不敏感，
      *  故按表优先 GET ?code=，未取到 openid 再回退 POST JSON（同一 code，失败的兑换不消耗它）。 */
-    private static boolean reportMicrofun(Meta meta, String appId, String action, String authCode,
-                                          Map<String, String> headers) throws Exception {
+    private static Session loginMicrofun(Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String path = MiniGameTaskTable.param(appId, "path");
         if (path.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#microfun 缺 path（表 param），跳过");
-            return false;
+            return null;
         }
         String loginUrl = tableUrl(appId, "login", 0,
                 "https://xyx-txeo.cliapi.microfun.cn/zhifubao/getDeviceInfo/" + path);
-        String submitUrl = tableUrl(appId, "submit", 0,
-                "https://xyx-txeo.cliapi.microfun.cn/zhifubao/uploadActionNew/" + path);
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
         String loginResp = "";
@@ -2217,12 +2681,23 @@ public final class MiniGameVendorReporter {
         }
         if (openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#microfun 登录未取到 openid，响应=" + loginResp);
-            return false;
+            return null;
         }
+        Session session = new Session();
+        session.openId = openId;
+        session.extra.put("path", path);
+        return session;
+    }
+
+    private static boolean submitMicrofun(Session session, Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+        String path = session.extra("path");
+        String submitUrl = tableUrl(appId, "submit", 0,
+                "https://xyx-txeo.cliapi.microfun.cn/zhifubao/uploadActionNew/" + path);
         Map<String, String> report = new LinkedHashMap<>();
         report.put("action_finish_date", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
                 .format(new Date()));
-        report.put("open_id", openId);
+        report.put("open_id", session.openId);
         report.put("action_code", action);
         report.put("action_finish_channel", meta.channel);
         String resp = postForm(submitUrl, report, headers);
@@ -2237,8 +2712,13 @@ public final class MiniGameVendorReporter {
      * qufang（农场纸牌塔等）：account/login 换 uid/token → increment/basic。
      * signature = "v3_" + SHA1("qyqf-cocos" + "3" + appid + versionApp + uid + token + t + message)。
      */
-    private static boolean reportQufang(Meta meta, String appId, String action, String authCode,
-                                        Map<String, String> headers) throws Exception {
+    private static Session loginQufang(Meta meta, String appId, String action,
+                                      Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String loginHost = MiniGameTaskTable.param(appId, "loginHost");
         if (loginHost.isEmpty()) {
             loginHost = "login-01.qufang.top";
@@ -2295,15 +2775,27 @@ public final class MiniGameVendorReporter {
         login.put("t", System.currentTimeMillis());
         login.put("message", message);
         String loginUrl = tableUrl(appId, "login", 0, "https://" + loginHost + "/account/login");
-        String submitUrl = tableUrl(appId, "submit", 0,
-                "https://" + reportHost + "/platform_service/increment/basic");
         String loginResp = post(loginUrl, login.toString(), loginHeaders);
         String uid = findString(loginResp, "uid");
         String token = findString(loginResp, "token");
         if (!loginResp.contains("\"ok\":1") || uid.isEmpty() || token.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#qufang 登录未取到 uid/token，响应=" + loginResp);
-            return false;
+            return null;
         }
+        Session session = new Session();
+        session.userId = uid;
+        session.token = token;
+        session.extra.put("reportHost", reportHost);
+        session.extra.put("versionApp", versionApp);
+        return session;
+    }
+
+    private static boolean submitQufang(Session session, Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String reportHost = session.extra("reportHost");
+        String versionApp = session.extra("versionApp");
+        String uid = session.userId;
+        String token = session.token;
         long reportTs = System.currentTimeMillis();
         JSONObject actionMessage = new JSONObject();
         actionMessage.put("action_code", action);
@@ -2326,6 +2818,8 @@ public final class MiniGameVendorReporter {
         reportHeaders.put("qy-appid", appId);
         reportHeaders.put("qy-rid", UUID.randomUUID().toString());
         reportHeaders.put("qy-uid", uid);
+        String submitUrl = tableUrl(appId, "submit", 0,
+                "https://" + reportHost + "/platform_service/increment/basic");
         String resp = post(submitUrl, report.toString(), reportHeaders);
         boolean ok = resp.contains("\"ok\":1");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
@@ -2363,8 +2857,13 @@ public final class MiniGameVendorReporter {
      * qmhd87（四季物语）：openid → login → report，body 只有 eData。
      * eData = Base64(DES-ECB("cTawb7/c", PKCS#7(Base64(gzip(JSON)))))。
      */
-    private static boolean reportQmhd87(Meta meta, String appId, String action, String authCode,
-                                        Map<String, String> headers) throws Exception {
+    private static Session loginQmhd87(Meta meta, String appId, String action,
+                                      Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String host = MiniGameTaskTable.param(appId, "reportHost");
         if (host.isEmpty()) {
             host = "game2-sjwy.qmhd87.com";
@@ -2397,7 +2896,7 @@ public final class MiniGameVendorReporter {
                 : findString(openidJson, "token", "authorization", "accessToken", "access_token");
         if (openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#qmhd87 未取到 openid，响应=" + openidResp);
-            return false;
+            return null;
         }
         Map<String, String> loginHeaders = qmhdHeaders(headers, openId, installId, noise,
                 channelCode, packageName, sdkVersion);
@@ -2415,9 +2914,32 @@ public final class MiniGameVendorReporter {
         JSONObject loginJson = qmhdJson(loginResp);
         String loginToken = loginJson == null ? ""
                 : findString(loginJson, "token", "authorization", "accessToken", "access_token");
+        Session session = new Session();
+        session.openId = openId;
+        session.token = token;
+        // 上报时请求头要和登录用同一套 installId/noise（签名里有），did 用 openId
+        session.extra.put("loginToken", loginToken);
+        session.extra.put("installId", String.valueOf(installId));
+        session.extra.put("noise", noise);
+        session.extra.put("host", host);
+        session.extra.put("channelCode", channelCode);
+        session.extra.put("packageName", packageName);
+        session.extra.put("sdkVersion", sdkVersion);
+        return session;
+    }
+
+    private static boolean submitQmhd87(Session session, Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String host = session.extra("host");
+        String channelCode = session.extra("channelCode");
+        String packageName = session.extra("packageName");
+        String sdkVersion = session.extra("sdkVersion");
+        long installId = Long.parseLong(session.extra("installId"));
+        String noise = session.extra("noise");
+        String openId = session.openId;
         Map<String, String> reportHeaders = qmhdHeaders(headers, openId, installId, noise,
                 channelCode, packageName, sdkVersion);
-        String bearer = loginToken.isEmpty() ? token : loginToken;
+        String bearer = session.extra("loginToken").isEmpty() ? session.token : session.extra("loginToken");
         if (!bearer.isEmpty()) {
             reportHeaders.put("authorization", "Bearer " + bearer);
         }
@@ -2427,7 +2949,7 @@ public final class MiniGameVendorReporter {
         reportPlain.put("actionFinishChannel", meta.channel);
         JSONObject reportBody = new JSONObject();
         reportBody.put("eData", qmhdEncrypt(reportPlain.toString()));
-        String resp = post(tableUrl(appId, "submit", 0, base + "/api/v1/ap/report/"),
+        String resp = post(tableUrl(appId, "submit", 0, "https://" + host + "/api/v1/ap/report/"),
                 reportBody.toString(), reportHeaders);
         JSONObject json = qmhdJson(resp);
         boolean ok = json != null && json.optInt("code", -1) == 0;
@@ -2498,15 +3020,16 @@ public final class MiniGameVendorReporter {
     }
 
     /** lumosfun/gusspro（弓箭手对决）：MiniGameServer 登录 → mini-alipay event/submit。 */
-    private static boolean reportLumosfun(Meta meta, String appId, String action, String authCode,
-                                          Map<String, String> headers) throws Exception {
+    private static Session loginLumosfun(Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String loginHost = MiniGameTaskTable.param(appId, "loginHost");
         if (loginHost.isEmpty()) {
             loginHost = "azory.lumosfun.com:8525";
-        }
-        String reportHost = MiniGameTaskTable.param(appId, "reportHost");
-        if (reportHost.isEmpty()) {
-            reportHost = "gjdz-zfb-def.gusspro.com:15087";
         }
         String loginBase = tableUrl(appId, "login", 0,
                 "https://" + loginHost + "/MiniGameServer/minigame/login.do");
@@ -2517,10 +3040,21 @@ public final class MiniGameVendorReporter {
         String openId = findString(loginResp, "openId", "openid", "open_id");
         if (!loginResp.contains("\"code\":\"0\"") || openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#lumosfun 登录未取到 openId，响应=" + loginResp);
-            return false;
+            return null;
+        }
+        Session session = new Session();
+        session.openId = openId;
+        return session;
+    }
+
+    private static boolean submitLumosfun(Session session, Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+        String reportHost = MiniGameTaskTable.param(appId, "reportHost");
+        if (reportHost.isEmpty()) {
+            reportHost = "gjdz-zfb-def.gusspro.com:15087";
         }
         JSONObject report = new JSONObject();
-        report.put("openId", openId);
+        report.put("openId", session.openId);
         report.put("eventId", action);
         report.put("EventFinishChannel", meta.channel);
         report.put("AlipayUserId", "");
@@ -2608,12 +3142,17 @@ public final class MiniGameVendorReporter {
      * actionFinishDate}（算法来自 GameTask.js 的 Ya 函数）。
      * 域名/端口与 userType 走 {@link MiniGameTaskTable} param（loginHost/userType），不硬编码。
      */
-    private static boolean reportRaiyantway(Meta meta, String appId, String action, String authCode,
-                                            Map<String, String> headers) throws Exception {
+    private static Session loginRaiyantway(Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
         String host = MiniGameTaskTable.param(appId, "loginHost");
         if (host.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#raiyantway 缺 loginHost（表 param），跳过");
-            return false;
+            return null;
         }
         String userType = MiniGameTaskTable.param(appId, "userType");
         if (userType.isEmpty()) {
@@ -2624,14 +3163,24 @@ public final class MiniGameVendorReporter {
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
         String loginUrl = tableUrl(appId, "login", 0, base + "/minigame/login.do");
-        String submitUrl = tableUrl(appId, "submit", 0, base + "/alipay/reportGameAction");
         String loginResp = post(loginUrl, raiyantwayLoginBody(appId, userType, authCode), jsonHeaders);
         String openId = findString(loginResp, "openId");
         if (!loginResp.contains("\"code\":\"0\"") || openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#raiyantway 登录未取到 openId，响应=" + loginResp);
-            return false;
+            return null;
         }
-        String plain = raiyantwayPlainBody(appId, openId, action, meta.channel,
+        Session session = new Session();
+        session.openId = openId;
+        session.extra.put("host", host);
+        return session;
+    }
+
+    private static boolean submitRaiyantway(Session session, Meta meta, String appId, String action,
+                                            Map<String, String> headers) throws Exception {
+        String host = session.extra("host");
+        String base = "https://" + host + "/MiniGameServer";
+        String submitUrl = tableUrl(appId, "submit", 0, base + "/alipay/reportGameAction");
+        String plain = raiyantwayPlainBody(appId, session.openId, action, meta.channel,
                 UUID.randomUUID().toString());
         Map<String, String> fields = new LinkedHashMap<>();
         fields.put("ENCODE_DATA", raiyantwayEncode(plain));
@@ -2776,7 +3325,13 @@ public final class MiniGameVendorReporter {
      * shryou（城主别慌）：登录链加密无法自行构造，改用流量学习到的 uid 直接调用明文
      * 上报接口 {@code docking/lewan/aliReport}（字段与游戏自身上报一致）。
      */
-    private static boolean reportShryou(Meta meta, String appId, String action,
+    private static Session loginShryou(Meta meta, String appId, String action,
+                                     Map<String, String> headers) {
+        // 无需登录：shryou 的登录链是 SDK 私有加密，uid 从游戏自身流量学习，上报时直接带 uid
+        return new Session();
+    }
+
+    private static boolean submitShryou(Session session, Meta meta, String appId, String action,
                                         Map<String, String> headers) throws Exception {
         String game = MiniGameTaskTable.param(appId, "game");
         String uid = shryouUid(game);
@@ -2809,18 +3364,11 @@ public final class MiniGameVendorReporter {
     // ---------------------------------------------------------------- 跨模块共用协议原语
     // 游戏中心（antMember/GameCenterMiniGameReporter）与游戏任务（本类）对同一 SDK 族的
     // 请求体 / wire format 完全一致，统一在此定义；传输、重试循环与日志仍由两侧各自保留。
-
-    /** dianwanshidai 行为上报体：{openid, action_code, channel}。 */
-    public static String dianwanshidaiSubmitBody(String openId, String action, String channel) {
-        JSONObject body = new JSONObject();
-        try {
-            body.put("openid", openId);
-            body.put("action_code", action);
-            body.put("channel", channel);
-        } catch (Throwable ignored) {
-        }
-        return body.toString();
-    }
+    //
+    // 0.1854②：dianwanshidai 的旧提交体 {openid, action_code, channel} 已删——
+    // XR 的提交体是 {userType:"31", appId, code}（code 为每次新取的 authCode），
+    // 旧体发给 /ZfbSop/behavior 会被判 code-invalid；新体见 GameCenterMiniGameReporter
+    // 的 dianwanshidaiSubmitBody（Spec 路）与本类的 submitDianwanshidai（通用路）。
 
     /** cpchxapi 登录体：{appId, code, anonymousCode:null, channel:3, inviteId:""}。 */
     public static String cpchxLoginBody(String appId, String authCode) {

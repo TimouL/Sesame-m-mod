@@ -404,14 +404,66 @@ public final class MiniGameTaskTable {
     /** 与 GameTask.js 最新分析结果对应的内置表版本；磁盘表缺少该标记时自动备份并重建。 */
     private static final String TABLE_REVISION = "gametask20261126u1";
 
-    /** 磁盘表是否已包含本次 GameTask.js 分析结果的版本标记。 */
+    /**
+     * 磁盘表是否已包含本次 GameTask.js 分析结果的版本标记（或更新版本）。
+     * 0.1854：等值比较改为 &gt;=——自动更新拉到的新版表（tableRev 比内置新）不能再被当成
+     * 旧表备份重建，否则每次重启都会把更新抹掉。
+     */
     private static boolean hasTableRevision(List<Game> games) {
         for (Game game : games) {
-            if (TABLE_REVISION.equals(game.params.get("tableRev"))) {
+            String rev = game.params.get("tableRev");
+            if (rev != null && !rev.isEmpty() && rev.compareTo(TABLE_REVISION) >= 0) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** 当前表的最大 tableRev；没有任何版本标记时返回内置版本。 */
+    public static String currentTableRevision() {
+        String max = "";
+        for (Game game : TABLE.values()) {
+            String rev = game.params.get("tableRev");
+            if (rev != null && !rev.isEmpty() && rev.compareTo(max) > 0) {
+                max = rev;
+            }
+        }
+        return max.isEmpty() ? TABLE_REVISION : max;
+    }
+
+    /** 解析快照 JSON 为游戏列表；失败返回 null（供更新前校验用）。 */
+    public static List<Game> parseTableJson(String body) {
+        return loadGames(body);
+    }
+
+    /**
+     * 用已校验过的快照 JSON 替换磁盘表并重载 TABLE（0.1854 快照自动更新）。
+     * 成功返回 true；失败（解析/写盘/回读）返回 false，旧表不动。
+     */
+    public static boolean replaceTableFromJson(String jsonBody) {
+        try {
+            List<Game> games = loadGames(jsonBody);
+            if (games == null || games.isEmpty()) {
+                return false;
+            }
+            File file = FileUtil.getMiniGameTaskTableFile();
+            if (file == null) {
+                return false;
+            }
+            writeDefaultTable(file, games);
+            List<Game> reloaded = loadFromFile(file);
+            if (reloaded == null || reloaded.isEmpty()) {
+                return false;
+            }
+            TABLE.clear();
+            for (Game g : reloaded) {
+                TABLE.put(g.appId, g);
+            }
+            return true;
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            return false;
+        }
     }
 
     static {
