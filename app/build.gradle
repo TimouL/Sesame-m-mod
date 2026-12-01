@@ -75,13 +75,14 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
-    // 按 ABI 拆分 APK：仅发布 arm 主流架构，保留 universal 全架构兜底包
+    // 只出 arm64-v8a：测试机红米是 arm64；universal 只比 v8a 大约 27KB（包 97% 是 dex），
+    // 拆三个包省不下来，只留 v8a 一个
     splits {
         abi {
             enable true
             reset()
-            include "armeabi-v7a", "arm64-v8a"
-            universalApk true
+            include "arm64-v8a"
+            universalApk false
         }
     }
     packaging {
