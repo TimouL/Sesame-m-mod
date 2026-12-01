@@ -73,6 +73,9 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // 个人测试包：用 debug 签名，升级不用卸载重装（签名与 debug 包一致）；
+            // 正式发布如需独立签名再换 signingConfig
+            signingConfig signingConfigs.debug
         }
     }
     // 只出 arm64-v8a：测试机红米是 arm64；universal 只比 v8a 大约 27KB（包 97% 是 dex），

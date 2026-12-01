@@ -8,7 +8,7 @@ on:
       build_type:
         description: '构建类型'
         required: true
-        default: 'debug'
+        default: 'release'
         type: choice
         options:
           - debug
@@ -45,41 +45,8 @@ jobs:
       - name: Build ${{ inputs.build_type }} APK
         run: ./gradlew assembleNormal${{ inputs.build_type == 'debug' && 'Debug' || 'Release' }} -P "version=${{ steps.resolve_version.outputs.VERSION }}"
 
-      # release 包未签名：用 runner 上生成的临时密钥签名（仅供本地测试安装，
-      # 与正式 Release 签名不同，不能覆盖升级正式版）
-      - name: Sign release APKs with ephemeral key
-        if: inputs.build_type == 'release'
-        run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          BT_DIR=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
-          echo "Using build-tools: $BT_DIR"
-
-          keytool -genkeypair -v \
-            -keystore "$RUNNER_TEMP/mod-test.jks" \
-            -alias modtest \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass modtest123 -keypass modtest123 \
-            -dname "CN=Mod Test, OU=Test, O=Test, L=Test, ST=Test, C=CN"
-
-          mkdir -p "$RUNNER_TEMP/signed"
-          for APK_FILE in app/build/outputs/apk/normal/release/*.apk; do
-            [ -e "$APK_FILE" ] || { echo "No APK found"; exit 1; }
-            APK_NAME=$(basename "$APK_FILE")
-            echo "Signing $APK_NAME"
-            "$BT_DIR/zipalign" -f 4 "$APK_FILE" "$RUNNER_TEMP/aligned.apk"
-            "$BT_DIR/apksigner" sign \
-              --ks "$RUNNER_TEMP/mod-test.jks" \
-              --ks-key-alias modtest \
-              --ks-pass pass:modtest123 \
-              --key-pass pass:modtest123 \
-              --out "$RUNNER_TEMP/signed/$APK_NAME" \
-              "$RUNNER_TEMP/aligned.apk"
-          done
-          rm -rf app/build/outputs/apk/normal/release
-          mkdir -p app/build/outputs/apk/normal/release
-          cp "$RUNNER_TEMP"/signed/*.apk app/build/outputs/apk/normal/release/
-
+      # release 包已用 debug 签名（build.gradle 里 signingConfig signingConfigs.debug），
+      # 与 debug 包同签名，可直接覆盖升级，不用临时密钥重签
       - name: Collect APKs with checksums
         run: |
           mkdir -p mod-apk
