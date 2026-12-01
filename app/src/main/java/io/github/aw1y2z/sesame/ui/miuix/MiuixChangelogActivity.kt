@@ -80,6 +80,10 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1868" to listOf(
+        "农场完成上报修法：finishTask 的 source 与 version 对齐 XR 成功请求的值（先在小号上验证）；失败不再调 doFarmTask 冒充成功，跳过记一条农场日志、仍进待核对拉黑",
+        "链接里没有 sceneCode 时不再回落到任务字段（以前会误进淘宝生活路）；取 token 时会往嵌套链接里挖，汽水音乐这类藏在深层链接里的 token 也能拿到；小游戏任务改走游戏上报器；每轮重拉一次清单防漏任务；verify 的未完成行同时记到运行日志"
+    ),
     "0.1867" to listOf(
         "风控日志补任务归属：以前多模块并发跑时，一个任务收尾会把别的正在跑的任务的归属一起清掉，风控日志里分组/模块/子任务全空、看不出是哪个任务触发的；改成归属按线程隔离（另留全局快照给 UI 线程的异步弹窗兜底），会员任务列表拉取的两处 1009 也显式记上子任务名；只改日志归属，不改任务逻辑、不触发停试"
     ),

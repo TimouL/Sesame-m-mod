@@ -81,9 +81,14 @@ public class AntOrchardRpcCall {
         return ApplicationHook.requestString("com.alipay.antfarm.orchardSign", "[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"signScene\":\"ANTFARM_ORCHARD_SIGN_V2\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
     }
 
+    /** finishTask 完成上报专用 source/version（0.1868，照 XR 成功请求）：
+     * 共用 VERSION 不改——那是全模块其它 RPC 的版本，只改 finishTask 这两个字段。 */
+    private static final String FINISH_TASK_SOURCE = "ch_appcenter__chsub_commonapp";
+    private static final String FINISH_TASK_VERSION = "20261022.01";
+
     public static String finishTask(String sceneCode, String taskType) {
         String userId = UserIdMap.getCurrentUid();
-        String args = "[{\"outBizNo\":\"" + userId + System.currentTimeMillis() + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"ANTFARM_ORCHARD\",\"taskType\":\"" + taskType + "\",\"userId\":\"" + userId + "\",\"version\":\"" + VERSION + "\"}]";
+        String args = "[{\"outBizNo\":\"" + userId + System.currentTimeMillis() + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"" + FINISH_TASK_SOURCE + "\",\"taskType\":\"" + taskType + "\",\"userId\":\"" + userId + "\",\"version\":\"" + FINISH_TASK_VERSION + "\"}]";
         return ApplicationHook.requestString("com.alipay.antiep.finishTask", args);
     }
 

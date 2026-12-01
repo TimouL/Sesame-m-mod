@@ -19,6 +19,7 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.model.task.antGame.GameTask;
+import io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter;
 import io.github.aw1y2z.sesame.model.task.callapp.HandleTaskCall;
 import io.github.aw1y2z.sesame.model.task.xlight.XlightRpcCall;
 import io.github.aw1y2z.sesame.util.Log;
@@ -1602,6 +1603,43 @@ public class AntOrchard extends ModelTask {
 
             // 触发已完成任务的奖励
             triggerTbTask();
+
+            // 0.1868⑥：清单在轮内会轮转（31→33→35），每轮重拉一次，只处理
+            // 第一遍清单里没有的新任务（刮刮乐只在重拉的清单里出现）。
+            // 已处理过的不重复跑（黑名单/当日标记去重）；拉取失败不阻断本轮。
+            try {
+                Set<String> firstIds = new HashSet<>();
+                for (int i = 0; i < taskArray.length(); i++) {
+                    JSONObject t = taskArray.optJSONObject(i);
+                    if (t != null) {
+                        firstIds.add(t.optString("taskId", ""));
+                    }
+                }
+                String result2 = AntOrchardRpcCall.orchardListTask();
+                JSONObject jo2 = new JSONObject(result2);
+                if (MessageUtil.checkResultCode(TAG, jo2)) {
+                    JSONArray taskArray2 = jo2.optJSONArray("taskList");
+                    if (taskArray2 != null) {
+                        JSONArray newTasks = new JSONArray();
+                        for (int i = 0; i < taskArray2.length(); i++) {
+                            JSONObject t = taskArray2.optJSONObject(i);
+                            if (t == null) {
+                                continue;
+                            }
+                            String tid = t.optString("taskId", "");
+                            if (!tid.isEmpty() && !firstIds.contains(tid)) {
+                                newTasks.put(t);
+                            }
+                        }
+                        if (newTasks.length() > 0) {
+                            handleTaskList(newTasks);
+                            triggerTbTask();
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                Log.err(TAG, "orchardListTask re-pull err:", t);
+            }
         } catch (Throwable t) {
             Log.err(TAG, "orchardListTask err:", t);
         }
@@ -1688,7 +1726,7 @@ public class AntOrchard extends ModelTask {
             }
             // 本日已完成的不再重复上报：静默（每轮恒定的状态，模块汇总行已交代本轮跑过）。
             // 首轮做成时的「肥料任务🧾完成[…]第N次」由 finishTaskTwice 打，那才是结果，照常保留。
-            // 核对本轮 doFarmTask 的结果（响应不可信，以任务列表为准）
+            // 核对本轮已触发的结果（响应不可信，以任务列表为准）
             verifyPendingTasksByList();
         } catch (Throwable t) {
             Log.err(TAG, "handleTaskList err:", t);
@@ -1729,7 +1767,33 @@ public class AntOrchard extends ModelTask {
                     pendingVerifyTasks.put(taskId, title);
                     return true;
                 }
-                // 失败则继续走下面的 finishTaskTwice（行为不变）
+                // 失败则继续往下：先试游戏上报，再走 finishTaskTwice（0.1868⑤）
+            }
+
+            // P1 游戏类（0.1868⑤）：链接是小游戏启动链接时，走共享 MiniGameReporter
+            // 向厂商上报进度（XR handleGame 同款：handleTask → handleGame → finishTask）。
+            // 只对 VISIT / GAME_CENTER / TRIGGER 生效：MULTI_STAGE 浮球任务（浪漫餐厅等）
+            // 按 XR 做法走 finishTask ×N，不进上报器。游戏不在表里时记一条 farm 日志后
+            // 走原有流程（不单独伪申报；仍进待核对、verify 仍按原规则拉黑）。
+            if (!targetUrl.isEmpty()
+                    && ("VISIT".equals(actionType) || "GAME_CENTER".equals(actionType)
+                    || "TRIGGER".equals(actionType))) {
+                String gameAppId = appIdFromUrl(targetUrl);
+                if (gameAppId != null && !gameAppId.isEmpty() && !"20002133".equals(gameAppId)) {
+                    if (MiniGameReporter.supports(gameAppId)) {
+                        MiniGameReporter.Result gr =
+                                MiniGameReporter.reportMiniGameByJumpUrl(targetUrl, title, null);
+                        if (gr.ok) {
+                            Log.farm("肥料任务🎮上报[" + title + "]#厂商进度已上报 "
+                                    + gr.done + "/" + gr.need + "，结果以任务列表为准");
+                            pendingVerifyTasks.put(taskId, title);
+                            return true;
+                        }
+                        Log.farm("肥料任务🎮跳过[" + title + "]#上报失败（" + gr.reason + "），走原有流程");
+                    } else if (isOrchardGameTask(task)) {
+                        Log.farm("肥料任务🎮跳过[" + title + "]#游戏不在表里，走原有流程");
+                    }
+                }
             }
 
             // 处理广告任务（VISIT、XLIGHT类型）
@@ -1840,17 +1904,48 @@ public class AntOrchard extends ModelTask {
     private static final TaskAlternative.VerifyConfig VERIFY_CFG = new TaskAlternative.VerifyConfig(
             "AntOrchard", "AntOrchardTaskList", "农场肥料任务", "肥料任务", true, msg -> Log.farm(msg));
 
+    /** 从启动链接里取 appId（alipays://platformapi/startapp?appId=...）；没有返回 ""。 */
+    private static String appIdFromUrl(String url) {
+        if (url == null || url.isEmpty()) {
+            return "";
+        }
+        int i = url.indexOf("appId=");
+        if (i < 0) {
+            return "";
+        }
+        int s = i + "appId=".length();
+        int e = s;
+        while (e < url.length() && Character.isDigit(url.charAt(e))) {
+            e++;
+        }
+        return e > s ? url.substring(s, e) : "";
+    }
+
+    /** 是否看着像农场乐园游戏任务：taskId ORCHARD_NCLY_* 或 groupId 含 GAME / FLOATBALL。
+     * 跳转容器（appId 20002133，快手/菜鸟/汽水音乐走它）不是游戏，不算。 */
+    private static boolean isOrchardGameTask(JSONObject task) {
+        String taskId = task.optString("taskId", "");
+        if (taskId.startsWith("ORCHARD_NCLY_")) {
+            return true;
+        }
+        String groupId = task.optString("groupId", "");
+        return groupId.contains("GAME") || groupId.contains("FLOATBALL");
+    }
+
     /**
-     * 完成任务（两条腿）：先 {@code finishTask}，不成功再用 {@code taskId} 当 bizKey 走 doFarmTask
-     * （响应不可信，见 {@link TaskAlternative}）。
+     * 完成任务（0.1868②⑦：只剩 finishTask 一条腿）。
+     * <p>0.1868 起不再调 doFarmTask 冒充成功：finishTask 失败即返回 null。
+     * 失败去向不变：非 400000040 按原规则直接拉黑；400000040 进待核对，
+     * 由 verify 按任务列表定论（仍 TODO → 拉黑）。拉黑链路一字不动。
+     * 跳过必记一条 farm 日志（任务名 + finishTask 失败码）。
      *
-     * @return 生效的接口名（finishTask / doFarmTask）；两条都失败或异常返回 null
+     * @return "finishTask"（首选成功）；失败返回 null
      */
     private static String finishTaskTwice(String sceneCode, String taskTitle, String taskId) {
         try {
             JSONObject finishResponse = new JSONObject(AntOrchardRpcCall.finishTask(sceneCode, taskId));
             // 首选接口对多数任务必然回错（400000040 不支持调用、400000001 任务未配置），属预期：
-            // 静默判定，交给 doFarmTask 与列表核对；其它错误仍照常记录
+            // 静默判定，交给列表核对；其它错误仍照常记录
             String finishCode = finishResponse.optString("code", "").trim();
             boolean expectedFail = MessageUtil.isUnsupportedRpc(finishResponse) || "400000001".equals(finishCode);
             if (!expectedFail && MessageUtil.checkSuccess(TAG, finishResponse)) {
@@ -1858,24 +1953,16 @@ public class AntOrchard extends ModelTask {
                 TaskAlternative.markVerifiedToday(taskId);
                 return "finishTask";
             }
-            JSONObject doFarmResponse = new JSONObject(AntOrchardRpcCall.doFarmTask(taskId, sceneCode));
-            if (MessageUtil.checkSuccess(TAG, doFarmResponse)) {
-                // 兜底直接成功：同样打当日标记
-                TaskAlternative.markVerifiedToday(taskId);
-                return "doFarmTask";
-            }
-            // 400000040 可能已被另一种实现方案做成，不拉黑、记 pending 交给列表核对；其它错误码=真做不了，照常拉黑
+            // 0.1868：finishTask 失败不再兜底 doFarmTask（假成功拆除）。
+            // 400000040 不直接拉黑：任务可能已通过本轮其它通道完成（如游戏上报），
+            // 只记 pending 交给列表核对；其它错误码=真做不了，照常拉黑。
             if (!MessageUtil.isUnsupportedRpc(finishResponse)) {
                 MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOrchardTaskList", taskTitle, finishResponse);
             } else {
-                // doFarmTask 的响应对这类任务**不可信**：回 102「服务器正在开小差」但任务其实被做成了
-                // （rightsTimes 0→1、状态转 RECEIVED）；也有同样回 102 而真没做成的。
-                // 所以既不能据响应判失败（会把做成的任务拉黑），也不能判成功（真做不了的会每轮白试）：
-                // 记下来，由 handleTaskList 在列表处理完后**按任务列表状态核对**
                 pendingVerifyTasks.put(taskId, taskTitle);
             }
-            Log.i("肥料任务🕓已触发[" + taskTitle + "]#首选=" + finishResponse.optString("code")
-                    + "#兜底=" + TaskAlternative.describe(doFarmResponse) + "，结果以任务列表为准");
+            Log.farm("肥料任务⏭️跳过[" + taskTitle + "]#finishTask失败(" + finishResponse.optString("code")
+                    + ")，结果以任务列表为准");
         } catch (Throwable t) {
             Log.err(TAG, "finishTaskTwice err:", t);
         }

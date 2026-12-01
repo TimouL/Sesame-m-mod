@@ -54,7 +54,7 @@ public class HandleTaskCall {
         public boolean success;
         /** 失败原因（无 targetUrl / 无 sceneCode / 无 token / notify 失败等） */
         public String reason;
-        /** 本次用的 sceneCode（URL 优先，字段兜底） */
+        /** 本次用的 sceneCode（只从 URL 取，0.1868③删掉字段兜底） */
         public String sceneCode;
         /** 是否走了淘宝生活分支 */
         public boolean taobaoLife;
@@ -130,13 +130,13 @@ public class HandleTaskCall {
                 && TAOBAO_LIFE_SCENECODES.contains(" " + sceneCode + " ");
     }
 
-    /** 从 targetUrl 取 token（XR 顺序 userToken → third_token → token） */
+    /** 从 targetUrl 取 token（XR 顺序 userToken → third_token → token；0.1868③：含嵌套 url 递归） */
     public static String tokenFromUrl(String targetUrl) {
         if (targetUrl == null || targetUrl.isEmpty()) {
             return null;
         }
         for (String key : new String[]{"userToken", "third_token", "token"}) {
-            String v = urlParam(targetUrl, key);
+            String v = urlParamDeep(targetUrl, key);
             if (v != null && !v.isEmpty()) {
                 return v;
             }
@@ -144,13 +144,13 @@ public class HandleTaskCall {
         return null;
     }
 
-    /** 从 targetUrl 取 taskType（XR 顺序 iepTaskType → taskType → third_task_type） */
+    /** 从 targetUrl 取 taskType（XR 顺序 iepTaskType → taskType → third_task_type；0.1868③：含嵌套 url 递归） */
     public static String taskTypeFromUrl(String targetUrl) {
         if (targetUrl == null || targetUrl.isEmpty()) {
             return null;
         }
         for (String key : new String[]{"iepTaskType", "taskType", "third_task_type"}) {
-            String v = urlParam(targetUrl, key);
+            String v = urlParamDeep(targetUrl, key);
             if (v != null && !v.isEmpty()) {
                 return v;
             }
@@ -158,18 +158,43 @@ public class HandleTaskCall {
         return null;
     }
 
-    /** 从 targetUrl 取 sceneCode（按 XR 顺序 iepTaskSceneCode → sceneCode → third_scene_code） */
+    /** 从 targetUrl 取 sceneCode（按 XR 顺序 iepTaskSceneCode → sceneCode → third_scene_code；0.1868③：含嵌套 url 递归） */
     public static String sceneCodeFromUrl(String targetUrl) {
         if (targetUrl == null || targetUrl.isEmpty()) {
             return null;
         }
         for (String key : new String[]{"iepTaskSceneCode", "sceneCode", "third_scene_code"}) {
-            String v = urlParam(targetUrl, key);
+            String v = urlParamDeep(targetUrl, key);
             if (v != null && !v.isEmpty()) {
                 return v;
             }
         }
         return null;
+    }
+
+    /** URL 参数解析（含嵌套 url 递归，0.1868③）：外层没有时，往嵌套的 url 参数里找
+     *（URL-decode 后再 parse query），最多 3 层。只影响菜鸟型任务（外层无 sceneCode、内层有，
+     * 如 babafarm_cainiao_0509）；快手 / 汽水音乐外层已有，不受影响。 */
+    public static String urlParamDeep(String url, String key) {
+        return urlParamDeep(url, key, 3);
+    }
+
+    private static String urlParamDeep(String url, String key, int depth) {
+        if (url == null || url.isEmpty()) {
+            return null;
+        }
+        String v = urlParam(url, key);
+        if (v != null && !v.isEmpty()) {
+            return v;
+        }
+        if (depth <= 0) {
+            return null;
+        }
+        String nested = urlParam(url, "url");
+        if (nested == null || nested.isEmpty()) {
+            return null;
+        }
+        return urlParamDeep(nested, key, depth - 1);
     }
 
     /** 最小 URL 参数解析（不依赖 Android Uri，避免宿主进程外行为差异） */
@@ -203,7 +228,8 @@ public class HandleTaskCall {
         return null;
     }
 
-    /** 按 XR 逻辑从 queryCallAppSchema 响应取 userToken（只返回值，不记日志） */
+    /** 按 XR 逻辑从 queryCallAppSchema 响应取 userToken（只返回值，不记日志）。
+     * 0.1868④：直接参数查不到时，下挖嵌套（见 {@link #extractNestedToken}）。 */
     public static String extractToken(String resp) {
         try {
             JSONObject root = new JSONObject(resp);
@@ -245,7 +271,94 @@ public class HandleTaskCall {
                     }
                 }
             }
+            // 直接参数全无：下挖嵌套（汽水音乐的 token 只在 schemeParams→callback_param→JSON 里）。
+            if (url != null && !url.isEmpty()) {
+                String v = extractNestedToken(url, 4);
+                if (v != null && !v.isEmpty()) {
+                    return v;
+                }
+            }
+            if (list != null) {
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject item = list.optJSONObject(i);
+                    if (item == null) {
+                        continue;
+                    }
+                    for (String field : new String[]{"channelDeepLink", "channelMarketLink"}) {
+                        String link = item.optString(field, null);
+                        if (link == null || link.isEmpty()) {
+                            continue;
+                        }
+                        String v = extractNestedToken(link, 4);
+                        if (v != null && !v.isEmpty()) {
+                            return v;
+                        }
+                    }
+                }
+            }
         } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** 嵌套取 token（0.1868④）：在一段文本（URL 或 JSON 字符串）里递归找 token。
+     * <p>URL 文本：先查直接参数，再往嵌套的 url / schemeParams / callback_param 参数里钻
+     *（值经 {@link #urlParam} 解码一次后递归）；JSON 文本：先查 user_token / userToken / token
+     * 键，再往同名嵌套键的值里钻（值先 URL-decode 一次再递归，因为 callback_param 这类值本身
+     * 是 URL 编码过的 JSON 字符串）。深度上限 4 层。汽水音乐的链路：
+     * channelDeepLink → schemeParams(JSON) → callback_param(编码 JSON) → user_token。 */
+    private static String extractNestedToken(String text, int depth) {
+        if (text == null || text.isEmpty() || depth <= 0) {
+            return null;
+        }
+        String[] keys = {"userToken", "token", "user_token", "tToken", "Token"};
+        String[] nestedKeys = {"url", "schemeParams", "callback_param"};
+        String t = text.trim();
+        if (t.startsWith("{")) {
+            try {
+                JSONObject jo = new JSONObject(t);
+                for (String k : keys) {
+                    String v = jo.optString(k, null);
+                    if (v != null && !v.isEmpty()) {
+                        return v;
+                    }
+                }
+                for (String nk : nestedKeys) {
+                    String nv = jo.optString(nk, null);
+                    if (nv == null || nv.isEmpty()) {
+                        continue;
+                    }
+                    String decoded = nv;
+                    try {
+                        decoded = java.net.URLDecoder.decode(nv, "UTF-8");
+                    } catch (Throwable ignored) {
+                    }
+                    String found = extractNestedToken(decoded, depth - 1);
+                    if (found != null) {
+                        return found;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            return null;
+        }
+        if (t.contains("?")) {
+            for (String k : keys) {
+                String v = urlParam(t, k);
+                if (v != null && !v.isEmpty()) {
+                    return v;
+                }
+            }
+            for (String nk : nestedKeys) {
+                String nv = urlParam(t, nk);
+                if (nv == null || nv.isEmpty()) {
+                    continue;
+                }
+                String found = extractNestedToken(nv, depth - 1);
+                if (found != null) {
+                    return found;
+                }
+            }
         }
         return null;
     }
@@ -282,7 +395,10 @@ public class HandleTaskCall {
     /**
      * 对一个农场任务跑 XR 的 handleTask 链。
      * targetUrl 取法：顶层 targetUrl 为空时读 taskDisplayConfig.targetUrl（0.1863 实证）。
-     * sceneCode 取法：URL 参数优先（iepTaskSceneCode→sceneCode→third_scene_code），无则用任务 sceneCode 字段。
+     * sceneCode 取法：只从 URL 取（iepTaskSceneCode→sceneCode→third_scene_code，
+     * 外层没有就递归解析嵌套 url，0.1868③）；URL 里找不到时不再回落到任务 sceneCode 字段
+     *（字段值 ANTFARM_ORCHARD_TASK_V2 会误进淘宝生活路，0.1868③删掉该兜底），直接返回失败，
+     * 调用方记 🔗 行（带原因）后走原有流程。
      * 淘宝生活清单内 → taobaoLifeFinish（token/taskType 全从 URL 取；taskType 为空用 actionType 兜底；
      * token 为空用 queryCallAppSchema("ORCHARD") 兜底）；清单外 → queryCallAppSchema(sceneCode) 取 token
      * → notifyAlipayTaskFinish。无 targetUrl 时直接返回失败（reason="无 targetUrl"），不发任何 RPC。
@@ -299,9 +415,6 @@ public class HandleTaskCall {
                 return r;
             }
             String sceneCode = sceneCodeFromUrl(targetUrl);
-            if (sceneCode == null || sceneCode.isEmpty()) {
-                sceneCode = task.optString("sceneCode", "");
-            }
             r.sceneCode = sceneCode == null ? "" : sceneCode;
             if (sceneCode == null || sceneCode.isEmpty()) {
                 r.success = false;
