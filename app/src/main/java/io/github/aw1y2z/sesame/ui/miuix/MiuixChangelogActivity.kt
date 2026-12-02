@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1870" to listOf(
+        "共享完成上报路由器第一步：新建 TaskCompletionRouter（各模块任务列表的统一完成入口，按任务类型分发、不按模块分），农场浏览/跳转任务改走它；行为与原来一字不差（回告成功、失败兜底、拉黑规则全不动），游戏分支下一版再接进路由器"
+    ),
     "0.1869" to listOf(
         "农场游戏上报修法：aslk2018 上报改走 XR 的 v3 签名信封（以前无签名的请求厂商收了但不记进度，过关任务总做不成）；通用表上报次数补上除以 every（以前 every 大于 1 的任务会多报）；游戏上报成功后推迟一轮再决定拉不拉黑（防厂商回传慢）；每轮农场结束在农场日志里加一行汇总（任务/成功/拉黑/待定/肥料/抽奖）"
     ),
