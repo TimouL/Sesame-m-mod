@@ -108,8 +108,10 @@ public enum GameTask {
             // 并会在日志里说明一次）。这里直接用空串，省掉逐游戏的反射调用；
             // 将来某版支付宝恢复该能力时，把空串换回 AlipayMiniMarkHelper.getAlipayMiniMark(appId, version) 即可。
             String mark = "";
+            // 0.1874：生产一律传 HotConfig.defaults()（编译默认值），不读热配置文件。
             String body = MiniGameVendorReporter.gamesapi2LoginBody(appId,
-                    MiniGameVendorReporter.versionAppOf(appId), authCode, channel);
+                    MiniGameVendorReporter.versionAppOf(appId), authCode, channel,
+                    HotConfig.defaults());
 
             // 建立HTTP连接
             URL url = new URL("https://gamesapi2.aslk2018.com/v2/game/login");
@@ -315,11 +317,12 @@ public enum GameTask {
             // v3 信封（XR GameTask.js fn147/fn148 原样）：t = now + serverTimeOffset；
             // 头 qy-appid / qy-rid / qy-uid，不带 authorization（token 在体内）
             long reportTs = System.currentTimeMillis() + cachedServerTimeOffset;
+            // 0.1874：生产一律传 HotConfig.defaults()（编译默认值），不读热配置文件。
             String body = MiniGameVendorReporter.gamesapi2SubmitBody(appId,
                     MiniGameVendorReporter.versionAppOf(appId),
                     cachedUid == null ? "" : cachedUid,
                     cachedToken == null ? "" : cachedToken,
-                    reportTs, action, useChannel);
+                    reportTs, action, useChannel, HotConfig.defaults());
 
             // 建立HTTP连接
             URL url = new URL("https://gamesapi2.aslk2018.com/v2/zfb/taskReport");

@@ -21,6 +21,7 @@ import java.util.UUID;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.AuthCodeHelper;
+import io.github.aw1y2z.sesame.model.task.antGame.HotConfig;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.TimeUtil;
@@ -468,7 +469,7 @@ public class GameCenterMiniGameReporter {
         headers.put("qy-rid", UUID.randomUUID().toString());
         String loginResp = http("https://gamesapi2.aslk2018.com/v2/game/login", headers,
                 MiniGameVendorReporter.gamesapi2LoginBody(spec.appId, versionApp, code,
-                        channelOf(spec)), "POST");
+                        channelOf(spec), HotConfig.defaults()), "POST");
         String ok = valueByPath(loginResp, "ok");
         String uid = valueByPath(loginResp, "d", "uid");
         String token = valueByPath(loginResp, "d", "token");
@@ -491,7 +492,7 @@ public class GameCenterMiniGameReporter {
             headers.put("qy-rid", UUID.randomUUID().toString());
             long reportTs = System.currentTimeMillis() + serverTimeOffset;
             String body = MiniGameVendorReporter.gamesapi2SubmitBody(spec.appId, versionApp, uid,
-                    token, reportTs, spec.action, channelOf(spec));
+                    token, reportTs, spec.action, channelOf(spec), HotConfig.defaults());
             String resp = http("https://gamesapi2.aslk2018.com/v2/zfb/taskReport", headers, body, "POST");
             if (resp != null && resp.contains("\"ok\":1")) {
                 done++;

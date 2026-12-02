@@ -17,12 +17,16 @@ import java.util.List;
  * 即 {@link FileUtil#CONFIG_DIRECTORY_FILE} 下的 hotconfig.json），可选。
  * 不存在、解析失败、键值不在允许范围时，该键按编译默认值处理（行为与 0.1872
  * 一字相同），只记一行警告，不崩、不拦任务。
- * <p>读取时机：每次组装厂商请求体时现读现解析（文件极小），新推送的 JSON 下一
- * 次厂商调用即生效，不用重启支付宝、不用重新编译。
+ * <p>0.1874 范围更正（用户 2026-12-02 18:02 定）：热配置只影响功能调试页
+ * 里的测试按钮，绝不影响生产页面与生产轮次。生产路径（农场、森林、游戏中心
+ * 及一切模块任务）一律传 {@link #defaults()}（编译默认值），不读文件；
+ * 只有功能调试页的「测试厂商登录」按钮显式调 {@link #load()} 现读文件。
+ * 0.1873 把 HotConfig.load() 放在 gamesapi2LoginBody/gamesapi2SubmitBody
+ * 里是错的——推一个热配置文件会改掉生产轮次发出去的包。0.1874 已改掉。
  * <p>背景：0.1872 的 gid 补位（登录外层与 message 内两处都发）是推测——厂商
  * 要求 gid 是实证（16:10、17:32 两次登录被拒，14:47 含 gid 的旧简单体登录
  * 成功），但 gid 在 v3 登录体里的具体位置没有抓到的 XR 包可核对。以后这类
- * 参数假设改推这个文件测，不再为每个假设编译一个版本。
+ * 参数假设改推这个文件、在调试页点按钮测，不再为每个假设编译一个版本。
  */
 public class HotConfig {
 
@@ -57,6 +61,24 @@ public class HotConfig {
         public String submitVersionAppForSign = "undefined";
         /** 本次被热配置改写、且与编译默认值不同的参数（形如 "login.gid=top"），供日志审计。 */
         public List<String> overridden = new ArrayList<>();
+        /**
+         * 0.1874：测试按钮测哪个游戏（appId 字串）。编译默认 "2021006113622705"
+         * （挪了个箭）。只影响功能调试页的测试按钮，不影响生产。
+         */
+        public String testAppId = "2021006113622705";
+        /**
+         * 0.1874：测试按钮做什么。"login"（只登录，编译默认）或 "login_submit"
+         * （登录成功后再上报一次）。其它值按 "login" 处理并记警告。
+         */
+        public String testAction = "login";
+    }
+
+    /**
+     * 0.1874：编译默认值（0.1872 行为）。生产路径一律用这个，不读文件；
+     * 热配置文件不存在/解析失败时 load() 返回的也是这个。
+     */
+    public static Effective defaults() {
+        return new Effective();
     }
 
     /** 热配置文件：mod 数据目录下的 hotconfig.json。主号与分身各用自己的目录。 */
@@ -140,6 +162,30 @@ public class HotConfig {
                     }
                 }
             }
+            // 0.1874：测试按钮的行为（只影响功能调试页，不影响生产）。
+            JSONObject test = g2.optJSONObject("test");
+            if (test != null) {
+                if (test.has("appId")) {
+                    String v = test.optString("appId", "");
+                    if (!v.isEmpty()) {
+                        eff.testAppId = v;
+                        if (!"2021006113622705".equals(v)) {
+                            eff.overridden.add("test.appId=" + v);
+                        }
+                    }
+                }
+                if (test.has("action")) {
+                    String v = test.optString("action", "");
+                    if ("login".equals(v) || "login_submit".equals(v)) {
+                        eff.testAction = v;
+                        if (!"login".equals(v)) {
+                            eff.overridden.add("test.action=" + v);
+                        }
+                    } else {
+                        Log.i("热配置 gamesapi2.test.action 不在允许范围（login/login_submit），已按 login 处理");
+                    }
+                }
+            }
         } catch (Throwable t) {
             // 文件损坏/格式错误：整体回落到编译默认，不拦任务。
             Log.i("热配置 hotconfig.json 解析失败，已按编译默认处理: " + t);
@@ -172,6 +218,9 @@ public class HotConfig {
         sb.append('\n');
         sb.append("上报 gid：").append(eff.submitGid);
         sb.append("；上报签名 versionApp：\"").append(eff.submitVersionAppForSign).append('"');
+        sb.append('\n');
+        sb.append("测试游戏：").append(eff.testAppId);
+        sb.append("；测试动作：").append(eff.testAction);
         if (!eff.overridden.isEmpty()) {
             sb.append("\n已改写：").append(join(eff.overridden));
         } else {

@@ -1238,9 +1238,11 @@ public final class MiniGameVendorReporter {
             loginHeaders.put("content-type", "application/json; charset=utf-8");
             loginHeaders.put("qy-appid", appId);
             loginHeaders.put("qy-rid", UUID.randomUUID().toString());
+            // 0.1874：生产一律传 HotConfig.defaults()（编译默认值），不读热配置文件。
             String loginResp = post(tableUrl(appId, "login", 0,
                             "https://gamesapi2.aslk2018.com/v2/game/login"),
-                    gamesapi2LoginBody(appId, versionApp, authCode, meta.channel), loginHeaders);
+                    gamesapi2LoginBody(appId, versionApp, authCode, meta.channel,
+                            HotConfig.defaults()), loginHeaders);
             JSONObject loginJson = new JSONObject(loginResp);
             JSONObject data = loginJson.optJSONObject("d");
             String uid = data == null ? "" : data.optString("uid");
@@ -1283,7 +1285,7 @@ public final class MiniGameVendorReporter {
             String resp = post(tableUrl(appId, "submit", 0,
                         "https://gamesapi2.aslk2018.com/v2/zfb/taskReport"),
                     gamesapi2SubmitBody(appId, versionApp, session.userId, session.token,
-                            reportTs, action, meta.channel), reportHeaders);
+                            reportTs, action, meta.channel, HotConfig.defaults()), reportHeaders);
             if (resp != null && resp.contains("\"ok\":1")) {
                 Log.record("游戏任务 厂商上报[" + meta.name + "]成功");
                 return true;
@@ -1293,6 +1295,143 @@ public final class MiniGameVendorReporter {
             Log.error("游戏任务 厂商上报 gamesapi2 异常: " + t);
         }
         return false;
+    }
+
+    /**
+     * 0.1874：功能调试页「测试厂商登录」按钮专用。只供调试页调用，生产路径不走这里。
+     * <p>调用方（调试页按钮）先 HotConfig.load() 现读文件，把结果传进来；hot 为 null
+     * 时按编译默认。按 hot 里的 testAppId / testAction，对该游戏跑一次 gamesapi2
+     * 登录；action 是 "login_submit" 且登录成功时，再按热配置的上报参数提交一次。
+     * 组装请求体走与生产同一套 gamesapi2LoginBody / gamesapi2SubmitBody（只差
+     * hot 参数），测的就是生产代码；channel 固定用农场挪了个箭那轮的
+     * "P2E_GAME_TRAN_CHANNEL"，与 17:32 生产登录一致。
+     * <p>发包不走生产用的 post()/request()（那两个会把完整请求体与响应记进日志，
+     * 含授权码与令牌），而走 postForTest（只记 URL 与结果）。返回给调试页显示的
+     * 结果只写成败与厂商报错，不写授权码、uid、token 等敏感值。登录成功只记
+     * "已收到 uid/token/server_time"，不记值。
+     * <p>注意：本方法只测登录/上报，不触发农场轮次、不碰黑名单、不领奖。
+     */
+    public static String testGamesapi2Login(HotConfig.Effective hot) {
+        try {
+            if (hot == null) {
+                hot = HotConfig.defaults();
+            }
+            String testAppId = hot.testAppId == null || hot.testAppId.isEmpty()
+                    ? "2021006113622705" : hot.testAppId;
+            String testAction = hot.testAction == null ? "login" : hot.testAction;
+            Meta meta = metaOf(testAppId);
+            if (meta == null) {
+                String r = "不支持：表里没有该游戏，或词条缺 gid";
+                Log.i("测试厂商登录 appId=" + testAppId + " " + r);
+                return r;
+            }
+            String channel = "P2E_GAME_TRAN_CHANNEL";
+            String authCode = AuthCodeHelper.getAuthCode(testAppId);
+            if (authCode == null || authCode.isEmpty()) {
+                String r = "取不到授权码，跳过";
+                Log.i("测试厂商登录 appId=" + testAppId + " " + r);
+                return r;
+            }
+            String versionApp = versionAppOf(testAppId);
+            Map<String, String> loginHeaders = new LinkedHashMap<>(baseHeaders(meta, testAppId));
+            loginHeaders.put("content-type", "application/json; charset=utf-8");
+            loginHeaders.put("qy-appid", testAppId);
+            loginHeaders.put("qy-rid", UUID.randomUUID().toString());
+            String loginResp = postForTest(tableUrl(testAppId, "login", 0,
+                            "https://gamesapi2.aslk2018.com/v2/game/login"),
+                    gamesapi2LoginBody(testAppId, versionApp, authCode, channel, hot),
+                    loginHeaders);
+            JSONObject loginJson = new JSONObject(loginResp == null ? "" : loginResp);
+            JSONObject data = loginJson.optJSONObject("d");
+            String uid = data == null ? "" : data.optString("uid");
+            String token = data == null ? "" : data.optString("token");
+            long serverTime = data == null ? 0 : data.optLong("server_time", 0);
+            if (loginJson.optInt("ok") != 1 || uid.isEmpty() || token.isEmpty()
+                    || serverTime <= 0) {
+                String msg = loginJson.optString("msg", "");
+                String r = msg.isEmpty() ? "登录失败：厂商未返回 ok=1" : "登录失败：" + msg;
+                Log.i("测试厂商登录 appId=" + testAppId + " " + r);
+                return r;
+            }
+            long serverTimeOffset = serverTime - System.currentTimeMillis();
+            Log.i("测试厂商登录 appId=" + testAppId + " 登录成功：ok=1，已收到 uid/token/server_time");
+            StringBuilder result = new StringBuilder("登录成功：ok=1，已收到 uid/token/server_time");
+            if ("login_submit".equals(testAction)) {
+                String action = pickAction(meta, testAppId, "");
+                if (action == null || action.isEmpty()) {
+                    result.append("\n上报跳过：取不到动作码");
+                    return result.toString();
+                }
+                long reportTs = System.currentTimeMillis() + serverTimeOffset;
+                Map<String, String> reportHeaders = new LinkedHashMap<>(baseHeaders(meta, testAppId));
+                reportHeaders.put("content-type", "application/json; charset=utf-8");
+                reportHeaders.put("qy-appid", testAppId);
+                reportHeaders.put("qy-rid", UUID.randomUUID().toString());
+                reportHeaders.put("qy-uid", uid);
+                String submitResp = postForTest(tableUrl(testAppId, "submit", 0,
+                                "https://gamesapi2.aslk2018.com/v2/zfb/taskReport"),
+                        gamesapi2SubmitBody(testAppId, versionApp, uid, token,
+                                reportTs, action, channel, hot), reportHeaders);
+                if (submitResp != null && submitResp.contains("\"ok\":1")) {
+                    result.append("\n上报成功：ok=1（动作 ").append(action).append("）");
+                    Log.i("测试厂商登录 appId=" + testAppId + " 上报成功：ok=1（动作 " + action + "）");
+                } else {
+                    String submitMsg = "";
+                    try {
+                        submitMsg = new JSONObject(submitResp == null ? "" : submitResp)
+                                .optString("msg", "");
+                    } catch (Throwable ignored) {
+                    }
+                    String fail = submitMsg.isEmpty()
+                            ? "上报失败：厂商未返回 ok=1" : "上报失败：" + submitMsg;
+                    result.append("\n").append(fail);
+                    Log.i("测试厂商登录 appId=" + testAppId + " " + fail);
+                }
+            }
+            return result.toString();
+        } catch (Throwable t) {
+            Log.error("测试厂商登录 异常: " + t);
+            return "测试异常：" + t;
+        }
+    }
+
+    /**
+     * 0.1874：测试按钮专用的 POST。只记 URL，不记请求体、不记响应体——请求体含
+     * 授权码，响应含 uid/token；生产用的 post()/request() 会把它们完整记进日志，
+     * 测试这里不能这么记。超时与生产一致。
+     */
+    private static String postForTest(String url, String body, Map<String, String> headers) throws Exception {
+        Log.i("测试厂商登录 请求 POST " + url);
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setRequestMethod("POST");
+        if (body != null && !body.isEmpty()) {
+            conn.setDoOutput(true);
+        }
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(15000);
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getValue() != null && !entry.getValue().isEmpty()) {
+                conn.setRequestProperty(entry.getKey(), entry.getValue());
+            }
+        }
+        if (body != null && !body.isEmpty()) {
+            try (OutputStreamWriter writer = new OutputStreamWriter(conn.getOutputStream(), StandardCharsets.UTF_8)) {
+                writer.write(body);
+            }
+        }
+        int code = conn.getResponseCode();
+        BufferedReader reader = new BufferedReader(new InputStreamReader(
+                code >= 200 && code <= 299 ? conn.getInputStream() : conn.getErrorStream(),
+                StandardCharsets.UTF_8));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = reader.readLine()) != null) {
+            sb.append(line);
+        }
+        reader.close();
+        conn.disconnect();
+        Log.i("测试厂商登录 响应 POST " + url + " HTTP " + code);
+        return sb.toString();
     }
 
     private static Map<String, String> baseHeaders(Meta meta, String appId) {
@@ -3525,15 +3664,18 @@ public final class MiniGameVendorReporter {
      * 调用方须传表解析后的 versionApp（见 versionAppOf），不要传别家默认值。
      * 0.1872：gid 取表词条（见 gidOf），外层与 message 内两处都发；词条无 gid
      * 时不发。厂商登录明确要求 gid（16:10、17:32 两次 "Gid field is required"）。
-     * 0.1873：热配置（HotConfig，现读现解析）可覆盖本体的五个参数：登录 gid
-     * 位置（top/message/both/omit，编译默认 both）、登录 versionApp / eventHost
-     * （字面值强制发，"omit"/缺省 = 按表）；无文件或值非法时按编译默认。有改写
-     * 时记一行运行日志（只写参数名与值，不写令牌）。
+     * 0.1873：热配置可覆盖本体的五个参数（见 HotConfig）。
+     * 0.1874 范围更正：热配置不再由本体内部现读——hot 是显式参数。生产调用方
+     * 一律传 HotConfig.defaults()（编译默认值，文件对生产零影响）；只有功能
+     * 调试页的测试按钮传 HotConfig.load() 的结果。hot 为 null 时按编译默认。
+     * 有改写时记一行运行日志（只写参数名与值，不写令牌）。
      */
     public static String gamesapi2LoginBody(String appId, String versionApp, String authCode,
-                                            String channel) {
+                                            String channel, HotConfig.Effective hot) {
         try {
-            HotConfig.Effective hot = HotConfig.load();
+            if (hot == null) {
+                hot = HotConfig.defaults();
+            }
             String effVersionApp = hot.loginVersionApp != null
                     ? hot.loginVersionApp : versionApp;
             String effEventHost = hot.loginEventHost != null
@@ -3594,16 +3736,20 @@ public final class MiniGameVendorReporter {
      * 0.1872：顶层加 gid（取表词条，见 gidOf；无则不发），与 appid 并列——XR
      * fn158 上报体里 gid 与 appId 并列。签名输入不动：签名只覆盖 message，
      * gid 不在 actionMessage 里，不在签名公式里。
-     * 0.1873：热配置（HotConfig，现读现解析）可覆盖上报的两个参数：上报 gid
-     * 位置（top/omit，编译默认 top）、签名输入里 versionApp 为空时的取值
-     * （"undefined"/""，编译默认 "undefined"，即 0.1871 spec §1.3 的未证实点）。
+     * 0.1873：热配置可覆盖上报的两个参数（见 HotConfig）。
+     * 0.1874 范围更正：热配置不再由本体内部现读——hot 是显式参数。生产调用方
+     * 一律传 HotConfig.defaults()（编译默认值，文件对生产零影响）；只有功能
+     * 调试页的测试按钮传 HotConfig.load() 的结果。hot 为 null 时按编译默认。
      * 体自身的 versionApp 字段仍按编译默认（只取表值），不在热配置 schema 里。
      * 无文件或值非法时按编译默认；有改写时记一行运行日志（只写参数名与值）。
      */
     public static String gamesapi2SubmitBody(String appId, String versionApp, String uid,
-                                             String token, long t, String action, String channel) {
+                                             String token, long t, String action, String channel,
+                                             HotConfig.Effective hot) {
         try {
-            HotConfig.Effective hot = HotConfig.load();
+            if (hot == null) {
+                hot = HotConfig.defaults();
+            }
             JSONObject actionMessage = new JSONObject();
             actionMessage.put("action_code", action);
             actionMessage.put("action_finish_channel", channel);
