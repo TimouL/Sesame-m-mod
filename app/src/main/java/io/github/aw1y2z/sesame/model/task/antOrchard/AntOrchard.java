@@ -1761,7 +1761,8 @@ public class AntOrchard extends ModelTask {
                     if (exhausted && TaskAlternative.verifiedToday(jo.optString("taskId"))) {
                         continue;
                     }
-                    roundTasks++;
+                    // 0.1871③：计数移到 finishOrchardTask 里（标题取到后才计），
+                    // 无标题/无显示配置的任务不产生日志行，不应计入本轮。
                     if (!finishOrchardTask(jo)) {
                         continue;
                     }
@@ -1780,20 +1781,50 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
-     * 完成农场任务
+     * 完成农场任务。
+     * 0.1871③：本方法先做标题门控与计数——标题取不到的任务不产生日志行，不计入
+     * 本轮（记一行跳过便于追踪）；标题能取到才计入（此后各分支都会产生日志行）。
+     * 内层返回后若任务未进入任何待核对/已完成/拉黑状态，补一条了结行并交任务
+     * 列表核对，避免任务只留一条 🔗 行就挂在「待定」里（如淘宝生活失败后兜底
+     * 分支静默返回的 去淘宝农场得肥料，16:10 轮次 farm.log 实证）。
      */
     private boolean finishOrchardTask(JSONObject task) {
+        String title;
+        String taskId;
         try {
-            if (!task.has("taskDisplayConfig")) {
+            if (!task.has("taskDisplayConfig")
+                    || !task.getJSONObject("taskDisplayConfig").has("title")) {
+                Log.farm("肥料任务⏭️跳过[无标题任务#" + task.optString("taskId")
+                        + "]#缺少 taskDisplayConfig/title，不计入本轮");
                 return false;
             }
-            if (!task.getJSONObject("taskDisplayConfig").has("title")) {
-                return false;
-            }
-            String title = task.getJSONObject("taskDisplayConfig").getString("title");
+            title = task.getJSONObject("taskDisplayConfig").getString("title");
+            taskId = task.optString("taskId");
+        } catch (Throwable t) {
+            Log.err(TAG, "finishOrchardTask err:", t);
+            return false;
+        }
+        roundTasks++;
+        int blacklistedBefore = roundBlacklisted;
+        boolean ok = finishOrchardTaskInner(task, title, taskId);
+        boolean resolved = pendingVerifyTasks.containsKey(taskId)
+                || gameReportedThisRound.containsKey(taskId)
+                || pendingGameVerifyTasks.containsKey(taskId)
+                || TaskAlternative.verifiedToday(taskId)
+                || roundBlacklisted > blacklistedBefore
+                || AntOrchardTaskList.getValue().contains(title);
+        if (!resolved) {
+            Log.farm("肥料任务⏭️跳过[" + title + "]#本轮未进入待核对，交任务列表核对");
+            pendingVerifyTasks.put(taskId, title);
+        }
+        return ok;
+    }
+
+    /** finishOrchardTask 的内层：标题已取到，依次走路由器 / 游戏上报 / finishTaskTwice。 */
+    private boolean finishOrchardTaskInner(JSONObject task, String title, String taskId) {
+        try {
             String actionType = task.getString("actionType");
             String sceneCode = task.optString("sceneCode");
-            String taskId = task.optString("taskId");
 
             // P0 浏览/跳转（0.1870）：改走共享 TaskCompletionRouter；行为与原 inline 块完全一致。
             // 取链接顺序照 XR（顶层 targetUrl → 顶层 taskJumpUrl →

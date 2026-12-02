@@ -52,6 +52,7 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectOneModelField
 import io.github.aw1y2z.sesame.entity.IdAndName
+import io.github.aw1y2z.sesame.entity.SyntheticIdAndName
 import io.github.aw1y2z.sesame.entity.KVNode
 import io.github.aw1y2z.sesame.util.Log
 import io.github.aw1y2z.sesame.util.MessageUtil
@@ -188,7 +189,15 @@ fun SelectionEditContent(
             }
             else -> emptyMap()
         }
-        Triple(options, ids, initialCounts)
+        // 0.1871②：候选项 = 已知任务 ∪ 当前已选值。已选值里若有不在已知任务里的
+        // （如黑名单里有、但 AntOrchardTask.json 里没有的任务），必须也显示出来，
+        // 否则界面上搜不到、取消不了勾选——界面看到的必须是真实数据，界面上的
+        // 改动必须改真实数据。占位项用 id 本身作显示名（黑名单存的就是任务标题）。
+        val knownIds = options.map { it.id }.toSet()
+        val mergedOptions: List<IdAndName> =
+            if (ids.all { it in knownIds }) options
+            else options + ids.filter { it !in knownIds }.map { SyntheticIdAndName(it) }
+        Triple(mergedOptions, ids, initialCounts)
     }
     val options = initialState.first
     val selectedIds = initialState.second

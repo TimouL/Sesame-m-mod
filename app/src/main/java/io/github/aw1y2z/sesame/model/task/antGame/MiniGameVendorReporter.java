@@ -1182,6 +1182,28 @@ public final class MiniGameVendorReporter {
     // ==================== xwz 族结束 ====================
 
     /**
+     * 0.1871①：v3 信封的 versionApp 取表词条的 clientVersion（XR GameTask.js fn145/fn147：
+     * versionApp = a.clientVersion，a 即表词条）。词条没有 clientVersion 时返回 ""，
+     * 表示该厂商不发 versionApp——绝不用别家厂商的默认值（如 qufang 的 "4.4.5"）套。
+     * 兼容表里已用 versionApp 键的行（如 qufang 三款）。
+     */
+    public static String versionAppOf(String appId) {
+        String v = MiniGameTaskTable.param(appId, "clientVersion");
+        if (v.isEmpty()) {
+            v = MiniGameTaskTable.param(appId, "versionApp");
+        }
+        return v;
+    }
+
+    /**
+     * 0.1871①：hostName.event 取表词条的 eventHost（XR fn145：event = a.eventHost）。
+     * 词条没有 eventHost 时返回 ""，表示不发该字段（mod 表目前没有任何 eventHost 参数）。
+     */
+    public static String eventHostOf(String appId) {
+        return MiniGameTaskTable.param(appId, "eventHost");
+    }
+
+    /**
      * gamesapi2（aslk2018）登录：v3 信封（XR GameTask.js fn144/fn145 原样）。
      * 旧无签名简单体厂商回 code=1 但不记进度，已废弃。响应按 fn146 解析
      * {ok, d:{uid, token, server_time}}，serverTimeOffset = server_time - now。
@@ -1194,10 +1216,9 @@ public final class MiniGameVendorReporter {
                 Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
                 return null;
             }
-            String versionApp = MiniGameTaskTable.param(appId, "versionApp");
-            if (versionApp.isEmpty()) {
-                versionApp = "4.4.5";
-            }
+            // 0.1871①：versionApp 只取表词条的 clientVersion（无则不发）；不再默认 "4.4.5"
+            //（那是 qufang 的值，aslk2018 词条没有 clientVersion，16:10 厂商因此报缺 gid）。
+            String versionApp = versionAppOf(appId);
             Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
             loginHeaders.put("content-type", "application/json; charset=utf-8");
             loginHeaders.put("qy-appid", appId);
@@ -1235,10 +1256,9 @@ public final class MiniGameVendorReporter {
     private static boolean submitGamesapi2(Session session, Meta meta, String appId, String action,
                                            Map<String, String> headers) {
         try {
+            // 0.1871①：登录时已按表解析 versionApp（无 clientVersion 则为空 = 不发）；
+            // 这里不再补 "4.4.5" 默认值，空值原样传给 gamesapi2SubmitBody（体里不发该字段）。
             String versionApp = session.extra("versionApp");
-            if (versionApp.isEmpty()) {
-                versionApp = "4.4.5";
-            }
             long reportTs = System.currentTimeMillis() + session.serverTimeOffset;
             Map<String, String> reportHeaders = new LinkedHashMap<>(headers);
             reportHeaders.put("content-type", "application/json; charset=utf-8");
@@ -2728,9 +2748,13 @@ public final class MiniGameVendorReporter {
      * appid, t, message:{version:3, versionApp, type:'alipay', code, idx:0, launchOptions,
      * systemInfo, stored_part, hostName, res:{code}}}。qufang 与 aslk2018（gamesapi2）
      * 共用同一套登录信封，区别只在 hostName 里的 login/game_factory host 与登录 URL。
+     * 0.1871①：versionApp / eventHost 为空时不发该字段（XR 里它们读表词条的 clientVersion /
+     * eventHost，词条没有时该字段就是 undefined，JSON 序列化时丢掉）；调用方负责按表取值，
+     * 这里不补任何默认值。
      */
     private static JSONObject buildV3LoginEnvelope(String appId, String versionApp, String authCode,
-                                                   String channel, String loginHost, String reportHost) throws Exception {
+                                                   String channel, String loginHost, String reportHost,
+                                                   String eventHost) throws Exception {
         JSONObject systemInfo = new JSONObject();
         systemInfo.put("screenWidth", 1080);
         systemInfo.put("screenHeight", 2400);
@@ -2749,12 +2773,16 @@ public final class MiniGameVendorReporter {
         JSONObject hostName = new JSONObject();
         hostName.put("login", loginHost);
         hostName.put("game_factory", reportHost);
-        hostName.put("event", "event-jail-001.qufang.top");
+        if (eventHost != null && !eventHost.isEmpty()) {
+            hostName.put("event", eventHost);
+        }
         hostName.put("more_game", "moregame.qufang.top");
         hostName.put("static_resources_public", "static-resources-public.qufang.top");
         JSONObject message = new JSONObject();
         message.put("version", 3);
-        message.put("versionApp", versionApp);
+        if (versionApp != null && !versionApp.isEmpty()) {
+            message.put("versionApp", versionApp);
+        }
         message.put("type", "alipay");
         message.put("code", authCode);
         message.put("idx", 0);
@@ -2765,7 +2793,9 @@ public final class MiniGameVendorReporter {
         message.put("res", new JSONObject().put("code", authCode));
         JSONObject login = new JSONObject();
         login.put("version", 3);
-        login.put("versionApp", versionApp);
+        if (versionApp != null && !versionApp.isEmpty()) {
+            login.put("versionApp", versionApp);
+        }
         login.put("platformType", "alipay");
         login.put("appid", appId);
         login.put("t", System.currentTimeMillis());
@@ -2796,12 +2826,18 @@ public final class MiniGameVendorReporter {
         if (versionApp.isEmpty()) {
             versionApp = "4.4.5";
         }
+        // 0.1871①：eventHost 按表取值；mod 表目前没有 eventHost 参数，qufang 沿用
+        // 一直在发的写死值（行为不变），aslk2018 不走这条路。
+        String eventHost = MiniGameTaskTable.param(appId, "eventHost");
+        if (eventHost.isEmpty()) {
+            eventHost = "event-jail-001.qufang.top";
+        }
         Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
         loginHeaders.put("content-type", "application/json; charset=utf-8");
         loginHeaders.put("qy-appid", appId);
         loginHeaders.put("qy-rid", UUID.randomUUID().toString());
         JSONObject login = buildV3LoginEnvelope(appId, versionApp, authCode, meta.channel,
-                loginHost, reportHost);
+                loginHost, reportHost, eventHost);
         String loginUrl = tableUrl(appId, "login", 0, "https://" + loginHost + "/account/login");
         String loginResp = post(loginUrl, login.toString(), loginHeaders);
         String uid = findString(loginResp, "uid");
@@ -3454,12 +3490,16 @@ public final class MiniGameVendorReporter {
     /**
      * gamesapi2 登录体：v3 信封（XR fn145），与 qufang 登录体同形。
      * hostName 用 qufang 默认 host（fn145 写死的值）。
+     * 0.1871①：versionApp / eventHost 按表取值，表里没有时体里不发该字段
+     * （versionApp 空 = 词条无 clientVersion；eventHost 取表，无则不发）。
+     * 调用方须传表解析后的 versionApp（见 versionAppOf），不要传别家默认值。
      */
     public static String gamesapi2LoginBody(String appId, String versionApp, String authCode,
                                             String channel) {
         try {
             return buildV3LoginEnvelope(appId, versionApp, authCode, channel,
-                    "login-01.qufang.top", "game-factory-jail-001.qufang.top").toString();
+                    "login-01.qufang.top", "game-factory-jail-001.qufang.top",
+                    eventHostOf(appId)).toString();
         } catch (Throwable ignored) {
         }
         return "{}";
@@ -3469,6 +3509,10 @@ public final class MiniGameVendorReporter {
      * gamesapi2 行为上报体：v3 信封（XR fn147）。
      * signature = "v3_" + SHA1("qyqf-cocos" + "3" + appid + versionApp + uid + token
      * + t + message)，message 串化复用 qufangMessage()（与 XR 的 Ba 同形）。
+     * 0.1871①：versionApp 为空时体里不发该字段；签名输入读体自身的 versionApp
+     * （XR fn147 偏移 137-143：get_field 'versionApp' 后直接 add），词条无
+     * clientVersion 时该值为 undefined，JS 字符串拼接得字面量 "undefined"，
+     * 故签名输入用 "undefined"（见 spec-0.1871 §1；若上机提交被拒，先试 ""）。
      */
     public static String gamesapi2SubmitBody(String appId, String versionApp, String uid,
                                              String token, long t, String action, String channel) {
@@ -3477,11 +3521,15 @@ public final class MiniGameVendorReporter {
             actionMessage.put("action_code", action);
             actionMessage.put("action_finish_channel", channel);
             actionMessage.put("action_finish_time", t);
-            String signature = "v3_" + sha1("qyqf-cocos" + "3" + appId + versionApp
+            String versionAppForSign = (versionApp == null || versionApp.isEmpty())
+                    ? "undefined" : versionApp;
+            String signature = "v3_" + sha1("qyqf-cocos" + "3" + appId + versionAppForSign
                     + uid + token + t + qufangMessage(actionMessage));
             JSONObject report = new JSONObject();
             report.put("version", 3);
-            report.put("versionApp", versionApp);
+            if (versionApp != null && !versionApp.isEmpty()) {
+                report.put("versionApp", versionApp);
+            }
             report.put("platformType", "alipay");
             report.put("appid", appId);
             report.put("uid", uid);

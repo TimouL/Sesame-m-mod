@@ -21,7 +21,6 @@ import java.util.UUID;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.AuthCodeHelper;
-import io.github.aw1y2z.sesame.model.task.antGame.MiniGameTaskTable;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.TimeUtil;
@@ -459,10 +458,8 @@ public class GameCenterMiniGameReporter {
             Log.i("游戏中心🎮[" + spec.title + "]登录未取到authCode，跳过");
             return 0;
         }
-        String versionApp = MiniGameTaskTable.param(spec.appId, "versionApp");
-        if (versionApp.isEmpty()) {
-            versionApp = "4.4.5";
-        }
+        // 0.1871①：versionApp 只取表词条的 clientVersion（无则不发）；不再默认 "4.4.5"。
+        String versionApp = MiniGameVendorReporter.versionAppOf(spec.appId);
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Content-Type", "application/json");
         headers.put("x-release-type", "ONLINE");

@@ -41,8 +41,8 @@ public enum GameTask {
     /** v3 信封的 uid（登录响应 d.uid）与服务端时间偏移（server_time - 本地 now，XR fn146/fn147 口径） */
     private volatile String cachedUid;
     private volatile long cachedServerTimeOffset;
-    /** v3 信封的 versionApp：qufang 客户端版本（与 MiniGameVendorReporter 的 qufang 默认一致） */
-    private static final String VERSION_APP = "4.4.5";
+    // 0.1871①：VERSION_APP 常量已删。v3 信封的 versionApp 只取表词条的 clientVersion
+    //（无则不发），不再写死 qufang 的 "4.4.5"；取值见 MiniGameVendorReporter.versionAppOf。
 
     /**
      * 外网游戏服的连接/读取超时。
@@ -108,7 +108,8 @@ public enum GameTask {
             // 并会在日志里说明一次）。这里直接用空串，省掉逐游戏的反射调用；
             // 将来某版支付宝恢复该能力时，把空串换回 AlipayMiniMarkHelper.getAlipayMiniMark(appId, version) 即可。
             String mark = "";
-            String body = MiniGameVendorReporter.gamesapi2LoginBody(appId, VERSION_APP, authCode, channel);
+            String body = MiniGameVendorReporter.gamesapi2LoginBody(appId,
+                    MiniGameVendorReporter.versionAppOf(appId), authCode, channel);
 
             // 建立HTTP连接
             URL url = new URL("https://gamesapi2.aslk2018.com/v2/game/login");
@@ -314,7 +315,8 @@ public enum GameTask {
             // v3 信封（XR GameTask.js fn147/fn148 原样）：t = now + serverTimeOffset；
             // 头 qy-appid / qy-rid / qy-uid，不带 authorization（token 在体内）
             long reportTs = System.currentTimeMillis() + cachedServerTimeOffset;
-            String body = MiniGameVendorReporter.gamesapi2SubmitBody(appId, VERSION_APP,
+            String body = MiniGameVendorReporter.gamesapi2SubmitBody(appId,
+                    MiniGameVendorReporter.versionAppOf(appId),
                     cachedUid == null ? "" : cachedUid,
                     cachedToken == null ? "" : cachedToken,
                     reportTs, action, useChannel);
