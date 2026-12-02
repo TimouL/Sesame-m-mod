@@ -256,20 +256,32 @@ public class MiniGameReporter {
      * 参数取自 GameTask.js 反编译函数 [110] db（~5600–5620 行），与 AntOrchardGameStayTask 里
      * 的同名 RPC 是一回事，只是这里用 XR 的参数值（paladinxVersion 2.2.13、CH_INFO zfbhy_mc_wkenoz66）。
      * 两个 RPC 各自 try/catch，失败只记日志、不阻断上报（XR 同款容错）。
+     * 0.1879：请求体包一层数组（XR 真包与 mod 内其他调用方都是 [{...}] 形式；裸对象时
+     * NewRpcBridge 回 errorNo 3“当前网络不可用”，会话六次全败而厂商上报照常 code=1，
+     * 农场从此不记账）。判响应 success:true 并记一行会话结果，失败可见。
      */
     private static void establishGameSession(String appId, String channel) {
         String scene = channel == null || channel.isEmpty() ? GameCenterMiniGameReporter.CHANNEL : channel;
         String gameVersion = MiniGameTaskTable.version(appId);
+        boolean enterOk = false;
+        boolean frameOk = false;
+        String enterErr = "";
+        String frameErr = "";
         try {
             JSONObject enter = new JSONObject();
             enter.put("actionCode", "enterGame");
             enter.put("gameId", appId);
             enter.put("paladinxVersion", "2.2.13");
             enter.put("source", "gameFramework");
-            ApplicationHook.requestString(
-                    "com.alipay.gamecenteruprod.biz.rpc.v3.submitUserAction", enter.toString());
+            String enterResp = ApplicationHook.requestString(
+                    "com.alipay.gamecenteruprod.biz.rpc.v3.submitUserAction", "[" + enter.toString() + "]");
+            enterOk = isRpcSuccess(enterResp);
+            if (!enterOk) {
+                enterErr = shortErr(enterResp);
+            }
         } catch (Throwable t) {
-            Log.i(TAG, "游戏任务🎮会话建立 enterGame 失败（不阻断上报）：" + t.getMessage());
+            enterErr = String.valueOf(t.getMessage());
+            Log.i(TAG, "游戏任务🎮会话建立 enterGame 异常（不阻断上报）：" + t.getMessage());
         }
         try {
             JSONObject firstFrame = new JSONObject();
@@ -287,11 +299,33 @@ public class MiniGameReporter {
             attr.put("PLAY_SCENE", "NORMAL");
             attr.put("SCENE_ID", scene);
             firstFrame.put("eventAttrMap", attr);
-            ApplicationHook.requestString(
-                    "com.alipay.gameevent.biz.rpc.submitEvent", firstFrame.toString());
+            String frameResp = ApplicationHook.requestString(
+                    "com.alipay.gameevent.biz.rpc.submitEvent", "[" + firstFrame.toString() + "]");
+            frameOk = isRpcSuccess(frameResp);
+            if (!frameOk) {
+                frameErr = shortErr(frameResp);
+            }
         } catch (Throwable t) {
-            Log.i(TAG, "游戏任务🎮会话建立 GAME_FIRST_FRAME 失败（不阻断上报）：" + t.getMessage());
+            frameErr = String.valueOf(t.getMessage());
+            Log.i(TAG, "游戏任务🎮会话建立 GAME_FIRST_FRAME 异常（不阻断上报）：" + t.getMessage());
         }
+        Log.i(TAG, "游戏任务🎮会话建立[" + MiniGameTaskTable.name(appId) + "]#enterGame="
+                + (enterOk ? "成功" : "失败" + enterErr) + "，首帧="
+                + (frameOk ? "成功" : "失败" + frameErr) + "（失败不阻断厂商上报，结果以任务列表为准）");
+    }
+
+    /** RPC 响应是否成功（桥返回的 JSON 含 "success":true）。 */
+    private static boolean isRpcSuccess(String resp) {
+        return resp != null && resp.contains("\"success\":true");
+    }
+
+    /** 失败响应截断（前 200 字，只含错误码与消息，不含任何 token/UID/授权码值）。 */
+    private static String shortErr(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return "（无响应）";
+        }
+        String s = resp.length() > 200 ? resp.substring(0, 200) + "..." : resp;
+        return "（" + s + "）";
     }
 
     /** 快照更新的每日尝试记录文件（与表同目录，内容 {"lastCheckDate":"yyyy-MM-dd"}）。 */
