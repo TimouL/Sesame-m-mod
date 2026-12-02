@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1873" to listOf(
+        "厂商上报热配置：mod 数据目录下放一个 hotconfig.json，就能改厂商上报（gamesapi2）的参数，不用重新编译装包；推了新文件下一轮即生效，删掉文件就回到编译默认。能改的：登录 gid 发在哪（顶层/消息里/两处/不发）、登录版本号和 event 地址强制发指定值、上报 gid 发不发、上报签名里版本号空时用 \"undefined\" 还是空串。功能调试页新增「热配置」区，显示当前状态并可重新读取；改了参数的那次上报会在运行日志里记一行"
+    ),
     "0.1872" to listOf(
         "农场游戏上报修法：aslk2018 登录/上报补上游戏编号 gid（从游戏表里取，登录外层与消息里都发、上报顶层发；表里没有就不发）。厂商两次登录都明确要求 gid，只省略版本号解决不了；qufang 不变"
     ),

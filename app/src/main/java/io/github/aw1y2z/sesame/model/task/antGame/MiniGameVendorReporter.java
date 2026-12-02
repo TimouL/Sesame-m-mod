@@ -2770,10 +2770,13 @@ public final class MiniGameVendorReporter {
      * 并列）两处都发——厂商登录明确要求 gid（16:10 与 17:32 两次 "Gid field is required"，
      * 14:47 含 gid 的旧简单体登录成功），登录无签名，加字段无签名风险。qufang 调用方传 ""，
      * 体一字不变。
+     * 0.1873：gid 拆成外层 gidOuter 与 message 内 gidMessage 两个参数（热配置
+     * gamesapi2.login.gid 可指定只发一处：top/message/both/omit；编译默认 both，
+     * 与 0.1872 一字相同）。qufang 调用方两个都传 ""。
      */
     private static JSONObject buildV3LoginEnvelope(String appId, String versionApp, String authCode,
                                                    String channel, String loginHost, String reportHost,
-                                                   String eventHost, String gid) throws Exception {
+                                                   String eventHost, String gidOuter, String gidMessage) throws Exception {
         JSONObject systemInfo = new JSONObject();
         systemInfo.put("screenWidth", 1080);
         systemInfo.put("screenHeight", 2400);
@@ -2805,8 +2808,8 @@ public final class MiniGameVendorReporter {
         message.put("type", "alipay");
         message.put("code", authCode);
         message.put("idx", 0);
-        if (gid != null && !gid.isEmpty()) {
-            message.put("gid", gid);
+        if (gidMessage != null && !gidMessage.isEmpty()) {
+            message.put("gid", gidMessage);
         }
         message.put("launchOptions", launchOptions);
         message.put("systemInfo", systemInfo);
@@ -2820,8 +2823,8 @@ public final class MiniGameVendorReporter {
         }
         login.put("platformType", "alipay");
         login.put("appid", appId);
-        if (gid != null && !gid.isEmpty()) {
-            login.put("gid", gid);
+        if (gidOuter != null && !gidOuter.isEmpty()) {
+            login.put("gid", gidOuter);
         }
         login.put("t", System.currentTimeMillis());
         login.put("message", message);
@@ -2862,8 +2865,9 @@ public final class MiniGameVendorReporter {
         loginHeaders.put("qy-appid", appId);
         loginHeaders.put("qy-rid", UUID.randomUUID().toString());
         // 0.1872：qufang 登录不发 gid（传 ""），体与 0.1871 一字相同；gid 只给 gamesapi2。
+        // 0.1873：外层与 message 内各传一个 ""，热配置不影响 qufang。
         JSONObject login = buildV3LoginEnvelope(appId, versionApp, authCode, meta.channel,
-                loginHost, reportHost, eventHost, "");
+                loginHost, reportHost, eventHost, "", "");
         String loginUrl = tableUrl(appId, "login", 0, "https://" + loginHost + "/account/login");
         String loginResp = post(loginUrl, login.toString(), loginHeaders);
         String uid = findString(loginResp, "uid");
@@ -3521,16 +3525,62 @@ public final class MiniGameVendorReporter {
      * 调用方须传表解析后的 versionApp（见 versionAppOf），不要传别家默认值。
      * 0.1872：gid 取表词条（见 gidOf），外层与 message 内两处都发；词条无 gid
      * 时不发。厂商登录明确要求 gid（16:10、17:32 两次 "Gid field is required"）。
+     * 0.1873：热配置（HotConfig，现读现解析）可覆盖本体的五个参数：登录 gid
+     * 位置（top/message/both/omit，编译默认 both）、登录 versionApp / eventHost
+     * （字面值强制发，"omit"/缺省 = 按表）；无文件或值非法时按编译默认。有改写
+     * 时记一行运行日志（只写参数名与值，不写令牌）。
      */
     public static String gamesapi2LoginBody(String appId, String versionApp, String authCode,
                                             String channel) {
         try {
-            return buildV3LoginEnvelope(appId, versionApp, authCode, channel,
+            HotConfig.Effective hot = HotConfig.load();
+            String effVersionApp = hot.loginVersionApp != null
+                    ? hot.loginVersionApp : versionApp;
+            String effEventHost = hot.loginEventHost != null
+                    ? hot.loginEventHost : eventHostOf(appId);
+            String gid = gidOf(appId);
+            String gidOuter = "";
+            String gidMessage = "";
+            if ("both".equals(hot.loginGid) || "top".equals(hot.loginGid)) {
+                gidOuter = gid;
+            }
+            if ("both".equals(hot.loginGid) || "message".equals(hot.loginGid)) {
+                gidMessage = gid;
+            }
+            logHotOverrides(hot, "login.");
+            return buildV3LoginEnvelope(appId, effVersionApp, authCode, channel,
                     "login-01.qufang.top", "game-factory-jail-001.qufang.top",
-                    eventHostOf(appId), gidOf(appId)).toString();
+                    effEventHost, gidOuter, gidMessage).toString();
         } catch (Throwable ignored) {
         }
         return "{}";
+    }
+
+    /**
+     * 0.1873：热配置改写审计。只在本次调用确有与编译默认值不同的改写时记一行，
+     * 列出被改写的参数（前缀过滤：登录体只记 login.*，上报体只记 submit.*）。
+     * 只写参数名与值，不写令牌、授权码等敏感值。
+     */
+    private static void logHotOverrides(HotConfig.Effective hot, String prefix) {
+        try {
+            if (hot == null || !hot.filePresent || hot.overridden == null
+                    || hot.overridden.isEmpty()) {
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            for (String o : hot.overridden) {
+                if (o != null && o.startsWith(prefix)) {
+                    if (sb.length() > 0) {
+                        sb.append("、");
+                    }
+                    sb.append(o);
+                }
+            }
+            if (sb.length() > 0) {
+                Log.i("热配置生效（厂商上报）：" + sb);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /**
@@ -3544,16 +3594,22 @@ public final class MiniGameVendorReporter {
      * 0.1872：顶层加 gid（取表词条，见 gidOf；无则不发），与 appid 并列——XR
      * fn158 上报体里 gid 与 appId 并列。签名输入不动：签名只覆盖 message，
      * gid 不在 actionMessage 里，不在签名公式里。
+     * 0.1873：热配置（HotConfig，现读现解析）可覆盖上报的两个参数：上报 gid
+     * 位置（top/omit，编译默认 top）、签名输入里 versionApp 为空时的取值
+     * （"undefined"/""，编译默认 "undefined"，即 0.1871 spec §1.3 的未证实点）。
+     * 体自身的 versionApp 字段仍按编译默认（只取表值），不在热配置 schema 里。
+     * 无文件或值非法时按编译默认；有改写时记一行运行日志（只写参数名与值）。
      */
     public static String gamesapi2SubmitBody(String appId, String versionApp, String uid,
                                              String token, long t, String action, String channel) {
         try {
+            HotConfig.Effective hot = HotConfig.load();
             JSONObject actionMessage = new JSONObject();
             actionMessage.put("action_code", action);
             actionMessage.put("action_finish_channel", channel);
             actionMessage.put("action_finish_time", t);
             String versionAppForSign = (versionApp == null || versionApp.isEmpty())
-                    ? "undefined" : versionApp;
+                    ? hot.submitVersionAppForSign : versionApp;
             String signature = "v3_" + sha1("qyqf-cocos" + "3" + appId + versionAppForSign
                     + uid + token + t + qufangMessage(actionMessage));
             JSONObject report = new JSONObject();
@@ -3563,15 +3619,18 @@ public final class MiniGameVendorReporter {
             }
             report.put("platformType", "alipay");
             report.put("appid", appId);
-            String gid = gidOf(appId);
-            if (gid != null && !gid.isEmpty()) {
-                report.put("gid", gid);
+            if ("top".equals(hot.submitGid)) {
+                String gid = gidOf(appId);
+                if (gid != null && !gid.isEmpty()) {
+                    report.put("gid", gid);
+                }
             }
             report.put("uid", uid);
             report.put("token", token);
             report.put("t", t);
             report.put("message", actionMessage);
             report.put("signature", signature);
+            logHotOverrides(hot, "submit.");
             return report.toString();
         } catch (Throwable ignored) {
         }

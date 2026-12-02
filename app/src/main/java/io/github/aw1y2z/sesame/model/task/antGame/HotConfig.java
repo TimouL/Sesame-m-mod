@@ -1,0 +1,211 @@
+package io.github.aw1y2z.sesame.model.task.antGame;
+
+import io.github.aw1y2z.sesame.util.FileUtil;
+import io.github.aw1y2z.sesame.util.Log;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 0.1873：厂商上报（gamesapi2）热配置。本地文件，不联网、不远端拉取。
+ * <p>文件：{@code <mod 数据目录>/hotconfig.json}（与 config/、log/ 并列，
+ * 即 {@link FileUtil#CONFIG_DIRECTORY_FILE} 下的 hotconfig.json），可选。
+ * 不存在、解析失败、键值不在允许范围时，该键按编译默认值处理（行为与 0.1872
+ * 一字相同），只记一行警告，不崩、不拦任务。
+ * <p>读取时机：每次组装厂商请求体时现读现解析（文件极小），新推送的 JSON 下一
+ * 次厂商调用即生效，不用重启支付宝、不用重新编译。
+ * <p>背景：0.1872 的 gid 补位（登录外层与 message 内两处都发）是推测——厂商
+ * 要求 gid 是实证（16:10、17:32 两次登录被拒，14:47 含 gid 的旧简单体登录
+ * 成功），但 gid 在 v3 登录体里的具体位置没有抓到的 XR 包可核对。以后这类
+ * 参数假设改推这个文件测，不再为每个假设编译一个版本。
+ */
+public class HotConfig {
+
+    public static final String FILE_NAME = "hotconfig.json";
+
+    /** 解析后的生效值（热配置覆盖 + 编译默认值）。 */
+    public static class Effective {
+        /** 文件存在且解析成功。 */
+        public boolean filePresent;
+        /** 文件里的 version，缺省 0。 */
+        public int version;
+        /** 文件里的 note，缺省 ""。 */
+        public String note = "";
+        /** 登录 gid 位置：top | message | both | omit。编译默认 both（0.1872）。 */
+        public String loginGid = "both";
+        /**
+         * 登录 versionApp：null = 按编译默认（取表词条的 clientVersion，无则不发）；
+         * 非空字面值 = 强制发该值（忽略表）。"omit" 等价于按编译默认。
+         */
+        public String loginVersionApp = null;
+        /**
+         * 登录 eventHost：null = 按编译默认（取表词条的 eventHost，无则不发）；
+         * 非空字面值 = 强制发该值（忽略表）。"omit" 等价于按编译默认。
+         */
+        public String loginEventHost = null;
+        /** 上报 gid 位置：top | omit。编译默认 top（0.1872）。 */
+        public String submitGid = "top";
+        /**
+         * 上报签名输入里 versionApp 为空时的取值："undefined"（编译默认，0.1872，
+         * 按 fn147 字面语义）或 ""（空串）。这是 0.1871 spec §1.3 遗留的未证实点。
+         */
+        public String submitVersionAppForSign = "undefined";
+        /** 本次被热配置改写、且与编译默认值不同的参数（形如 "login.gid=top"），供日志审计。 */
+        public List<String> overridden = new ArrayList<>();
+    }
+
+    /** 热配置文件：mod 数据目录下的 hotconfig.json。主号与分身各用自己的目录。 */
+    public static File getFile() {
+        return new File(FileUtil.CONFIG_DIRECTORY_FILE, FILE_NAME);
+    }
+
+    /**
+     * 现读现解析，返回生效值。文件不存在、读失败、JSON 解析失败时返回全编译
+     * 默认的 Effective（filePresent=false），调用方按 0.1872 行为继续。
+     * 单个键值非法时只忽略该键（记一行警告），不影响其它键。
+     */
+    public static Effective load() {
+        Effective eff = new Effective();
+        File f = getFile();
+        if (f == null || !f.exists() || !f.isFile()) {
+            return eff;
+        }
+        try {
+            String text = readFile(f);
+            JSONObject root = new JSONObject(text);
+            eff.filePresent = true;
+            eff.version = root.optInt("version", 0);
+            eff.note = root.optString("note", "");
+            JSONObject g2 = root.optJSONObject("gamesapi2");
+            if (g2 == null) {
+                return eff;
+            }
+            JSONObject login = g2.optJSONObject("login");
+            if (login != null) {
+                if (login.has("gid")) {
+                    String v = login.optString("gid", "");
+                    if ("top".equals(v) || "message".equals(v)
+                            || "both".equals(v) || "omit".equals(v)) {
+                        eff.loginGid = v;
+                        if (!"both".equals(v)) {
+                            eff.overridden.add("login.gid=" + v);
+                        }
+                    } else {
+                        Log.i("热配置 gamesapi2.login.gid 不在允许范围（top/message/both/omit），已忽略");
+                    }
+                }
+                if (login.has("versionApp")) {
+                    String v = login.optString("versionApp", "");
+                    if (!"omit".equals(v) && !v.isEmpty()) {
+                        eff.loginVersionApp = v;
+                        eff.overridden.add("login.versionApp=" + v);
+                    }
+                    // "omit" 或空串 = 按编译默认，不算改写。
+                }
+                if (login.has("eventHost")) {
+                    String v = login.optString("eventHost", "");
+                    if (!"omit".equals(v) && !v.isEmpty()) {
+                        eff.loginEventHost = v;
+                        eff.overridden.add("login.eventHost=" + v);
+                    }
+                }
+            }
+            JSONObject submit = g2.optJSONObject("submit");
+            if (submit != null) {
+                if (submit.has("gid")) {
+                    String v = submit.optString("gid", "");
+                    if ("top".equals(v) || "omit".equals(v)) {
+                        eff.submitGid = v;
+                        if (!"top".equals(v)) {
+                            eff.overridden.add("submit.gid=" + v);
+                        }
+                    } else {
+                        Log.i("热配置 gamesapi2.submit.gid 不在允许范围（top/omit），已忽略");
+                    }
+                }
+                if (submit.has("versionAppForSignature")) {
+                    String v = submit.optString("versionAppForSignature", "");
+                    if ("undefined".equals(v) || "".equals(v)) {
+                        eff.submitVersionAppForSign = v;
+                        if (!"undefined".equals(v)) {
+                            eff.overridden.add("submit.versionAppForSignature=\"\"");
+                        }
+                    } else {
+                        Log.i("热配置 gamesapi2.submit.versionAppForSignature 不在允许范围（\"undefined\"/\"\"），已忽略");
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            // 文件损坏/格式错误：整体回落到编译默认，不拦任务。
+            Log.i("热配置 hotconfig.json 解析失败，已按编译默认处理: " + t);
+            Effective fallback = new Effective();
+            fallback.filePresent = false;
+            return fallback;
+        }
+        return eff;
+    }
+
+    /** 供功能调试页显示的状态文本（多行）。 */
+    public static String statusText() {
+        Effective eff = load();
+        StringBuilder sb = new StringBuilder();
+        sb.append("文件：").append(getFile().getAbsolutePath()).append('\n');
+        if (!eff.filePresent) {
+            sb.append("状态：无文件，按编译默认（0.1872）运行");
+            return sb.toString();
+        }
+        sb.append("状态：已加载，version=").append(eff.version);
+        if (eff.note != null && !eff.note.isEmpty()) {
+            sb.append("，备注：").append(eff.note);
+        }
+        sb.append('\n');
+        sb.append("登录 gid：").append(eff.loginGid);
+        sb.append("；登录 versionApp：")
+                .append(eff.loginVersionApp == null ? "按表（编译默认）" : eff.loginVersionApp);
+        sb.append("；登录 eventHost：")
+                .append(eff.loginEventHost == null ? "按表（编译默认）" : eff.loginEventHost);
+        sb.append('\n');
+        sb.append("上报 gid：").append(eff.submitGid);
+        sb.append("；上报签名 versionApp：\"").append(eff.submitVersionAppForSign).append('"');
+        if (!eff.overridden.isEmpty()) {
+            sb.append("\n已改写：").append(join(eff.overridden));
+        } else {
+            sb.append("\n已改写：无（全部按编译默认）");
+        }
+        return sb.toString();
+    }
+
+    private static String join(List<String> list) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) {
+                sb.append("、");
+            }
+            sb.append(list.get(i));
+        }
+        return sb.toString();
+    }
+
+    private static String readFile(File f) throws Exception {
+        FileInputStream in = new FileInputStream(f);
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                out.write(buf, 0, n);
+            }
+            return new String(out.toByteArray(), "UTF-8");
+        } finally {
+            try {
+                in.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+}

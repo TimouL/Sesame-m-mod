@@ -4,18 +4,25 @@ import android.os.Bundle
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import io.github.aw1y2z.sesame.model.task.antGame.HotConfig
 import io.github.aw1y2z.sesame.ui.HostBridge
 import io.github.aw1y2z.sesame.util.ToastUtil
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -72,6 +79,31 @@ private fun DebugPage(activity: MiuixDebugActivity) {
                     onClick = {
                         HostBridge.send(context, "debugHandleTask", null, null, "逛一逛美团领福利", false)
                         ToastUtil.show(context, "已发送，稍后看日志")
+                    }
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            SmallTitle(text = "热配置")
+            // 0.1873：厂商上报（gamesapi2）热配置。文件放 mod 数据目录下的 hotconfig.json，
+            // 本地推文件，不联网。厂商上报每次组装请求体时现读，推了新文件下一轮即生效。
+            // 这里只读文件显示状态；点「重新读取」刷新显示。
+            var refreshTick by remember { mutableStateOf(0) }
+            val hotStatus = remember(refreshTick) { HotConfig.statusText() }
+            CardColumn {
+                Text(
+                    text = hotStatus,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onBackground,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+                ArrowPreference(
+                    title = "重新读取热配置",
+                    summary = "重新读 hotconfig.json 并刷新上方状态；厂商上报下次调用即按新值组装",
+                    onClick = {
+                        refreshTick++
+                        ToastUtil.show(context, "已重新读取")
                     }
                 )
             }
