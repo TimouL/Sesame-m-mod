@@ -89,8 +89,8 @@ private fun DebugPage(activity: MiuixDebugActivity) {
             }
             Spacer(Modifier.height(16.dp))
             SmallTitle(text = "热配置")
-            // 0.1873：厂商上报（gamesapi2）热配置。文件放 mod 数据目录下的 hotconfig.json，
-            // 本地推文件，不联网。
+            // 0.1873：厂商上报（gamesapi2）热配置。文件放 mod 数据目录下 config/ 子目录
+            // 的 hotconfig.json，本地推文件，不联网。
             // 0.1874 范围更正：热配置只影响下方「功能测试」里的测试按钮，绝不影响生产
             // 页面与生产轮次（生产一律用编译默认值，不读文件）。这里只读文件显示状态；
             // 点「重新读取」刷新显示；点测试按钮时再现读一次。
@@ -179,7 +179,7 @@ private fun DebugPage(activity: MiuixDebugActivity) {
             SmallTitle(text = "脚本测试")
             // 0.1876：学 XR 的脚本测试。hotconfig.json 里的 testButtons 数组定义
             // 按钮（每项 {"label":"按钮文本","script":"xxx.js"}），脚本放 mod 数据
-            // 目录下的 scripts/ 文件夹（本地推文件，不联网）。点按钮发受控通道
+            // 目录下 config/scripts/ 文件夹（本地推文件，不联网）。点按钮发受控通道
             // debugRunScript，支付宝进程内用 QuickJS 跑脚本（桥 Sesame 可调
             // 登录/Mtop/RPC/Xlight/HTTP），结果写回结果文件，这里轮询显示。
             // 只在点按钮时跑脚本，生产轮次绝不读脚本、不跑脚本。
@@ -189,7 +189,7 @@ private fun DebugPage(activity: MiuixDebugActivity) {
             CardColumn {
                 if (scriptButtons.isEmpty()) {
                     Text(
-                        text = "暂无脚本按钮：在 hotconfig.json 里加 testButtons 定义，例如 {\"label\":\"测试厂商登录\",\"script\":\"example-login.js\"}，再把脚本文件推到 mod 数据目录下的 scripts/ 文件夹，点上方「重新读取热配置」刷新。",
+                        text = "暂无脚本按钮：在 hotconfig.json 里加 testButtons 定义，例如 {\"label\":\"测试厂商登录\",\"script\":\"example-login.js\"}，再把脚本文件推到 mod 数据目录下 config/scripts/ 文件夹，点上方「重新读取热配置」刷新。",
                         style = MiuixTheme.textStyles.body2,
                         color = MiuixTheme.colorScheme.onBackground,
                         modifier = Modifier

@@ -85,9 +85,4 @@ public class JsScriptRunner {
         }
         return String.valueOf(result);
     }
-
-    /** 供调试页/受控通道读脚本文件：返回脚本文件对象（不存在时 null）。 */
-    public static java.io.File getScriptFile(String name) {
-        return HotConfig.getScriptFile(name);
-    }
 }

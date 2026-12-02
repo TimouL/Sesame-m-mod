@@ -1826,53 +1826,55 @@ public class AntOrchard extends ModelTask {
             String actionType = task.getString("actionType");
             String sceneCode = task.optString("sceneCode");
 
-            // P0 浏览/跳转（0.1870）：改走共享 TaskCompletionRouter；行为与原 inline 块完全一致。
+            // P0 浏览/跳转（0.1870）与 P1 游戏类（0.1877）：改走共享 TaskCompletionRouter；
+            // 行为与原 inline 块完全一致。路由器内部照 XR 顺序 handleTask → handleGame：
+            // 游戏任务先试浏览，成功即回；失败再按（类型，格式）分发游戏上报（格式由表解析）。
             // 取链接顺序照 XR（顶层 targetUrl → 顶层 taskJumpUrl →
             // taskDisplayConfig.targetUrl → taskDisplayConfig.taskJumpUrl），见 spec-0.1866 §1；
-            // 成功 → 打当日标记 + 进 pendingVerify（由 verifyPendingTasksByList 用列表核对），跳过 finishTaskTwice；
-            // 失败/未处理 → 照现有流程继续（先试游戏上报，再走 finishTaskTwice）。
-            // targetUrl 取自路由器结果（与 HandleTaskCall.extractTaskUrl(task) 同值），游戏分支复用。
+            // 浏览成功 → 打当日标记 + 进 pendingVerify（由 verifyPendingTasksByList 用列表核对），跳过 finishTaskTwice；
+            // 游戏上报成功 → 记 🎮 行 + gameReportedThisRound，跳过 finishTaskTwice
+            // （0.1869③：推迟一轮再核对，防厂商回传慢；不进同轮 pendingVerify，轮末移入 pendingGameVerifyTasks）；
+            // 失败/未处理 → 照现有流程继续走 finishTaskTwice。
             TaskCompletionRouter.Result routerResult = TaskCompletionRouter.complete(task);
             String targetUrl = routerResult.targetUrl;
             if (routerResult.attempted) {
-                HandleTaskCall.Result r = routerResult.browse;
-                Log.farm("肥料任务🔗handleTask[" + title + "]#sceneCode=" + r.sceneCode
-                        + "#淘宝生活=" + (r.taobaoLife ? "是" : "否")
-                        + "#" + (r.success ? "回告成功" : "失败（" + r.reason + "）"));
-                if (r.success) {
-                    TaskAlternative.markVerifiedToday(taskId);
-                    pendingVerifyTasks.put(taskId, title);
-                    return true;
+                // 🔗 行仍由调用方记（路由器不记任务日志）。GAME 分支先试浏览时也会填 browse。
+                if (routerResult.browse != null) {
+                    HandleTaskCall.Result r = routerResult.browse;
+                    Log.farm("肥料任务🔗handleTask[" + title + "]#sceneCode=" + r.sceneCode
+                            + "#淘宝生活=" + (r.taobaoLife ? "是" : "否")
+                            + "#" + (r.success ? "回告成功" : "失败（" + r.reason + "）"));
+                    if (r.success) {
+                        TaskAlternative.markVerifiedToday(taskId);
+                        pendingVerifyTasks.put(taskId, title);
+                        return true;
+                    }
                 }
-                // 失败则继续往下：先试游戏上报，再走 finishTaskTwice（0.1868⑤）
-            }
-
-            // P1 游戏类（0.1868⑤）：链接是小游戏启动链接时，走共享 MiniGameReporter
-            // 向厂商上报进度（XR handleGame 同款：handleTask → handleGame → finishTask）。
-            // 只对 VISIT / GAME_CENTER / TRIGGER 生效：MULTI_STAGE 浮球任务（浪漫餐厅等）
-            // 按 XR 做法走 finishTask ×N，不进上报器。游戏不在表里时记一条 farm 日志后
-            // 走原有流程（不单独伪申报；仍进待核对、verify 仍按原规则拉黑）。
-            if (!targetUrl.isEmpty()
-                    && ("VISIT".equals(actionType) || "GAME_CENTER".equals(actionType)
-                    || "TRIGGER".equals(actionType))) {
-                String gameAppId = appIdFromUrl(targetUrl);
-                if (gameAppId != null && !gameAppId.isEmpty() && !"20002133".equals(gameAppId)) {
-                    if (MiniGameReporter.supports(gameAppId)) {
-                        MiniGameReporter.Result gr =
-                                MiniGameReporter.reportMiniGameByJumpUrl(targetUrl, title, null);
-                        if (gr.ok) {
-                            Log.farm("肥料任务🎮上报[" + title + "]#厂商进度已上报 "
-                                    + gr.done + "/" + gr.need + "，结果以任务列表为准，下轮清单核对");
-                            // 0.1869③：游戏上报成功后推迟一轮再核对（防厂商回传慢），
-                            // 不进同轮 pendingVerify，轮末移入 pendingGameVerifyTasks。
-                            gameReportedThisRound.put(taskId, title);
-                            return true;
-                        }
-                        Log.farm("肥料任务🎮跳过[" + title + "]#上报失败（" + gr.reason + "），走原有流程");
-                    } else if (isOrchardGameTask(task)) {
+                // 🎮 行仍由调用方记。GAME 分支的游戏上报结果（路由器已按表解析格式并分发）：
+                // 成功 → gameReportedThisRound + return true；失败 → 记行后走 finishTaskTwice。
+                if (routerResult.game != null) {
+                    MiniGameReporter.Result gr = routerResult.game;
+                    if (gr.ok) {
+                        Log.farm("肥料任务🎮上报[" + title + "]#厂商进度已上报 "
+                                + gr.done + "/" + gr.need + "，结果以任务列表为准，下轮清单核对");
+                        gameReportedThisRound.put(taskId, title);
+                        return true;
+                    }
+                    Log.farm("肥料任务🎮跳过[" + title + "]#上报失败（" + gr.reason + "），走原有流程");
+                } else if (routerResult.branch == TaskCompletionRouter.Branch.BROWSE
+                        && !targetUrl.isEmpty()
+                        && ("VISIT".equals(actionType) || "GAME_CENTER".equals(actionType)
+                        || "TRIGGER".equals(actionType))
+                        && isOrchardGameTask(task)) {
+                    // 游戏任务但不在表里（路由器只把表里有的判为 GAME）：保留原先的提示行。
+                    // 分支已是 BROWSE 即说明表里无此游戏（否则会被判为 GAME）；容器 appId
+                    // 20002133 不是游戏，不记这行。
+                    String gameAppId = appIdFromUrl(targetUrl);
+                    if (!gameAppId.isEmpty() && !"20002133".equals(gameAppId)) {
                         Log.farm("肥料任务🎮跳过[" + title + "]#游戏不在表里，走原有流程");
                     }
                 }
+                // 失败则继续往下走 finishTaskTwice（0.1868⑤）
             }
 
             // 处理广告任务（VISIT、XLIGHT类型）

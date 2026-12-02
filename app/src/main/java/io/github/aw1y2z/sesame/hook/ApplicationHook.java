@@ -1831,7 +1831,7 @@ public class ApplicationHook extends XposedModule {
                             return;
                         }
                         if (!scriptFile.exists() || !scriptFile.isFile()) {
-                            String r = "错误：脚本文件不存在: scripts/" + scriptName + "（先把 .js 文件推到 mod 数据目录下的 scripts/ 文件夹）";
+                            String r = "错误：脚本文件不存在: config/scripts/" + scriptName + "（先把 .js 文件推到 mod 数据目录下 config/scripts/ 文件夹）";
                             Log.i("脚本测试 " + r);
                             io.github.aw1y2z.sesame.model.task.antGame.HotConfig.writeScriptResult(stamp + "\n" + r);
                             return;

@@ -127,8 +127,12 @@ public class MiniGameReporter {
      * @param channel    上报频道：null 用游戏中心默认频道；金豆乐园等场景传自己的频道
      *                   （如 "goldenbean"，否则游戏服接受上报但支付宝侧权益不推进）
      * @param listTitle  任务列表来源（仅日志分流用，如 "MagicBoxP2eTaskList"；可为 null）
+     * @param format     厂商登录/上报格式（见 {@link MiniGameTaskTable#formatOf(String)}），
+     *                   只对 gamesapi2（aslk2018）生效；调用方（路由器）按表解析后传入，
+     *                   本方法只透传，不决定格式；格式未知时 gamesapi2 路径直接返回失败
+     *                   （见 MiniGameVendorReporter.report），不回落
      */
-    public static Result reportMiniGame(String appId, String actionDesc, String title, String channel, String listTitle) {
+    public static Result reportMiniGame(String appId, String actionDesc, String title, String channel, String listTitle, String format) {
         if (appId == null || appId.isEmpty()) {
             return Result.fail("缺 appId，无法上报", "", "", 0, 0, true);
         }
@@ -156,7 +160,7 @@ public class MiniGameReporter {
                 if (channel != null && !channel.isEmpty()) {
                     GameCenterMiniGameReporter.setChannelOverride(channel);
                 }
-                done = GameCenterMiniGameReporter.report(spec.withAction(action), need);
+                done = GameCenterMiniGameReporter.report(spec.withAction(action), need, format);
             } catch (Throwable t) {
                 Log.printStackTrace(TAG, t);
             } finally {
@@ -185,7 +189,7 @@ public class MiniGameReporter {
             try {
                 done = MiniGameVendorReporter.report(appId, name,
                         (channel == null || channel.isEmpty()) ? GameCenterMiniGameReporter.CHANNEL : channel,
-                        action, need, listTitle == null ? "" : listTitle);
+                        action, need, listTitle == null ? "" : listTitle, format);
             } catch (Throwable t) {
                 Log.printStackTrace(TAG, t);
             }
@@ -204,11 +208,22 @@ public class MiniGameReporter {
     }
 
     /**
+     * 上报一次过关进度（未传格式时按表解析，见 {@link MiniGameTaskTable#formatOf(String)}；
+     * 路由器调用方应传已解析的格式，用上面六参版）。
+     */
+    public static Result reportMiniGame(String appId, String actionDesc, String title, String channel, String listTitle) {
+        String format = appId == null ? "" : MiniGameTaskTable.formatOf(appId);
+        return reportMiniGame(appId, actionDesc, title, channel, listTitle, format);
+    }
+
+    /**
      * 共享入口重载（0.1854⑥，低优）：给 jumpUrl + 动作描述就能上报，XR handleGame 风格。
      * 从 jumpUrl 抠 appId；动作描述同时当标题用（动作匹配靠表里的游戏名 + 描述里的中文关键词）。
      * jumpUrl 里没有 appId 时返回失败，不抛异常。本版先加入口，现有两个调用方（P2E、芝麻树）不动。
+     * <p>格式由调用方从表解析后传入（见 {@link MiniGameTaskTable#formatOf(String)}），
+     * 只对 gamesapi2（aslk2018）生效；格式未知时 gamesapi2 路径直接返回失败，不回落。
      */
-    public static Result reportMiniGameByJumpUrl(String jumpUrl, String subTitle, String channel) {
+    public static Result reportMiniGameByJumpUrl(String jumpUrl, String subTitle, String channel, String format) {
         String appId = "";
         if (jumpUrl != null && !jumpUrl.isEmpty()) {
             Matcher m = Pattern.compile("appId=(\\d+)").matcher(jumpUrl);
@@ -220,7 +235,20 @@ public class MiniGameReporter {
             return Result.fail("jumpUrl 里没有 appId，无法上报", "", "", 0, 0, true);
         }
         String desc = subTitle == null ? "" : subTitle;
-        return reportMiniGame(appId, desc, desc, channel, null);
+        return reportMiniGame(appId, desc, desc, channel, null, format);
+    }
+
+    /** 未传格式时按表解析（见 {@link MiniGameTaskTable#formatOf(String)}）。 */
+    public static Result reportMiniGameByJumpUrl(String jumpUrl, String subTitle, String channel) {
+        String appId = "";
+        if (jumpUrl != null && !jumpUrl.isEmpty()) {
+            Matcher m = Pattern.compile("appId=(\\d+)").matcher(jumpUrl);
+            if (m.find()) {
+                appId = m.group(1);
+            }
+        }
+        String format = appId.isEmpty() ? "" : MiniGameTaskTable.formatOf(appId);
+        return reportMiniGameByJumpUrl(jumpUrl, subTitle, channel, format);
     }
 
     /**

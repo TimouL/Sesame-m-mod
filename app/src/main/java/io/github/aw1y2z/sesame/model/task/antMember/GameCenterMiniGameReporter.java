@@ -22,6 +22,7 @@ import java.util.UUID;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.AuthCodeHelper;
 import io.github.aw1y2z.sesame.model.task.antGame.HotConfig;
+import io.github.aw1y2z.sesame.model.task.antGame.MiniGameTaskTable;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.TimeUtil;
@@ -316,11 +317,14 @@ public class GameCenterMiniGameReporter {
     }
 
     /**
-     * 循环上报进度。
+     * 上报入口：循环上报进度。格式由调用方从表解析后传入（见 {@link MiniGameTaskTable#formatOf(String)}），
+     * 只对 ASLK_GAME（gamesapi2）生效——其余厂商各有自己的实现。
+     * 未传格式时（format 为空）按表解析；格式未知时 ASLK_GAME 直接返回 0（不登录、
+     * 不上报、不回落）。
      *
      * @return 成功上报的次数
      */
-    public static int report(Spec spec, int times) {
+    public static int report(Spec spec, int times, String format) {
         if (spec == null || times <= 0) {
             return 0;
         }
@@ -329,7 +333,7 @@ public class GameCenterMiniGameReporter {
                 case DIANWANSHIDAI:
                     return reportDianwanshidai(spec, times);
                 case ASLK_GAME:
-                    return reportGamesapi2(spec, times);
+                    return reportGamesapi2(spec, times, format);
                 case DEVOURAD:
                     return reportDevourad(spec, times);
                 case RAIYANTWAY:
@@ -360,6 +364,12 @@ public class GameCenterMiniGameReporter {
             Log.printStackTrace(TAG, t);
             return 0;
         }
+    }
+
+    /** 未传格式时按表解析（见 {@link MiniGameTaskTable#formatOf(String)}）。 */
+    public static int report(Spec spec, int times) {
+        String format = spec == null ? "" : MiniGameTaskTable.formatOf(spec.appId);
+        return report(spec, times, format);
     }
 
     // ---------------------------------------------------------------- 各厂商实现
@@ -448,12 +458,21 @@ public class GameCenterMiniGameReporter {
     }
 
     /**
-     * gamesapi2（aslk2018）：v3 签名信封（XR GameTask.js fn144–fn148 原样）。
-     * 旧无签名简单体厂商回 code=1 但不记进度，已废弃。登录响应按 fn146 解析
-     * {ok, d:{uid, token, server_time}}；提交 t = now + serverTimeOffset，头
-     * qy-appid / qy-rid / qy-uid，不带 authorization（token 在体内）。
+     * ASLK_GAME（gamesapi2）上报。格式由调用方从表解析后传入（见
+     * {@link MiniGameTaskTable#formatOf(String)}），只按格式走、不决定格式、不回落：
+     * 格式未知时直接返回 0。
+     * <p>{@code "simple"}：0.1868 旧简单体。登录成功判据为响应 {@code code==1} 且
+     * {@code data.token} 非空；上报时 token 放 {@code authorization} 请求头，
+     * 不发 {@code qy-uid}；成功判据为响应 {@code code==1}。
+     * <p>{@code "v3"}：v3 信封。登录成功判据为响应 {@code ok==1} 且
+     * {@code d.uid/d.token/d.server_time} 齐全；上报时头带 {@code qy-uid}，
+     * token 在体内；成功判据为响应含 {@code "ok":1}。
      */
-    private static int reportGamesapi2(Spec spec, int times) {
+    private static int reportGamesapi2(Spec spec, int times, String format) {
+        if (!"simple".equals(format) && !"v3".equals(format)) {
+            Log.i("游戏中心🎮[" + spec.title + "]格式未声明（format=" + format + "），跳过 gamesapi2 上报");
+            return 0;
+        }
         String code = authCode(spec.appId);
         if (code.isEmpty()) {
             Log.i("游戏中心🎮[" + spec.title + "]登录未取到authCode，跳过");
@@ -469,22 +488,36 @@ public class GameCenterMiniGameReporter {
         headers.put("qy-rid", UUID.randomUUID().toString());
         String loginResp = http("https://gamesapi2.aslk2018.com/v2/game/login", headers,
                 MiniGameVendorReporter.gamesapi2LoginBody(spec.appId, versionApp, code,
-                        channelOf(spec), HotConfig.defaults()), "POST");
-        String ok = valueByPath(loginResp, "ok");
-        String uid = valueByPath(loginResp, "d", "uid");
-        String token = valueByPath(loginResp, "d", "token");
+                        channelOf(spec), HotConfig.defaults(), format), "POST");
+        String uid = "";
+        String token = "";
         long serverTime = 0;
-        try {
-            serverTime = Long.parseLong(valueByPath(loginResp, "d", "server_time"));
-        } catch (NumberFormatException ignored) {
+        boolean loginOk;
+        if ("simple".equals(format)) {
+            uid = valueByPath(loginResp, "data", "user_id");
+            token = valueByPath(loginResp, "data", "token");
+            loginOk = "1".equals(valueByPath(loginResp, "code")) && !token.isEmpty();
+        } else {
+            uid = valueByPath(loginResp, "d", "uid");
+            token = valueByPath(loginResp, "d", "token");
+            try {
+                serverTime = Long.parseLong(valueByPath(loginResp, "d", "server_time"));
+            } catch (NumberFormatException ignored) {
+            }
+            loginOk = "1".equals(valueByPath(loginResp, "ok")) && !uid.isEmpty()
+                    && !token.isEmpty() && serverTime > 0;
         }
-        if (!"1".equals(ok) || uid.isEmpty() || token.isEmpty() || serverTime <= 0) {
+        if (!loginOk) {
             Log.i("游戏中心🎮[" + spec.title + "]登录失败：" + trim(loginResp));
             return 0;
         }
         long serverTimeOffset = serverTime - System.currentTimeMillis();
 
-        headers.put("qy-uid", uid);
+        if ("simple".equals(format)) {
+            headers.put("authorization", token);
+        } else {
+            headers.put("qy-uid", uid);
+        }
         headers.put("referer", referer(spec.appId, spec.version));
         int done = 0;
         for (int i = 0; i < times; i++) {
@@ -492,9 +525,14 @@ public class GameCenterMiniGameReporter {
             headers.put("qy-rid", UUID.randomUUID().toString());
             long reportTs = System.currentTimeMillis() + serverTimeOffset;
             String body = MiniGameVendorReporter.gamesapi2SubmitBody(spec.appId, versionApp, uid,
-                    token, reportTs, spec.action, channelOf(spec), HotConfig.defaults());
+                    token, reportTs, spec.action, channelOf(spec), HotConfig.defaults(), format);
             String resp = http("https://gamesapi2.aslk2018.com/v2/zfb/taskReport", headers, body, "POST");
-            if (resp != null && resp.contains("\"ok\":1")) {
+            // simple 成功判据为 code==1（JSON 字段解析，不用子串匹配，否则
+            // "code":10000 会被误判为成功）；v3 成功判据为含 "ok":1。
+            boolean once = "simple".equals(format)
+                    ? "1".equals(valueByPath(resp, "code"))
+                    : (resp != null && resp.contains("\"ok\":1"));
+            if (once) {
                 done++;
                 progress(spec, done, times);
             } else {

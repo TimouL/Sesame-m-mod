@@ -93,11 +93,32 @@ public enum GameTask {
     }
 
     /**
-     * 第一步：登录获取 Token 并缓存（v3 信封，XR GameTask.js fn144–fn146 原样）。
-     * 旧无签名简单体厂商回 code=1 但不记进度，已废弃。响应按 {ok, d:{uid, token, server_time}} 解析。
+     * 格式：本枚举的游戏走哪套 gamesapi2 登录/上报体，由表解析（见
+     * {@link MiniGameTaskTable#formatOf(String)}）。aslk2018 = "simple"（0.1868 旧简单体，
+     * 14:47 与 2026-12-02 19:01 脚本测试两次证实厂商接受、v3 信封被拒）；qufang = "v3"。
+     * 格式未知时返回空串，调用方按登录/上报失败处理，不默认、不回落。
+     */
+    private String format() {
+        return MiniGameTaskTable.formatOf(appId);
+    }
+
+    /**
+     * 第一步：登录获取 Token 并缓存。格式由表解析（见 {@link #format()}）：
+     * <p>{@code "simple"}：0.1868 旧简单体。响应按 {@code {code, data:{user_id, token}}}
+     * 解析，成功判据为 {@code code==1} 且 {@code data.token} 非空（厂商实际回的格式，
+     * 14:47 与 2026-12-02 19:01 脚本测试两次证实）。旧注释说简单体「不记进度，已废弃」
+     * 是错的——0.1868 当时上报回 code=1 但农场进度未被记，那是进度记账的后续问题，
+     * 不是登录/上报失败；登录与上报本身是通的。
+     * <p>{@code "v3"}：v3 信封（XR GameTask.js fn144–fn146 的形状）。响应按
+     * {@code {ok, d:{uid, token, server_time}}} 解析，成功判据为 {@code ok==1} 且三字段齐全。
      */
     private String login() {
         try {
+            String format = format();
+            if (!"simple".equals(format) && !"v3".equals(format)) {
+                Log.i("游戏任务⏭️[" + title + "]#格式未声明（format=" + format + "），跳过厂商上报");
+                return null;
+            }
             String authCode = AuthCodeHelper.getAuthCode(appId);
             if (authCode == null || authCode.isEmpty()) {
                 Log.i("游戏任务⏭️[" + title + "]#取不到授权码，跳过厂商上报");
@@ -111,7 +132,7 @@ public enum GameTask {
             // 0.1874：生产一律传 HotConfig.defaults()（编译默认值），不读热配置文件。
             String body = MiniGameVendorReporter.gamesapi2LoginBody(appId,
                     MiniGameVendorReporter.versionAppOf(appId), authCode, channel,
-                    HotConfig.defaults());
+                    HotConfig.defaults(), format);
 
             // 建立HTTP连接
             URL url = new URL("https://gamesapi2.aslk2018.com/v2/game/login");
@@ -150,24 +171,37 @@ public enum GameTask {
             }
 
 
-            // 解析响应JSON：{ok, d:{uid, token, server_time}}
+            // 解析响应 JSON：格式按表解析（见 format()）——
+            // simple：{code, data:{user_id, token}}，成功判据 code==1 且 token 非空；
+            // v3：{ok, d:{uid, token, server_time}}，成功判据 ok==1 且三字段齐全。
             JSONObject resJson = new JSONObject(responseText.toString());
-            if (resJson.optInt("ok") == 1) {
+            String uid = "";
+            String token = "";
+            long serverTime = 0;
+            boolean loginOk;
+            if ("simple".equals(format)) {
+                JSONObject data = resJson.optJSONObject("data");
+                uid = data == null ? "" : data.optString("user_id", "");
+                token = data == null ? "" : data.optString("token");
+                loginOk = resJson.optInt("code") == 1 && !token.isEmpty();
+            } else {
                 JSONObject data = resJson.optJSONObject("d");
                 if (data != null) {
-                    String uid = data.optString("uid");
-                    String token = data.optString("token");
-                    long serverTime = data.optLong("server_time", 0);
-                    if (!uid.isEmpty() && !token.isEmpty() && serverTime > 0) {
-                        this.cachedUid = uid;
-                        this.cachedToken = token;
-                        this.cachedServerTimeOffset = serverTime - System.currentTimeMillis();
-                        this.cachedTokenAt = System.currentTimeMillis();
-                        // 登录是过程信息（每个游戏各自登录一次），进运行日志，不占「其他记录」
-                        Log.record("登录成功✅Token已获取[" + title + "]");
-                        return this.cachedToken;
-                    }
+                    uid = data.optString("uid");
+                    token = data.optString("token");
+                    serverTime = data.optLong("server_time", 0);
                 }
+                loginOk = resJson.optInt("ok") == 1 && !uid.isEmpty() && !token.isEmpty()
+                        && serverTime > 0;
+            }
+            if (loginOk) {
+                this.cachedUid = uid;
+                this.cachedToken = token;
+                this.cachedServerTimeOffset = serverTime - System.currentTimeMillis();
+                this.cachedTokenAt = System.currentTimeMillis();
+                // 登录是过程信息（每个游戏各自登录一次），进运行日志，不占「其他记录」
+                Log.record("登录成功✅Token已获取[" + title + "]");
+                return this.cachedToken;
             }
             Log.error("登录接口⚠️报错(Code" + respCode + "):" + responseText);
         } catch (Exception e) {
@@ -314,15 +348,22 @@ public enum GameTask {
             // 同 login()：当前宿主没有 H5HttpUtils，标记必然为空，直接用空串（header 值不变）
             String mark = "";
             String useChannel = channelOverride != null && !channelOverride.isEmpty() ? channelOverride : channel;
-            // v3 信封（XR GameTask.js fn147/fn148 原样）：t = now + serverTimeOffset；
-            // 头 qy-appid / qy-rid / qy-uid，不带 authorization（token 在体内）
+            // 格式由表解析（见 format()）：simple 用 0.1868 旧简单体（token 放 authorization 头，
+            // 不发 qy-uid，成功判据 code==1）；v3 用 v3 信封（XR GameTask.js fn147/fn148 原样：
+            // t = now + serverTimeOffset；头 qy-appid / qy-rid / qy-uid，不带 authorization，
+            // token 在体内；成功判据含 "ok":1）。格式未知时不上报。
+            String format = format();
+            if (!"simple".equals(format) && !"v3".equals(format)) {
+                Log.error("⚠️ 第 " + current + " 次上报格式未声明（format=" + format + "），跳过");
+                return false;
+            }
             long reportTs = System.currentTimeMillis() + cachedServerTimeOffset;
             // 0.1874：生产一律传 HotConfig.defaults()（编译默认值），不读热配置文件。
             String body = MiniGameVendorReporter.gamesapi2SubmitBody(appId,
                     MiniGameVendorReporter.versionAppOf(appId),
                     cachedUid == null ? "" : cachedUid,
                     cachedToken == null ? "" : cachedToken,
-                    reportTs, action, useChannel, HotConfig.defaults());
+                    reportTs, action, useChannel, HotConfig.defaults(), format);
 
             // 建立HTTP连接
             URL url = new URL("https://gamesapi2.aslk2018.com/v2/zfb/taskReport");
@@ -334,7 +375,11 @@ public enum GameTask {
             conn.setDoOutput(true);
             conn.setRequestProperty("qy-appid", appId);
             conn.setRequestProperty("qy-rid", UUID.randomUUID().toString());
-            conn.setRequestProperty("qy-uid", cachedUid == null ? "" : cachedUid);
+            if ("simple".equals(format)) {
+                conn.setRequestProperty("authorization", cachedToken == null ? "" : cachedToken);
+            } else {
+                conn.setRequestProperty("qy-uid", cachedUid == null ? "" : cachedUid);
+            }
             conn.setRequestProperty("alipayMiniMark", mark);
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("User-Agent", getDynamicUA());
@@ -362,9 +407,21 @@ public enum GameTask {
                 conn.disconnect();
             }
 
-            // 解析响应：v3 协议成功判据为含 "ok":1（旧 code==1 是简单体协议的判据）
+            // 解析响应：simple 协议成功判据为 code==1（JSON 字段解析，不用子串匹配，
+            // 否则 "code":10000 会被误判为成功）；v3 协议成功判据为含 "ok":1。
             String respText = responseText.toString();
-            if (respText.contains("\"ok\":1")) {
+            boolean submitOk;
+            if ("simple".equals(format)) {
+                int code = -1;
+                try {
+                    code = new JSONObject(respText).optInt("code", -1);
+                } catch (Throwable ignored) {
+                }
+                submitOk = code == 1;
+            } else {
+                submitOk = respText.contains("\"ok\":1");
+            }
+            if (submitOk) {
                 if (current % this.requestsPerEgg == 0) {
                     Log.i("游戏进度📈"+ gameType +"[" + current + "/" + total + "](达成" + (current/this.requestsPerEgg) + "个)");
                 }

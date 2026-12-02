@@ -13,8 +13,14 @@ import java.util.List;
 
 /**
  * 0.1873：厂商上报（gamesapi2）热配置。本地文件，不联网、不远端拉取。
- * <p>文件：{@code <mod 数据目录>/hotconfig.json}（与 config/、log/ 并列，
- * 即 {@link FileUtil#CONFIG_DIRECTORY_FILE} 下的 hotconfig.json），可选。
+ * <p>文件：{@code <mod 数据目录>/config/hotconfig.json}，即
+ * {@link FileUtil#CONFIG_DIRECTORY_FILE}（= {@code <mod 数据目录>/config/}）下的
+ * hotconfig.json——在 config/ 子目录里，不在 mod 数据目录根，也不在 log/ 下。
+ * 0.1876 的 spec 与示例文件曾写成「mod 数据目录下的 hotconfig.json」，0.1877
+ * 已更正。脚本与结果文件也在同一目录下：脚本
+ * {@code <mod 数据目录>/config/scripts/<名>.js}，结果
+ * {@code <mod 数据目录>/config/test-login-result.txt} /
+ * {@code <mod 数据目录>/config/test-script-result.txt}。文件可选。
  * 不存在、解析失败、键值不在允许范围时，该键按编译默认值处理（行为与 0.1872
  * 一字相同），只记一行警告，不崩、不拦任务。
  * <p>0.1874 范围更正（用户 2026-12-02 18:02 定）：热配置只影响功能调试页
@@ -23,6 +29,9 @@ import java.util.List;
  * 只有功能调试页的「测试厂商登录」按钮显式调 {@link #load()} 现读文件。
  * 0.1873 把 HotConfig.load() 放在 gamesapi2LoginBody/gamesapi2SubmitBody
  * 里是错的——推一个热配置文件会改掉生产轮次发出去的包。0.1874 已改掉。
+ * <p>0.1877：热配置的 v3 专属键（login.gid / login.versionApp / login.eventHost /
+ * submit.gid / submit.versionAppForSignature）只对格式为 "v3" 的游戏生效；
+ * 格式为 "simple" 的游戏（aslk2018 全系）登录/上报体里不用这些参数，改了也无影响。
  * <p>背景：0.1872 的 gid 补位（登录外层与 message 内两处都发）是推测——厂商
  * 要求 gid 是实证（16:10、17:32 两次登录被拒，14:47 含 gid 的旧简单体登录
  * 成功），但 gid 在 v3 登录体里的具体位置没有抓到的 XR 包可核对。以后这类
@@ -99,7 +108,7 @@ public class HotConfig {
         return new Effective();
     }
 
-    /** 热配置文件：mod 数据目录下的 hotconfig.json。主号与分身各用自己的目录。 */
+    /** 热配置文件：mod 数据目录下 config/ 子目录里的 hotconfig.json。主号与分身各用自己的目录。 */
     public static File getFile() {
         return new File(FileUtil.CONFIG_DIRECTORY_FILE, FILE_NAME);
     }
@@ -111,7 +120,7 @@ public class HotConfig {
      */
     public static final String TEST_RESULT_FILE_NAME = "test-login-result.txt";
 
-    /** 测试厂商登录的结果文件：mod 数据目录下的 test-login-result.txt。 */
+    /** 测试厂商登录的结果文件：mod 数据目录下 config/ 子目录里的 test-login-result.txt。 */
     public static File getTestResultFile() {
         return new File(FileUtil.CONFIG_DIRECTORY_FILE, TEST_RESULT_FILE_NAME);
     }
@@ -131,7 +140,7 @@ public class HotConfig {
      */
     public static final String SCRIPT_RESULT_FILE_NAME = "test-script-result.txt";
 
-    /** 脚本测试的结果文件：mod 数据目录下的 test-script-result.txt。 */
+    /** 脚本测试的结果文件：mod 数据目录下 config/ 子目录里的 test-script-result.txt。 */
     public static File getScriptResultFile() {
         return new File(FileUtil.CONFIG_DIRECTORY_FILE, SCRIPT_RESULT_FILE_NAME);
     }
@@ -161,12 +170,12 @@ public class HotConfig {
     }
 
     /**
-     * 0.1876：脚本目录名。脚本文件放 mod 数据目录下的 scripts/ 文件夹（与
+     * 0.1876：脚本目录名。脚本文件放 mod 数据目录下 config/scripts/ 文件夹（与
      * hotconfig.json 同级），只接受本地推文件，不联网拉取。
      */
     public static final String SCRIPTS_DIR_NAME = "scripts";
 
-    /** 脚本目录：mod 数据目录下的 scripts/。 */
+    /** 脚本目录：mod 数据目录下 config/scripts/。 */
     public static File getScriptsDir() {
         return new File(FileUtil.CONFIG_DIRECTORY_FILE, SCRIPTS_DIR_NAME);
     }
