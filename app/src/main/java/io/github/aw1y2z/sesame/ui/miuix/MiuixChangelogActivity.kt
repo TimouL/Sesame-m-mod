@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1872" to listOf(
+        "农场游戏上报修法：aslk2018 登录/上报补上游戏编号 gid（从游戏表里取，登录外层与消息里都发、上报顶层发；表里没有就不发）。厂商两次登录都明确要求 gid，只省略版本号解决不了；qufang 不变"
+    ),
     "0.1871" to listOf(
         "农场游戏上报修法：aslk2018 登录/上报的版本号只取游戏表里的 clientVersion，表里没有就不发（以前默认发 qufang 的版本号，厂商认不出游戏、登录直接被拒）；event 地址同理，表里没有就不发；qufang 不变",
         "黑名单列表修法：黑名单里有、但已知任务列表里没有的任务（如菜鸟），现在也能在黑名单页面里搜到、取消勾选（以前搜不到也去不掉，只能在后台文件里改）",

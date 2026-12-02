@@ -1204,6 +1204,19 @@ public final class MiniGameVendorReporter {
     }
 
     /**
+     * 0.1872：gid 取表词条的 gid（XR GameTask.js fn158/fn134/fn160：上报体里
+     * get_field 'gid' → define_field 'gid'，与 reqId/scene/appId 并列；mod 表
+     * aslk2018 词条都有 gid=zfb_xxx）。词条没有 gid 时返回 ""，表示不发该字段，
+     * 绝不编造。厂商在 16:10（0.1870，versionApp="4.4.5"）与 17:32（0.1871，
+     * versionApp 已省略）两次登录都回 "The Gid field is required"，而 14:47
+     * 旧无签名简单体（含 gid）登录成功（code=1）——厂商登录要 gid，省略
+     * versionApp  alone 不解决问题。
+     */
+    public static String gidOf(String appId) {
+        return MiniGameTaskTable.param(appId, "gid");
+    }
+
+    /**
      * gamesapi2（aslk2018）登录：v3 信封（XR GameTask.js fn144/fn145 原样）。
      * 旧无签名简单体厂商回 code=1 但不记进度，已废弃。响应按 fn146 解析
      * {ok, d:{uid, token, server_time}}，serverTimeOffset = server_time - now。
@@ -1217,7 +1230,9 @@ public final class MiniGameVendorReporter {
                 return null;
             }
             // 0.1871①：versionApp 只取表词条的 clientVersion（无则不发）；不再默认 "4.4.5"
-            //（那是 qufang 的值，aslk2018 词条没有 clientVersion，16:10 厂商因此报缺 gid）。
+            //（那是 qufang 的值）。0.1872：gid 由 gamesapi2LoginBody 从表取（见 gidOf），
+            //厂商登录明确要求 gid（16:10 与 17:32 两次 "Gid field is required"；17:32
+            //已证实只省略 versionApp 不解决问题）。
             String versionApp = versionAppOf(appId);
             Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
             loginHeaders.put("content-type", "application/json; charset=utf-8");
@@ -2745,16 +2760,20 @@ public final class MiniGameVendorReporter {
 
     /**
      * v3 登录信封（XR GameTask.js fn145 原样）：{version:3, versionApp, platformType:'alipay',
-     * appid, t, message:{version:3, versionApp, type:'alipay', code, idx:0, launchOptions,
-     * systemInfo, stored_part, hostName, res:{code}}}。qufang 与 aslk2018（gamesapi2）
-     * 共用同一套登录信封，区别只在 hostName 里的 login/game_factory host 与登录 URL。
+     * appid, gid, t, message:{version:3, versionApp, type:'alipay', code, gid, idx:0,
+     * launchOptions, systemInfo, stored_part, hostName, res:{code}}}。qufang 与 aslk2018
+     * （gamesapi2）共用同一套登录信封，区别只在 hostName 里的 login/game_factory host 与登录 URL。
      * 0.1871①：versionApp / eventHost 为空时不发该字段（XR 里它们读表词条的 clientVersion /
      * eventHost，词条没有时该字段就是 undefined，JSON 序列化时丢掉）；调用方负责按表取值，
      * 这里不补任何默认值。
+     * 0.1872：gid 为空时不发该字段；非空时外层（与 appid 并列）与 message 内（与 code/idx
+     * 并列）两处都发——厂商登录明确要求 gid（16:10 与 17:32 两次 "Gid field is required"，
+     * 14:47 含 gid 的旧简单体登录成功），登录无签名，加字段无签名风险。qufang 调用方传 ""，
+     * 体一字不变。
      */
     private static JSONObject buildV3LoginEnvelope(String appId, String versionApp, String authCode,
                                                    String channel, String loginHost, String reportHost,
-                                                   String eventHost) throws Exception {
+                                                   String eventHost, String gid) throws Exception {
         JSONObject systemInfo = new JSONObject();
         systemInfo.put("screenWidth", 1080);
         systemInfo.put("screenHeight", 2400);
@@ -2786,6 +2805,9 @@ public final class MiniGameVendorReporter {
         message.put("type", "alipay");
         message.put("code", authCode);
         message.put("idx", 0);
+        if (gid != null && !gid.isEmpty()) {
+            message.put("gid", gid);
+        }
         message.put("launchOptions", launchOptions);
         message.put("systemInfo", systemInfo);
         message.put("stored_part", new JSONObject().put("part", new JSONObject().put("syncVersion", 0)));
@@ -2798,6 +2820,9 @@ public final class MiniGameVendorReporter {
         }
         login.put("platformType", "alipay");
         login.put("appid", appId);
+        if (gid != null && !gid.isEmpty()) {
+            login.put("gid", gid);
+        }
         login.put("t", System.currentTimeMillis());
         login.put("message", message);
         return login;
@@ -2836,8 +2861,9 @@ public final class MiniGameVendorReporter {
         loginHeaders.put("content-type", "application/json; charset=utf-8");
         loginHeaders.put("qy-appid", appId);
         loginHeaders.put("qy-rid", UUID.randomUUID().toString());
+        // 0.1872：qufang 登录不发 gid（传 ""），体与 0.1871 一字相同；gid 只给 gamesapi2。
         JSONObject login = buildV3LoginEnvelope(appId, versionApp, authCode, meta.channel,
-                loginHost, reportHost, eventHost);
+                loginHost, reportHost, eventHost, "");
         String loginUrl = tableUrl(appId, "login", 0, "https://" + loginHost + "/account/login");
         String loginResp = post(loginUrl, login.toString(), loginHeaders);
         String uid = findString(loginResp, "uid");
@@ -3493,13 +3519,15 @@ public final class MiniGameVendorReporter {
      * 0.1871①：versionApp / eventHost 按表取值，表里没有时体里不发该字段
      * （versionApp 空 = 词条无 clientVersion；eventHost 取表，无则不发）。
      * 调用方须传表解析后的 versionApp（见 versionAppOf），不要传别家默认值。
+     * 0.1872：gid 取表词条（见 gidOf），外层与 message 内两处都发；词条无 gid
+     * 时不发。厂商登录明确要求 gid（16:10、17:32 两次 "Gid field is required"）。
      */
     public static String gamesapi2LoginBody(String appId, String versionApp, String authCode,
                                             String channel) {
         try {
             return buildV3LoginEnvelope(appId, versionApp, authCode, channel,
                     "login-01.qufang.top", "game-factory-jail-001.qufang.top",
-                    eventHostOf(appId)).toString();
+                    eventHostOf(appId), gidOf(appId)).toString();
         } catch (Throwable ignored) {
         }
         return "{}";
@@ -3513,6 +3541,9 @@ public final class MiniGameVendorReporter {
      * （XR fn147 偏移 137-143：get_field 'versionApp' 后直接 add），词条无
      * clientVersion 时该值为 undefined，JS 字符串拼接得字面量 "undefined"，
      * 故签名输入用 "undefined"（见 spec-0.1871 §1；若上机提交被拒，先试 ""）。
+     * 0.1872：顶层加 gid（取表词条，见 gidOf；无则不发），与 appid 并列——XR
+     * fn158 上报体里 gid 与 appId 并列。签名输入不动：签名只覆盖 message，
+     * gid 不在 actionMessage 里，不在签名公式里。
      */
     public static String gamesapi2SubmitBody(String appId, String versionApp, String uid,
                                              String token, long t, String action, String channel) {
@@ -3532,6 +3563,10 @@ public final class MiniGameVendorReporter {
             }
             report.put("platformType", "alipay");
             report.put("appid", appId);
+            String gid = gidOf(appId);
+            if (gid != null && !gid.isEmpty()) {
+                report.put("gid", gid);
+            }
             report.put("uid", uid);
             report.put("token", token);
             report.put("t", t);
