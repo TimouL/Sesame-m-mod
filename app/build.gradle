@@ -123,6 +123,13 @@ dependencies {
     implementation 'com.elvishew:xlog:1.11.1'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 
+    // 0.1876：QuickJS 引擎（学 XR：脚本下发执行）。taoweiji quickjs-android，
+    // Maven Central 上的预编译 AAR（arm64-v8a .so 已含），纯 Java API，
+    // 同步执行 + addJavascriptInterface 桥。唯一传递依赖是 androidx.annotation。
+    // 注意：1.4.6（2021）是该库的最新版，.so 按 4KB 页对齐，在 Android 13
+    // 测试机上可正常加载；Android 15+ 的 16KB 页设备需更新版引擎（届时再换）。
+    implementation 'io.github.taoweiji.quickjs:quickjs-android:1.4.6'
+
     implementation group: 'com.fasterxml.jackson.core', name: 'jackson-core', version: '2.22.3'
     implementation group: 'com.fasterxml.jackson.core', name: 'jackson-databind', version: '2.22.3'
     // annotations 走独立版本线：只有 2.22，没有 2.22.3，勿与 core/databind 对齐

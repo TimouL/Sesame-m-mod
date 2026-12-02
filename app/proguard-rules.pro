@@ -84,3 +84,13 @@
 # ---------- 7. Jackson 本体：未随 jar 提供 consumer 规则且大量反射，暂整包保留 ----------
 -keep class com.fasterxml.jackson.** { *; }
 -dontwarn java.beans.**
+
+# ---------- 8. QuickJS（0.1876，学 XR 的脚本执行） ----------
+# AAR 自带的 proguard.txt 为空，无 consumer 规则。JNI 按类名找
+# com.quickjs.QuickJSNativeImpl（Java_com_quickjs_QuickJSNativeImpl_*），R8
+# 改名即断；桥类用反射调 @JavascriptInterface 方法，也必须保留。
+-keep class com.quickjs.** { *; }
+-keep class io.github.aw1y2z.sesame.model.task.antGame.JsBridge { *; }
+-keepclassmembers class io.github.aw1y2z.sesame.model.task.antGame.JsBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}

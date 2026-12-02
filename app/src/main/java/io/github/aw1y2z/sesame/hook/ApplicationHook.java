@@ -148,7 +148,7 @@ public class ApplicationHook extends XposedModule {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin"));
+            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -1809,6 +1809,47 @@ public class ApplicationHook extends XposedModule {
                         }
                     }
                 }, "Sesame-DebugTestLogin").start();
+                return null;
+            case "debugRunScript":
+                // 0.1876：功能调试页「脚本测试」按钮（学 XR：JS 脚本在支付宝进程内跑，
+                // 调 mod 的功能）。data 为脚本文件名（scripts/ 目录下，不含路径）。
+                // 必须在支付宝进程内跑——脚本要调的功能（取授权码、Mtop、RPC、Xlight）
+                // 都要支付宝的类加载器与已挂的钩子，UI 进程里没有。脚本文件只接受本地
+                // 推文件，不联网拉取；跑完把结果记日志并写回结果文件供调试页轮询显示；
+                // 不跑农场、不碰黑名单、不领奖。生产路径绝不经过这里。
+                new Thread(() -> {
+                    try {
+                        String scriptName = data == null ? "" : data.trim();
+                        java.io.File scriptFile =
+                                io.github.aw1y2z.sesame.model.task.antGame.HotConfig.getScriptFile(scriptName);
+                        String stamp = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+                                .format(new java.util.Date());
+                        if (scriptFile == null) {
+                            String r = "错误：脚本文件名非法（只接受纯文件名）: " + scriptName;
+                            Log.i("脚本测试 " + r);
+                            io.github.aw1y2z.sesame.model.task.antGame.HotConfig.writeScriptResult(stamp + "\n" + r);
+                            return;
+                        }
+                        if (!scriptFile.exists() || !scriptFile.isFile()) {
+                            String r = "错误：脚本文件不存在: scripts/" + scriptName + "（先把 .js 文件推到 mod 数据目录下的 scripts/ 文件夹）";
+                            Log.i("脚本测试 " + r);
+                            io.github.aw1y2z.sesame.model.task.antGame.HotConfig.writeScriptResult(stamp + "\n" + r);
+                            return;
+                        }
+                        String scriptText = io.github.aw1y2z.sesame.model.task.antGame.HotConfig.readTextFile(scriptFile);
+                        String result = io.github.aw1y2z.sesame.model.task.antGame.JsScriptRunner.runScript(scriptText, scriptName);
+                        Log.i("脚本测试 " + scriptName + " 结果：" + result);
+                        io.github.aw1y2z.sesame.model.task.antGame.HotConfig.writeScriptResult(stamp + "\n" + result);
+                    } catch (Throwable th) {
+                        Log.printStackTrace(TAG, th);
+                        try {
+                            String stamp = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+                                    .format(new java.util.Date());
+                            io.github.aw1y2z.sesame.model.task.antGame.HotConfig.writeScriptResult(stamp + "\n脚本测试异常：" + th);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }, "Sesame-DebugRunScript").start();
                 return null;
             default:
                 return "unknown op";

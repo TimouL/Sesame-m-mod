@@ -176,6 +176,76 @@ private fun DebugPage(activity: MiuixDebugActivity) {
                 )
             }
             Spacer(Modifier.height(16.dp))
+            SmallTitle(text = "脚本测试")
+            // 0.1876：学 XR 的脚本测试。hotconfig.json 里的 testButtons 数组定义
+            // 按钮（每项 {"label":"按钮文本","script":"xxx.js"}），脚本放 mod 数据
+            // 目录下的 scripts/ 文件夹（本地推文件，不联网）。点按钮发受控通道
+            // debugRunScript，支付宝进程内用 QuickJS 跑脚本（桥 Sesame 可调
+            // 登录/Mtop/RPC/Xlight/HTTP），结果写回结果文件，这里轮询显示。
+            // 只在点按钮时跑脚本，生产轮次绝不读脚本、不跑脚本。
+            val scriptButtons = remember(refreshTick) { HotConfig.load().testButtons }
+            var scriptResult by remember { mutableStateOf("尚未测试") }
+            var scriptTesting by remember { mutableStateOf(false) }
+            CardColumn {
+                if (scriptButtons.isEmpty()) {
+                    Text(
+                        text = "暂无脚本按钮：在 hotconfig.json 里加 testButtons 定义，例如 {\"label\":\"测试厂商登录\",\"script\":\"example-login.js\"}，再把脚本文件推到 mod 数据目录下的 scripts/ 文件夹，点上方「重新读取热配置」刷新。",
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onBackground,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+                }
+                for (btn in scriptButtons) {
+                    ArrowPreference(
+                        title = btn.label,
+                        summary = "运行脚本：scripts/" + btn.script,
+                        onClick = {
+                            if (scriptTesting) return@ArrowPreference
+                            scriptTesting = true
+                            scriptResult = "测试中…"
+                            val resultFile = HotConfig.getScriptResultFile()
+                            val lastModBefore = if (resultFile.exists()) resultFile.lastModified() else 0L
+                            HostBridge.send(context, "debugRunScript", null, null, btn.script, false)
+                            Thread {
+                                val deadline = System.currentTimeMillis() + 60_000L
+                                var shown: String? = null
+                                while (System.currentTimeMillis() < deadline) {
+                                    try {
+                                        if (resultFile.exists() && resultFile.lastModified() > lastModBefore) {
+                                            shown = resultFile.readText(Charsets.UTF_8)
+                                            break
+                                        }
+                                    } catch (e: Exception) {
+                                        // 文件正被写入时读到一半就忽略，等下一次轮询
+                                    }
+                                    try {
+                                        Thread.sleep(1000L)
+                                    } catch (e: InterruptedException) {
+                                        break
+                                    }
+                                }
+                                val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                                    .format(Date())
+                                Handler(Looper.getMainLooper()).post {
+                                    scriptResult = shown ?: "$stamp\n测试超时，请查看运行日志"
+                                    scriptTesting = false
+                                }
+                            }.start()
+                        }
+                    )
+                }
+                Text(
+                    text = scriptResult,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onBackground,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1876" to listOf(
+        "脚本测试（学 XR）：功能调试页新增「脚本测试」区，按钮执行下发的 JS 脚本，不用为每个测试编新版。mod 内嵌 QuickJS 引擎，脚本在支付宝进程内跑，通过桥 Sesame 调登录、Mtop、RPC、Xlight、HTTP。hotconfig.json 里加 testButtons 定义按钮（按钮文本 + 脚本文件名），脚本放 mod 数据目录下的 scripts/ 文件夹，本地推文件，不联网。只在点按钮时跑脚本，生产轮次绝不读脚本、不受影响；附带一个测厂商登录的示例脚本"
+    ),
     "0.1875" to listOf(
         "修「测试厂商登录」按钮：0.1874 的按钮直接在界面里调登录，界面进程里取不到授权码，永远报「取不到授权码，跳过」。现在按钮改走受控通道发给支付宝进程内跑（跟取包地址、测 handleTask 链同一个做法），结果写回结果文件，按钮轮询显示；点一下能真正跑通一次登录"
     ),

@@ -71,6 +71,24 @@ public class HotConfig {
          * （登录成功后再上报一次）。其它值按 "login" 处理并记警告。
          */
         public String testAction = "login";
+        /**
+         * 0.1876：脚本测试按钮（学 XR：按钮执行下发的 JS 脚本）。hotconfig.json
+         * 里的 testButtons 数组定义，缺省为空。只影响功能调试页，不影响生产。
+         */
+        public List<TestButton> testButtons = new ArrayList<>();
+    }
+
+    /** 0.1876：一个脚本测试按钮的定义（hotconfig.json 的 testButtons 元素）。 */
+    public static class TestButton {
+        /** 按钮上显示的文本。 */
+        public String label = "";
+        /** 要执行的脚本文件名（scripts/ 目录下，不含路径）。 */
+        public String script = "";
+
+        public TestButton(String label, String script) {
+            this.label = label;
+            this.script = script;
+        }
     }
 
     /**
@@ -103,10 +121,31 @@ public class HotConfig {
      * 改名失败时直接写目标文件兜底。写失败只记一行，不抛异常。
      */
     public static void writeTestResult(String content) {
+        writeResultFile(TEST_RESULT_FILE_NAME, content);
+    }
+
+    /**
+     * 0.1876：脚本测试的结果回传文件。支付宝进程内跑完脚本后把结果（时间戳+
+     * 结果文本）写到这里，调试页轮询读取显示；每次测试覆盖写。与
+     * test-login-result.txt 同目录、同写法。
+     */
+    public static final String SCRIPT_RESULT_FILE_NAME = "test-script-result.txt";
+
+    /** 脚本测试的结果文件：mod 数据目录下的 test-script-result.txt。 */
+    public static File getScriptResultFile() {
+        return new File(FileUtil.CONFIG_DIRECTORY_FILE, SCRIPT_RESULT_FILE_NAME);
+    }
+
+    /** 0.1876：把脚本测试结果写进结果文件（与 writeTestResult 同写法）。 */
+    public static void writeScriptResult(String content) {
+        writeResultFile(SCRIPT_RESULT_FILE_NAME, content);
+    }
+
+    private static void writeResultFile(String fileName, String content) {
         try {
             File dir = FileUtil.CONFIG_DIRECTORY_FILE;
-            File tmp = new File(dir, TEST_RESULT_FILE_NAME + ".tmp");
-            File target = new File(dir, TEST_RESULT_FILE_NAME);
+            File tmp = new File(dir, fileName + ".tmp");
+            File target = new File(dir, fileName);
             try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
                 out.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
@@ -119,6 +158,33 @@ public class HotConfig {
         } catch (Throwable th) {
             Log.i("热配置 测试结果写文件失败: " + th);
         }
+    }
+
+    /**
+     * 0.1876：脚本目录名。脚本文件放 mod 数据目录下的 scripts/ 文件夹（与
+     * hotconfig.json 同级），只接受本地推文件，不联网拉取。
+     */
+    public static final String SCRIPTS_DIR_NAME = "scripts";
+
+    /** 脚本目录：mod 数据目录下的 scripts/。 */
+    public static File getScriptsDir() {
+        return new File(FileUtil.CONFIG_DIRECTORY_FILE, SCRIPTS_DIR_NAME);
+    }
+
+    /**
+     * 0.1876：按文件名取脚本文件。只接受纯文件名（不含 /、\、..），越界一律
+     * 返回 null，防止脚本名带路径读到别处。文件不存在时返回一个不存在的 File
+     * 对象（调用方用 exists() 判断），名字非法时返回 null。
+     */
+    public static File getScriptFile(String name) {
+        if (name == null || name.isEmpty()) {
+            return null;
+        }
+        if (name.contains("/") || name.contains("\\") || name.contains("..")) {
+            Log.i("热配置 脚本文件名非法（只接受纯文件名）: " + name);
+            return null;
+        }
+        return new File(getScriptsDir(), name);
     }
 
     /**
@@ -221,6 +287,29 @@ public class HotConfig {
                     }
                 }
             }
+            // 0.1876：脚本测试按钮（学 XR：按钮执行下发的 JS 脚本）。顶层
+            // testButtons 数组，每项 {"label":"按钮文本","script":"xxx.js"}。
+            // 只影响功能调试页，不影响生产；非法项跳过并记警告。
+            org.json.JSONArray buttons = root.optJSONArray("testButtons");
+            if (buttons != null) {
+                for (int i = 0; i < buttons.length(); i++) {
+                    JSONObject b = buttons.optJSONObject(i);
+                    if (b == null) {
+                        continue;
+                    }
+                    String label = b.optString("label", "");
+                    String script = b.optString("script", "");
+                    if (label.isEmpty() || script.isEmpty()) {
+                        Log.i("热配置 testButtons 第 " + (i + 1) + " 项缺 label 或 script，已忽略");
+                        continue;
+                    }
+                    if (script.contains("/") || script.contains("\\") || script.contains("..")) {
+                        Log.i("热配置 testButtons 第 " + (i + 1) + " 项 script 含路径，已忽略: " + script);
+                        continue;
+                    }
+                    eff.testButtons.add(new TestButton(label, script));
+                }
+            }
         } catch (Throwable t) {
             // 文件损坏/格式错误：整体回落到编译默认，不拦任务。
             Log.i("热配置 hotconfig.json 解析失败，已按编译默认处理: " + t);
@@ -261,6 +350,19 @@ public class HotConfig {
         } else {
             sb.append("\n已改写：无（全部按编译默认）");
         }
+        // 0.1876：脚本测试按钮。
+        if (eff.testButtons.isEmpty()) {
+            sb.append("\n脚本按钮：无（hotconfig.json 里加 testButtons 定义，脚本放 scripts/ 文件夹）");
+        } else {
+            sb.append("\n脚本按钮（").append(eff.testButtons.size()).append("）：");
+            for (int i = 0; i < eff.testButtons.size(); i++) {
+                TestButton b = eff.testButtons.get(i);
+                if (i > 0) {
+                    sb.append("、");
+                }
+                sb.append(b.label).append("→").append(b.script);
+            }
+        }
         return sb.toString();
     }
 
@@ -291,5 +393,10 @@ public class HotConfig {
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    /** 0.1876：读一个文本文件（UTF-8），供 debugRunScript 读脚本文件用。 */
+    public static String readTextFile(File f) throws Exception {
+        return readFile(f);
     }
 }
