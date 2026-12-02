@@ -1828,6 +1828,7 @@ public class AntSesameCredit extends ModelTask {
             JSONArray toCompleteVOS = data.getJSONArray("toCompleteVOS");
             int attempted = 0;
             int reported = 0;
+            List<String> reportedTitles = new ArrayList<>();
             for (int i = 0; i < toCompleteVOS.length(); i++) {
                 JSONObject toCompleteVO = toCompleteVOS.getJSONObject(i);
                 String taskTitle = toCompleteVO.has("title") ? toCompleteVO.getString("title") : "未知任务";
@@ -1853,10 +1854,37 @@ public class AntSesameCredit extends ModelTask {
                     continue;
                 }
                 reported++;
+                reportedTitles.add(taskTitle);
                 Status.flagToday("AntSesameCredit::alchemy::" + taskTitle);
-                Log.other("芝麻信用💳炼金任务[" + taskTitle + "]已上报#下轮列表核对");
+                Log.other("芝麻信用💳炼金任务[" + taskTitle + "]已上报#当轮核对");
             }
             Log.other("芝麻信用💳炼金页本轮#待完成" + toCompleteVOS.length() + "#尝试" + attempted + "#上报" + reported);
+            // 0.1881：XR 的过关类任务一轮内完成（玩个倒水上报后 4.4 秒翻转、森林挪了个箭 24 秒内开宝箱），
+            // 不跨轮。炼金页上报后当轮重拉列表核对（与主列表回读校验同款），当轮定成败。
+            if (!reportedTitles.isEmpty()) {
+                TimeUtil.sleep(500);
+                JSONObject freshJo = new JSONObject(AntMemberRpcCall.alchemyQueryTasks());
+                if (MessageUtil.checkResultCode(TAG, freshJo) && freshJo.has("data")) {
+                    JSONObject freshData = freshJo.getJSONObject("data");
+                    Set<String> stillTodo = new HashSet<>();
+                    if (freshData.has("toCompleteVOS")) {
+                        JSONArray freshList = freshData.getJSONArray("toCompleteVOS");
+                        for (int i = 0; i < freshList.length(); i++) {
+                            JSONObject t = freshList.getJSONObject(i);
+                            if (t.has("title")) {
+                                stillTodo.add(t.getString("title"));
+                            }
+                        }
+                    }
+                    for (String title : reportedTitles) {
+                        if (stillTodo.contains(title)) {
+                            Log.other("芝麻信用💳炼金任务[" + title + "]未完成#仍在列表");
+                        } else {
+                            Log.other("芝麻信用💳炼金任务[" + title + "]已完成#当轮翻转");
+                        }
+                    }
+                }
+            }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
