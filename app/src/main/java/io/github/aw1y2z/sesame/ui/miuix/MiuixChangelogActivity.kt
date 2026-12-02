@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1863" to listOf(
+        "handleTask 调试：美团任务的链接藏在 taskDisplayConfig.targetUrl 里（顶层没有），改从这里读链接再跑淘宝生活上报"
+    ),
     "0.1862" to listOf(
         "handleTask 调试加淘宝生活路：美团的 sceneCode 在 XR 淘宝生活清单里，改走 mtop 淘宝生活上报（token/taskType 从链接取，无链接时兜底），再测能不能做成"
     ),

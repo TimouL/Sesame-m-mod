@@ -359,13 +359,24 @@ public class HandleTaskDebugCall {
             String statusBefore = task.optString("taskStatus", "");
             String sceneField = task.optString("sceneCode", "");
             String targetUrl = task.optString("targetUrl", "");
+            // 0.1862 上机发现：顶层 targetUrl 为空，真正的 URL 藏在 taskDisplayConfig.targetUrl 里
+            String displayTargetUrl = "";
+            JSONObject displayConfig = task.optJSONObject("taskDisplayConfig");
+            if (displayConfig != null) {
+                displayTargetUrl = displayConfig.optString("targetUrl", "");
+            }
+            if (targetUrl.isEmpty() && !displayTargetUrl.isEmpty()) {
+                targetUrl = displayTargetUrl;
+            }
             int rightsTimes = task.optInt("rightsTimes", 0);
             int rightsTimesLimit = task.optInt("rightsTimesLimit", 0);
             Log.record("handleTask 调试#" + taskName + "：taskId=" + taskId + "，groupId=" + groupId
                     + "，actionType=" + actionType + "，状态=" + statusBefore
                     + "，次数=" + rightsTimes + "/" + rightsTimesLimit
                     + "，sceneCode字段=" + sceneField
-                    + "，targetUrl=" + (targetUrl.isEmpty() ? "无" : "有，长度" + targetUrl.length()));
+                    + "，targetUrl=" + (targetUrl.isEmpty() ? "无" : "有，长度" + targetUrl.length())
+                    + "（顶层" + (task.optString("targetUrl", "").isEmpty() ? "无" : "有")
+                    + "，taskDisplayConfig " + (displayTargetUrl.isEmpty() ? "无" : "有，长度" + displayTargetUrl.length()) + "）");
             Log.record("handleTask 调试#" + taskName + "：任务顶层键=" + taskKeys(task)
                     + "；" + urlLikeKeys(task, "taskDisplayConfig")
                     + "；" + urlLikeKeys(task, "extend"));
