@@ -1983,7 +1983,8 @@ public class AntOrchard extends ModelTask {
 
     /**
      * 0.1869③：上一轮上报成功的游戏任务（{@code taskId -> 标题}），等本轮清单核对。
-     * 厂商回传慢，游戏上报成功后不立即核对，推迟一轮；下轮仍 TODO 才拉黑。
+     * 厂商回传慢，游戏上报成功后不立即核对，推迟一轮；0.1878 起下轮仍 TODO 不拉黑，
+     * 下轮继续上报重试（照 XR 的做法：XR 全脚本无黑名单，游戏任务每轮都报）。
      */
     private static final LinkedHashMap<String, String> pendingGameVerifyTasks = new LinkedHashMap<>();
 
@@ -2072,6 +2073,8 @@ public class AntOrchard extends ModelTask {
      * 服务端是异步推进状态的，只有任务列表的 {@code taskStatus} 才是最终判据。
      * <p>0.1869③：先核对上一轮推迟的游戏上报任务（厂商回传慢，推迟一轮）；本轮新上报的
      * 游戏任务在 {@link #gameReportedThisRound} 里，不参与本次核对，轮末再移入待核对。
+     * 0.1878：上一轮上报成功的游戏任务下轮仍 TODO 时不拉黑（照 XR 的做法：XR 无黑名单，
+     * 每轮都报），只记一行，下轮由正常流程继续上报重试；翻转了才记成功。
      * 0.1869④：核对结果计入本轮汇总（成功/拉黑）。
      */
     private static void verifyPendingTasksByList() {
@@ -2085,11 +2088,13 @@ public class AntOrchard extends ModelTask {
                     String key = item.getKey();
                     String title = item.getValue();
                     if (stillTodo.contains(key)) {
-                        Log.farm("肥料任务🎮⚠️未完成[" + title + "]#游戏上报后下轮仍未完成，已交给自动拉黑机制");
-                        Log.i("肥料任务🎮⚠️未完成[" + title + "]#游戏上报后下轮仍未完成，已交给自动拉黑机制");
-                        MessageUtil.MarkTaskBlackList("AntOrchard", "AntOrchardTaskList",
-                                "农场肥料任务", title);
-                        roundBlacklisted++;
+                        // 0.1878：照 XR 的做法——上报成功（厂商回 code=1）的游戏任务不拉黑，
+                        // 下轮继续上报重试。XR 全脚本无黑名单，游戏任务每轮都报，直到清单翻转。
+                        // 厂商回传慢（aslk2018 回传比 dianwanshidai 慢）时一轮推迟不够，拉黑是误杀：
+                        // 19:24 轮上报成功、19:26 轮仍 TODO 就被拉黑。只记一行，移出待核对，
+                        // 下轮由正常流程（handleTaskList）重新上报；汇总里计入待定，不计拉黑。
+                        Log.farm("肥料任务🎮⏳未完成[" + title + "]#游戏上报后下轮仍未完成，下轮继续上报重试");
+                        Log.i("肥料任务🎮⏳未完成[" + title + "]#游戏上报后下轮仍未完成，下轮继续上报重试");
                     } else {
                         TaskAlternative.markVerifiedToday(key);
                         roundSuccess++;
