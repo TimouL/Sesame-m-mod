@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.aw1y2z.sesame.model.task.antGame.HotConfig
-import io.github.aw1y2z.sesame.model.task.antGame.MiniGameVendorReporter
 import io.github.aw1y2z.sesame.ui.HostBridge
 import io.github.aw1y2z.sesame.util.ToastUtil
 import java.text.SimpleDateFormat
@@ -117,10 +116,12 @@ private fun DebugPage(activity: MiuixDebugActivity) {
             }
             Spacer(Modifier.height(16.dp))
             SmallTitle(text = "功能测试")
-            // 0.1874：测试厂商登录。点按钮现读热配置，按里面的参数对测试游戏跑一次
-            // gamesapi2 登录（动作是 login_submit 时登录成功后再上报一次）。只测登录/
-            // 上报，不跑农场、不碰黑名单、不领奖。结果显示在下方，也记进运行日志。
-            // 发包不记请求体与响应体（请求体含授权码，响应含 uid/token）。
+            // 0.1874：测试厂商登录。点按钮按热配置对测试游戏跑一次 gamesapi2 登录
+            // （动作是 login_submit 时登录成功后再上报一次）。只测登录/上报，不跑农场、
+            // 不碰黑名单、不领奖。结果显示在下方，也记进运行日志。发包不记请求体与
+            // 响应体（请求体含授权码，响应含 uid/token）。
+            // 0.1875：授权码只能在支付宝进程内取，按钮改走受控通道发 debugTestLogin，
+            // 支付宝进程内现读热配置并跑测试，结果写回结果文件，这里轮询读取显示。
             var testResult by remember { mutableStateOf("尚未测试") }
             var testing by remember { mutableStateOf(false) }
             CardColumn {
@@ -131,13 +132,35 @@ private fun DebugPage(activity: MiuixDebugActivity) {
                         if (testing) return@ArrowPreference
                         testing = true
                         testResult = "测试中…"
+                        // 0.1875：UI 进程里 AuthCodeHelper.classLoader 为 null，直接调
+                        // testGamesapi2Login 永远报「取不到授权码，跳过」；改走受控通道，
+                        // 让支付宝进程内跑。先记下结果文件现有的修改时间，只认比它新
+                        // 的文件，避免把上一次测试的结果当成这一次的。
+                        val resultFile = HotConfig.getTestResultFile()
+                        val lastModBefore = if (resultFile.exists()) resultFile.lastModified() else 0L
+                        HostBridge.send(context, "debugTestLogin", null, null, false)
                         Thread {
-                            val hot = HotConfig.load()
-                            val result = MiniGameVendorReporter.testGamesapi2Login(hot)
+                            val deadline = System.currentTimeMillis() + 30_000L
+                            var shown: String? = null
+                            while (System.currentTimeMillis() < deadline) {
+                                try {
+                                    if (resultFile.exists() && resultFile.lastModified() > lastModBefore) {
+                                        shown = resultFile.readText(Charsets.UTF_8)
+                                        break
+                                    }
+                                } catch (e: Exception) {
+                                    // 文件正被写入时读到一半就忽略，等下一次轮询
+                                }
+                                try {
+                                    Thread.sleep(1000L)
+                                } catch (e: InterruptedException) {
+                                    break
+                                }
+                            }
                             val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
                                 .format(Date())
                             Handler(Looper.getMainLooper()).post {
-                                testResult = "$stamp\n$result"
+                                testResult = shown ?: "$stamp\n测试超时，请查看运行日志"
                                 testing = false
                             }
                         }.start()

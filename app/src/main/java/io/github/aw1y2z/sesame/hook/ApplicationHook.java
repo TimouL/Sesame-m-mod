@@ -148,7 +148,7 @@ public class ApplicationHook extends XposedModule {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask"));
+            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -1784,6 +1784,31 @@ public class ApplicationHook extends XposedModule {
                         Log.printStackTrace(TAG, th);
                     }
                 }, "Sesame-DebugHandleTask").start();
+                return null;
+            case "debugTestLogin":
+                // 0.1875：功能调试页「测试厂商登录」按钮。必须在支付宝进程内跑——UI 进程里
+                // AuthCodeHelper.classLoader 为 null，取不到授权码（0.1874 的按钮直接在 UI
+                // 里调 testGamesapi2Login，永远报「取不到授权码，跳过」）。这里现读热配置，
+                // 调 testGamesapi2Login 跑一次登录（login_submit 时再上报一次），结果记日志
+                // 并写回结果文件供调试页轮询显示；不跑农场、不碰黑名单、不领奖。
+                new Thread(() -> {
+                    try {
+                        io.github.aw1y2z.sesame.model.task.antGame.HotConfig.Effective hot =
+                                io.github.aw1y2z.sesame.model.task.antGame.HotConfig.load();
+                        String result = io.github.aw1y2z.sesame.model.task.antGame.MiniGameVendorReporter.testGamesapi2Login(hot);
+                        String stamp = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+                                .format(new java.util.Date());
+                        io.github.aw1y2z.sesame.model.task.antGame.HotConfig.writeTestResult(stamp + "\n" + result);
+                    } catch (Throwable th) {
+                        Log.printStackTrace(TAG, th);
+                        try {
+                            String stamp = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+                                    .format(new java.util.Date());
+                            io.github.aw1y2z.sesame.model.task.antGame.HotConfig.writeTestResult(stamp + "\n测试异常：" + th);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }, "Sesame-DebugTestLogin").start();
                 return null;
             default:
                 return "unknown op";

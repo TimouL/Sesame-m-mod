@@ -1299,9 +1299,11 @@ public final class MiniGameVendorReporter {
 
     /**
      * 0.1874：功能调试页「测试厂商登录」按钮专用。只供调试页调用，生产路径不走这里。
-     * <p>调用方（调试页按钮）先 HotConfig.load() 现读文件，把结果传进来；hot 为 null
-     * 时按编译默认。按 hot 里的 testAppId / testAction，对该游戏跑一次 gamesapi2
-     * 登录；action 是 "login_submit" 且登录成功时，再按热配置的上报参数提交一次。
+     * <p>0.1875：调用方是支付宝进程内的 debugTestLogin 受控通道处理（ApplicationHook），
+     * 不是调试页 UI 本身——UI 进程里 AuthCodeHelper.classLoader 为 null，取不到授权码；
+     * 处理里先 HotConfig.load() 现读文件，把结果传进来。hot 为 null 时按编译默认。
+     * 按 hot 里的 testAppId / testAction，对该游戏跑一次 gamesapi2 登录；action 是
+     * "login_submit" 且登录成功时，再按热配置的上报参数提交一次。
      * 组装请求体走与生产同一套 gamesapi2LoginBody / gamesapi2SubmitBody（只差
      * hot 参数），测的就是生产代码；channel 固定用农场挪了个箭那轮的
      * "P2E_GAME_TRAN_CHANNEL"，与 17:32 生产登录一致。

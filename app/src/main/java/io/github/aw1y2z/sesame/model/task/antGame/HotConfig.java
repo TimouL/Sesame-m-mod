@@ -87,6 +87,41 @@ public class HotConfig {
     }
 
     /**
+     * 0.1875：测试厂商登录的结果回传文件。支付宝进程内的测试把结果（时间戳+结果
+     * 文本）写到这里，调试页轮询读取显示；每次测试覆盖写。调试页与支付宝进程
+     * 都用同一个 CONFIG_DIRECTORY_FILE，与 hotconfig.json 同目录。
+     */
+    public static final String TEST_RESULT_FILE_NAME = "test-login-result.txt";
+
+    /** 测试厂商登录的结果文件：mod 数据目录下的 test-login-result.txt。 */
+    public static File getTestResultFile() {
+        return new File(FileUtil.CONFIG_DIRECTORY_FILE, TEST_RESULT_FILE_NAME);
+    }
+
+    /**
+     * 0.1875：把测试结果写进结果文件。先写临时文件再改名，避免调试页读到一半；
+     * 改名失败时直接写目标文件兜底。写失败只记一行，不抛异常。
+     */
+    public static void writeTestResult(String content) {
+        try {
+            File dir = FileUtil.CONFIG_DIRECTORY_FILE;
+            File tmp = new File(dir, TEST_RESULT_FILE_NAME + ".tmp");
+            File target = new File(dir, TEST_RESULT_FILE_NAME);
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                out.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            target.delete();
+            if (!tmp.renameTo(target)) {
+                try (java.io.FileOutputStream out = new java.io.FileOutputStream(target)) {
+                    out.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
+        } catch (Throwable th) {
+            Log.i("热配置 测试结果写文件失败: " + th);
+        }
+    }
+
+    /**
      * 现读现解析，返回生效值。文件不存在、读失败、JSON 解析失败时返回全编译
      * 默认的 Effective（filePresent=false），调用方按 0.1872 行为继续。
      * 单个键值非法时只忽略该键（记一行警告），不影响其它键。
