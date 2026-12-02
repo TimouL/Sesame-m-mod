@@ -20,6 +20,8 @@ import io.github.aw1y2z.sesame.entity.SesameTreeExchangeStrategy;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
 import io.github.aw1y2z.sesame.model.task.antOrchard.AntOrchard;
 import io.github.aw1y2z.sesame.model.task.antOrchard.AntOrchardRpcCall;
+import io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter;
+import io.github.aw1y2z.sesame.model.task.antGame.MiniGameTaskTable;
 import io.github.aw1y2z.sesame.model.task.antMember.AntMemberRpcCall;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
@@ -1685,6 +1687,9 @@ public class AntSesameCredit extends ModelTask {
                 }
                 
                 // 上报被受理 ≠ 任务完成：无论走到哪一步都登记回读，真实状态一律以回读为准
+                // 0.1880：游戏类任务先建会话（enterGame + 首帧，与农场同款 0.1879 的数组体），
+                // 再走原有 join→反馈→完成；会话失败不阻断上报（establishGameSession 内部已容错）。
+                maybeEstablishGameSession(taskTitle);
                 String recordId = activeSesameRecordId(data, taskTemplateId);
                 if (recordId == null || !reportSesameTask(taskTitle, taskTemplateId, recordId)) {
                     continue;
@@ -1777,6 +1782,12 @@ public class AntSesameCredit extends ModelTask {
                     }
                 }
             }
+            // 0.1880：炼金页攒粒任务（此前只同步标题进黑名单候选、从未执行）。
+            // 受「芝麻粒|芝麻炼金任务」开关控制；与主列表同一套 join→反馈→完成流程。
+            // 放在主列表回读校验之后、一键收取之前，本轮炼金任务的奖励随一键收取一起领。
+            if (sesameAlchemyGrainTask.getValue() && ExecContext.isSelected("sesameAlchemyGrainTask")) {
+                collectAlchemyGrainTasks();
+            }
             jo = new JSONObject(AntSesameCreditRpcCall.queryCreditFeedback());
             TimeUtil.sleep(300);
             if (!MessageUtil.checkResultCode(TAG, jo)) {
@@ -1793,6 +1804,96 @@ public class AntSesameCredit extends ModelTask {
             
         }
         catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
+    /**
+     * 0.1880：炼金页攒粒任务执行（此前只同步标题进黑名单候选、从未执行）。
+     * 拉炼金页列表（version=alchemy，与 initSesameTaskListMap 同一个查询），逐条走与主列表
+     * 同一套 join→反馈→完成流程（reportSesameTask）；游戏类任务先建会话。
+     * 本轮不做回读校验：下轮拉列表时任务消失即完成、仍在即重试（与主列表次日再试一致）。
+     */
+    private void collectAlchemyGrainTasks() {
+        try {
+            JSONObject jo = new JSONObject(AntMemberRpcCall.alchemyQueryTasks());
+            TimeUtil.sleep(300);
+            if (!MessageUtil.checkResultCode(TAG, jo) || !jo.has("data")) {
+                return;
+            }
+            JSONObject data = jo.getJSONObject("data");
+            if (!data.has("toCompleteVOS")) {
+                return;
+            }
+            JSONArray toCompleteVOS = data.getJSONArray("toCompleteVOS");
+            int attempted = 0;
+            int reported = 0;
+            for (int i = 0; i < toCompleteVOS.length(); i++) {
+                JSONObject toCompleteVO = toCompleteVOS.getJSONObject(i);
+                String taskTitle = toCompleteVO.has("title") ? toCompleteVO.getString("title") : "未知任务";
+                if (MemberCreditSesameTaskList.getValue().contains(taskTitle)) {
+                    continue;
+                }
+                boolean finishFlag = toCompleteVO.optBoolean("finishFlag", false);
+                String actionText = toCompleteVO.optString("actionText", "");
+                if (finishFlag || "已完成".equals(actionText)) {
+                    continue;
+                }
+                if (!toCompleteVO.has("templateId")) {
+                    continue;
+                }
+                String taskTemplateId = toCompleteVO.getString("templateId");
+                if (Status.hasFlagToday("AntSesameCredit::alchemy::" + taskTitle)) {
+                    continue;
+                }
+                attempted++;
+                maybeEstablishGameSession(taskTitle);
+                String recordId = activeSesameRecordId(data, taskTemplateId);
+                if (recordId == null || !reportSesameTask(taskTitle, taskTemplateId, recordId)) {
+                    continue;
+                }
+                reported++;
+                Status.flagToday("AntSesameCredit::alchemy::" + taskTitle);
+                Log.other("芝麻信用💳炼金任务[" + taskTitle + "]已上报#下轮列表核对");
+            }
+            Log.other("芝麻信用💳炼金页本轮#待完成" + toCompleteVOS.length() + "#尝试" + attempted + "#上报" + reported);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
+    /**
+     * 0.1880：游戏类任务上报前先建会话（enterGame + GAME_FIRST_FRAME，与农场同款 0.1879）。
+     * 只认标题带游戏标记的任务（去玩/玩30秒/玩任意游戏）；按表查不到 appId（如“玩任意游戏30秒”
+     * 无指定游戏）时跳过会话、只走原有上报流程。会话失败不阻断上报。
+     */
+    private void maybeEstablishGameSession(String taskTitle) {
+        try {
+            if (taskTitle == null || taskTitle.isEmpty()) {
+                return;
+            }
+            boolean isGame = taskTitle.startsWith("去玩") || taskTitle.contains("玩30秒")
+                    || taskTitle.contains("玩任意游戏");
+            if (!isGame) {
+                return;
+            }
+            String name = taskTitle;
+            for (String prefix : new String[]{"去玩", "玩任意游戏30秒", "玩30秒", "玩"}) {
+                if (name.startsWith(prefix)) {
+                    name = name.substring(prefix.length());
+                    break;
+                }
+            }
+            if (name.isEmpty()) {
+                return;
+            }
+            String appId = MiniGameTaskTable.appIdByName(name);
+            if (appId == null || appId.isEmpty()) {
+                Log.other("芝麻信用💳游戏任务[" + taskTitle + "]#表里无此游戏，跳过建会话");
+                return;
+            }
+            MiniGameReporter.establishGameSession(appId, null);
+        } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
     }

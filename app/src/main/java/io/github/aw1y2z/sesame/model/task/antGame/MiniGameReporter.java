@@ -259,8 +259,9 @@ public class MiniGameReporter {
      * 0.1879：请求体包一层数组（XR 真包与 mod 内其他调用方都是 [{...}] 形式；裸对象时
      * NewRpcBridge 回 errorNo 3“当前网络不可用”，会话六次全败而厂商上报照常 code=1，
      * 农场从此不记账）。判响应 success:true 并记一行会话结果，失败可见。
+     * 0.1880：改为 public，供芝麻信用等其他模块在上报前为游戏任务建会话（与农场同款）。
      */
-    private static void establishGameSession(String appId, String channel) {
+    public static void establishGameSession(String appId, String channel) {
         String scene = channel == null || channel.isEmpty() ? GameCenterMiniGameReporter.CHANNEL : channel;
         String gameVersion = MiniGameTaskTable.version(appId);
         boolean enterOk = false;

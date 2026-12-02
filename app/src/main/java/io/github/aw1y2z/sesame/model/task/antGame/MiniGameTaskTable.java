@@ -676,4 +676,24 @@ public final class MiniGameTaskTable {
     public static Map<String, Game> all() {
         return Collections.unmodifiableMap(TABLE);
     }
+
+    /**
+     * 0.1880：按游戏名查 appId（供芝麻信用等模块把“去玩挪了个箭”这类标题映射到游戏身份）。
+     * 匹配规则：表里游戏名 == 入参，或入参包含表里游戏名（如“去玩挪了个箭”含“挪了个箭”）。
+     * 找不到返回 null（调用方跳过会话建立，只走原有上报流程）。
+     */
+    public static String appIdByName(String name) {
+        if (name == null || name.isEmpty()) {
+            return null;
+        }
+        for (Game g : TABLE.values()) {
+            if (g.name == null || g.name.isEmpty()) {
+                continue;
+            }
+            if (name.equals(g.name) || name.contains(g.name)) {
+                return g.appId;
+            }
+        }
+        return null;
+    }
 }
