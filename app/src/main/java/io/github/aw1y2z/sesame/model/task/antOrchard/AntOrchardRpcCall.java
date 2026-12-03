@@ -14,6 +14,7 @@ import org.json.JSONObject;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.model.base.TaskAlternative;
+import io.github.aw1y2z.sesame.mtop.bridge.MtopCaller;
 import io.github.aw1y2z.sesame.util.RandomUtil;
 import io.github.aw1y2z.sesame.util.StringUtil;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
@@ -154,11 +155,14 @@ public class AntOrchardRpcCall {
     }
 
     public static String orchardSeedList() {
-        return ApplicationHook.requestString("com.alipay.antfarm.orchardSeedList", "[{\"from\":\"SEED_LIST\",\"page\":0,\"pvuuid\":\"" + System.currentTimeMillis() + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcollect__chsub_my-recentlyUsed\",\"version\":\"" + VERSION + "\"}]");
+        // 0.1884：体对齐 XR Ya [37] 老路（F() 默认：version 20261022.01、source commonapp），
+        // 旧体（20250812.01/my-recentlyUsed）无调用方、未证实，以 XR 实证为准。
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardSeedList", "[{\"from\":\"SEED_LIST\",\"page\":0,\"pvuuid\":\"" + System.currentTimeMillis() + "\"," + F_FIELDS + "}]");
     }
 
     public static String orchardSelectSeed(String seedCode) {
-        return ApplicationHook.requestString("com.alipay.antfarm.orchardSelectSeed", "[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"seedCode\":\"" + seedCode + "\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
+        // 0.1884：体对齐 XR Ya [37] 老路：补 "supplyUpgrade":false，F() 默认。
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardSelectSeed", "[{\"supplyUpgrade\":false,\"seedCode\":\"" + seedCode + "\"," + F_FIELDS + "}]");
     }
 
     /* 砸金蛋 */
@@ -388,6 +392,264 @@ public class AntOrchardRpcCall {
      */
     public static String orchardSyncIndex(String param) {
         return orchardSyncIndex();
+    }
+
+    /* ============ 种子生命周期 + 自动合种（0.1884，照 XR AntOrchard.js） ============ */
+
+    /**
+     * XR F() 的标准字段（20261022.01 / commonapp）：CreateTeam/JoinTeam/StartInvite/
+     * 老路种下共用。F(sceneCode, source) 的默认值就是这两个（dis 行 192–220）。
+     */
+    private static final String F_FIELDS = "\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_commonapp\",\"version\":\"20261022.01\"";
+
+    /**
+     * XR G() 在 Bridge.getSecurityBodyWua 不可用时的回落（dis 行 220–256）：
+     * useWua=false，wua="null"。mod 没有 Bridge，走该回落字面量。
+     */
+    private static final String G_FALLBACK = ",\"useWua\":false,\"wua\":\"null\"";
+
+    /** plantTree.* 的 Mtop Referer（XR Y [104] 写死）。 */
+    private static final String PLANT_TREE_REFERER = "https://pages-fast.m.taobao.com/wow/z/hdwk/farm-ssr/tmfarm";
+    /** 收获查地址的 Mtop Referer（XR sa [35] 写死，兑换页）。 */
+    private static final String EXCHANGE_REFERER = "https://pages-fast.m.taobao.com/wow/z/hdwk/farm-ssr/tmfarm-convert-shop";
+
+    /**
+     * plantTree.* 调用（XR M [103] + Y [104]）：走 Mtop {@code mtop.tmall.farm.commonapi.get}，
+     * data {@code {"sceneCode":"FUGUO","bizType":op,"bizParam":"{...}"}}（bizParam 是
+     * {@code {sceneCode:"FUGUO", ...body}} 拼成的 JSON 串），Referer 为天猫农场页，GET。
+     * 返回原始响应字符串（Mtop 信封），调用方用 {@link #parseMtopData} 解包。
+     */
+    public static String plantTree(String bizType, JSONObject bizParamBody) {
+        try {
+            JSONObject param = new JSONObject();
+            param.put("sceneCode", "FUGUO");
+            if (bizParamBody != null) {
+                java.util.Iterator<String> keys = bizParamBody.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    param.put(key, bizParamBody.get(key));
+                }
+            }
+            JSONObject data = new JSONObject();
+            data.put("sceneCode", "FUGUO");
+            data.put("bizType", bizType);
+            data.put("bizParam", param.toString());
+            JSONObject headers = new JSONObject();
+            headers.put("referer", PLANT_TREE_REFERER);
+            return MtopCaller.call(ApplicationHook.getClassLoader(),
+                    "mtop.tmall.farm.commonapi.get", data.toString(),
+                    headers.toString(), false, false, 15000);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * Mtop 信封解包：取 {@code data}（对象或 JSON 串）→ 业务对象；失败返回 null。
+     * <p>XR 的 Mtop.requestData 直接返回解析后的业务对象（sa/yb 读 {@code succeed}/{@code model}），
+     * mod 的 MtopCaller 返回的是信封原文，故这里解一层。
+     */
+    public static JSONObject parseMtopData(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return null;
+        }
+        try {
+            JSONObject envelope = new JSONObject(resp);
+            Object data = envelope.opt("data");
+            if (data instanceof JSONObject) {
+                return (JSONObject) data;
+            }
+            if (data instanceof String) {
+                String text = (String) data;
+                if (!text.isEmpty()) {
+                    return new JSONObject(text);
+                }
+            }
+            return null;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 收获-查地址（XR sa [35]）：Mtop {@code mtop.tmall.farm.orchard.extra.set}，
+     * bizCode=additionalInfo，bizParam={"action":"exchangePageExtraInfo","petId":""}，
+     * Referer 为兑换页，GET。调用方用 {@link #parseMtopData} 解包后取
+     * {@code addressInfo.areaId}。
+     */
+    public static String exchangePageExtraInfo() {
+        try {
+            JSONObject data = new JSONObject();
+            data.put("bizCode", "additionalInfo");
+            data.put("bizParam", "{\"action\":\"exchangePageExtraInfo\",\"petId\":\"\"}");
+            JSONObject headers = new JSONObject();
+            headers.put("Referer", EXCHANGE_REFERER);
+            return MtopCaller.call(ApplicationHook.getClassLoader(),
+                    "mtop.tmall.farm.orchard.extra.set", data.toString(),
+                    headers.toString(), false, false, 15000);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 收获-初始化兑换页（XR sa [35]）：{@code plantTree.exchangePageInit}，
+     * 体 {petId:"", bizCode:"tmallfarm"}。判 {@code succeed}，取
+     * {@code model.tabList} 里第一个 {@code goodsStatus=='OK'} 的项的 petId。
+     */
+    public static String exchangePageInit() {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("petId", "");
+            body.put("bizCode", "tmallfarm");
+            return plantTree("plantTree.exchangePageInit", body);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 收获-兑换提交（XR sa [35]）：{@code plantTree.exchangePart}，
+     * 体 {bizCode:"tmallfarm", subCode:"bidExchangeOnline", code:"exchange",
+     * areaId, bizId:petId}。判 {@code succeed}。
+     * <p>兑换是否真的执行/发货未证实（全量抓包 0 条 exchange 记录）——只按代码实现，
+     * 不作断言；收获开关默认关、首轮只记日志。
+     */
+    public static String exchangePart(String areaId, String petId) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("bizCode", "tmallfarm");
+            body.put("subCode", "bidExchangeOnline");
+            body.put("code", "exchange");
+            body.put("areaId", areaId == null ? "" : areaId);
+            body.put("bizId", petId == null ? "" : petId);
+            return plantTree("plantTree.exchangePart", body);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 种下-新路查表（XR Ya [37]）：{@code plantTree.seedListV2}，
+     * 体 {page:0, tabCode:"TAB_TWENTY_SELECT", filterTag:"default",
+     * activityId:"606204540179", priceRange:"TWENTY_VALUE",
+     * pvuuid: Date.now()+"_TAB_TWENTY_SELECT_default", from:"tmall_farm_shouye"}。
+     * 取 {@code model.seedList} 里第一个 {@code goodsStatus=='OK'} 的种子。
+     */
+    public static String seedListV2() {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("page", 0);
+            body.put("tabCode", "TAB_TWENTY_SELECT");
+            body.put("filterTag", "default");
+            body.put("activityId", "606204540179");
+            body.put("priceRange", "TWENTY_VALUE");
+            body.put("pvuuid", System.currentTimeMillis() + "_TAB_TWENTY_SELECT_default");
+            body.put("from", "tmall_farm_shouye");
+            return plantTree("plantTree.seedListV2", body);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 种下-新路种（XR Ya [37]）：{@code plantTree.plant}，
+     * 体 {plantType:"ITEM", seedCode, hdFrom:"tmall_farm_shouye"}。判 {@code succeed}。
+     */
+    public static String plantTreePlant(String seedCode) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("plantType", "ITEM");
+            body.put("seedCode", seedCode == null ? "" : seedCode);
+            body.put("hdFrom", "tmall_farm_shouye");
+            return plantTree("plantTree.plant", body);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 换种-查表（XR yb [106]）：{@code plantTree.changeSeedList}，
+     * 体 {pvuuid: Date.now(), deliveryCode, page:0}。
+     * deliveryCode 原值照传（'farmPlant20' / 'farmPlant10'），档位以实测为准，不猜。
+     */
+    public static String changeSeedList(String deliveryCode) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("pvuuid", System.currentTimeMillis());
+            body.put("deliveryCode", deliveryCode == null ? "" : deliveryCode);
+            body.put("page", 0);
+            return plantTree("plantTree.changeSeedList", body);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 换种-弹窗（XR yb [106]）：{@code plantTree.changeSeedPop}，
+     * 体 {plantId:"SP_2025", hdFrom:"tmall_farm_shouye", seedCode, plantType:"ITEM"}。
+     * 取 {@code model.newTreeInfo} / {@code model.preTreeInfo}。
+     */
+    public static String changeSeedPop(String seedCode) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("plantId", "SP_2025");
+            body.put("hdFrom", "tmall_farm_shouye");
+            body.put("seedCode", seedCode == null ? "" : seedCode);
+            body.put("plantType", "ITEM");
+            return plantTree("plantTree.changeSeedPop", body);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 换种-换种（XR yb [106]）：{@code plantTree.changeSeed}，与 changeSeedPop 同体。
+     * 判 {@code succeed}。
+     */
+    public static String changeSeed(String seedCode) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("plantId", "SP_2025");
+            body.put("hdFrom", "tmall_farm_shouye");
+            body.put("seedCode", seedCode == null ? "" : seedCode);
+            body.put("plantType", "ITEM");
+            return plantTree("plantTree.changeSeed", body);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 组队-建队（XR ta [57]）：{@code com.alipay.antfarm.orchardCreateTeam}，
+     * 体 {"teamName":设置, "teamType":设置} + F() + G()。
+     * XR 写死 "同心协力好朋友"/"friend"；mod 用设置（默认家人队 family，11-30 实测证实可用）。
+     */
+    public static String orchardCreateTeam(String teamName, String teamType) {
+        String name = teamName == null ? "" : StringUtil.escapeJson(teamName);
+        String type = teamType == null || teamType.isEmpty() ? "family" : teamType;
+        String args = "[{\"teamName\":\"" + name + "\",\"teamType\":\"" + type + "\"" + G_FALLBACK + "," + F_FIELDS + "}]";
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardCreateTeam", args);
+    }
+
+    /**
+     * 组队-邀请（XR hb [54]）：{@code com.alipay.antfarm.orchardStartInvite}，
+     * 体只有 F() + G()，无好友参数。取返回 {@code taobaoData.inviteCode}。
+     * 每次 StartInvite 产生一个新码。
+     */
+    public static String orchardStartInvite() {
+        String args = "[{" + F_FIELDS + G_FALLBACK + "}]";
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardStartInvite", args);
+    }
+
+    /**
+     * 组队-加入（XR ta [57]）：{@code com.alipay.antfarm.orchardJoinTeam}，
+     * 体 {"inviteCode": JSON.stringify(String(inviteCode))} + G() + F()。
+     */
+    public static String orchardJoinTeam(String inviteCode) {
+        String code = inviteCode == null ? "" : inviteCode;
+        String args = "[{\"inviteCode\":\"" + StringUtil.escapeJson(code) + "\"" + G_FALLBACK + "," + F_FIELDS + "}]";
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardJoinTeam", args);
     }
 
 }

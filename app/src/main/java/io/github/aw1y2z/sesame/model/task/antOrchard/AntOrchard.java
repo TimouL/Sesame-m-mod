@@ -18,6 +18,7 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
+import io.github.aw1y2z.sesame.data.modelFieldExt.StringModelField;
 import io.github.aw1y2z.sesame.model.task.antGame.GameTask;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameTaskTable;
@@ -68,6 +69,13 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField activityFertilizerExpand;
 
     private BooleanModelField orchardPlantNew;
+    private BooleanModelField orchardHarvest;
+    private BooleanModelField orchardAutoChangeSeed;
+    private ChoiceModelField orchardTeamMode;
+    private SelectModelField orchardTeamInviteList;
+    private SelectModelField orchardTeamAcceptList;
+    private StringModelField orchardTeamName;
+    private ChoiceModelField orchardTeamType;
     private BooleanModelField drawGameCenterAward;
     private BooleanModelField receiveOrchardGameStay;
     private ChoiceModelField driveAnimalType;
@@ -81,6 +89,9 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField AutoOrchardChouChouLeTaskList;
     private SelectModelField OrchardChouChouLeTaskList;
     private static int fertilizerProgress = 0;
+
+    /** 本次施肥响应的 canExchange（新鲜值，供浇后复查 afterSpreadCheck 用）。 */
+    private static boolean lastSpreadCanExchange = false;
 
     /** 本次施肥是否用一键5次批量（由 canSpreadManure 判定，doSpreadManure 消费） */
     private static boolean spreadUseBatchThisTime = false;
@@ -121,6 +132,55 @@ public class AntOrchard extends ModelTask {
     private static final String XLIGHT_SPACE_CODE_EXPAND_FEEDS = "BABA_FARM_EXPAND_FEEDS";
     /** 丰收扩展每轮最多 create 会话数（XR 每天固定 5 次，留余量防空转）。 */
     private static final int MAX_XLIGHT_EXPAND_SESSIONS = 10;
+
+    /* ============ 种子生命周期 + 自动合种（0.1884，照 XR AntOrchard.js） ============ */
+
+    /** 自动合种模式（orchardTeamMode 的 Choice 下标）：0 关、1 队长、2 队员。 */
+    private static final int TEAM_MODE_OFF = 0;
+    private static final int TEAM_MODE_CAPTAIN = 1;
+    private static final int TEAM_MODE_MEMBER = 2;
+    private static final String[] TEAM_MODE_NAMES = {"关", "队长", "队员"};
+    /** 队伍类型（orchardTeamType 的 Choice 下标）：0 家人 family、1 朋友 friend。 */
+    private static final String[] TEAM_TYPE_NAMES = {"家人", "朋友"};
+    private static final String[] TEAM_TYPE_VALUES = {"family", "friend"};
+    /** 队长邀请队员名单上限（队容量 5 = 1 队长 + 4 队员）；接受邀请名单不限。 */
+    private static final int TEAM_INVITE_LIST_MAX = 4;
+    /** 队长补充写 JSON 的间隔：邀请码约 2.5 小时后仍可用，2 小时重发一次。 */
+    private static final long TEAM_INVITE_REFRESH_MILLIS = 2L * 60 * 60 * 1000;
+    /** 自动换种阈值（XR ua [105]）：110000 = 12 级 0%，113000 = 12 级 30%（10000/级）。 */
+    private static final int CHANGE_SEED_TOTAL_LOW = 110000;
+    private static final int CHANGE_SEED_TOTAL_HIGH = 113000;
+    /** 自动换种档位分界（XR ua [105]）：seedValueNum < 20 走 farmPlant20，>= 20 走 farmPlant10。 */
+    private static final int CHANGE_SEED_VALUE_SPLIT = 20;
+    /** 兑换页无可兑换商品时的默认 petId（XR sa [35] 写死）。 */
+    private static final String EXCHANGE_DEFAULT_PET_ID = "111235894000";
+
+    /** 本轮是否已因收获失败停轮（XR oa/va：sa 失败即停轮，不浇水；任务已跑完，不跳过任务）。 */
+    private static boolean harvestFailedThisRound = false;
+    /** 自动换种每轮标志（XR ua 的 ja/ka，_eval_ 每轮初始化 false）。 */
+    private static boolean changeSeedLowDoneThisRound = false;
+    private static boolean changeSeedHighDoneThisRound = false;
+    /** 本轮 Gitee JSON 是否已写过（队长补充规则：每轮最多写一次）。 */
+    private static boolean teamJsonWrittenThisRound = false;
+    /** 本轮是否已重新种下（Ya 成功后）：新种子的档位/进度未知，ua 本轮不再触发（防旧数据误判）。 */
+    private static boolean treeReplantedThisRound = false;
+
+    /** 本轮 orchardIndex 的果树快照（handleTaobaoData 解析，见 parseTaobaoDataSnapshot）。 */
+    private static boolean treeCanExchange = false;
+    private static String treeSeedName = "";
+    private static String treeSeedSubTitle = "";
+    private static int treeStageLevel = 0;
+    private static int treeTotalValue = 0;
+    private static int treeSeedValueNum = -1;
+    private static boolean treeHasSeed = false;
+    /** 队伍状态（G5 db，见 computeTeamPresence）： */
+    private static boolean teamInTeam = false;
+    /** D 门（XR db 的 isLeader 字段，实为「本人在不在这棵树上」）：teamMembers 非数组时恒真。 */
+    private static boolean teamD = true;
+    private static int teamMemberCount = 0;
+    private static String teamId = "";
+    private static String teamName = "";
+    private static String teamTypeCode = "";
 
     /**
      * XR U [61] 的 kb 入口写死表（0.1882，照 AntOrchard.js _eval_ 行 467–546）：
@@ -176,6 +236,30 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "500", true));
         modelFields.addField(activityFertilizer1000 = new BooleanModelField("activityFertilizer1000", "1000", true));
         modelFields.addField(activityFertilizerExpand = new BooleanModelField("activityFertilizerExpand", "丰收扩展", true));
+        // 0.1884 种子生命周期 + 自动合种（照 XR AntOrchard.js；收获/种下开关是 mod 的安全设计，
+        // XR 本身没有这两个开关——树熟了就收、收完就种，只受总开关控制）。
+        modelFields.addField(orchardHarvest = new BooleanModelField("orchardHarvest", "收获 | 开启", false)
+                .setDescription("树到可兑换时自动收获（sa）。默认关，首轮只记日志不自动收。兑换是否真的发货未证实（全量抓包 0 条 exchange 记录）。"));
+        modelFields.addField(orchardPlantNew = new BooleanModelField("orchardPlantNew", "种下 | 开启", false)
+                .setDescription("收完后种新种子（Ya）；树为空时也种。默认关，等看过一轮再定。"));
+        modelFields.addField(orchardAutoChangeSeed = new BooleanModelField("orchardAutoChangeSeed", "自动换种 | 开启", false)
+                .setDescription("对应 XR 开关 50019：先种 30 档到 12 级 30% 时自动换种成 20 档（代码比描述低一档，按代码实现，档位以实测为准）；也控制种下走新路还是老路。"));
+        modelFields.addField(orchardTeamMode = new ChoiceModelField("orchardTeamMode", "自动合种 | 模式", TEAM_MODE_OFF, TEAM_MODE_NAMES)
+                .setDescription("按账号设：关=不组队；队长=建队、定向邀请、把队伍 id/邀请码写进 Gitee 私有库；队员=从私有库取码、接受邀请进队。"));
+        // 邀请/接受名单的 dependsOn 只能表达「模式≠关」（框架的 CHOICE 父激活条件是值≠默认值，
+        // 区分不了队长/队员）；运行时队长分支只读邀请名单、队员分支只读接受名单，见 runTeamFlow。
+        modelFields.addField(orchardTeamInviteList = new SelectModelField("orchardTeamInviteList", "合种 | 邀请队员名单", new LinkedHashSet<>(), AlipayUser::getList)
+                .setDependsOn("orchardTeamMode")
+                .setDescription("队长模式用：固定邀请的队员（队容量 5，最多 4 人，运行时只取前 4）。StartInvite 本身没有好友参数，定向靠私有库 + 队员侧接受名单保证。"));
+        modelFields.addField(orchardTeamAcceptList = new SelectModelField("orchardTeamAcceptList", "合种 | 接受邀请名单", new LinkedHashSet<>(), AlipayUser::getList)
+                .setDependsOn("orchardTeamMode")
+                .setDescription("队员模式用：只接受名单里的人的邀请（按邀请人 id 校验）；名单为空时不加入。"));
+        modelFields.addField(orchardTeamName = new StringModelField("orchardTeamName", "合种 | 队伍名", "相亲相爱一家人")
+                .setDependsOn("orchardTeamMode")
+                .setDescription("队长建队用；默认「相亲相爱一家人」（家人队）。"));
+        modelFields.addField(orchardTeamType = new ChoiceModelField("orchardTeamType", "合种 | 队伍类型", 0, TEAM_TYPE_NAMES)
+                .setDependsOn("orchardTeamMode")
+                .setDescription("家人=family（11-30 实测证实）、朋友=friend（XR 代码证实）。"));
         modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "农场乐园 | 游戏宝箱", true));
         modelFields.addField(receiveOrchardGameStay = new BooleanModelField("receiveOrchardGameStay", "游戏时长任务 | 开启", false));
         //modelFields.addField(driveAnimalType = new ChoiceModelField("driveAnimalType", "驱赶小鸡 | 动作", DriveAnimalType.NONE, DriveAnimalType.nickNames));
@@ -206,6 +290,13 @@ public class AntOrchard extends ModelTask {
     public void run() {
         try {
             userId = UserIdMap.getCurrentUid();
+            // 0.1884：本轮生命周期标志清零（必须在 checkOrchardOpen 之前——生命周期步骤在
+            // checkOrchardOpen 内跑，resetRoundCounters 在它之后，会把标志清掉）。
+            harvestFailedThisRound = false;
+            changeSeedLowDoneThisRound = false;
+            changeSeedHighDoneThisRound = false;
+            teamJsonWrittenThisRound = false;
+            treeReplantedThisRound = false;
             if (!checkOrchardOpen()) {
                 return;
             }
@@ -234,9 +325,13 @@ public class AntOrchard extends ModelTask {
                 orchardIndexFeedsTask();
             }
 
-            // 执行施肥逻辑
+            // 执行施肥逻辑（XR oa/va：收获失败即停轮，不浇水；任务已跑完，不跳过任务）
             if (orchardSpreadManure.getValue()) {
-                orchardSpreadManure();
+                if (harvestFailedThisRound) {
+                    Log.farm("农场收获⏭️本轮停轮#收获失败，不施肥");
+                } else {
+                    orchardSpreadManure();
+                }
             }
 
             // 好友助力
@@ -776,6 +871,12 @@ public class AntOrchard extends ModelTask {
             // 处理回访/浏览奖励：官方每次进农场都会调一次；
             // 不再加"每日一次"标记——首调可能在奖励还没产生时就把当天标记掉，反而漏领
             receiveOrchardVisitAward();
+
+            // 0.1884 种子生命周期 + 自动合种（XR oa [12] 的顺序：ra 的 xa/金蛋/回访跑完之后，
+            // 再进 canExchange 分支；仍在 checkOrchardOpen 内、handleTaobaoData 之后）。
+            // 收获失败只置 harvestFailedThisRound（run 里跳过施肥），不返回 false——
+            // XR 的 oa 里任务（ra）已在收获检查之前跑完，失败不能倒扣任务。
+            runSeedLifecycle();
 
             return true;
         } catch (Throwable t) {
@@ -1655,21 +1756,653 @@ public class AntOrchard extends ModelTask {
      */
     private void handleTaobaoData(String taobaoData) {
         try {
-            JSONObject jo = new JSONObject(taobaoData);
-            JSONObject plantInfo = jo.getJSONObject("gameInfo").getJSONObject("plantInfo");
-            JSONObject seedStage = plantInfo.getJSONObject("seedStage");
-
+            parseTaobaoDataSnapshot(taobaoData);
             // 检查是否可兑换
-            if (plantInfo.getBoolean("canExchange")) {
+            if (treeCanExchange) {
                 Log.i("农场果树似乎可以兑换了！");
                 Toast.show("芭芭农场果树似乎可以兑换了！");
             }
-            // 更新施肥进度
-            if (seedStage.has("totalValue")) {
-                fertilizerProgress = seedStage.getInt("totalValue");
-            }
         } catch (Throwable t) {
             Log.err(TAG, "handleTaoBaoData err:", t);
+        }
+    }
+
+    /**
+     * 0.1884：解析 orchardIndex 的 taobaoData，填本轮果树快照 + 队伍状态（G5 db）。
+     * 防御式解析：任一字段缺失只留默认值，不抛异常（树为空时 seedStage 本来就没有）。
+     * 调用方注意：本方法先清零再解析——只在拿到有效 taobaoData 时调（验证失败时不碰快照）。
+     */
+    private void parseTaobaoDataSnapshot(String taobaoData) {
+        // 先清零，防上一轮残留（orchardIndex 失败/树被收走时快照不能是旧值）。
+        treeCanExchange = false;
+        treeSeedName = "";
+        treeSeedSubTitle = "";
+        treeStageLevel = 0;
+        treeTotalValue = 0;
+        treeSeedValueNum = -1;
+        treeHasSeed = false;
+        teamInTeam = false;
+        teamD = true;
+        teamMemberCount = 0;
+        teamId = "";
+        teamName = "";
+        teamTypeCode = "";
+        try {
+            if (taobaoData == null || taobaoData.isEmpty()) {
+                return;
+            }
+            JSONObject jo = new JSONObject(taobaoData);
+            JSONObject gameInfo = jo.optJSONObject("gameInfo");
+            if (gameInfo == null) {
+                return;
+            }
+            JSONObject plantInfo = gameInfo.optJSONObject("plantInfo");
+            if (plantInfo != null) {
+                treeCanExchange = plantInfo.optBoolean("canExchange", false);
+                JSONObject seedStage = plantInfo.optJSONObject("seedStage");
+                if (seedStage != null) {
+                    treeHasSeed = true;
+                    treeSeedName = seedStage.optString("seedName", "");
+                    treeSeedSubTitle = seedStage.optString("seedSubTitle", "");
+                    treeStageLevel = seedStage.optInt("stageLevel", 0);
+                    if (seedStage.has("totalValue")) {
+                        // 更新施肥进度（原 handleTaobaoData 的行为）。
+                        treeTotalValue = seedStage.optInt("totalValue", 0);
+                        fertilizerProgress = treeTotalValue;
+                    }
+                    treeSeedValueNum = seedStage.optInt("seedValueNum", -1);
+                }
+            }
+            computeTeamPresence(gameInfo);
+        } catch (Throwable t) {
+            Log.err(TAG, "parseTaobaoDataSnapshot err:", t);
+        }
+    }
+
+    /**
+     * 0.1884 G5：队伍状态 db [50]（XR AntOrchard.js 行 3360–3440）。
+     * <p>XR 的算法：members = bb(teamMembers)（数组时逐个取 alipayId/role，非数组时返回 [] 且
+     * D=true）；presence = members.length > 0 ? ACTIVE : ABSENT；inTeam = members.length > 0；
+     * isLeader = D（字段名误导——置位条件只是「本人在成员列表里」，不是队长判断）。
+     * <p><b>与 XR 字面实现的一处偏差（有实证）：</b>服务端从不在 orchardIndex 里发 teamMembers——
+     * 4 次独立抓包（午夜泰君 3 次 + 17:31 天天2）teamPlantInfo 里都没有该字段，按字面算 inTeam
+     * 恒为 false（天天2 明明在队里）。mod 的 inTeam 改用响应里实际有的信号：
+     * teamId 非空 或 plantMode=='team' 或 plantInfo.teamPlant==true。
+     * D 门照 XR bb 原样：teamMembers 非数组 → true；是数组 → 本人在列表里才真。
+     * memberCount：teamMembers 在时用其实长；不在时用 partnerList 长度 + 1（自己）。
+     */
+    private void computeTeamPresence(JSONObject gameInfo) {
+        teamInTeam = false;
+        teamD = true;
+        teamMemberCount = 0;
+        teamId = "";
+        teamName = "";
+        teamTypeCode = "";
+        try {
+            if (gameInfo == null) {
+                return;
+            }
+            JSONObject teamPlantInfo = gameInfo.optJSONObject("teamPlantInfo");
+            JSONObject plantInfo = gameInfo.optJSONObject("plantInfo");
+            boolean teamPlant = plantInfo != null && plantInfo.optBoolean("teamPlant", false);
+            if (teamPlantInfo == null) {
+                teamInTeam = teamPlant;
+                return;
+            }
+            teamId = teamPlantInfo.optString("teamId", "");
+            teamName = teamPlantInfo.optString("teamName", "");
+            teamTypeCode = teamPlantInfo.optString("teamTypeCode", "");
+            String plantMode = teamPlantInfo.optString("plantMode", "");
+            // inTeam：响应里实际有的信号（见上文偏差说明）。
+            teamInTeam = !teamId.isEmpty() || "team".equals(plantMode) || teamPlant;
+            // D 门 + memberCount：teamMembers 在时按 XR [47]/bb 原样算。
+            JSONArray members = teamPlantInfo.optJSONArray("teamMembers");
+            if (members != null) {
+                teamD = false;
+                int count = 0;
+                for (int i = 0; i < members.length(); i++) {
+                    JSONObject m = members.optJSONObject(i);
+                    if (m == null) {
+                        continue;
+                    }
+                    String alipayId = m.optString("alipayId", "");
+                    if (alipayId.isEmpty()) {
+                        continue;
+                    }
+                    count++;
+                    if (alipayId.equals(userId)) {
+                        teamD = true;
+                    }
+                }
+                teamMemberCount = count;
+            } else {
+                // teamMembers 非数组 → D=true（XR bb）；人数用 partnerList + 自己估算。
+                teamD = true;
+                JSONArray partners = teamPlantInfo.optJSONArray("partnerList");
+                teamMemberCount = teamInTeam ? (partners == null ? 1 : partners.length() + 1) : 0;
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "computeTeamPresence err:", t);
+        }
+    }
+
+    /** 取响应里的 taobaoData（可能是对象或 JSON 串），解析后返回；取不到返回 null。 */
+    private static JSONObject optTaobaoData(JSONObject resp) {
+        if (resp == null) {
+            return null;
+        }
+        JSONObject td = resp.optJSONObject("taobaoData");
+        if (td != null) {
+            return td;
+        }
+        String text = resp.optString("taobaoData", "");
+        if (text.isEmpty()) {
+            return null;
+        }
+        try {
+            return new JSONObject(text);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 取 seedList 里第一个 goodsStatus=='OK' 的种子（XR Ya/yb 的 find 写法）；无则 null。 */
+    private static JSONObject firstOkSeed(JSONArray seedList) {
+        if (seedList == null) {
+            return null;
+        }
+        for (int i = 0; i < seedList.length(); i++) {
+            JSONObject seed = seedList.optJSONObject(i);
+            if (seed != null && "OK".equals(seed.optString("goodsStatus", ""))) {
+                return seed;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 0.1884 种子生命周期（XR oa [12] 的 canExchange 分支；va [32] 的浇后复查由施肥循环负责）。
+     * 顺序：组队（ta/db）→ 收获（sa）→ 种下（Ya）/ 自动换种（ua）。
+     * 收获失败 → 置 harvestFailedThisRound 并立即返回（不种、不换种、不浇水；但组队已在收获
+     * 之前跑完——它读的是同一份 orchardIndex，与 sa 结果无关）。
+     */
+    private void runSeedLifecycle() {
+        try {
+            // 组队（只在不在队里、且模式开时跑；已在队里时队长按需补写 JSON）。
+            runTeamFlow();
+            if (harvestFailedThisRound) {
+                return;
+            }
+            // 树为空：XR 的 oa 记「未种果树！」；mod 有种下开关时尝试种。
+            if (!treeHasSeed) {
+                Log.farm("农场🌳未种果树");
+                if (orchardPlantNew != null && orchardPlantNew.getValue()) {
+                    plantNewSeed();
+                }
+                return;
+            }
+            if (treeCanExchange) {
+                // 收获分支：XR 的真分支不调 ua。
+                if (orchardHarvest == null || !orchardHarvest.getValue()) {
+                    Log.farm("农场收获⏭️可兑换[" + treeSeedName + "]#收获开关未开，仅记录");
+                    return;
+                }
+                if (!harvestTree()) {
+                    harvestFailedThisRound = true;
+                    Log.farm("农场收获⏭️本轮停轮#收获失败");
+                    return;
+                }
+                // 收完立即种（XR sa 成功后直接调 Ya）。
+                if (orchardPlantNew != null && orchardPlantNew.getValue()) {
+                    plantNewSeed();
+                } else {
+                    Log.farm("农场种下⏭️已收获#种下开关未开，仅记录");
+                }
+                return;
+            }
+            // 未到可兑换：自动换种检查（XR oa 的 !canExchange 分支）。
+            checkAutoChangeSeed();
+        } catch (Throwable t) {
+            Log.err(TAG, "runSeedLifecycle err:", t);
+        }
+    }
+
+    /**
+     * 0.1884 G1 收获 sa [35]（4 步，照原文）：
+     * mtop extra.set 查地址 → exchangePageInit → 取 tabList 里 goodsStatus=='OK' 的 petId
+     * （无则默认 111235894000）→ exchangePart(code:"exchange")。
+     * 成功返回 true；任一步失败返回 false（调用方置停轮标志）。
+     * 兑换是否真的执行/发货未证实——只按代码实现，不作断言。
+     */
+    private boolean harvestTree() {
+        try {
+            String displayName = treeSeedSubTitle + treeSeedName;
+            Log.farm("农场收获[" + displayName + "]");
+            // 1. 查地址
+            String extraResp = AntOrchardRpcCall.exchangePageExtraInfo();
+            JSONObject extra = AntOrchardRpcCall.parseMtopData(extraResp);
+            if (extra == null) {
+                Log.farm("农场收获⏭️失败#查地址无响应");
+                return false;
+            }
+            JSONObject addressInfo = extra.optJSONObject("addressInfo");
+            String areaId = addressInfo == null ? "" : addressInfo.optString("areaId", "");
+            // 2. 初始化兑换页
+            String initResp = AntOrchardRpcCall.exchangePageInit();
+            JSONObject init = AntOrchardRpcCall.parseMtopData(initResp);
+            if (init == null || !init.optBoolean("succeed", false)) {
+                Log.farm("农场收获⏭️失败#初始化兑换页");
+                return false;
+            }
+            // 3. 取可兑换商品的 petId
+            String petId = EXCHANGE_DEFAULT_PET_ID;
+            JSONObject model = init.optJSONObject("model");
+            JSONArray tabList = model == null ? null : model.optJSONArray("tabList");
+            if (tabList != null) {
+                for (int i = 0; i < tabList.length(); i++) {
+                    JSONObject tab = tabList.optJSONObject(i);
+                    if (tab != null && "OK".equals(tab.optString("goodsStatus", ""))) {
+                        String id = tab.optString("petId", "");
+                        if (!id.isEmpty()) {
+                            petId = id;
+                        }
+                        break;
+                    }
+                }
+            }
+            // 4. 提交兑换
+            String partResp = AntOrchardRpcCall.exchangePart(areaId, petId);
+            JSONObject part = AntOrchardRpcCall.parseMtopData(partResp);
+            if (part == null || !part.optBoolean("succeed", false)) {
+                Log.farm("农场收获⏭️失败#提交兑换");
+                return false;
+            }
+            Log.farm("农场收获✅[" + displayName + "]");
+            return true;
+        } catch (Throwable t) {
+            Log.err(TAG, "harvestTree err:", t);
+            return false;
+        }
+    }
+
+    /**
+     * 0.1884 G2 种下 Ya [37]：ia（自动换种开关）真走新路、假走老路，二选一，不是先后。
+     * 新路：seedListV2 → model.seedList 里第一个 goodsStatus=='OK' → plantTree.plant。
+     * 老路：orchardSeedList → 取 [0] 的 seedCode → orchardSelectSeed。
+     * 成功记「种下[<title>]」，并置 treeReplantedThisRound（新种子状态未知，ua 本轮停）。
+     */
+    private boolean plantNewSeed() {
+        try {
+            boolean useNewPath = orchardAutoChangeSeed != null && orchardAutoChangeSeed.getValue();
+            if (useNewPath) {
+                String listResp = AntOrchardRpcCall.seedListV2();
+                JSONObject list = AntOrchardRpcCall.parseMtopData(listResp);
+                JSONObject model = list == null ? null : list.optJSONObject("model");
+                JSONArray seedList = model == null ? null : model.optJSONArray("seedList");
+                JSONObject seed = firstOkSeed(seedList);
+                if (seed == null) {
+                    Log.farm("农场种下⏭️失败#新路无可种种子");
+                    return false;
+                }
+                String seedCode = seed.optString("seedCode", "");
+                String title = seed.optString("title", seedCode);
+                String plantResp = AntOrchardRpcCall.plantTreePlant(seedCode);
+                JSONObject plant = AntOrchardRpcCall.parseMtopData(plantResp);
+                if (plant == null || !plant.optBoolean("succeed", false)) {
+                    Log.farm("农场种下⏭️失败#新路种下");
+                    return false;
+                }
+                Log.farm("农场种下[" + title + "]");
+                treeReplantedThisRound = true;
+                return true;
+            }
+            // 老路
+            String listResp = AntOrchardRpcCall.orchardSeedList();
+            if (listResp == null || listResp.isEmpty()) {
+                Log.farm("农场种下⏭️失败#老路查表无响应");
+                return false;
+            }
+            JSONObject listJo = new JSONObject(listResp);
+            JSONObject taobaoData = optTaobaoData(listJo);
+            JSONArray seedList = taobaoData == null ? null : taobaoData.optJSONArray("seedList");
+            // XR 的 Ya 老路取 seedList[0]（不按 goodsStatus 过滤），与 H() 解析一致。
+            if (seedList == null || seedList.length() == 0) {
+                Log.farm("农场种下⏭️失败#老路无可种种子");
+                return false;
+            }
+            JSONObject seed = seedList.optJSONObject(0);
+            if (seed == null) {
+                Log.farm("农场种下⏭️失败#老路无可种种子");
+                return false;
+            }
+            String seedCode = seed.optString("seedCode", "");
+            String title = seed.optString("seedTitle", seedCode);
+            String subTitle = seed.optString("seedSubTitle", "");
+            String selectResp = AntOrchardRpcCall.orchardSelectSeed(seedCode);
+            if (selectResp == null || selectResp.isEmpty()) {
+                Log.farm("农场种下⏭️失败#老路选种无响应");
+                return false;
+            }
+            JSONObject selectJo = new JSONObject(selectResp);
+            if (!MessageUtil.checkResultCode(TAG, selectJo)) {
+                Log.farm("农场种下⏭️失败#老路选种");
+                return false;
+            }
+            Log.farm("农场种下[" + subTitle + title + "]");
+            treeReplantedThisRound = true;
+            return true;
+        } catch (Throwable t) {
+            Log.err(TAG, "plantNewSeed err:", t);
+            return false;
+        }
+    }
+
+    /**
+     * 0.1884 G3 自动换种触发 ua [105]（照原文）：
+     * 开关开 + D 真；每轮标志 ja/ka 各只能触发一次。
+     * 分支一：totalValue < 110000（12级0%）且 seedValueNum < 20 且 !ja → yb('farmPlant20')。
+     * 分支二：seedValueNum >= 20 且 totalValue >= 113000（12级30%）且 !ka → yb('farmPlant10')。
+     * 新种子状态未知（本轮已重种）时不触发，防旧数据误判。
+     */
+    private void checkAutoChangeSeed() {
+        try {
+            if (orchardAutoChangeSeed == null || !orchardAutoChangeSeed.getValue()) {
+                return;
+            }
+            if (!teamD) {
+                Log.farm("农场换种⏭️不在队里不换种");
+                return;
+            }
+            if (treeReplantedThisRound || !treeHasSeed || treeSeedValueNum < 0) {
+                return;
+            }
+            int total = treeTotalValue;
+            int valueNum = treeSeedValueNum;
+            if (total < CHANGE_SEED_TOTAL_LOW && valueNum < CHANGE_SEED_VALUE_SPLIT && !changeSeedLowDoneThisRound) {
+                changeSeedLowDoneThisRound = true;
+                changeSeed("farmPlant20");
+                return;
+            }
+            if (valueNum >= CHANGE_SEED_VALUE_SPLIT && total >= CHANGE_SEED_TOTAL_HIGH && !changeSeedHighDoneThisRound) {
+                changeSeedHighDoneThisRound = true;
+                changeSeed("farmPlant10");
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "checkAutoChangeSeed err:", t);
+        }
+    }
+
+    /**
+     * 0.1884 G3 自动换种执行 yb [106]（4 步，照原文）：
+     * changeSeedList → model.seedList 里第一个 goodsStatus=='OK' → changeSeedPop
+     * （取 newTreeInfo/preTreeInfo）→ changeSeed（同体）→ 成功记「换种[原~lv级-进度->新~lv级-进度]」。
+     * deliveryCode 原值照传（'farmPlant20' / 'farmPlant10'），档位以实测为准，不猜。
+     */
+    private void changeSeed(String deliveryCode) {
+        try {
+            String listResp = AntOrchardRpcCall.changeSeedList(deliveryCode);
+            JSONObject list = AntOrchardRpcCall.parseMtopData(listResp);
+            JSONObject model = list == null ? null : list.optJSONObject("model");
+            JSONArray seedList = model == null ? null : model.optJSONArray("seedList");
+            JSONObject seed = firstOkSeed(seedList);
+            if (seed == null) {
+                Log.farm("农场换种⏭️失败#无可换种子[" + deliveryCode + "]");
+                return;
+            }
+            String seedCode = seed.optString("seedCode", "");
+            String popResp = AntOrchardRpcCall.changeSeedPop(seedCode);
+            JSONObject pop = AntOrchardRpcCall.parseMtopData(popResp);
+            JSONObject popModel = pop == null ? null : pop.optJSONObject("model");
+            if (popModel == null) {
+                Log.farm("农场换种⏭️失败#换种弹窗");
+                return;
+            }
+            JSONObject newTree = popModel.optJSONObject("newTreeInfo");
+            JSONObject preTree = popModel.optJSONObject("preTreeInfo");
+            if (newTree == null || preTree == null) {
+                Log.farm("农场换种⏭️失败#换种弹窗无树信息");
+                return;
+            }
+            String changeResp = AntOrchardRpcCall.changeSeed(seedCode);
+            JSONObject change = AntOrchardRpcCall.parseMtopData(changeResp);
+            if (change == null || !change.optBoolean("succeed", false)) {
+                Log.farm("农场换种⏭️失败#换种提交");
+                return;
+            }
+            int newLevel = newTree.optInt("level", 0);
+            int newProgress = newTree.optInt("progress", 0);
+            Log.farm("农场换种[" + preTree.optString("seedName", "") + "~lv" + preTree.optInt("level", 0)
+                    + "-" + preTree.optInt("progress", 0) + "->" + newTree.optString("seedName", "")
+                    + "~lv" + newLevel + "-" + newProgress + "]");
+            // 更新 z/v（XR yb 末尾）：z=(level-1)*totalProgress+progress，v=level。
+            int totalProgress = newTree.optInt("totalProgress", 10000);
+            treeTotalValue = (newLevel - 1) * totalProgress + newProgress;
+            fertilizerProgress = treeTotalValue;
+            treeStageLevel = newLevel;
+        } catch (Throwable t) {
+            Log.err(TAG, "changeSeed err:", t);
+        }
+    }
+
+    /**
+     * 0.1884 浇后复查（XR va [32]：每次施肥成功、totalValue 更新后；va 里的顺序是
+     * canExchange/sa 在前（偏移 513）、ua 在后（偏移 730），这里照这个顺序）。
+     * 收获失败返回 false（停掉本轮施肥循环）。
+     */
+    private boolean afterSpreadCheck() {
+        try {
+            // 可兑换检查：用本次施肥响应的 canExchange（新鲜值）。
+            if (lastSpreadCanExchange) {
+                if (orchardHarvest == null || !orchardHarvest.getValue()) {
+                    Log.farm("农场收获⏭️可兑换[" + treeSeedName + "]#收获开关未开，仅记录");
+                } else if (!harvestTree()) {
+                    harvestFailedThisRound = true;
+                    Log.farm("农场收获⏭️本轮停轮#收获失败");
+                    return false;
+                } else if (orchardPlantNew != null && orchardPlantNew.getValue()) {
+                    plantNewSeed();
+                } else {
+                    Log.farm("农场种下⏭️已收获#种下开关未开，仅记录");
+                }
+                return true;
+            }
+            // 未到可兑换：自动换种检查（XR va 的 ua 位置在 canExchange 检查之后）。
+            checkAutoChangeSeed();
+            return true;
+        } catch (Throwable t) {
+            Log.err(TAG, "afterSpreadCheck err:", t);
+            return true;
+        }
+    }
+
+    /**
+     * 0.1884 G4 组队 ta [57] / db [50]（队长/队员两分支，按账号的 orchardTeamMode 设置分流；
+     * XR 的 ta 由 eb [51] 按服务端快照决策并受开关 50017 门控，mod 改用设置项——这是 mod 侧设计）。
+     * 只在不在队里时跑；已在队里时队长按需补写 JSON（§2.1 补充规则）。
+     */
+    private void runTeamFlow() {
+        try {
+            Integer mode = orchardTeamMode == null ? null : orchardTeamMode.getValue();
+            if (mode == null || mode == TEAM_MODE_OFF) {
+                return;
+            }
+            if (teamInTeam) {
+                // 已在队里：队长补写 JSON（JSON 为空或码超 2 小时才重发，每轮最多写一次）。
+                if (mode == TEAM_MODE_CAPTAIN) {
+                    refreshCaptainRelayIfNeeded();
+                }
+                return;
+            }
+            if (mode == TEAM_MODE_CAPTAIN) {
+                runCaptainFlow();
+            } else if (mode == TEAM_MODE_MEMBER) {
+                runMemberFlow();
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "runTeamFlow err:", t);
+        }
+    }
+
+    /** 0.1884 G4 队长分支：建队 → orchardIndex 验证 → StartInvite → 写 Gitee JSON。 */
+    private void runCaptainFlow() {
+        try {
+            String name = orchardTeamName == null ? "" : orchardTeamName.getValue();
+            if (name == null || name.trim().isEmpty()) {
+                name = "相亲相爱一家人";
+            }
+            Integer typeIdx = orchardTeamType == null ? null : orchardTeamType.getValue();
+            String type = (typeIdx != null && typeIdx == 1) ? TEAM_TYPE_VALUES[1] : TEAM_TYPE_VALUES[0];
+            // 邀请名单（最多 4 人，运行时只取前 4；StartInvite 本身没有好友参数，名单是固定成员记录）。
+            Set<String> inviteList = orchardTeamInviteList == null ? null : orchardTeamInviteList.getValue();
+            int inviteCount = inviteList == null ? 0 : Math.min(inviteList.size(), TEAM_INVITE_LIST_MAX);
+            if (inviteList != null && inviteList.size() > TEAM_INVITE_LIST_MAX) {
+                Log.farm("合种⏭️邀请名单超 4 人#只取前 4 人");
+            }
+            Log.farm("合种队长#建队[" + name + "]#邀请名单[" + inviteCount + "]人");
+            String createResp = AntOrchardRpcCall.orchardCreateTeam(name.trim(), type);
+            if (createResp == null || createResp.isEmpty()) {
+                Log.farm("合种⏭️建队失败#无响应");
+                return;
+            }
+            JSONObject createJo = new JSONObject(createResp);
+            if (!MessageUtil.checkSuccess(TAG, createJo)) {
+                Log.farm("合种⏭️建队失败");
+                return;
+            }
+            // orchardIndex 验证（XR 的 ib 做法）：inTeam 真才算建队成功。
+            if (!refreshOrchardIndexSnapshot() || !teamInTeam) {
+                Log.farm("合种⏭️建队失败#验证未入队");
+                return;
+            }
+            Log.farm("合种✅已建队[" + teamName + "]");
+            startInviteAndUpload();
+        } catch (Throwable t) {
+            Log.err(TAG, "runCaptainFlow err:", t);
+        }
+    }
+
+    /** StartInvite 取码 → 写 Gitee JSON（队长）。未配置中转时只建队不上传，记一行。 */
+    private void startInviteAndUpload() {
+        try {
+            if (teamJsonWrittenThisRound) {
+                return;
+            }
+            String inviteResp = AntOrchardRpcCall.orchardStartInvite();
+            if (inviteResp == null || inviteResp.isEmpty()) {
+                Log.farm("合种⏭️邀请失败#无响应");
+                return;
+            }
+            JSONObject inviteJo = new JSONObject(inviteResp);
+            JSONObject td = optTaobaoData(inviteJo);
+            String inviteCode = td == null ? "" : td.optString("inviteCode", "");
+            if (inviteCode.isEmpty()) {
+                Log.farm("合种⏭️邀请失败#无邀请码");
+                return;
+            }
+            if (!GiteeTeamRelay.isConfigured()) {
+                Log.farm("合种⏭️中转未配置#已建队，邀请码未上传（请在配置页模块功能里填 Gitee 仓库与 Token）");
+                return;
+            }
+            teamJsonWrittenThisRound = true;
+            if (!GiteeTeamRelay.writeTeamJson(teamId, teamName, userId, inviteCode)) {
+                Log.farm("合种⏭️上传邀请码失败");
+            }
+            // writeTeamJson 成功时自己记「已上传邀请码」行。
+        } catch (Throwable t) {
+            Log.err(TAG, "startInviteAndUpload err:", t);
+        }
+    }
+
+    /** 队长已在队里时的补充规则（§2.1）：Gitee JSON 为空或码超 2 小时 → 重新 StartInvite + 写 JSON。 */
+    private void refreshCaptainRelayIfNeeded() {
+        try {
+            if (teamJsonWrittenThisRound || !GiteeTeamRelay.isConfigured()) {
+                return;
+            }
+            JSONObject team = GiteeTeamRelay.readTeamJson();
+            long updatedAt = team == null ? 0 : team.optLong(GiteeTeamRelay.KEY_UPDATED_AT, 0);
+            boolean stale = team == null || updatedAt <= 0
+                    || System.currentTimeMillis() - updatedAt > TEAM_INVITE_REFRESH_MILLIS;
+            if (!stale) {
+                return;
+            }
+            Log.farm("合种队长#邀请码过期或缺失，重新邀请");
+            startInviteAndUpload();
+        } catch (Throwable t) {
+            Log.err(TAG, "refreshCaptainRelayIfNeeded err:", t);
+        }
+    }
+
+    /** 0.1884 G4 队员分支：读 Gitee JSON → 校验接受名单 → JoinTeam → orchardIndex 验证。 */
+    private void runMemberFlow() {
+        try {
+            if (!GiteeTeamRelay.isConfigured()) {
+                Log.farm("合种⏭️中转未配置#无法取码（请在配置页模块功能里填 Gitee 仓库与 Token）");
+                return;
+            }
+            JSONObject team = GiteeTeamRelay.readTeamJson();
+            if (team == null) {
+                Log.farm("合种⏭️无可加入的队伍#中转无有效 JSON");
+                return;
+            }
+            String inviterId = team.optString(GiteeTeamRelay.KEY_INVITER_ID, "");
+            String inviteCode = team.optString(GiteeTeamRelay.KEY_INVITE_CODE, "");
+            String remoteTeamId = team.optString(GiteeTeamRelay.KEY_TEAM_ID, "");
+            // 定向的队员侧 enforcement：邀请人必须在接受邀请名单里；名单为空时不加入。
+            Set<String> acceptList = orchardTeamAcceptList == null ? null : orchardTeamAcceptList.getValue();
+            if (acceptList == null || acceptList.isEmpty()) {
+                Log.farm("合种⏭️接受邀请名单为空#不加入");
+                return;
+            }
+            if (!acceptList.contains(inviterId)) {
+                Log.farm("合种⏭️邀请人不在接受名单#不加入");
+                return;
+            }
+            Log.farm("合种队员#加入队伍[" + team.optString(GiteeTeamRelay.KEY_TEAM_NAME, remoteTeamId) + "]");
+            String joinResp = AntOrchardRpcCall.orchardJoinTeam(inviteCode);
+            if (joinResp == null || joinResp.isEmpty()) {
+                Log.farm("合种⏭️加入失败#无响应");
+                return;
+            }
+            JSONObject joinJo = new JSONObject(joinResp);
+            if (!MessageUtil.checkSuccess(TAG, joinJo)) {
+                Log.farm("合种⏭️加入失败");
+                return;
+            }
+            // orchardIndex 验证（XR 的 ib 做法）。验证失败时按 TEAM_JOIN_NOT_CONFIRMED 记。
+            if (!refreshOrchardIndexSnapshot() || !teamInTeam) {
+                Log.farm("合种⏭️加入失败#未确认（TEAM_JOIN_NOT_CONFIRMED）");
+                return;
+            }
+            Log.farm("合种✅已加入队伍");
+        } catch (Throwable t) {
+            Log.err(TAG, "runMemberFlow err:", t);
+        }
+    }
+
+    /**
+     * 重新拉 orchardIndex 并刷新快照（XR ta 的 ib 做法：建队/加入后验证 inTeam）。
+     * 返回拉取是否成功（响应可用）。验证失败时不碰快照（不把轮首的有效快照清掉）。
+     */
+    private boolean refreshOrchardIndexSnapshot() {
+        try {
+            String resp = AntOrchardRpcCall.orchardIndex();
+            if (resp == null || resp.isEmpty()) {
+                return false;
+            }
+            JSONObject jo = new JSONObject(resp);
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return false;
+            }
+            if (!jo.has("taobaoData")) {
+                return false;
+            }
+            // 只刷新快照，不重复 Toast（handleTaobaoData 的 Toast 只在轮首跑一次）。
+            parseTaobaoDataSnapshot(jo.optString("taobaoData", ""));
+            return true;
+        } catch (Throwable t) {
+            Log.err(TAG, "refreshOrchardIndexSnapshot err:", t);
+            return false;
         }
     }
 
@@ -1704,6 +2437,11 @@ public class AntOrchard extends ModelTask {
                         // 执行施肥
                         if (doSpreadManure(scene)) {
                             hasSpread = true;
+                            // 0.1884：浇后复查（XR va [32]：每次施肥成功、totalValue 更新后）。
+                            // 收获失败 → 停掉本轮施肥循环（XR va：sa 失败即 return）。
+                            if (!afterSpreadCheck()) {
+                                return;
+                            }
                             break;
                         }
                     }
@@ -1757,6 +2495,9 @@ public class AntOrchard extends ModelTask {
             }
 
             JSONObject taobaoData = new JSONObject(jo.getString("taobaoData"));
+            // 0.1884：本次施肥响应的 canExchange（新鲜值，供浇后复查用；41 次午夜抓包里
+            // taobaoData 顶层就有 canExchange）。
+            lastSpreadCanExchange = taobaoData.optBoolean("canExchange", false);
             int cost = taobaoData.getInt("currentCost");
             boolean batch = spreadUseBatchThisTime;
             Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g肥料]"
@@ -1775,6 +2516,8 @@ public class AntOrchard extends ModelTask {
                     Status.flagToday("spreadManureLimit:" + sceneName, userId);
                 }
                 fertilizerProgress = newProgress;
+                // 0.1884：同步快照的 totalValue（ua 读的就是施肥后更新的 totalValue，XR va 行 642）。
+                treeTotalValue = newProgress;
             }
             return true;
         } catch (Throwable t) {

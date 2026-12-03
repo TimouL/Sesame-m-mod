@@ -27,6 +27,9 @@ import io.github.aw1y2z.sesame.util.StringUtil;
  * keepAliveEnabled                  保活服务（守护服务 + 开机重建 + 唤醒）
  * keepAliveWakeAccessibilityEnabled 无障碍唤醒（唤醒时优先用无障碍拉起）
  * keepAliveWakeAlarmEnabled         闹钟唤醒（无障碍不可用时的兜底）
+ * giteeTeamRepo                     合种中转 Gitee 私有库（owner/repo）
+ * giteeTeamPath                     合种中转 JSON 文件路径（默认 team.json）
+ * giteeTeamToken                    合种中转 Gitee Token（队长写、队员读共用；绝不记日志）
  *
  * 任意一项保存时都会把全部配置一起写回，避免多个字段分别落盘互相覆盖。
  */
@@ -271,6 +274,51 @@ public final class AccountSwitchConfig {
         return write(snapshot);
     }
 
+    /** 合种中转 Gitee 私有库（owner/repo），默认空。 */
+    public static String getGiteeTeamRepo() {
+        try {
+            return read().getGiteeTeamRepo();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static synchronized boolean setGiteeTeamRepo(String repo) {
+        Snapshot snapshot = readFresh();
+        snapshot.setGiteeTeamRepo(repo);
+        return write(snapshot);
+    }
+
+    /** 合种中转 JSON 文件路径，默认 team.json。 */
+    public static String getGiteeTeamPath() {
+        try {
+            return read().getGiteeTeamPath();
+        } catch (Throwable t) {
+            return "team.json";
+        }
+    }
+
+    public static synchronized boolean setGiteeTeamPath(String path) {
+        Snapshot snapshot = readFresh();
+        snapshot.setGiteeTeamPath(path);
+        return write(snapshot);
+    }
+
+    /** 合种中转 Gitee Token（队长写、队员读共用），默认空；绝不记日志。 */
+    public static String getGiteeTeamToken() {
+        try {
+            return read().getGiteeTeamToken();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static synchronized boolean setGiteeTeamToken(String token) {
+        Snapshot snapshot = readFresh();
+        snapshot.setGiteeTeamToken(token);
+        return write(snapshot);
+    }
+
     /**
      * 模块启动时把支付宝已登录账号合并进配置：已有账号保持原位置，新账号追加到末尾。
      */
@@ -349,6 +397,9 @@ public final class AccountSwitchConfig {
             snapshot.setKeepAliveEnabled(json.optBoolean("keepAliveEnabled", true));
             snapshot.setKeepAliveWakeAccessibilityEnabled(json.optBoolean("keepAliveWakeAccessibilityEnabled", true));
             snapshot.setKeepAliveWakeAlarmEnabled(json.optBoolean("keepAliveWakeAlarmEnabled", true));
+            snapshot.setGiteeTeamRepo(json.optString("giteeTeamRepo", ""));
+            snapshot.setGiteeTeamPath(json.optString("giteeTeamPath", "team.json"));
+            snapshot.setGiteeTeamToken(json.optString("giteeTeamToken", ""));
             JSONArray array = json.optJSONArray("accountSwitchAccounts");
             List<Account> accounts = new ArrayList<>();
             if (array != null) {
@@ -394,6 +445,9 @@ public final class AccountSwitchConfig {
             json.put("keepAliveEnabled", snapshot.isKeepAliveEnabled());
             json.put("keepAliveWakeAccessibilityEnabled", snapshot.isKeepAliveWakeAccessibilityEnabled());
             json.put("keepAliveWakeAlarmEnabled", snapshot.isKeepAliveWakeAlarmEnabled());
+            json.put("giteeTeamRepo", snapshot.getGiteeTeamRepo());
+            json.put("giteeTeamPath", snapshot.getGiteeTeamPath());
+            json.put("giteeTeamToken", snapshot.getGiteeTeamToken());
             JSONArray array = new JSONArray();
             for (Account account : snapshot.getAccountSwitchAccounts()) {
                 JSONObject object = new JSONObject();
@@ -584,6 +638,12 @@ public final class AccountSwitchConfig {
         private boolean keepAliveWakeAccessibilityEnabled = true;
         /** 闹钟唤醒（无障碍不可用时的兜底），默认开启 */
         private boolean keepAliveWakeAlarmEnabled = true;
+        /** 合种中转 Gitee 私有库（owner/repo，如 TimouL/xxx-private），默认空 */
+        private String giteeTeamRepo = "";
+        /** 合种中转 JSON 文件路径，默认 team.json */
+        private String giteeTeamPath = "team.json";
+        /** 合种中转 Gitee Token（队长写、队员读共用），默认空；绝不记日志、不进仓库 */
+        private String giteeTeamToken = "";
 
         public boolean isKeepAliveEnabled() {
             return keepAliveEnabled;
@@ -607,6 +667,30 @@ public final class AccountSwitchConfig {
 
         public void setKeepAliveWakeAlarmEnabled(boolean keepAliveWakeAlarmEnabled) {
             this.keepAliveWakeAlarmEnabled = keepAliveWakeAlarmEnabled;
+        }
+
+        public String getGiteeTeamRepo() {
+            return giteeTeamRepo == null ? "" : giteeTeamRepo;
+        }
+
+        public void setGiteeTeamRepo(String giteeTeamRepo) {
+            this.giteeTeamRepo = giteeTeamRepo == null ? "" : giteeTeamRepo;
+        }
+
+        public String getGiteeTeamPath() {
+            return giteeTeamPath == null || giteeTeamPath.isEmpty() ? "team.json" : giteeTeamPath;
+        }
+
+        public void setGiteeTeamPath(String giteeTeamPath) {
+            this.giteeTeamPath = giteeTeamPath == null ? "" : giteeTeamPath;
+        }
+
+        public String getGiteeTeamToken() {
+            return giteeTeamToken == null ? "" : giteeTeamToken;
+        }
+
+        public void setGiteeTeamToken(String giteeTeamToken) {
+            this.giteeTeamToken = giteeTeamToken == null ? "" : giteeTeamToken;
         }
 
         public boolean isAutoSlideCaptchaEnabled() {

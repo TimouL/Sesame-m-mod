@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1884" to listOf(
+        "芭芭农场种子生命周期 + 自动合种（照 XR AntOrchard.js）：树到可兑换时自动收获、收完种新种子、12 级自动换种（30 档→20 档），组队按账号设队长/队员模式——队长建队定向邀请、把队伍 id/邀请码写进 Gitee 私有库，队员从私有库取码接受邀请进队。收获/种下是安全开关，默认都关（XR 本身没有这两个开关，树熟了就收；mod 留开关是为了不自动发货，首轮只记日志）。合种中转的仓库地址、文件路径、Token 在配置页「模块功能」里填。0.1883 的全部内容也包含在本版，装 0.1884 即可，不用再装 0.1883"
+    ),
     "0.1883" to listOf(
         "芝麻乐游记游戏组件任务（zmxy_jdrwlb）接上：以前农场遇到这类任务直接跳过，现在按 XR GameTask.js 的 queryGameComponentTask 原样做——从任务链接抠 appId/频道/originalMap，调游戏中心 queryGameComponent 拿组件任务列表，逐个做（厂商上报 + 阶梯/走格子领奖），返回证书数/已领奖数。另拆掉抽抽乐的 doFarmTask 伪申报：第二清单失败报 400000040 时不再替报完成，与 XR 的抽抽乐对齐（拆法与 0.1882 拆乐园同款）。0.1882 的全部内容也包含在本版，装 0.1883 即可，不用再装 0.1882"
     ),
