@@ -648,9 +648,12 @@ public class AntOrchard extends ModelTask {
                             continue;
                         }
                         for (int cnt = 0; cnt < remain; cnt++) {
+                            // 0.1883：照 XR qa（抽抽乐）——第二清单失败报 400000040 时不再 doFarmTask
+                            // 伪申报。Site 的 bizKey 传 null（TaskAttemptPolicy：null 表示不代该调用点
+                            // 伪申报），UNSUPPORTED 在 handle 里直接变 UNABLE。拆法与 0.1882 拆乐园（B5）同款。
                             TaskAttemptPolicy.Site chouChouLeSite = new TaskAttemptPolicy.Site(
                                     "OrchardChouChouLeTaskList", "农场抽抽乐",
-                                    taskType, taskSceneCode,
+                                    null, taskSceneCode,
                                     (k) -> probeOrchardChouChouLeStatus(sceneCode, taskSceneCode, taskType))
                                     // 本家值：ORCHARD + ANTFARM_ORCHARD
                                     .withScene("ORCHARD").withSource("ANTFARM_ORCHARD");
@@ -2367,8 +2370,10 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
-     * V [62] 的游戏上报一步（不含悬浮球）：type 须为 nongchangleyuan/goldenbean；
-     * zmxy_jdrwlb 记一行跳过（mod 无 queryGameComponentTask）；其余 type 返回 null。
+     * V [62] 的游戏上报一步（不含悬浮球）：type 须为 nongchangleyuan/goldenbean/zmxy_jdrwlb；
+     * 其余 type 返回 null。
+     * <p>zmxy_jdrwlb（0.1883）：走 MiniGameReporter.queryGameComponentTask（XR GameTask.js
+     * jb [408] 原样），返回 &gt; 0 即 ok（证书数/已领奖数），0 则失败、调用方落到下一段回落。
      * <p>返回 null = 不是游戏任务 / 不在表里；否则返回上报结果（调用方按 ok 与否记行）。
      * 格式由调用方查 MiniGameTaskTable.formatOf(appId) 后当参数传给上报器——
      * formatOf 在表里不在路由器里，上报器只接受格式参数不决定格式（0.1877 设计保留）。
@@ -2376,8 +2381,12 @@ public class AntOrchard extends ModelTask {
     private MiniGameReporter.Result reportGameByType(JSONObject tdc, String targetUrl, String title) {
         String type = tdc == null ? "" : tdc.optString("type", "");
         if ("zmxy_jdrwlb".equals(type)) {
-            Log.farm("肥料任务🎮跳过[" + title + "]#芝麻游戏组件任务（zmxy_jdrwlb）暂不支持，走原有流程");
-            return null;
+            int done = MiniGameReporter.queryGameComponentTask(targetUrl);
+            if (done > 0) {
+                return MiniGameReporter.Result.ok(MiniGameTaskTable.name(appIdFromUrl(targetUrl)),
+                        "queryGameComponent", done, done);
+            }
+            return MiniGameReporter.Result.fail("游戏组件任务无进展（0）", "", "", 0, 0, false);
         }
         if (!"nongchangleyuan".equals(type) && !"goldenbean".equals(type)) {
             return null;

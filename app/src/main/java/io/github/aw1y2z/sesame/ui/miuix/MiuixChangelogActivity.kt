@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1883" to listOf(
+        "芝麻乐游记游戏组件任务（zmxy_jdrwlb）接上：以前农场遇到这类任务直接跳过，现在按 XR GameTask.js 的 queryGameComponentTask 原样做——从任务链接抠 appId/频道/originalMap，调游戏中心 queryGameComponent 拿组件任务列表，逐个做（厂商上报 + 阶梯/走格子领奖），返回证书数/已领奖数。另拆掉抽抽乐的 doFarmTask 伪申报：第二清单失败报 400000040 时不再替报完成，与 XR 的抽抽乐对齐（拆法与 0.1882 拆乐园同款）。0.1882 的全部内容也包含在本版，装 0.1883 即可，不用再装 0.1882"
+    ),
     "0.1882" to listOf(
         "农场任务按 XR 的完整分发重做，路由器手术式移除：0.1870 建的共享完成上报路由器（TaskCompletionRouter）删掉——XR 根本没有路由器，各模块自己分发；农场（AntOrchard）现在自己按 XR AntOrchard.js 的 U 形状分发：TRIGGER 家族/趣头条/时长类/灯火订单按剩余次数循环调 finishTask，金豆 3000 不走 kb（它进通用分支）、TAB3 走 prize.trigger、其余走 handleTask→游戏上报→悬浮球→xlight 四段回落，FINISHED 由领奖扫尾（灯火订单除外）。第二清单（抽抽乐）按 Bb：第三方跳转先回告、再走游戏、游戏类跳过直接报、其余调 finishTaskantorchard（体对齐 XR 抓到的包：无 requestType、无下划线分隔）。乐园先走游戏上报，400000040 时不再 doFarmTask 伪申报。拉表参数对齐 XR（source 轮换、version 20261022.01）。另新增：其他肥料（adTask）、懒加载清单、快递入口、信息流（Ga/Ha/Fa）三入口。格式仍由调用方查游戏表传入，上报器只接受格式参数不决定格式（0.1877 的设计不变）。0.1881 的炼金当轮核对也包含在本版，装 0.1882 即可，不用再装 0.1881"
     ),

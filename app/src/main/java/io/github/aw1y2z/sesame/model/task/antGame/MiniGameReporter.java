@@ -2,9 +2,11 @@ package io.github.aw1y2z.sesame.model.task.antGame;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.model.task.antMember.GameCenterMiniGameReporter;
+import io.github.aw1y2z.sesame.model.task.callapp.HandleTaskCall;
 import io.github.aw1y2z.sesame.util.FileUtil;
 import io.github.aw1y2z.sesame.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -12,10 +14,15 @@ import java.io.File;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -313,6 +320,438 @@ public class MiniGameReporter {
         Log.i(TAG, "游戏任务🎮会话建立[" + MiniGameTaskTable.name(appId) + "]#enterGame="
                 + (enterOk ? "成功" : "失败" + enterErr) + "，首帧="
                 + (frameOk ? "成功" : "失败" + frameErr) + "（失败不阻断厂商上报，结果以任务列表为准）");
+    }
+
+    // ================= 芝麻乐游记游戏组件任务（0.1883） =================
+
+    /** 游戏组件查询 RPC。 */
+    private static final String QUERY_GAME_COMPONENT_OP = "com.alipay.gamecenteruprod.biz.rpc.queryGameComponent";
+    /** 阶梯任务领奖 RPC（jb 场景 LADDER_TASK）。 */
+    private static final String RECEIVE_LADDER_PRIZE_OP = "com.alipay.gamecenteruprod.biz.rpc.receiveLadderTaskPrize";
+    /** 走格子任务领奖 RPC（jb 场景 _WALK_GRID）。 */
+    private static final String RECEIVE_WALKGRID_PRIZE_OP = "com.alipay.gamecenteruprod.biz.rpc.walkgrid.receiveZlTaskPrize";
+    /** queryGameComponent 体的 chInfo（jb 写死，与 establishGameSession 的 CH_INFO 同值）。 */
+    private static final String GAME_COMPONENT_CH_INFO = "zfbhy_mc_wkenoz66";
+
+    /** 组件任务解析结果（jb 的 pb [411]：动作码 + 剩余次数 + 是否走任务名上报）。 */
+    private static final class ComponentAction {
+        final String actionCode;
+        final int count;
+        final boolean isTask;
+
+        ComponentAction(String actionCode, int count, boolean isTask) {
+            this.actionCode = actionCode;
+            this.count = count;
+            this.isTask = isTask;
+        }
+    }
+
+    /** 组件任务领奖结果（jb 的 ob [409]：证书数 + 是否领到奖）。 */
+    private static final class PrizeOutcome {
+        final int certCount;
+        final boolean hasReceived;
+
+        PrizeOutcome(int certCount, boolean hasReceived) {
+            this.certCount = certCount;
+            this.hasReceived = hasReceived;
+        }
+    }
+
+    /**
+     * 芝麻乐游记游戏组件任务（XR GameTask.js jb [408]，0.1883）。
+     * <p>照 jb 原样：从 targetUrl 抠 appId / channel（Z）/ originalMap（JSON：taskId、scene、
+     * subScene）→ 调 {@code com.alipay.gamecenteruprod.biz.rpc.queryGameComponent} → 按 scene
+     * 分发到组件任务列表 → nb 循环逐个做任务（厂商上报 + 领奖）→ 返回计数。
+     * <p>门禁与 jb 一致：表里没有该游戏、channel 为空、originalMap 为空，三者缺一即返回 0。
+     * scene 缺失也返回 0。任务列表为空返回 0。不支持的场景记一行返回 0（TTMSCJ_XESUET 静默返回 0）。
+     *
+     * @param targetUrl 任务 targetUrl（alipays://…?appId=…&amp;query=…&amp;originalMap=&lt;JSON&gt;）
+     * @return XR 语义的计数：hasReceived=false 时为证书数/完成数，hasReceived=true 时为已领奖数；
+     *         0 表示无任务、无进展或不支持（调用方按 0 落到下一段回落）
+     */
+    public static int queryGameComponentTask(String targetUrl) {
+        return queryGameComponentTask(targetUrl, false, null);
+    }
+
+    /**
+     * 同上，三参版（jb 原型 queryGameComponentTask(targetUrl, hasReceived, taskTypeCode)）。
+     * <p>V [62] / tb [90] 都只传 1 个参数（taskTypeCode 不传 → channelTaskPassThrough 省略）。
+     *
+     * @param taskTypeCode 透传任务码（可为 null；传时拼 channelTaskPassThrough，双层 stringify，
+     *                     sceneId 写死 "CY26_SEP"）
+     */
+    public static int queryGameComponentTask(String targetUrl, boolean hasReceived, String taskTypeCode) {
+        if (targetUrl == null || targetUrl.isEmpty()) {
+            return 0;
+        }
+        String appId = appIdFromGameUrl(targetUrl);
+        String channel = channelFromGameUrl(targetUrl);
+        String originalMap = HandleTaskCall.urlParam(targetUrl, "originalMap");
+        MiniGameTaskTable.Game game = (appId == null || appId.isEmpty()) ? null : MiniGameTaskTable.get(appId);
+        if (game == null || channel == null || channel.isEmpty()
+                || originalMap == null || originalMap.isEmpty()) {
+            Log.i(TAG, "游戏组件任务🎮跳过#门禁未过（appId=" + (appId == null ? "" : appId)
+                    + "，表里" + (game == null ? "无" : "有") + "，channel=" + (channel == null ? "空" : channel)
+                    + "，originalMap=" + (originalMap == null || originalMap.isEmpty() ? "空" : "有") + "）");
+            return 0;
+        }
+        JSONObject desc;
+        try {
+            desc = new JSONObject(originalMap);
+        } catch (Throwable t) {
+            // originalMap 若是双重编码，一次解码后仍不是 JSON；再解一次解析（只做本地解析，不发包）
+            try {
+                desc = new JSONObject(URLDecoder.decode(originalMap, "UTF-8"));
+                Log.i(TAG, "游戏组件任务🎮originalMap 二次解码后解析成功");
+            } catch (Throwable t2) {
+                Log.i(TAG, "游戏组件任务🎮跳过#originalMap 解析失败");
+                return 0;
+            }
+        }
+        String taskId = desc.optString("taskId", "");
+        String scene = desc.optString("scene", "");
+        if (scene == null || scene.isEmpty()) {
+            Log.i(TAG, "游戏组件任务🎮跳过#originalMap 无 scene");
+            return 0;
+        }
+        String subScene = desc.optString("subScene", "");
+        // queryGameComponent：体按 jb 行 235–419 原样拼（字段顺序不影响服务端解析）
+        JSONObject body = new JSONObject();
+        try {
+            body.put("appId", appId);
+            body.put("chInfo", GAME_COMPONENT_CH_INFO);
+            if (taskTypeCode != null && !taskTypeCode.isEmpty()) {
+                // jb 行 264–325：channelTaskPassThrough = stringify(stringify({sceneId, taskId}))。
+                // 把内层 JSON 串当字符串值放进体里，JSONObject 会再包一层引号，正好是双层 stringify 形态。
+                JSONObject inner = new JSONObject();
+                inner.put("sceneId", "CY26_SEP");
+                inner.put("taskId", taskTypeCode);
+                body.put("channelTaskPassThrough", inner.toString());
+            }
+            body.put("channel", channel);
+            body.put("closeAd", false);
+            body.put("closeCntMap", new JSONObject());
+            body.put("dayAdViewCnt", 0);
+            body.put("deviceLevel", "high");
+            body.put("monthAdViewCnt", 0);
+            body.put("notUnityDeviceLevel", "high");
+            JSONObject panel = new JSONObject();
+            panel.put("SET_HEAD_TASK", true);
+            panel.put("SUBSCRIBE_TASK", true);
+            panel.put("THIRD_PARTY_GAME_ADD_DESKTOP", true);
+            body.put("panelLaunchableCheckMap", panel);
+            body.put("reqType", "START_APP_FIRST_REQ");
+            body.put("scene", scene);
+            body.put("virtualActivity", false);
+            body.put("setHead", false);
+            body.put("sourceTab", "buoy");
+            if (subScene != null && !subScene.isEmpty()) {
+                body.put("subScene", subScene);
+            }
+            if (taskId != null && !taskId.isEmpty()) {
+                body.put("taskId", taskId);
+            }
+            body.put("unityDeviceLevel", "high");
+        } catch (Throwable t) {
+            Log.i(TAG, "游戏组件任务🎮跳过#拼 queryGameComponent 体失败：" + t.getMessage());
+            return 0;
+        }
+        String resp = null;
+        try {
+            resp = ApplicationHook.requestString(QUERY_GAME_COMPONENT_OP, "[" + body.toString() + "]");
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+        JSONObject data = null;
+        try {
+            if (resp != null && !resp.isEmpty()) {
+                data = new JSONObject(resp).optJSONObject("data");
+            }
+        } catch (Throwable ignored) {
+        }
+        if (data == null) {
+            Log.i(TAG, "游戏组件任务🎮无响应[scene=" + scene + "]#queryGameComponent 未返回 data");
+            return 0;
+        }
+        // 场景分发（jb 行 446–882：scene.toUpperCase() 后按 includes 顺序匹配）
+        String sceneUp = scene.toUpperCase(Locale.ROOT);
+        JSONArray taskList = null;
+        int taskType = 0;
+        String receiveRpc = null;
+        String mainActivityId = "";
+        if (sceneUp.contains("EXTERNAL_GAME_CENTER_TASK")) {
+            JSONObject vo = data.optJSONObject("externalGameCenterTaskComponentVO");
+            taskList = vo == null ? null : vo.optJSONArray("mainTaskList");
+            taskType = 0;
+        } else if (sceneUp.contains("LADDER_TASK")) {
+            JSONObject vo = data.optJSONObject("ladderTaskComponentVO");
+            taskList = vo == null ? null : vo.optJSONArray("mainTaskList");
+            mainActivityId = vo == null ? "" : vo.optString("mainActivityId", "");
+            taskType = 1;
+            receiveRpc = RECEIVE_LADDER_PRIZE_OP;
+        } else if (sceneUp.contains("OUTER_")) {
+            JSONObject vo = data.optJSONObject("outerTaskComponentVO");
+            JSONObject mod = vo == null ? null : vo.optJSONObject("gameTaskModule");
+            taskList = mod == null ? null : mod.optJSONArray("gameTasks");
+            taskType = 2;
+        } else if (sceneUp.contains("_WALK_GRID")) {
+            JSONObject vo = data.optJSONObject("activityTaskComponentVO");
+            taskList = vo == null ? null : vo.optJSONArray("zlTaskList");
+            taskType = 3;
+            receiveRpc = RECEIVE_WALKGRID_PRIZE_OP;
+        } else if (sceneUp.contains("P2E")) {
+            JSONObject vo = data.optJSONObject("gameP2eComponentVO");
+            taskList = vo == null ? null : vo.optJSONArray("taskList");
+            taskType = 4;
+        } else {
+            if ("TTMSCJ_XESUET".equals(sceneUp)) {
+                return 0;
+            }
+            Log.i(TAG, "游戏组件任务🎮跳过#不支持的场景：" + sceneUp + " " + targetUrl);
+            return 0;
+        }
+        if (taskList == null || taskList.length() == 0) {
+            Log.i(TAG, "游戏组件任务🎮空列表[scene=" + scene + "]#queryGameComponent 未返回任务");
+            return 0;
+        }
+        return runGameComponentTasks(taskList, appId, channel, taskType, receiveRpc,
+                game.name, mainActivityId, hasReceived);
+    }
+
+    /**
+     * 组件任务列表循环（jb 的 nb [410]）。
+     * <p>COMPLETED → ob(false) 计证书/领奖；IN_PROGRESS / NOT_DONE / IN_COMPLETE → pb 解析
+     * 动作与剩余次数 → gb（任务名上报）或 lb（动作码上报），成功后计入 counter 再 ob(true)
+     * 重拉奖品；其余状态跳过。返回 hasReceived ? 已领奖数 : 证书总数。
+     */
+    private static int runGameComponentTasks(JSONArray taskList, String appId, String channel,
+            int taskType, String receiveRpc, String appName, String mainActivityId, boolean hasReceived) {
+        int certTotal = 0;
+        int receivedTotal = 0;
+        Map<String, Integer> counter = new HashMap<>();
+        for (int i = 0; i < taskList.length(); i++) {
+            JSONObject task = taskList.optJSONObject(i);
+            if (task == null) {
+                continue;
+            }
+            String taskName = task.optString("taskName", "");
+            String status = task.optString("taskStatus", "");
+            if ("IN_PROGRESS".equals(status) || "NOT_DONE".equals(status) || "IN_COMPLETE".equals(status)) {
+                ComponentAction pa = parseComponentTask(task, counter, taskType);
+                if (pa == null || pa.actionCode == null || pa.actionCode.isEmpty() || pa.count <= 0) {
+                    continue;
+                }
+                boolean ok;
+                if (pa.isTask) {
+                    // gb [401]：任务名上报。desc 首位放剩余次数，requiredTimes 取首个数作目标，
+                    // need = ceil(count / every)，与 pb 的剩余次数对应。
+                    Result r = reportMiniGame(appId, pa.count + "次" + taskName, taskName, channel, null);
+                    ok = r != null && r.ok;
+                } else {
+                    // lb [405]：动作码已定，直接按码上报（先建会话，与 reportMiniGame 同款）。
+                    if (supports(appId)) {
+                        establishGameSession(appId, channel);
+                    }
+                    String format = MiniGameTaskTable.formatOf(appId);
+                    int done = 0;
+                    try {
+                        done = MiniGameVendorReporter.report(appId, taskName, channel,
+                                pa.actionCode, pa.count, "", format);
+                    } catch (Throwable t) {
+                        Log.printStackTrace(TAG, t);
+                    }
+                    ok = done >= pa.count;
+                }
+                if (!ok) {
+                    continue;
+                }
+                counter.put(pa.actionCode, counter.getOrDefault(pa.actionCode, 0) + pa.count);
+                PrizeOutcome pr = claimComponentPrizes(true, appId, mainActivityId, receiveRpc, appName, task);
+                certTotal += pr.certCount > 0 ? pr.certCount : pa.count;
+                if (pr.hasReceived) {
+                    receivedTotal++;
+                }
+            } else if ("COMPLETED".equals(status)) {
+                PrizeOutcome pr = claimComponentPrizes(false, appId, mainActivityId, receiveRpc, appName, task);
+                certTotal += pr.certCount;
+                if (pr.hasReceived) {
+                    receivedTotal++;
+                }
+            }
+            // 其余状态跳过
+        }
+        Log.i(TAG, "游戏组件任务🎮完成[app=" + appName + "]#证书=" + certTotal
+                + " 已领=" + receivedTotal + "（hasReceived=" + hasReceived + "）");
+        return hasReceived ? receivedTotal : certTotal;
+    }
+
+    /**
+     * 组件任务解析（jb 的 pb [411]）：从任务对象抠动作码与剩余次数。
+     * <ul>
+     *     <li>无 taskId：动作码 = taskName 去掉 totalProgress，次数 = total - current - 已做，isTask=true。</li>
+     *     <li>taskType=2（OUTER_）：动作码 = taskId 按 "__" 切的第 2 段，次数 = complete - curr - 已做。</li>
+     *     <li>taskType=4（P2E）：taskId 按 "#" 切不足 2 段时动作码 = taskTitle 去掉 targetProgress
+     *     （isTask=true），否则动作码 = 第 2 段；次数 = target - current - 已做。</li>
+     *     <li>其余（0/1/3）：taskId 按 "#" 切不足 2 段返回 null；动作码 = 第 1 段，
+     *     次数 = taskProgressVO.total - current - 已做。</li>
+     * </ul>
+     * <p>与 XR 一处差异：taskProgressVO 缺失时 XR 会抛异常中断整轮，mod 按次数 ≤ 0 跳过该任务、
+     * 不中断其余任务（单条脏数据不应拖垮整表）。
+     */
+    private static ComponentAction parseComponentTask(JSONObject task, Map<String, Integer> counter, int taskType) {
+        String taskId = task.optString("taskId", "");
+        if (taskId == null || taskId.isEmpty()) {
+            JSONObject vo = task.optJSONObject("taskProgressVO");
+            int total = vo == null ? 0 : vo.optInt("totalProgress", 0);
+            int current = vo == null ? 0 : vo.optInt("currentProgress", 0);
+            String taskName = task.optString("taskName", "");
+            String actionCode = taskName.replaceFirst(String.valueOf(total), "");
+            int done = counter.getOrDefault(actionCode, 0);
+            return new ComponentAction(actionCode, (total - current) - done, true);
+        }
+        if (taskType == 2) {
+            String[] parts = taskId.split("__", -1);
+            if (parts.length < 2) {
+                return null;
+            }
+            String c = parts[1];
+            int done = counter.getOrDefault(c, 0);
+            int count = (task.optInt("completeTaskActionCnt", 0) - task.optInt("currTaskActionCnt", 0)) - done;
+            return new ComponentAction(c, count, false);
+        }
+        if (taskType == 4) {
+            String[] parts = taskId.split("#", -1);
+            int current = task.optInt("currentProgress", 0);
+            int target = task.optInt("targetProgress", 0);
+            if (parts.length < 2) {
+                String taskTitle = task.optString("taskTitle", "");
+                String actionCode = taskTitle.replaceFirst(String.valueOf(target), "");
+                int done = counter.getOrDefault(actionCode, 0);
+                return new ComponentAction(actionCode, (target - current) - done, true);
+            }
+            String c = parts[1];
+            int done = counter.getOrDefault(c, 0);
+            return new ComponentAction(c, (target - current) - done, false);
+        }
+        String[] parts = taskId.split("#", -1);
+        if (parts.length < 2) {
+            return null;
+        }
+        String c = parts[0];
+        JSONObject vo = task.optJSONObject("taskProgressVO");
+        int total = vo == null ? 0 : vo.optInt("totalProgress", 0);
+        int current = vo == null ? 0 : vo.optInt("currentProgress", 0);
+        int done = counter.getOrDefault(c, 0);
+        return new ComponentAction(c, (total - current) - done, false);
+    }
+
+    /**
+     * 组件任务领奖（jb 的 ob [409]）：按 fixedPrizeList 计证书、领未领的奖。
+     * <ul>
+     *     <li>证书：prizeProviderType 为 GAME_CERTIFICATE_ASSET、且不是（receive=true 且已领）
+     *     的，证书数 += prizeAmount 去非数字后的数值。</li>
+     *     <li>领奖：未领、已解锁、receiveRpc 非空的，调领奖 RPC（体按 ob 原样）；响应非空即记
+     *     hasReceived=true（与 XR 的 if (resp) 真值判断一致）。</li>
+     * </ul>
+     * 证书数 &gt; 0 或领到奖时记一行完成日志。
+     */
+    private static PrizeOutcome claimComponentPrizes(boolean receive, String appId, String mainActivityId,
+            String receiveRpc, String appName, JSONObject task) {
+        JSONArray prizes = task == null ? null : task.optJSONArray("fixedPrizeList");
+        if (prizes == null || prizes.length() == 0) {
+            return new PrizeOutcome(0, false);
+        }
+        int certCount = 0;
+        boolean hasReceived = false;
+        List<String> names = new ArrayList<>();
+        String taskModuleType = task.optString("taskModuleType", "");
+        int taskIndex = task.optInt("taskIndex", 0);
+        String activityId = task.optString("activityId", "");
+        String taskName = task.optString("taskName", "");
+        for (int i = 0; i < prizes.length(); i++) {
+            JSONObject r = prizes.optJSONObject(i);
+            if (r == null) {
+                continue;
+            }
+            Object prizeAmountObj = r.opt("prizeAmount");
+            String amount;
+            if (prizeAmountObj instanceof Number) {
+                // XR 的 String(100.0) 是 "100"；Java 的 String.valueOf(100.0) 是 "100.0"，
+                // 直接去非数字会把 100 算成 1000——整数值先按 long 取整。
+                double d = ((Number) prizeAmountObj).doubleValue();
+                amount = (d == Math.floor(d) && !Double.isInfinite(d))
+                        ? String.valueOf((long) d) : String.valueOf(prizeAmountObj);
+            } else {
+                amount = prizeAmountObj == null ? "" : String.valueOf(prizeAmountObj);
+            }
+            String provider = r.optString("prizeProviderType", "");
+            String rewardType = r.optString("rewardType", "");
+            int prizeIndex = r.optInt("prizeIndex", 0);
+            boolean receivedPrize = r.optBoolean("receivedPrize", false);
+            if ("GAME_CERTIFICATE_ASSET".equals(provider) && !(receive && receivedPrize)) {
+                String digits = amount.replaceAll("\\D", "");
+                if (!digits.isEmpty()) {
+                    try {
+                        certCount += Integer.parseInt(digits);
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+            if (!receivedPrize && r.optBoolean("rewardUnLocked", false)
+                    && receiveRpc != null && !receiveRpc.isEmpty()) {
+                JSONObject frag = new JSONObject();
+                try {
+                    frag.put("activityId", activityId);
+                    frag.put("appId", appId);
+                    frag.put("mainActivityId", mainActivityId);
+                    frag.put("prizeIndex", prizeIndex);
+                    frag.put("prizeProviderType", provider);
+                    frag.put("rewardType", rewardType);
+                    frag.put("prizeId", r.optString("prizeId", ""));
+                    frag.put("taskIndex", taskIndex);
+                    frag.put("taskModuleType", taskModuleType);
+                } catch (Throwable ignored) {
+                }
+                String claimResp = null;
+                try {
+                    claimResp = ApplicationHook.requestString(receiveRpc, "[" + frag.toString() + "]");
+                } catch (Throwable t) {
+                    Log.printStackTrace(TAG, t);
+                }
+                if (claimResp != null && !claimResp.isEmpty()) {
+                    hasReceived = true;
+                }
+            }
+            names.add(amount + r.optString("prizeName", ""));
+        }
+        if (certCount > 0 || hasReceived) {
+            Log.i(TAG, "游戏组件任务🎮完成[" + appName + "-" + taskName + "]" + String.join(" ", names));
+        }
+        return new PrizeOutcome(certCount, hasReceived);
+    }
+
+    /** 从游戏链接抠 appId（先按 URL 参数，再按 appId=数字正则，与 reportMiniGameByJumpUrl 同款）。 */
+    private static String appIdFromGameUrl(String url) {
+        String appId = HandleTaskCall.urlParam(url, "appId");
+        if (appId != null && !appId.isEmpty()) {
+            return appId;
+        }
+        Matcher m = Pattern.compile("appId=(\\d+)").matcher(url);
+        return m.find() ? m.group(1) : "";
+    }
+
+    /** Z [399]：channel = getUrlParam('https://a?' + decodeURIComponent(getUrlParam(url, 'query')), 'channel')。 */
+    private static String channelFromGameUrl(String url) {
+        String q = HandleTaskCall.urlParam(url, "query");
+        if (q == null || q.isEmpty()) {
+            return null;
+        }
+        String decoded = q;
+        try {
+            decoded = URLDecoder.decode(q, "UTF-8");
+        } catch (Throwable ignored) {
+        }
+        return HandleTaskCall.urlParam("https://a?" + decoded, "channel");
     }
 
     /** RPC 响应是否成功（桥返回的 JSON 含 "success":true）。 */
