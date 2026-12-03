@@ -219,6 +219,22 @@ public class AntOrchard extends ModelTask {
     private static final Pattern DURATION_PATTERN = Pattern.compile("\\d+(秒|s|分钟|min)");
     /** 游戏类跳过 finish 的时长后缀：taskType 含 _数字+s/min（Bb 行 240、tb 行 342）。 */
     private static final Pattern GAME_DURATION_PATTERN = Pattern.compile("_\\d+(s|min)");
+
+    /**
+     * 0.1890：金豆进度型抽抽乐任务（不是游戏任务）。ZJD5000 是第二清单「攒5000支金豆
+     * 得1次机会」，taskType {@code CHOUCHOULE_GAME_ZJD5000}（无 _30s 后缀，XR Bb
+     * 本来就跳过它的直接 finish）；攒够 5000 支金豆（做金豆任务，即 tb）自动得
+     * 抽奖机会，没有厂商上报通道。taskType 含 ZJD5000 或 targetUrl 含
+     * goldenbean_farm_task 即判定为金豆进度任务，不走游戏路（不上报、不打
+     * 「游戏」字样的日志）。主清单派生的 {@code CHOUCHOULE_GAME_ZJD5000_30s}
+     * 同样命中（含 ZJD5000 子串），一并排除。
+     */
+    private static boolean isGoldenBeanChouChouLe(String taskType, String targetUrl) {
+        if (taskType != null && taskType.contains("ZJD5000")) {
+            return true;
+        }
+        return targetUrl != null && targetUrl.contains("goldenbean_farm_task");
+    }
     /** xlight 兜底 lb [70] 的最多重试次数。 */
     private static final int XLIGHT_FALLBACK_MAX_TRIES = 3;
     /** Ha [113] indexFeeds 的递归深度上限（XR 默认 8）。 */
@@ -400,6 +416,7 @@ public class AntOrchard extends ModelTask {
         roundBlacklisted = 0;
         roundManure = 0;
         roundDraws = 0;
+        noUrlSkippedTasks.clear();
     }
 
     /**
@@ -442,6 +459,11 @@ public class AntOrchard extends ModelTask {
         final int[] count500 = {0};
         final int[] count1000 = {0};
         String stopReason = null;
+        // 0.1890：是否真正尝试过（调过 xlightProcessAd）。0.1889 的无条件 mark 把
+        // 「方法跑过」等同于「任务做完」——脏轮次里 refinedOperation 抛异常、
+        // xlightProcessAd 一次都没调，末尾的 mark 照常堵死了当天。只在真正
+        // 尝试过（拿到广告清单并调过 facade）才 mark；空跑不 mark，下轮可重试。
+        boolean attempted = false;
         try {
             List<String[]> ads = new ArrayList<>();
             for (String actionId : XLIGHT_REFINED_ACTION_IDS) {
@@ -486,6 +508,7 @@ public class AntOrchard extends ModelTask {
                     continue;
                 }
                 any70000Ad = true;
+                attempted = true;
                 int grams = xlightProcessAd(spaceCode, pageUrl, handler70000);
                 if (grams == -1) {
                     stopReason = "本轮无 500g 卡";
@@ -499,6 +522,7 @@ public class AntOrchard extends ModelTask {
             }
             // 兜底：清单里没取到 70000 广告时，直调一次 facade（旧路，同样守卫）
             if (!any70000Ad) {
+                attempted = true;
                 int grams = xlightProcessAd(XLIGHT_SPACE_CODE_70000, null, handler70000);
                 if (grams == -1) {
                     stopReason = "本轮无 500g 卡";
@@ -519,11 +543,15 @@ public class AntOrchard extends ModelTask {
         } else if (stopReason != null) {
             Log.farm("活动肥料⏭️本轮未领到肥料（" + stopReason + "）");
         }
-        // 0.1889：按 XR lb 语义，循环结束不管成败都记下——今天已尝试过这批，
-        // 后面轮次不再碰。217“已做完还反复要广告”的拒绝由此根治。
-        // 注意：若本轮一批都没领到（全部失败），记下也会让当天不再试——
-        // 这正是 XR lb 的做法（save 在循环结束后无条件执行），按 XR 为准。
-        TaskAlternative.markVerifiedToday(XLIGHT_SPACE_CODE_70000);
+        // 0.1890：按 XR lb 语义，循环结束记下——但只在真正尝试过（attempted）
+        // 时才记。0.1889 的无条件 mark 是错的：XR 的 lb 是拿到一张真实广告
+        // 之后才调的，mark 的是「这张广告已处理」；mod 的方法级 mark 若在
+        // refinedOperation 抛异常、一次 facade 都没调时也记，就会把脏轮次的
+        // 空跑当成「今天已做完」，堵死当天真正的尝试（12-04 00:00 脏轮次）。
+        // 217“已做完还反复要广告”的拒绝仍由这道 mark 根治（真正尝试过才记）。
+        if (attempted) {
+            TaskAlternative.markVerifiedToday(XLIGHT_SPACE_CODE_70000);
+        }
     }
 
     /** 单广告的卡片处理：对一次 facade 返回做 finish。返回领到的克数；-1 无匹配卡，-2 finish 失败（均停本家族）。 */
@@ -688,6 +716,8 @@ public class AntOrchard extends ModelTask {
         }
         final int[] count1000 = {0};
         String stopReason = null;
+        // 0.1890：同 xlightFertilizer，只在真正尝试过（调过 xlightProcessAd）才 mark。
+        boolean attempted = false;
         try {
             List<String[]> ads = new ArrayList<>();
             for (String actionId : XLIGHT_REFINED_ACTION_IDS) {
@@ -712,6 +742,7 @@ public class AntOrchard extends ModelTask {
                     continue;
                 }
                 anySflbqfdcAd = true;
+                attempted = true;
                 int grams = xlightProcessAd(spaceCode, pageUrl, handler1000);
                 if (grams == -1) {
                     stopReason = "卡片不是 1000g";
@@ -725,6 +756,7 @@ public class AntOrchard extends ModelTask {
             }
             // 兜底：清单里没取到 SFLBQFDC 广告时，直调一次 facade（旧路，同样守卫）
             if (!anySflbqfdcAd) {
+                attempted = true;
                 int grams = xlightProcessAd(XLIGHT_SPACE_CODE_SFLBQFDC, null, handler1000);
                 if (grams == -1) {
                     stopReason = "卡片不是 1000g";
@@ -745,8 +777,10 @@ public class AntOrchard extends ModelTask {
         } else if (stopReason != null) {
             Log.farm("活动肥料1000⏭️本轮未领到肥料（" + stopReason + "）");
         }
-        // 0.1889：同 xlightFertilizer，按 XR lb 语义循环结束不管成败都记下。
-        TaskAlternative.markVerifiedToday(XLIGHT_SPACE_CODE_SFLBQFDC);
+        // 0.1890：同 xlightFertilizer，只在真正尝试过（attempted）才 mark。
+        if (attempted) {
+            TaskAlternative.markVerifiedToday(XLIGHT_SPACE_CODE_SFLBQFDC);
+        }
     }
 
     /**
@@ -1315,7 +1349,9 @@ public class AntOrchard extends ModelTask {
             JSONObject jo2 = new JSONObject(resp2);
             JSONObject task2 = jo2.optJSONObject("marketingPopupTask");
             if (task2 != null && "FINISHED".equals(task2.optString("taskStatus", ""))) {
-                int awardCount = task2.optInt("awardCount", 0);
+                // 0.1890：同 claimTaskAwardInline，读 confAwardCount（回落 awardCount）。
+                int awardCount = task2.has("confAwardCount")
+                        ? task2.optInt("confAwardCount", 0) : task2.optInt("awardCount", 0);
                 Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "g");
                 roundManure += awardCount;
                 roundSuccess++;
@@ -1823,20 +1859,29 @@ public class AntOrchard extends ModelTask {
                     Log.farm("农场抽抽乐🎈悬浮球[" + taskName + "]#完成，结果以任务列表为准");
                     return Outcome.TRIGGERED;
                 }
-                JSONObject vTdc = new JSONObject();
-                try {
-                    vTdc.put("type", "nongchangleyuan");
-                } catch (Throwable ignored) {
+                // 0.1890：金豆进度任务不走游戏上报（没有厂商上报通道，查表白白浪费一次）。
+                if (!isGoldenBeanChouChouLe(taskType, targetUrl)) {
+                    JSONObject vTdc = new JSONObject();
+                    try {
+                        vTdc.put("type", "nongchangleyuan");
+                    } catch (Throwable ignored) {
+                    }
+                    String gameTitle = bizInfo == null ? taskName : bizInfo.optString("desc", taskName);
+                    if (gameTitle.isEmpty()) {
+                        gameTitle = taskName;
+                    }
+                    MiniGameReporter.Result gr = reportGameByType(vTdc, targetUrl, gameTitle);
+                    if (gr != null && gr.ok) {
+                        Log.farm("农场抽抽乐🎮上报[" + taskName + "]#厂商进度已上报 " + gr.done + "/" + gr.need + "，结果以任务列表为准");
+                        return Outcome.TRIGGERED;
+                    }
                 }
-                String gameTitle = bizInfo == null ? taskName : bizInfo.optString("desc", taskName);
-                if (gameTitle.isEmpty()) {
-                    gameTitle = taskName;
-                }
-                MiniGameReporter.Result gr = reportGameByType(vTdc, targetUrl, gameTitle);
-                if (gr != null && gr.ok) {
-                    Log.farm("农场抽抽乐🎮上报[" + taskName + "]#厂商进度已上报 " + gr.done + "/" + gr.need + "，结果以任务列表为准");
-                    return Outcome.TRIGGERED;
-                }
+            }
+            // 0.1890：金豆进度任务（ZJD5000）不是游戏任务，先排除，不打「游戏」字样的日志；
+            // 它翻转靠金豆余额达标，由下一轮列表核对。
+            if (isGoldenBeanChouChouLe(taskType, targetUrl)) {
+                Log.farm("农场抽抽乐⏭️跳过[" + taskName + "]#金豆进度任务（攒金豆得抽奖机会），结果以任务列表为准");
+                return Outcome.UNABLE;
             }
             // Bb：游戏类跳过 finish（只由 V 做，V 已失败则本轮不再试）。
             if ((taskType.contains("CHOUCHOULE_GAME_") || taskType.contains("2611CCL_GAME_ZH_"))
@@ -3413,6 +3458,27 @@ public class AntOrchard extends ModelTask {
             if (task.optString("taskId").startsWith("ANTFARM_")) {
                 return false;
             }
+            // 0.1890：去庄园喂鸡（ORCHARD_NORMAL_MYZY_ZHRW）是庄园任务漏进农场清单，
+            // XR 的农场也不做它（XR farm.log 0 条）；农场不处理、不拉黑，静默跳过，
+            // 庄园模块另行处理。注意：同家族的「逛一逛蚂蚁庄园」（MYZY_FWRW 等）是
+            // 浏览任务，正常做，只跳过喂鸡这一个 taskId。
+            if ("ORCHARD_NORMAL_MYZY_ZHRW".equals(task.optString("taskId"))) {
+                return false;
+            }
+            // 0.1890：合种/帮帮种多人施肥（groupId ORCHARD_TEAM_SPREAD_PERSON，
+            // taskId ORCHARD_TEAM_SPREAD_PERSON_N）是多人计数任务，XR 的 U 里没有任何
+            // 分支能主动做它（kb/TAB3/四段全败——无 targetUrl、无游戏 type、无
+            // spaceCodeFeeds）；XR 是等队友施肥满 N 人、任务翻 FINISHED 后在 FINISHED
+            // 路领奖（triggerTbTask，+500g）。mod 的 TODO 路失败与 XR 一致，错的是
+            // 失败之后：XR 永不拉黑、每遍重拉等它翻；mod 一轮失败就拉黑，之后队友浇满
+            // 了也永远不再看它。改：TODO 时静默跳过，不调 finishOrchardTaskInner、不记
+            // pending、不拉黑、不计数；FINISHED 时 handleTaskList 的 FINISHED 路
+            // （绕过黑名单）就地领奖 +500g。注意：跳过不等于放弃——任务还在清单里，
+            // 每轮都看一眼，翻了就领。
+            if ("ORCHARD_TEAM_SPREAD_PERSON".equals(task.optString("groupId"))
+                    || task.optString("taskId").startsWith("ORCHARD_TEAM_SPREAD_PERSON_")) {
+                return false;
+            }
             // 0.1888：助农刮刮乐（GKQDRW_*，drawScene=ORCHARD_GOODS_DRAW）由抽抽乐专线
             // orchardChouChouLe() 的 qa [108] 路处理（querySupportAgriActivity + 抽奖），
             // 不走任务列表分发；静默跳过不记日志不计数、不拉黑——完成标准是
@@ -3449,6 +3515,7 @@ public class AntOrchard extends ModelTask {
         boolean resolved = pendingVerifyTasks.containsKey(taskId)
                 || gameReportedThisRound.containsKey(taskId)
                 || pendingGameVerifyTasks.containsKey(taskId)
+                || noUrlSkippedTasks.contains(taskId)
                 || TaskAlternative.verifiedToday(taskId)
                 || roundBlacklisted > blacklistedBefore
                 || AntOrchardTaskList.getValue().contains(title);
@@ -3470,9 +3537,10 @@ public class AntOrchard extends ModelTask {
      *       报告初版与任务指令里的“B 金豆 3000→kb”都是错的（U 行 207–222：taskId ∈ ea → 跳过 kb）。</li>
      *   <li>C：taskId == ORCHARD_NORMAL_TAB3 → prize.trigger。</li>
      *   <li>D：通用分支（taskDisplayConfig 非空）：handleTask → V（悬浮球 1 次 + 游戏上报）
-     *       → CHOUCHOULE_GAME 直调 finishTaskantorchard（0.1889，Bb [110]，无时长后缀
-     *       的只由 V 做）→ 悬浮球（m 次）→ xlight 兜底 lb。lb 的结果按 XR 被丢弃——即使 xlight 做成了，
-     *       U 也返回 false，由下一轮拉表定论（任务进 pendingVerify）。</li>
+     *       → 悬浮球（m 次）→ xlight 兜底 lb。lb 的结果按 XR 被丢弃——即使 xlight 做成了，
+     *       U 也返回 false，由下一轮拉表定论（任务进 pendingVerify）。0.1890：删掉
+     *       0.1889 的 2.5 段（主清单 CHOUCHOULE_GAME 直调 finish）——Bb 的直调只对
+     *       第二清单实例有效，主清单实例会被服务端 400000057 拒绝（12-04 实证）。</li>
      * </ol>
      * 0.1887：领奖改 XR U [61] 式就地领——分发成功后由调用方 finishOrchardTask
      * 立即调 claimTaskAwardInline 内联领奖（DENGHUO_ORDER 除外），领到即一条
@@ -3511,7 +3579,8 @@ public class AntOrchard extends ModelTask {
                     TimeUtil.sleep(500);
                 }
                 // XR：k = (m <= 0)。循环跑满（或 m 本来就 ≤0）→ 分支成功；中途失败 → 返回 false，
-                // 任务已在 pendingVerify（400000040）或黑名单（其它失败）里，由列表核对定论。
+                // 任务已在 pendingVerify 里（0.1890：kb 失败不直接拉黑，照 XR 的静默失败），
+                // 由列表核对定论。
                 return allOk;
             }
 
@@ -3540,6 +3609,17 @@ public class AntOrchard extends ModelTask {
                 return false;
             }
             String targetUrl = HandleTaskCall.extractTaskUrl(task);
+            // 0.1890：无 targetUrl 的任务不要进 handleTask——handleTask 第一步就是
+            // 取 URL，没有 URL 的任务（合种/帮帮种多人施肥、砸蛋2次得500肥料、
+            // 天天分享得肥料）根本不是浏览任务，进 handleTask 是分发错误，四段
+            // 回落全失败后会被拉黑。跳过即定论（记入 noUrlSkippedTasks，不进
+            // pendingVerify、不拉黑），下轮清单里还在就再试。注：CHOUCHOULE_GAME
+            // 任务都有 targetUrl（SGBHSD 有 URL，只是无 sceneCode），不受此拦截影响。
+            if (targetUrl == null || targetUrl.isEmpty()) {
+                noUrlSkippedTasks.add(taskId);
+                Log.farm("肥料任务⏭️跳过[" + title + "]#无 targetUrl，不进 handleTask（非浏览任务），下轮再试");
+                return false;
+            }
             // 1. handleTask（XR 取 tdc.targetUrl；mod 的 extractTaskUrl 是 0.1866 的四位置并集，
             //    含 tdc.targetUrl，保留——严格超集，不丢 XR 的取值）。
             HandleTaskCall.Result browse = HandleTaskCall.completeBrowseTask(task);
@@ -3568,34 +3648,15 @@ public class AntOrchard extends ModelTask {
                 }
                 Log.farm("肥料任务🎮跳过[" + title + "]#上报失败（" + gr.reason + "），走原有流程");
             }
-            // 2.5 0.1889：CHOUCHOULE_GAME 直调 finishTask（XR Bb [110]）。
-            // 主清单里这类任务没有 sceneCode（第 1 段 handleTask 失败），XR 在第二清单里
-            // 直接调 finishTaskantorchard：taskType=CHOUCHOULE_GAME_<GAME>_30s，
-            // sceneCode 写死 ANTORCHARD_DRAW_TIMES_TASK，source antorchard，
-            // outBizNo=taskType+毫秒+8 位随机（无分隔符）。实测包 2026-12-02 05:01:33
-            //（SGBHSD，success，deltaAwardCount 2，即 2 次抽奖机会）。
-            // Bb 的判定：taskType 含 CHOUCHOULE_GAME_ 或 2611CCL_GAME_ZH_ 且
-            // 匹配 _数字+s/min 才直调；不匹配（无时长后缀）的只由 V 做，V 已失败
-            // 则本轮不再试。成功按 0.1887 惯例进 pendingVerify，由调用方就地领奖、
-            // 下轮列表核对；失败不拉黑，落回后两段继续试。
-            String gameTaskType = chouChouLeGameTaskType(task, targetUrl);
-            if (gameTaskType != null && (gameTaskType.contains("CHOUCHOULE_GAME_")
-                    || gameTaskType.contains("2611CCL_GAME_ZH_"))) {
-                if (!GAME_DURATION_PATTERN.matcher(gameTaskType).find()) {
-                    Log.farm("肥料任务⏭️跳过[" + title + "]#游戏类任务不在此报，结果以任务列表为准");
-                    pendingVerifyTasks.put(taskId, title);
-                    return false;
-                }
-                JSONObject finishJo = new JSONObject(AntOrchardRpcCall.finishTaskantorchard(
-                        gameTaskType, "ANTORCHARD_DRAW_TIMES_TASK"));
-                if (MessageUtil.checkSuccess(TAG, finishJo)) {
-                    Log.farm("肥料任务🧾完成[" + title + "]#抽奖次数任务直调 finish，结果以任务列表为准");
-                    pendingVerifyTasks.put(taskId, title);
-                    return true;
-                }
-                Log.farm("肥料任务🧾跳过[" + title + "]#直调 finish 失败（"
-                        + finishJo.optString("desc", "") + "），走原有流程");
-            }
+            // 0.1890：删掉 0.1889 的 2.5 段（主清单 CHOUCHOULE_GAME 直调 finish）。
+            // 挖 XR 的 U 分支证实：Bb [110] 的直调只对第二清单实例有效（taskType =
+            // CHOUCHOULE_GAME_<CODE>_30s，sceneCode = ANTORCHARD_DRAW_TIMES_TASK）；
+            // 主清单实例（ORCHARD_NCLY_ZHTC0_SGBHSD，sceneCode = ANTFARM_ORCHARD_TASK_V2）
+            // 是另一个任务实例，服务端按实例校验，直调被 400000057「任务实例无效且不可以
+            // 直接完成」拒绝（12-04 00:01:39 实证）。U 里也没有 ORCHARD_NCLY_ZHTC0_*
+            // 的分支——主清单这类任务走通用四段原样，失败进 pendingVerify 由列表核对，
+            // 与 XR 的 U 行为一致。chouChouLeGameTaskType 保留给第二清单（attemptChouChouLeFinish
+            // 的 V 段 / Bb 路）用，不再用于主清单。
             // 3. U 的悬浮球（m 次，try/catch 包裹，异常 → false；U 行 379–439）。
             if (m > 0 && floatingBall(targetUrl, m, title)) {
                 // 0.1887：悬浮球成功不再单记行——领到后调用方只打一条「完成[标题]+Xg」。
@@ -3617,6 +3678,8 @@ public class AntOrchard extends ModelTask {
 
     /**
      * 0.1889：取抽奖次数类游戏任务的 taskType（XR Bb [110] 的直调 finish 用）。
+     * 0.1890：只用于第二清单（attemptChouChouLeFinish 的 V 段 / Bb 路）——主清单
+     * 不再直调（Bb 的直调只对第二清单实例有效，主清单实例会被服务端 400000057 拒绝）。
      * 来源优先级：① targetUrl 参数（iepTaskType → taskType → third_task_type，
      * {@link HandleTaskCall#taskTypeFromUrl}，XR 顺序）；② 任务顶层 taskType 字段。
      * ③ 任务数据里都没有时，从 taskId 派生：主清单任务 ORCHARD_NCLY_ZHTC0_&lt;CODE&gt;
@@ -3937,6 +4000,13 @@ public class AntOrchard extends ModelTask {
     private static int roundManure = 0;
     private static int roundDraws = 0;
 
+    /**
+     * 0.1890：本轮因「无 targetUrl」跳过的任务（taskId 集合，run() 开头清零）。
+     * 这类任务不是浏览任务，不进 handleTask；跳过即「已定论」（不进 pendingVerify、
+     * 不拉黑），下轮清单里还在就再试——照 XR 的做法（XR 无黑名单，每轮都试）。
+     */
+    private static final Set<String> noUrlSkippedTasks = new HashSet<>();
+
     /** 同轮核对配置（见 TaskAlternative.verify） */
     private static final TaskAlternative.VerifyConfig VERIFY_CFG = new TaskAlternative.VerifyConfig(
             "AntOrchard", "AntOrchardTaskList", "农场肥料任务", "肥料任务", true, msg -> Log.farm(msg));
@@ -3980,13 +4050,12 @@ public class AntOrchard extends ModelTask {
                 return "finishTask";
             }
             // 0.1868：finishTask 失败不再兜底 doFarmTask（假成功拆除）。
-            // 400000040 不直接拉黑：任务可能已通过本轮其它通道完成（如游戏上报），
-            // 只记 pending 交给列表核对；其它错误码=真做不了，照常拉黑。
-            if (!MessageUtil.isUnsupportedRpc(finishResponse)) {
-                MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOrchardTaskList", taskTitle, finishResponse);
-            } else {
-                pendingVerifyTasks.put(taskId, taskTitle);
-            }
+            // 0.1890：XR 的 kb 失败是静默的（U 偏移 588–591 直接 return false，无记录），
+            // 不直接拉黑。mod 原来非 400000040 失败直接拉黑，比 XR 严厉——一次偶发失败
+            // 就会拉黑一个 TRIGGER 任务（金豆夺宝就是这么被拉黑的）。改：所有 kb 失败
+            // 都进 pendingVerify，交 verifyPendingTasksByList 用任务列表核对（仍 TODO
+            // 的才计入自动拉黑）；黑名单本身保留，只是决策权交给列表，不由一次 RPC 失败定。
+            pendingVerifyTasks.put(taskId, taskTitle);
             Log.farm("肥料任务⏭️跳过[" + taskTitle + "]#finishTask失败(" + finishResponse.optString("code")
                     + ")，结果以任务列表为准");
         } catch (Throwable t) {
@@ -4113,7 +4182,12 @@ public class AntOrchard extends ModelTask {
                 return false;
             }
             String taskPlantType = task.optString("taskPlantType", "");
-            int awardCount = task.optInt("awardCount", 0);
+            // 0.1890：XR U 读 confAwardCount（U 偏移 576）；浏览类任务对象里没有
+            // awardCount，只有 confAwardCount（XR 抓包证实：镇邪人、金豆夺宝攒3000豆
+            // 均无 awardCount、有 confAwardCount）。先读 confAwardCount，缺失时
+            // 回落 awardCount。否则 +0g（12-04 轮次约 15 条浏览任务漏记约 3000-5000g）。
+            int awardCount = task.has("confAwardCount")
+                    ? task.optInt("confAwardCount", 0) : task.optInt("awardCount", 0);
             // 计数照旧扫尾：每次领奖尝试计 1 任务。
             roundTasks++;
             String triggerResponse = AntOrchardRpcCall.triggerTbTask(taskId, taskPlantType);

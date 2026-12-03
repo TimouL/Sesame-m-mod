@@ -14,6 +14,7 @@ import io.github.aw1y2z.sesame.model.base.TaskAlternative;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.RiskControlLogger;
+import io.github.aw1y2z.sesame.util.RunGeneration;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 
@@ -533,7 +534,10 @@ public class TaskAttemptPolicy {
                 // 伪申报当天已试过仍没做成 ⇒ 双保险没生效。按原有语义**收手并落当日标记**（进自动拉黑，
                 // 避免每轮重打同一发）。触发计数与当日标记无关，故重拉列表换 key 时依然挡得住。
                 log.accept("任务尝试⏳未完成[" + title + "]#今日不再尝试");
-                Status.flagToday(flag);
+                // 0.1890：同末尾的 UNABLE 路，代际已作废时不记当日标记（脏轮次的失败不锁死当天）。
+                if (!RunGeneration.isStale()) {
+                    Status.flagToday(flag);
+                }
                 return Outcome.UNABLE;
             } else {
                 // 伪申报：doFarmTask 响应不可信（常回 102 而任务已生效），成败一律以任务列表为准
@@ -578,7 +582,14 @@ public class TaskAttemptPolicy {
         if (outcome == Outcome.UNABLE) {
             log.accept("任务尝试⏳未完成[" + title + "]#今日不再尝试");
         }
-        Status.flagToday(flag);
+        // 0.1890：代际已作废（本轮被打断，如配置重载/停止任务）时不要记当日标记——
+        // 这次失败是轮次夭折，不是任务本身做不了；记了会锁死当天（如 12-04 00:00
+        // 脏轮次里砸金蛋一次失败即锁一整天）。代际正常时照旧记。
+        if (RunGeneration.isStale()) {
+            Log.i(TAG, "代际已作废[" + title + "]#不记今日标记，下轮重试");
+        } else {
+            Status.flagToday(flag);
+        }
         return outcome;
     }
 

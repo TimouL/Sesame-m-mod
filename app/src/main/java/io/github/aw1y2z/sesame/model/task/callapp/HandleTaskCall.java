@@ -42,7 +42,9 @@ public class HandleTaskCall {
     private static final String TAOBAO_LIFE_HEADERS =
             "{\"ttid\":\"1568860058617@taobao_android_10.62.10\","
                     + "\"referer\":\"https://pages-fast.m.taobao.com/wow/z/tblife/achievement-i/JX4ezmspfN8txPMWyawe\"}";
-    /** XR handleTask 里走淘宝生活 Mtop 的 sceneCode 清单（AlipayThirdJumpTask.js function [4] 原样） */
+    /** XR handleTask 里走淘宝生活 Mtop 的 sceneCode 清单（AlipayThirdJumpTask.js function [4] 原样）。
+     * 0.1890：清单对应反汇编 [4] 槽 2；[1] 的 seen-memo 是另一个独立空数组（var_idx 映射已纠正），
+     * 不要与清单混淆。 */
     private static final String TAOBAO_LIFE_SCENECODES =
             " ANTORCHARD_DRAW_TIMES ANTFOREST_ACTIVITY_DRAW_TASK FUGUO ORCHARD "
                     + "ANTFOREST_VITALITY_TASK ANTFARM_ORCHARD_TASK_V2 ANTORCHARD_DRAW_TIMES_TASK "
@@ -174,7 +176,10 @@ public class HandleTaskCall {
 
     /** URL 参数解析（含嵌套 url 递归，0.1868③）：外层没有时，往嵌套的 url 参数里找
      *（URL-decode 后再 parse query），最多 3 层。只影响菜鸟型任务（外层无 sceneCode、内层有，
-     * 如 babafarm_cainiao_0509）；快手 / 汽水音乐外层已有，不受影响。 */
+     * 如 babafarm_cainiao_0509）；快手 / 汽水音乐外层已有，不受影响。
+     * 0.1890：XR 实证只支持「钻嵌套 url 至少 1 层」（菜鸟任务的 query 实证），3 层未证实
+     * 但无害；另 XR 的 getUrlParam 不递归进嵌套 query 参数（日历通实证），本方法只钻 url 键，
+     * 与此一致。 */
     public static String urlParamDeep(String url, String key) {
         return urlParamDeep(url, key, 3);
     }
@@ -243,11 +248,11 @@ public class HandleTaskCall {
             String[] keys = {"userToken", "token", "user_token", "tToken", "Token"};
             String url = obj.optString("channelLandingUrlLink", null);
             if (url != null && !url.isEmpty()) {
-                for (String k : keys) {
-                    String v = urlParam(url, k);
-                    if (v != null && !v.isEmpty()) {
-                        return v;
-                    }
+                // 0.1890：XR [1] 在 landing URL 上只查 userToken 一个键（偏移 175–217）；
+                // 5 键全查只发生在 schemaConfigList 的 deep/market 链接（下面一段）。
+                String v = urlParam(url, "userToken");
+                if (v != null && !v.isEmpty()) {
+                    return v;
                 }
             }
             JSONArray list = obj.optJSONArray("schemaConfigList");
@@ -306,7 +311,9 @@ public class HandleTaskCall {
      *（值经 {@link #urlParam} 解码一次后递归）；JSON 文本：先查 user_token / userToken / token
      * 键，再往同名嵌套键的值里钻（值先 URL-decode 一次再递归，因为 callback_param 这类值本身
      * 是 URL 编码过的 JSON 字符串）。深度上限 4 层。汽水音乐的链路：
-     * channelDeepLink → schemeParams(JSON) → callback_param(编码 JSON) → user_token。 */
+     * channelDeepLink → schemeParams(JSON) → callback_param(编码 JSON) → user_token。
+     * <p>0.1890：这是超出 XR 的自研修补——XR 的 [1] 只查直挂参数，在汽水音乐上取不到 token
+     *（该任务在 XR 的午夜轮里始终 TODO），mod 靠嵌套挖掘抠到了；保留可用，但不要写成「按 XR」。 */
     private static String extractNestedToken(String text, int depth) {
         if (text == null || text.isEmpty() || depth <= 0) {
             return null;
@@ -393,17 +400,48 @@ public class HandleTaskCall {
     }
 
     /**
+     * XR 淘宝 helper [0]（AlipayThirdJumpTask.js）：token/taskType/sceneCode 全从 URL 取，
+     * 无任何兜底，缺一即返回失败，不发请求。sceneCode 由调用方传入（已从 URL 取到，
+     * 与 helper [0] 的 iepTaskSceneCode→sceneCode→third_scene_code 优先级一致）。
+     * 0.1890：删掉 0.1868 的两步自创兜底——taskType 为空用 actionType 兜底、
+     * token 为空调 queryCallAppSchema("ORCHARD") 兜底——XR 全文 0 次出现这两步，
+     * 兜底会编造出 XR 从不发出的 taobaoLifeFinish('FUGUO','SYSTEM_SWITCH',token) 调用
+     *（去淘宝农场得肥料 58298 就是这么被编造的；XR 在两轮里都把它留在 TODO）。
+     */
+    private static Result tryTaobaoLife(String targetUrl, String sceneCode, Result r) {
+        r.taobaoLife = true;
+        String token = tokenFromUrl(targetUrl);
+        String taskType = taskTypeFromUrl(targetUrl);
+        if (token == null || token.isEmpty() || taskType == null || taskType.isEmpty()) {
+            r.success = false;
+            r.reason = "淘宝生活缺 token/taskType";
+            return r;
+        }
+        String resp = taobaoLifeFinish(sceneCode, taskType, token);
+        r.success = isMtopSuccess(resp);
+        if (!r.success) {
+            r.reason = "taobaoLifeFinish 失败";
+        }
+        return r;
+    }
+
+    /**
      * 对一个农场任务跑 XR 的 handleTask 链。
      * targetUrl 取法：顶层 targetUrl 为空时读 taskDisplayConfig.targetUrl（0.1863 实证）。
      * sceneCode 取法：只从 URL 取（iepTaskSceneCode→sceneCode→third_scene_code，
      * 外层没有就递归解析嵌套 url，0.1868③）；URL 里找不到时不再回落到任务 sceneCode 字段
      *（字段值 ANTFARM_ORCHARD_TASK_V2 会误进淘宝生活路，0.1868③删掉该兜底），直接返回失败，
      * 调用方记 🔗 行（带原因）后走原有流程。
-     * 淘宝生活清单内 → taobaoLifeFinish（token/taskType 全从 URL 取；taskType 为空用 actionType 兜底；
-     * token 为空用 queryCallAppSchema("ORCHARD") 兜底）；清单外 → queryCallAppSchema(sceneCode) 取 token
-     * → notifyAlipayTaskFinish。无 targetUrl 时直接返回失败（reason="无 targetUrl"），不发任何 RPC。
+     * 淘宝生活清单内 → taobaoLifeFinish（token/taskType 全从 URL 取，缺一即失败，不发请求，
+     * 0.1890 删掉 0.1868 的两步自创兜底）；清单外 → queryCallAppSchema(sceneCode) 取 token
+     * → notifyAlipayTaskFinish。query 三路失败（无响应/无 token/notify 失败）时按 XR [1]
+     * 收尾先回落淘宝 helper 再定（0.1890：只影响 URL 自带三者的任务，其余 URL helper 必返回
+     * null，行为不变）。无 targetUrl 时直接返回失败（reason="无 targetUrl"），不发任何 RPC。
      * 本方法内部不拉任务列表、不重拉核对状态——核对由调用方（农场 verifyPendingTasksByList）负责。
      * 日志规则（硬性）：本方法不记调试日志；永不记 token 值、完整 targetUrl、完整深链。
+     * 0.1890：XR 的 [1] 有 seen-memo（每进程每 sceneCode 最多一次 query），mod 不照搬——
+     * 每轮调一次 completeBrowseTask、query 是只读 RPC，重查无正确性风险；照搬反而会在
+     * 同轮两个任务共用 sceneCode 时少一次 query 机会。
      */
     public static Result completeBrowseTask(JSONObject task) {
         Result r = new Result();
@@ -421,38 +459,27 @@ public class HandleTaskCall {
                 r.reason = "无 sceneCode";
                 return r;
             }
-            String actionType = task.optString("actionType", "");
             if (isTaobaoLifeScene(sceneCode)) {
-                r.taobaoLife = true;
-                String token = tokenFromUrl(targetUrl);
-                String taskType = taskTypeFromUrl(targetUrl);
-                if (taskType == null || taskType.isEmpty()) {
-                    taskType = actionType;
-                }
-                if (token == null || token.isEmpty()) {
-                    String qResp = CallAppRpcCall.queryCallAppSchema("ORCHARD");
-                    token = qResp == null ? null : extractToken(qResp);
-                }
-                if (token == null || token.isEmpty() || taskType == null || taskType.isEmpty()) {
-                    r.success = false;
-                    r.reason = "淘宝生活缺 token/taskType";
-                    return r;
-                }
-                String resp = taobaoLifeFinish(sceneCode, taskType, token);
-                r.success = isMtopSuccess(resp);
-                if (!r.success) {
-                    r.reason = "taobaoLifeFinish 失败";
-                }
-                return r;
+                return tryTaobaoLife(targetUrl, sceneCode, r);
             }
             String queryResp = CallAppRpcCall.queryCallAppSchema(sceneCode);
             if (queryResp == null || queryResp.isEmpty()) {
+                // 0.1890：按 XR [1] 收尾（偏移 511–521），query 失败先回落淘宝 helper 再定。
+                Result helper = tryTaobaoLife(targetUrl, sceneCode, r);
+                if (helper.success) {
+                    return helper;
+                }
                 r.success = false;
                 r.reason = "queryCallAppSchema 无响应";
                 return r;
             }
             String token = extractToken(queryResp);
             if (token == null || token.isEmpty()) {
+                // 0.1890：同上，无 token 时先回落淘宝 helper 再定。
+                Result helper = tryTaobaoLife(targetUrl, sceneCode, r);
+                if (helper.success) {
+                    return helper;
+                }
                 r.success = false;
                 r.reason = "无 token";
                 return r;
@@ -460,6 +487,11 @@ public class HandleTaskCall {
             String resp = notifyAlipayTaskFinish(sceneCode, token);
             r.success = isMtopSuccess(resp);
             if (!r.success) {
+                // 0.1890：同上，notify 失败时先回落淘宝 helper 再定。
+                Result helper = tryTaobaoLife(targetUrl, sceneCode, r);
+                if (helper.success) {
+                    return helper;
+                }
                 r.reason = "notifyAlipayTaskFinish 失败";
             }
             return r;
