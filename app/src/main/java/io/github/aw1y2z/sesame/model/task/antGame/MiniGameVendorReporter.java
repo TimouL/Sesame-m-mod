@@ -110,6 +110,64 @@ public final class MiniGameVendorReporter {
 
     private static final Random RANDOM = new Random();
 
+    /**
+     * 厂商适配器注册表（0.1885，文档型注册表，不参与运行时分发——分发就是各厂商
+     * 自己的 loginXxx/submitXxx 方法，即适配器本身）。
+     * <p>每个厂商的 login/submit builder 引用都可追溯到 XR GameTask.js（快照
+     * GameTask.js_5fcf3bb7，2026-11-29）模块顶层函数 [418] _eval_ 里的适配器表：
+     * 每个适配器对象含 login{url,method,buildData,buildHeader,extractor,…} 与
+     * submit{…}，builder 是 fclosure 引用的函数编号。编号来源见 spec-0.1885 §1.2
+     * 的完整 53 厂商表；下面只列 mod 已实现协议的厂商。
+     * <p>新快照来了必须重核对：GameTask.js 更新后 builder 引用可能变。核对方法：
+     * 在 _eval_ 里按 `define_field '&lt;厂商&gt;'` 前的 fclosure 归属重解析
+     * （define_field 'login'/'submit' 出现在该子对象各 builder 之后，错一位会
+     * 把上报 builder 算到登录头上），编号变化的厂商要重新核对该 builder 的体再改代码。
+     * <p>关键两家：
+     * <ul>
+     *     <li>aslk2018（GAMESAPI2）：登录 fn144（buildData，请求头 qy-appid/qy-rid）+
+     *         fn145（extractor，无签名普通体）；上报 fn146（buildData，登录响应取
+     *         uid/token/serverTimeOffset）+ fn147（buildHeader，v3 签名信封体）+
+     *         fn148（extractor，请求头 qy-uid）。mod 登录用已实证的简单体（不照抄
+     *         fn145 的富设备信息体，0.1870 试过被拒），上报用 fn147 的 v3 信封。</li>
+     *     <li>qufang（QUFANG）：登录 fn126（buildHeader）+ fn127（buildData）+
+     *         fn128（extractor），v3；上报 fn129（buildData）+ fn130（buildHeader）+
+     *         fn131（extractor），v3。mod 的 loginQufang/submitQufang 已是 v3 实现，行为不变。</li>
+     * </ul>
+     * <p>其余已实现厂商（GameTask.js 适配器 key → mod Vendor → login/submit builder 编号）：
+     * <ul>
+     *     <li>tomato → TOMATO：登录 119/120/121/122，上报 123/124/125</li>
+     *     <li>jingyou →（21 款表，见 GameCenterMiniGameReporter）：登录 138/139/140，上报 141/142/143</li>
+     *     <li>soulgame → SOULGAME：登录 150/149/151，上报 152/153</li>
+     *     <li>h5i13yx →（21 款表）：登录 154/155/156，上报 157/158</li>
+     *     <li>nebula737 → NEBULA：登录 161/162，上报 163/164</li>
+     *     <li>igame58 / aaIgame58 → IGAME58：登录 166/165/167（aaIgame58：172/173/174），上报 168/169/170（aaIgame58：175/176/177）</li>
+     *     <li>microfun → MICROFUN：登录 178/179，上报 180/181/182</li>
+     *     <li>qxygame → QXYGAME：登录 184，上报 186</li>
+     *     <li>cdwaterbear →（未实现，CPCHX 族内）：登录 187/188，上报 189/190</li>
+     *     <li>ultralisk →（21 款表）：登录 191/192，上报 193/194/195</li>
+     *     <li>lumosfun → LUMOSFUN：登录 198/199，上报 200/201</li>
+     *     <li>raiyantway → RAYIANTWAY：登录 204/205，上报 206/207/208</li>
+     *     <li>dianwanshidai → DIANWANSHIDAI：登录 210/209/211，上报 212/213</li>
+     *     <li>cpchxapi → CPCHX：登录 214/215，上报 216/217/218</li>
+     *     <li>hnycgames → HNYC：登录 304/303/305，上报 306/307</li>
+     *     <li>flourish → FLOURISH：登录 310/308/311/309，上报 312/313</li>
+     *     <li>devourad → DEVOURAD：登录 317/315/318/316，上报 320/321/319</li>
+     *     <li>d3games → D3GAMES：登录 331/329/332/330，上报 334/335/333</li>
+     *     <li>yyxxgame → YYXX：登录 338，上报 340/341/339</li>
+     *     <li>haligame → HALIGAME：登录 274/275，上报 276/277/278</li>
+     *     <li>dianli100 → DIANLI100：登录 256/257/255，上报 259/260/258</li>
+     *     <li>mmhygame → MMHYGAME：登录 298/296/299/297，上报 301/302/300</li>
+     *     <li>trueplay → TRUEPLAY：登录 98/93/100/99/97，上报 102/103/101</li>
+     *     <li>mihuangame → MIHUANGAME：登录 238/239，上报 240/241/242</li>
+     *     <li>shryou → SHRYOU：登录 execute 365，上报 execute 366</li>
+     *     <li>flysheeep → FLYSHEEP：登录 247/248，上报 249/250</li>
+     *     <li>wanzhushipin → XWZ：登录 execute 394，上报 execute 395</li>
+     *     <li>qmhd87 → QMHD87：登录 381/383/382/384/380，上报 385/387/386/388</li>
+     * </ul>
+     * <p>无 GameTask.js 适配器的 mod 厂商（disassembly 全文无定义，不编造编号）：
+     * bkxgame（仅放行，不实现协议）、tuyoo（只有游戏自身 biLog，无平台上报）、
+     * yxmys（仅 quickAppEnter 登录，无通关上报）。
+     */
     private enum Vendor {
         HALIGAME, DIANWANSHIDAI, YYXX, NEBULA, CPCHX, HNYC, DIANLI100, D3GAMES, TOMATO, GAMESAPI2,
         RAYIANTWAY, FLOURISH, DEVOURAD, MICROFUN, QUFANG, QMHD87, LUMOSFUN, MMHYGAME,
@@ -588,13 +646,13 @@ public final class MiniGameVendorReporter {
     /**
      * 登录一次，返回会话；失败返回 null（调用方 break，不再尝试）。
      * 需要 authCode 的厂商在各自 loginXxx 里现取一个新码（一次性，不复用、不缓存）。
-     * <p>格式由调用方从表解析后传入（见 {@link MiniGameTaskTable#formatOf(String)}），
-     * 只对 gamesapi2（aslk2018）生效——其余厂商各有自己的实现，不用格式参数；
-     * qufang 的 loginQufang 本身就是 v3 实现，格式由调用方查表解析为 "v3" 后传入，
-     * 不再另传。
+     * <p>0.1885：厂商适配器——每个厂商的 login/submit 各自是独立的 builder 实现
+     * （见本文件顶部「厂商适配器注册表」注释与 spec-0.1885 §1.2，builder 函数编号引自
+     * GameTask.js）；登录与上报的格式可以不同（如 aslk2018 登录简单体、上报 v3），
+     * 差异写在各厂商的 loginXxx/submitXxx 里，不再用一个 {@code format} 参数统管。
      */
     private static Session login(Vendor vendor, Meta meta, String appId, String action,
-                                 Map<String, String> headers, String format) {
+                                 Map<String, String> headers) {
         try {
             switch (vendor) {
                 case HALIGAME:
@@ -616,7 +674,7 @@ public final class MiniGameVendorReporter {
                 case FLYSHEEP:
                     return loginFlysheep(meta, appId, action, headers);
                 case GAMESAPI2:
-                    return loginGamesapi2(meta, appId, action, headers, format);
+                    return loginGamesapi2(meta, appId, action, headers);
                 case TOMATO:
                     return loginTomato(meta, appId, action, headers);
                 case RAYIANTWAY:
@@ -661,12 +719,12 @@ public final class MiniGameVendorReporter {
     /**
      * 用已登录的会话提交一次行为；成功返回 true。
      * 失败时调用方清会话、下次循环重登（0.1854⑤），不要在这里 break。
-     * <p>格式由调用方从表解析后传入（见 {@link MiniGameTaskTable#formatOf(String)}），
-     * 只对 gamesapi2（aslk2018）生效；其余厂商各有自己的实现，qufang 的 submitQufang
-     * 本身就是 v3 实现。
+     * <p>0.1885：厂商适配器（见本文件顶部「厂商适配器注册表」注释）：各厂商的 submitXxx
+     * 各自实现自己的上报体；aslk2018 上报只走 v3 信封（fn147），qufang 上报只走 v3，
+     * 其余厂商按各自原有实现。不再用 {@code format} 参数。
      */
     private static boolean submit(Session session, Vendor vendor, Meta meta, String appId, String action,
-                                  Map<String, String> headers, String format) {
+                                  Map<String, String> headers) {
         try {
             switch (vendor) {
                 case HALIGAME:
@@ -688,7 +746,7 @@ public final class MiniGameVendorReporter {
                 case FLYSHEEP:
                     return submitFlysheep(session, meta, appId, action, headers);
                 case GAMESAPI2:
-                    return submitGamesapi2(session, meta, appId, action, headers, format);
+                    return submitGamesapi2(session, meta, appId, action, headers);
                 case TOMATO:
                     return submitTomato(session, meta, appId, action, headers);
                 case RAYIANTWAY:
@@ -733,23 +791,21 @@ public final class MiniGameVendorReporter {
     /**
      * 登录厂商服务器并上报行为；action 优先用阶梯任务下发的动作码，times 为还需上报次数
      * （阶梯进度差，一次上报推进 1 个进度）。返回实际成功上报次数（0.1854③⑤）。
-     * <p>格式由调用方从表解析后传入（见 {@link MiniGameTaskTable#formatOf(String)}），
-     * 本方法只透传给 login/submit，不决定格式。格式未知时（空串）直接返回 0，
-     * 不登录、不上报、不回落（调用方应在调 report 前已按表解析并处理未知格式）。
+     * <p>0.1885：厂商适配器（见本文件顶部「厂商适配器注册表」注释）：登录与上报的格式
+     * 由各厂商的 loginXxx/submitXxx 各自决定，不再传 {@code format}。
+     * <p>0.1885：会话与登录都在循环内（照 XR GameTask.js db [110]）：每轮先看会话，
+     * 无会话时先建会话（enterGame + 首帧）再登录；提交失败清会话，下一轮重建会话再登录；
+     * 提交成功复用会话与登录。首轮会话也在这里建（调用方 MiniGameReporter 不再预建）。
      * <p>0.1854③：一次登录、多次提交——登录只做一次，会话复用；提交失败清会话、下次循环重登；
      * 0.1854④：提交间隔 1200ms；0.1854⑤：失败不立即 break，计次后继续循环，循环结束按 done 数返回，
      * 调用方按现有 DONE/RETRY/UNABLE 映射。
      */
     public static int report(String appId, String title, String channel, String action, int times,
-                             String listTitle, String format) {
+                             String listTitle) {
         Meta meta = metaOf(appId);
         if (meta == null) {
             // 未适配游戏进入学习模式：探活已知族端点，日志用于补充适配
             learnMode(appId, title, channel, action);
-            return 0;
-        }
-        if (meta.vendor == Vendor.GAMESAPI2 && !"simple".equals(format) && !"v3".equals(format)) {
-            Log.i("游戏任务 厂商上报[" + meta.name + "]#格式未声明（format=" + format + "），跳过");
             return 0;
         }
         if (channel != null && !channel.isEmpty()) {
@@ -779,6 +835,8 @@ public final class MiniGameVendorReporter {
                     Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
                     return 0;
                 }
+                // 0.1885：会话与登录配对（照 db [110] 首轮）：先建会话再登录。
+                MiniGameReporter.establishGameSession(appId, meta.channel);
                 boolean ok = meta.vendor == Vendor.TUYOO
                         ? loginTuyoo(meta, appId, authCode, headers)
                         : loginYxmys(meta, appId, authCode, headers);
@@ -790,15 +848,20 @@ public final class MiniGameVendorReporter {
             int done = 0;
             Session session = null;
             for (int i = 0; i < n; i++) {
-                // 一次登录、多次提交：无会话或每次动作重登的厂商先登录；登录失败直接结束本轮
+                // 会话与登录配对、都在循环内（0.1885，照 XR db [110]）：无会话时先建会话
+                // （enterGame + 首帧）再登录；登录失败直接结束本轮。提交失败清会话，
+                // 下一轮重建会话再登录；提交成功复用会话与登录。
                 if (session == null || loginPerAction(meta.vendor)) {
-                    session = login(meta.vendor, meta, appId, action, headers, format);
+                    if (session == null) {
+                        MiniGameReporter.establishGameSession(appId, meta.channel);
+                    }
+                    session = login(meta.vendor, meta, appId, action, headers);
                     if (session == null) {
                         Log.i("游戏任务🎮厂商上报[" + meta.name + "]登录失败，本轮不再尝试");
                         break;
                     }
                 }
-                boolean once = submit(session, meta.vendor, meta, appId, action, headers, format);
+                boolean once = submit(session, meta.vendor, meta, appId, action, headers);
                 if (once) {
                     done++;
                 } else {
@@ -1231,24 +1294,23 @@ public final class MiniGameVendorReporter {
     }
 
     /**
-     * gamesapi2（aslk2018）登录。格式由调用方从表解析后传入（见 {@link MiniGameTaskTable#formatOf(String)}），
-     * 本方法只按格式走、不决定格式、不回落：格式未知/非法时直接返回 null（调用方按登录失败处理）。
-     * <p>{@code "simple"}：0.1868 旧简单体。成功判据为响应 {@code code==1} 且 {@code data.token} 非空
-     * （厂商实际回的格式，14:47 与 2026-12-02 19:01 脚本测试两次证实）；会话存 token 与
-     * gid/v（上报用），userId 取 {@code data.user_id}。
-     * <p>{@code "v3"}：v3 信封。成功判据为响应 {@code ok==1} 且 {@code d.uid} / {@code d.token} /
-     * {@code d.server_time} 齐全（XR fn145 的响应格式）；会话存 uid/token/serverTimeOffset/versionApp。
+     * gamesapi2（aslk2018）登录。
+     * <p>0.1885：登录只走简单体——aslk2018 适配器登录 builder fn144（请求头
+     * qy-appid/qy-rid）+ fn145（无签名普通体）；mod 的简单体
+     * {@code {v, code, pf:"zfb", reqId, gid, version}} 已实证可用（0.1868 14:47 与
+     * 2026-12-02 19:01 脚本测试两次成功），fn145 形的富设备信息体曾被厂商以
+     * "Gid field is required" 拒（0.1870），故登录不照抄 fn145，用已实证的简单体。
+     * 成功判据为响应 {@code code==1} 且 {@code data.token} 非空；会话存 token 与
+     * gid/v（上报用），userId 取 {@code data.user_id}，服务端时间偏移取响应顶层
+     * {@code timestamp}（unix 秒，2026-12-03 20:21 实测与日志时间一致），供 v3 上报的
+     * {@code t} 用；取不到时按 0。
      */
     private static Session loginGamesapi2(Meta meta, String appId, String action,
-                                        Map<String, String> headers, String format) {
+                                        Map<String, String> headers) {
         try {
             String gid = MiniGameTaskTable.param(appId, "gid");
             if (gid.isEmpty()) {
                 Log.i("游戏任务 厂商上报 缺 gid[" + meta.name + "]，无法走 gamesapi2");
-                return null;
-            }
-            if (!"simple".equals(format) && !"v3".equals(format)) {
-                Log.i("游戏任务 厂商上报[" + meta.name + "]#格式未声明（format=" + format + "），跳过 gamesapi2 登录");
                 return null;
             }
             String authCode = AuthCodeHelper.getAuthCode(appId);
@@ -1269,42 +1331,28 @@ public final class MiniGameVendorReporter {
             String loginResp = post(tableUrl(appId, "login", 0,
                             "https://gamesapi2.aslk2018.com/v2/game/login"),
                     gamesapi2LoginBody(appId, versionApp, authCode, meta.channel,
-                            HotConfig.defaults(), format), loginHeaders);
+                            HotConfig.defaults()), loginHeaders);
             JSONObject loginJson = new JSONObject(loginResp);
-            if ("simple".equals(format)) {
-                JSONObject data = loginJson.optJSONObject("data");
-                String token = data == null ? "" : data.optString("token");
-                if (loginJson.optInt("code") != 1 || token.isEmpty()) {
-                    Log.i("游戏任务 gamesapi2 登录失败[" + meta.name + "] " + loginResp);
-                    return null;
-                }
-                Session session = new Session();
-                session.token = token;
-                session.userId = data == null ? "" : data.optString("user_id", "");
-                String v = MiniGameTaskTable.param(appId, "v");
-                if (v.isEmpty()) {
-                    v = meta.version;
-                }
-                session.extra.put("gid", gid);
-                session.extra.put("v", v);
-                session.extra.put("format", format);
-                return session;
-            }
-            JSONObject data = loginJson.optJSONObject("d");
-            String uid = data == null ? "" : data.optString("uid");
+            JSONObject data = loginJson.optJSONObject("data");
             String token = data == null ? "" : data.optString("token");
-            long serverTime = data == null ? 0 : data.optLong("server_time", 0);
-            if (loginJson.optInt("ok") != 1 || uid.isEmpty() || token.isEmpty()
-                    || serverTime <= 0) {
+            if (loginJson.optInt("code") != 1 || token.isEmpty()) {
                 Log.i("游戏任务 gamesapi2 登录失败[" + meta.name + "] " + loginResp);
                 return null;
             }
             Session session = new Session();
-            session.userId = uid;
             session.token = token;
-            session.serverTimeOffset = serverTime - System.currentTimeMillis();
-            session.extra.put("versionApp", versionApp);
-            session.extra.put("format", format);
+            session.userId = data == null ? "" : data.optString("user_id", "");
+            // 服务端时间偏移（v3 上报 t = now + offset 用）：简单体登录响应顶层 timestamp
+            // 是 unix 秒；取不到时按 0（本地时钟与服务端基本同步）。
+            long serverTime = loginJson.optLong("timestamp", 0) * 1000L;
+            session.serverTimeOffset = serverTime > 0
+                    ? serverTime - System.currentTimeMillis() : 0;
+            String v = MiniGameTaskTable.param(appId, "v");
+            if (v.isEmpty()) {
+                v = meta.version;
+            }
+            session.extra.put("gid", gid);
+            session.extra.put("v", v);
             return session;
         } catch (Throwable t) {
             Log.error("游戏任务 厂商上报 gamesapi2 异常: " + t);
@@ -1313,50 +1361,29 @@ public final class MiniGameVendorReporter {
     }
 
     /**
-     * gamesapi2（aslk2018）提交。格式由调用方从表解析后传入（见 {@link MiniGameTaskTable#formatOf(String)}），
-     * 本方法只按格式走、不决定格式、不回落：格式未知/非法时返回 false。
-     * <p>{@code "simple"}：0.1868 旧简单体。token 放 {@code authorization} 请求头（不在体内），
-     * 不发 {@code qy-uid}；成功判据为响应 {@code code==1}（厂商实际回的格式）。
-     * <p>{@code "v3"}：v3 信封。头 qy-appid / qy-rid / qy-uid，不带 authorization
-     * （token 在体内）；成功判据为响应含 {@code "ok":1}。
+     * gamesapi2（aslk2018）提交。
+     * <p>0.1885：上报只走 v3 信封——aslk2018 适配器上报 builder fn146（登录响应取
+     * uid/token/serverTimeOffset）+ fn147（v3 签名信封体）+ fn148（请求头 qy-uid）。
+     * 头 qy-appid / qy-rid / qy-uid，不带 authorization（token 在体内）；成功判据为
+     * 响应含 {@code "ok":1}。简单体上报回 code=1 也不记账（0.1884 三轮实证），已废弃。
      */
     private static boolean submitGamesapi2(Session session, Meta meta, String appId, String action,
-                                           Map<String, String> headers, String format) {
+                                           Map<String, String> headers) {
         try {
-            if (!"simple".equals(format) && !"v3".equals(format)) {
-                Log.i("游戏任务 厂商上报[" + meta.name + "]#格式未声明（format=" + format + "），跳过 gamesapi2 上报");
-                return false;
-            }
-            // 0.1871①：登录时已按表解析 versionApp（无 clientVersion 则为空 = 不发）；
-            // 这里不再补 "4.4.5" 默认值，空值原样传给 gamesapi2SubmitBody（体里不发该字段）。
-            String versionApp = session.extra("versionApp");
+            // 0.1871①：versionApp 只取表词条的 clientVersion（无则为空 = 体里不发该字段，
+            // 签名输入按 HotConfig 默认处理，见 gamesapi2SubmitBody）；这里不再补 "4.4.5" 默认值，
+            // 也不再从会话取（0.1885 登录是简单体，会话里不存 versionApp）。
+            String versionApp = versionAppOf(appId);
             long reportTs = System.currentTimeMillis() + session.serverTimeOffset;
             Map<String, String> reportHeaders = new LinkedHashMap<>(headers);
             reportHeaders.put("content-type", "application/json; charset=utf-8");
             reportHeaders.put("qy-appid", appId);
             reportHeaders.put("qy-rid", UUID.randomUUID().toString());
-            if ("simple".equals(format)) {
-                reportHeaders.put("authorization", session.token);
-            } else {
-                reportHeaders.put("qy-uid", session.userId);
-            }
+            reportHeaders.put("qy-uid", session.userId);
             String resp = post(tableUrl(appId, "submit", 0,
                         "https://gamesapi2.aslk2018.com/v2/zfb/taskReport"),
                     gamesapi2SubmitBody(appId, versionApp, session.userId, session.token,
-                            reportTs, action, meta.channel, HotConfig.defaults(), format), reportHeaders);
-            if ("simple".equals(format)) {
-                if (resp != null) {
-                    try {
-                        if (new JSONObject(resp).optInt("code") == 1) {
-                            Log.record("游戏任务 厂商上报[" + meta.name + "]成功");
-                            return true;
-                        }
-                    } catch (Throwable ignored) {
-                    }
-                }
-                Log.i("游戏任务 厂商上报[" + meta.name + "] gamesapi2 拒绝: " + resp);
-                return false;
-            }
+                            reportTs, action, meta.channel, HotConfig.defaults()), reportHeaders);
             if (resp != null && resp.contains("\"ok\":1")) {
                 Log.record("游戏任务 厂商上报[" + meta.name + "]成功");
                 return true;
@@ -1378,11 +1405,9 @@ public final class MiniGameVendorReporter {
      * 组装请求体走与生产同一套 gamesapi2LoginBody / gamesapi2SubmitBody（只差
      * hot 参数），测的就是生产代码；channel 固定用农场挪了个箭那轮的
      * "P2E_GAME_TRAN_CHANNEL"，与 17:32 生产登录一致。
-     * <p>0.1877：格式由表解析（见 {@link MiniGameTaskTable#formatOf(String)}），与生产
-     * 的调用方分发同一套判定：simple 格式按 {@code code==1 + data.token} 判成功，
-     * v3 格式按 {@code ok==1 + d.uid/d.token/d.server_time} 判成功；格式未知时
-     * 直接返回不支持，不登录、不回落。热配置的 login.* / submit.* 改写只对 v3
-     * 格式生效（simple 体里不用这些参数）。
+     * <p>0.1885：登录只走简单体（成功判据 code==1 + data.token），上报只走 v3 信封
+     * （头 qy-uid、成功判据含 "ok":1），与生产路由一致。热配置的 login.* / submit.*
+     * 改写只对 v3 上报体生效（简单登录体里不用这些参数）。
      * <p>发包不走生产用的 post()/request()（那两个会把完整请求体与响应记进日志，
      * 含授权码与令牌），而走 postForTest（只记 URL 与结果）。返回给调试页显示的
      * 结果只写成败与厂商报错，不写授权码、uid、token 等敏感值。登录成功只记
@@ -1403,12 +1428,6 @@ public final class MiniGameVendorReporter {
                 Log.i("测试厂商登录 appId=" + testAppId + " " + r);
                 return r;
             }
-            String format = MiniGameTaskTable.formatOf(testAppId);
-            if (!"simple".equals(format) && !"v3".equals(format)) {
-                String r = "不支持：表里没有该游戏的格式声明（format=" + format + "）";
-                Log.i("测试厂商登录 appId=" + testAppId + " " + r);
-                return r;
-            }
             String channel = "P2E_GAME_TRAN_CHANNEL";
             String authCode = AuthCodeHelper.getAuthCode(testAppId);
             if (authCode == null || authCode.isEmpty()) {
@@ -1423,37 +1442,24 @@ public final class MiniGameVendorReporter {
             loginHeaders.put("qy-rid", UUID.randomUUID().toString());
             String loginResp = postForTest(tableUrl(testAppId, "login", 0,
                             "https://gamesapi2.aslk2018.com/v2/game/login"),
-                    gamesapi2LoginBody(testAppId, versionApp, authCode, channel, hot, format),
+                    gamesapi2LoginBody(testAppId, versionApp, authCode, channel, hot),
                     loginHeaders);
             JSONObject loginJson = new JSONObject(loginResp == null ? "" : loginResp);
-            String uid = "";
-            String token = "";
-            long serverTime = 0;
-            boolean loginOk;
-            if ("simple".equals(format)) {
-                JSONObject data = loginJson.optJSONObject("data");
-                token = data == null ? "" : data.optString("token");
-                uid = data == null ? "" : data.optString("user_id", "");
-                loginOk = loginJson.optInt("code") == 1 && !token.isEmpty();
-            } else {
-                JSONObject data = loginJson.optJSONObject("d");
-                uid = data == null ? "" : data.optString("uid");
-                token = data == null ? "" : data.optString("token");
-                serverTime = data == null ? 0 : data.optLong("server_time", 0);
-                loginOk = loginJson.optInt("ok") == 1 && !uid.isEmpty() && !token.isEmpty()
-                        && serverTime > 0;
-            }
+            JSONObject data = loginJson.optJSONObject("data");
+            String token = data == null ? "" : data.optString("token");
+            String uid = data == null ? "" : data.optString("user_id", "");
+            boolean loginOk = loginJson.optInt("code") == 1 && !token.isEmpty();
             if (!loginOk) {
                 String msg = loginJson.optString("msg", "");
                 String r = msg.isEmpty() ? "登录失败：厂商未返回成功标记" : "登录失败：" + msg;
                 Log.i("测试厂商登录 appId=" + testAppId + " " + r);
                 return r;
             }
-            long serverTimeOffset = serverTime - System.currentTimeMillis();
-            Log.i("测试厂商登录 appId=" + testAppId + " 登录成功：已收到 uid/token"
-                    + ("simple".equals(format) ? "（simple 格式）" : "（v3 格式，含 server_time）"));
-            StringBuilder result = new StringBuilder("登录成功：已收到 uid/token"
-                    + ("simple".equals(format) ? "（simple 格式）" : "（v3 格式）"));
+            long serverTime = loginJson.optLong("timestamp", 0) * 1000L;
+            long serverTimeOffset = serverTime > 0
+                    ? serverTime - System.currentTimeMillis() : 0;
+            Log.i("测试厂商登录 appId=" + testAppId + " 登录成功：已收到 uid/token（简单体登录）");
+            StringBuilder result = new StringBuilder("登录成功：已收到 uid/token（简单体登录）");
             if ("login_submit".equals(testAction)) {
                 String action = pickAction(meta, testAppId, "");
                 if (action == null || action.isEmpty()) {
@@ -1465,30 +1471,21 @@ public final class MiniGameVendorReporter {
                 reportHeaders.put("content-type", "application/json; charset=utf-8");
                 reportHeaders.put("qy-appid", testAppId);
                 reportHeaders.put("qy-rid", UUID.randomUUID().toString());
-                if ("simple".equals(format)) {
-                    reportHeaders.put("authorization", token);
-                } else {
-                    reportHeaders.put("qy-uid", uid);
-                }
+                reportHeaders.put("qy-uid", uid);
                 String submitResp = postForTest(tableUrl(testAppId, "submit", 0,
                                 "https://gamesapi2.aslk2018.com/v2/zfb/taskReport"),
                         gamesapi2SubmitBody(testAppId, versionApp, uid, token,
-                                reportTs, action, channel, hot, format), reportHeaders);
-                boolean submitOk = false;
+                                reportTs, action, channel, hot), reportHeaders);
+                boolean submitOk = submitResp != null && submitResp.contains("\"ok\":1");
                 String submitMsg = "";
                 try {
                     JSONObject sj = new JSONObject(submitResp == null ? "" : submitResp);
-                    if ("simple".equals(format)) {
-                        submitOk = sj.optInt("code") == 1;
-                    } else {
-                        submitOk = submitResp != null && submitResp.contains("\"ok\":1");
-                    }
                     submitMsg = sj.optString("msg", "");
                 } catch (Throwable ignored) {
                 }
                 if (submitOk) {
-                    result.append("\n上报成功（动作 ").append(action).append("）");
-                    Log.i("测试厂商登录 appId=" + testAppId + " 上报成功（动作 " + action + "）");
+                    result.append("\n上报成功（动作 ").append(action).append("，v3 信封）");
+                    Log.i("测试厂商登录 appId=" + testAppId + " 上报成功（动作 " + action + "，v3 信封）");
                 } else {
                     String fail = submitMsg.isEmpty()
                             ? "上报失败：厂商未返回成功标记" : "上报失败：" + submitMsg;
@@ -3765,71 +3762,33 @@ public final class MiniGameVendorReporter {
     }
 
     /**
-     * gamesapi2 登录体。格式由调用方从表解析后传入（见 {@link MiniGameTaskTable#formatOf(String)}），
-     * 本体只按格式组装、不决定格式、不回落：格式未知/非法时返回 "{}"。
-     * <p>{@code "simple"}：0.1868 旧简单体（aslk2018 实证可用，14:47 与 2026-12-02 19:01 脚本
-     * 测试两次成功）：{@code {v, code, pf:"zfb", reqId, gid, version}}；{@code v} 取表参数
-     * {@code v}、无则用游戏 version；{@code reqId} 为 {@code <毫秒>_<1-350随机>}。
-     * {@code versionApp} / {@code hot} 是 v3 专用的参数，simple 体里不用（hot 的
-     * login.* 改写对 simple 格式无效，见 spec-0.1877 §4）。
-     * <p>{@code "v3"}：v3 信封（XR fn145），与 qufang 登录体同形。
-     * hostName 用 qufang 默认 host（fn145 写死的值）。
-     * 0.1871①：versionApp / eventHost 按表取值，表里没有时体里不发该字段
-     * （versionApp 空 = 词条无 clientVersion；eventHost 取表，无则不发）。
-     * 调用方须传表解析后的 versionApp（见 versionAppOf），不要传别家默认值。
-     * 0.1872：gid 取表词条（见 gidOf），外层与 message 内两处都发；词条无 gid
-     * 时不发。厂商登录明确要求 gid（16:10、17:32 两次 "Gid field is required"）。
-     * 0.1873：热配置可覆盖本体的五个参数（见 HotConfig）。
-     * 0.1874 范围更正：热配置不再由本体内部现读——hot 是显式参数。生产调用方
-     * 一律传 HotConfig.defaults()（编译默认值，文件对生产零影响）；只有功能
-     * 调试页的测试按钮传 HotConfig.load() 的结果。hot 为 null 时按编译默认。
-     * 有改写时记一行运行日志（只写参数名与值，不写令牌）。
-     * <p>0.1877：aslk2018 的 v3 登录被厂商拒（18:51 "登录错误: 登录失败"），旧简单体
-     * 登录成功——格式由调用方查表传入（见 {@link MiniGameTaskTable#formatOf(String)}），
-     * aslk2018 走 simple、qufang 走 v3；本体不再假设格式。
-     * （0.1882：路由器已手术式移除，格式分发在各调用方——见 AntOrchard.reportGameByType。）
+     * gamesapi2 登录体：只造简单体。
+     * <p>0.1885：登录只走简单体（aslk2018 适配器登录 builder fn144/fn145 造无签名普通体；
+     * mod 的简单体 {@code {v, code, pf:"zfb", reqId, gid, version}} 已实证可用，0.1868
+     * 14:47 与 2026-12-02 19:01 脚本测试两次成功）。{@code v} 取表参数 {@code v}、
+     * 无则用游戏 version；{@code reqId} 为 {@code <毫秒>_<1-350随机>}。
+     * 0.1872：gid 取表词条（见 gidOf），厂商登录明确要求 gid（16:10、17:32 两次
+     * "Gid field is required"）。0.1870 试过的 fn145 形 v3 登录体已被厂商拒，
+     * 本方法不再造 v3 登录体（buildV3LoginEnvelope 仍由 qufang 登录共用，不删）。
+     * 0.1874：热配置不再由本体内部现读——hot 是显式参数，生产一律传 HotConfig.defaults()；
+     * 简单体里不用 hot 参数。
      */
     public static String gamesapi2LoginBody(String appId, String versionApp, String authCode,
-                                            String channel, HotConfig.Effective hot, String format) {
+                                            String channel, HotConfig.Effective hot) {
         try {
-            if ("simple".equals(format)) {
-                String gid = gidOf(appId);
-                String v = MiniGameTaskTable.param(appId, "v");
-                if (v.isEmpty()) {
-                    v = MiniGameTaskTable.version(appId);
-                }
-                JSONObject body = new JSONObject();
-                body.put("v", v);
-                body.put("code", authCode);
-                body.put("pf", "zfb");
-                body.put("reqId", System.currentTimeMillis() + "_" + (RANDOM.nextInt(350) + 1));
-                body.put("gid", gid);
-                body.put("version", MiniGameTaskTable.version(appId));
-                return body.toString();
-            }
-            if (!"v3".equals(format)) {
-                return "{}";
-            }
-            if (hot == null) {
-                hot = HotConfig.defaults();
-            }
-            String effVersionApp = hot.loginVersionApp != null
-                    ? hot.loginVersionApp : versionApp;
-            String effEventHost = hot.loginEventHost != null
-                    ? hot.loginEventHost : eventHostOf(appId);
             String gid = gidOf(appId);
-            String gidOuter = "";
-            String gidMessage = "";
-            if ("both".equals(hot.loginGid) || "top".equals(hot.loginGid)) {
-                gidOuter = gid;
+            String v = MiniGameTaskTable.param(appId, "v");
+            if (v.isEmpty()) {
+                v = MiniGameTaskTable.version(appId);
             }
-            if ("both".equals(hot.loginGid) || "message".equals(hot.loginGid)) {
-                gidMessage = gid;
-            }
-            logHotOverrides(hot, "login.");
-            return buildV3LoginEnvelope(appId, effVersionApp, authCode, channel,
-                    "login-01.qufang.top", "game-factory-jail-001.qufang.top",
-                    effEventHost, gidOuter, gidMessage).toString();
+            JSONObject body = new JSONObject();
+            body.put("v", v);
+            body.put("code", authCode);
+            body.put("pf", "zfb");
+            body.put("reqId", System.currentTimeMillis() + "_" + (RANDOM.nextInt(350) + 1));
+            body.put("gid", gid);
+            body.put("version", MiniGameTaskTable.version(appId));
+            return body.toString();
         } catch (Throwable ignored) {
         }
         return "{}";
@@ -3863,14 +3822,8 @@ public final class MiniGameVendorReporter {
     }
 
     /**
-     * gamesapi2 行为上报体。格式由调用方从表解析后传入（见 {@link MiniGameTaskTable#formatOf(String)}），
-     * 本体只按格式组装、不决定格式、不回落：格式未知/非法时返回 "{}"。
-     * <p>{@code "simple"}：0.1868 旧简单体（aslk2018 实证可用，14:47 与 2026-12-02 19:01 脚本
-     * 测试两次回 code=1）：{@code {v, version, reqId, gid, action_code, action_finish_channel}}；
-     * token 不在体内，放 {@code authorization} 请求头（调用方设）。{@code v} 取表参数
-     * {@code v}、无则用游戏 version；{@code reqId} 为 {@code <毫秒>_<10-99随机>}。
-     * {@code uid} / {@code token} / {@code t} / {@code hot} 是 v3 专用的参数，simple 体里不用。
-     * <p>{@code "v3"}：v3 信封（XR fn147）。
+     * gamesapi2 行为上报体：只造 v3 信封。
+     * <p>0.1885：上报只走 v3 信封（XR fn147，逐项核对过 disassembly 行 7678–7741）。
      * signature = "v3_" + SHA1("qyqf-cocos" + "3" + appid + versionApp + uid + token
      * + t + message)，message 串化复用 qufangMessage()（与 XR 的 Ba 同形）。
      * 0.1871①：versionApp 为空时体里不发该字段；签名输入读体自身的 versionApp
@@ -3886,31 +3839,13 @@ public final class MiniGameVendorReporter {
      * 调试页的测试按钮传 HotConfig.load() 的结果。hot 为 null 时按编译默认。
      * 体自身的 versionApp 字段仍按编译默认（只取表值），不在热配置 schema 里。
      * 无文件或值非法时按编译默认；有改写时记一行运行日志（只写参数名与值）。
-     * <p>0.1877：格式由调用方查表传入（见 {@link MiniGameTaskTable#formatOf(String)}），
-     * aslk2018 走 simple、qufang 走 v3；本体不再假设格式。
-     * （0.1882：路由器已手术式移除，格式分发在各调用方——见 AntOrchard.reportGameByType。）
+     * <p>简单体上报已废弃：0.1884 三轮实证，简单体上报回 code=1 但厂商不记账，
+     * 任务永不翻转。本方法不再造简单体。
      */
     public static String gamesapi2SubmitBody(String appId, String versionApp, String uid,
                                              String token, long t, String action, String channel,
-                                             HotConfig.Effective hot, String format) {
+                                             HotConfig.Effective hot) {
         try {
-            if ("simple".equals(format)) {
-                String v = MiniGameTaskTable.param(appId, "v");
-                if (v.isEmpty()) {
-                    v = MiniGameTaskTable.version(appId);
-                }
-                JSONObject body = new JSONObject();
-                body.put("v", v);
-                body.put("version", MiniGameTaskTable.version(appId));
-                body.put("reqId", System.currentTimeMillis() + "_" + (RANDOM.nextInt(90) + 10));
-                body.put("gid", gidOf(appId));
-                body.put("action_code", action);
-                body.put("action_finish_channel", channel);
-                return body.toString();
-            }
-            if (!"v3".equals(format)) {
-                return "{}";
-            }
             if (hot == null) {
                 hot = HotConfig.defaults();
             }

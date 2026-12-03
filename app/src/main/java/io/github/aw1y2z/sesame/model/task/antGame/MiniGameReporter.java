@@ -134,24 +134,26 @@ public class MiniGameReporter {
      * @param channel    上报频道：null 用游戏中心默认频道；金豆乐园等场景传自己的频道
      *                   （如 "goldenbean"，否则游戏服接受上报但支付宝侧权益不推进）
      * @param listTitle  任务列表来源（仅日志分流用，如 "MagicBoxP2eTaskList"；可为 null）
-     * @param format     厂商登录/上报格式（见 {@link MiniGameTaskTable#formatOf(String)}），
-     *                   只对 gamesapi2（aslk2018）生效；调用方（路由器）按表解析后传入，
-     *                   本方法只透传，不决定格式；格式未知时 gamesapi2 路径直接返回失败
-     *                   （见 MiniGameVendorReporter.report），不回落
+     * <p>0.1885：厂商适配器（见 MiniGameVendorReporter 顶部注册表与 spec-0.1885 §1）：
+     * 登录与上报的格式由各厂商的 loginXxx/submitXxx 各自决定，不再传 {@code format}。
+     * 会话建立（enterGame + 首帧）：21 款表路径在这里建一次；通用表路径在
+     * MiniGameVendorReporter.report() 循环内建（照 XR db [110]，会话与登录配对）。
      */
-    public static Result reportMiniGame(String appId, String actionDesc, String title, String channel, String listTitle, String format) {
+    public static Result reportMiniGame(String appId, String actionDesc, String title, String channel, String listTitle) {
         if (appId == null || appId.isEmpty()) {
             return Result.fail("缺 appId，无法上报", "", "", 0, 0, true);
         }
         String desc = actionDesc == null ? "" : actionDesc;
         String name = title == null ? "" : title;
-        // 0.1854①：上报前先走 XR 的完整会话（enterGame + 首帧），有通道的游戏才做
-        if (supports(appId)) {
-            establishGameSession(appId, channel);
-        }
         // 21 款表优先（与 byff GameCenter.reportMiniGame 一致）
         GameCenterMiniGameReporter.Spec spec = GameCenterMiniGameReporter.specOf(appId);
         if (spec != null) {
+            // 0.1885：21 款表路径的会话在这里建一次（GameCenterMiniGameReporter 内部不建会话；
+            // 照 XR db [110] 首轮会话+登录配对，登录在 report() 内做）。通用表路径的会话
+            // 在 MiniGameVendorReporter.report() 循环内建（见该方法），这里不预建。
+            if (supports(appId)) {
+                establishGameSession(appId, channel);
+            }
             String action = miniGameAction(spec, desc);
             if (action.isEmpty()) {
                 Log.i(TAG, "游戏中心🎮[" + spec.title + "]#消除任务未配置 xiaochu 动作码，跳过");
@@ -167,7 +169,7 @@ public class MiniGameReporter {
                 if (channel != null && !channel.isEmpty()) {
                     GameCenterMiniGameReporter.setChannelOverride(channel);
                 }
-                done = GameCenterMiniGameReporter.report(spec.withAction(action), need, format);
+                done = GameCenterMiniGameReporter.report(spec.withAction(action), need);
             } catch (Throwable t) {
                 Log.printStackTrace(TAG, t);
             } finally {
@@ -196,7 +198,7 @@ public class MiniGameReporter {
             try {
                 done = MiniGameVendorReporter.report(appId, name,
                         (channel == null || channel.isEmpty()) ? GameCenterMiniGameReporter.CHANNEL : channel,
-                        action, need, listTitle == null ? "" : listTitle, format);
+                        action, need, listTitle == null ? "" : listTitle);
             } catch (Throwable t) {
                 Log.printStackTrace(TAG, t);
             }
@@ -215,22 +217,12 @@ public class MiniGameReporter {
     }
 
     /**
-     * 上报一次过关进度（未传格式时按表解析，见 {@link MiniGameTaskTable#formatOf(String)}；
-     * 路由器调用方应传已解析的格式，用上面六参版）。
-     */
-    public static Result reportMiniGame(String appId, String actionDesc, String title, String channel, String listTitle) {
-        String format = appId == null ? "" : MiniGameTaskTable.formatOf(appId);
-        return reportMiniGame(appId, actionDesc, title, channel, listTitle, format);
-    }
-
-    /**
      * 共享入口重载（0.1854⑥，低优）：给 jumpUrl + 动作描述就能上报，XR handleGame 风格。
      * 从 jumpUrl 抠 appId；动作描述同时当标题用（动作匹配靠表里的游戏名 + 描述里的中文关键词）。
      * jumpUrl 里没有 appId 时返回失败，不抛异常。本版先加入口，现有两个调用方（P2E、芝麻树）不动。
-     * <p>格式由调用方从表解析后传入（见 {@link MiniGameTaskTable#formatOf(String)}），
-     * 只对 gamesapi2（aslk2018）生效；格式未知时 gamesapi2 路径直接返回失败，不回落。
+     * <p>0.1885：不再传 {@code format}（见 reportMiniGame）。
      */
-    public static Result reportMiniGameByJumpUrl(String jumpUrl, String subTitle, String channel, String format) {
+    public static Result reportMiniGameByJumpUrl(String jumpUrl, String subTitle, String channel) {
         String appId = "";
         if (jumpUrl != null && !jumpUrl.isEmpty()) {
             Matcher m = Pattern.compile("appId=(\\d+)").matcher(jumpUrl);
@@ -242,20 +234,7 @@ public class MiniGameReporter {
             return Result.fail("jumpUrl 里没有 appId，无法上报", "", "", 0, 0, true);
         }
         String desc = subTitle == null ? "" : subTitle;
-        return reportMiniGame(appId, desc, desc, channel, null, format);
-    }
-
-    /** 未传格式时按表解析（见 {@link MiniGameTaskTable#formatOf(String)}）。 */
-    public static Result reportMiniGameByJumpUrl(String jumpUrl, String subTitle, String channel) {
-        String appId = "";
-        if (jumpUrl != null && !jumpUrl.isEmpty()) {
-            Matcher m = Pattern.compile("appId=(\\d+)").matcher(jumpUrl);
-            if (m.find()) {
-                appId = m.group(1);
-            }
-        }
-        String format = appId.isEmpty() ? "" : MiniGameTaskTable.formatOf(appId);
-        return reportMiniGameByJumpUrl(jumpUrl, subTitle, channel, format);
+        return reportMiniGame(appId, desc, desc, channel, null);
     }
 
     /**
@@ -548,15 +527,12 @@ public class MiniGameReporter {
                     Result r = reportMiniGame(appId, pa.count + "次" + taskName, taskName, channel, null);
                     ok = r != null && r.ok;
                 } else {
-                    // lb [405]：动作码已定，直接按码上报（先建会话，与 reportMiniGame 同款）。
-                    if (supports(appId)) {
-                        establishGameSession(appId, channel);
-                    }
-                    String format = MiniGameTaskTable.formatOf(appId);
+                    // lb [405]：动作码已定，直接按码上报。会话与登录在 report() 循环内做
+                    //（0.1885，照 XR db [110]），这里不再预建会话、不再传格式。
                     int done = 0;
                     try {
                         done = MiniGameVendorReporter.report(appId, taskName, channel,
-                                pa.actionCode, pa.count, "", format);
+                                pa.actionCode, pa.count, "");
                     } catch (Throwable t) {
                         Log.printStackTrace(TAG, t);
                     }

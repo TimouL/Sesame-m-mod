@@ -467,6 +467,10 @@ public class AntOrchard extends ModelTask {
         int totalGrams = count500 * 500 + count1000 * 1000;
         if (totalGrams > 0) {
             Log.farm("活动肥料🎖️500g ×" + count500 + "，1000g ×" + count1000 + "，共 " + totalGrams + "g");
+            // 0.1885：活动肥料按方法调用计 1 个任务（不按卡数计），肥料进本轮汇总。
+            roundManure += totalGrams;
+            roundTasks++;
+            roundSuccess++;
         } else if (stopReason != null) {
             Log.farm("活动肥料⏭️本轮未领到肥料（" + stopReason + "）");
         }
@@ -540,6 +544,10 @@ public class AntOrchard extends ModelTask {
         int totalGrams = count1000 * 1000;
         if (totalGrams > 0) {
             Log.farm("活动肥料🎖️1000g ×" + count1000 + "，共 " + totalGrams + "g");
+            // 0.1885：同 xlightFertilizer，按方法调用计 1 个任务。
+            roundManure += totalGrams;
+            roundTasks++;
+            roundSuccess++;
         } else if (stopReason != null) {
             Log.farm("活动肥料1000⏭️本轮未领到肥料（" + stopReason + "）");
         }
@@ -605,6 +613,10 @@ public class AntOrchard extends ModelTask {
         }
         if (totalGrams > 0) {
             Log.farm("活动肥料🎖️丰收扩展 ×" + count + "，共 " + totalGrams + "g");
+            // 0.1885：同 xlightFertilizer，按方法调用计 1 个任务。
+            roundManure += totalGrams;
+            roundTasks++;
+            roundSuccess++;
         } else if (stopReason != null) {
             Log.farm("丰收扩展⏭️本轮未领到肥料（" + stopReason + "）");
         }
@@ -909,6 +921,8 @@ public class AntOrchard extends ModelTask {
             if (title.isEmpty()) {
                 title = "其他肥料";
             }
+            // 0.1885：活动肥料（其他肥料）也计入本轮汇总。
+            roundTasks++;
             String resp = AntOrchardRpcCall.adtaskTaskFinish(bizId, "{\"multiStageRewardCount\":\"1\"}");
             if (resp == null || resp.isEmpty()) {
                 return;
@@ -925,6 +939,7 @@ public class AntOrchard extends ModelTask {
             }
             Log.farm("农场广告🎖️完成[" + title + "]+" + reward + "g");
             roundManure += reward;
+            roundSuccess++;
         } catch (Throwable t) {
             Log.err(TAG, "orchardAdTaskFinish err:", t);
         }
@@ -1043,12 +1058,19 @@ public class AntOrchard extends ModelTask {
                     btnText = displayInfo.optString("btnText", "");
                 }
                 if (btnText.isEmpty()) {
-                    btnText = taskId;
+                    // 0.1885：无显示名时标明（不要只打 taskId，页面上对不上名）。
+                    // 抓包核实：Ga 响应里除 btnText 外无其他可用名字段
+                    //（benefitText 是「得${awardCount}肥」模板，deliveryId/contentId 是 id）。
+                    btnText = taskId + "（btnText为空）";
                 }
+                // 0.1885：Ga 派送任务也计入本轮汇总（原先只计主清单/Fa，19:29 轮
+                // 12 个浏览完成都没进汇总）。尝试即计任务，成功计成功。
+                roundTasks++;
                 String via = finishTaskGaHa(sceneCode, btnText, taskId);
                 if (via != null) {
                     Log.farm("肥料任务🎖️完成[" + btnText + "]+" + awardCount + "g");
                     roundManure += awardCount;
+                    roundSuccess++;
                 }
             }
         } catch (Throwable t) {
@@ -1117,14 +1139,25 @@ public class AntOrchard extends ModelTask {
                 if (manureAmount <= 0) {
                     continue;
                 }
+                // 0.1885：显示名在嵌套的 gameItem.gameName 里（顶层 gameName 恒为空，
+                // 午夜抓包核实：XXYX_BROWSE_TASK_2→"玩60秒小小英雄" 等均在 gameItem 内）。
                 String gameName = item.optString("gameName", "");
                 if (gameName.isEmpty()) {
-                    gameName = taskId;
+                    JSONObject gameItem = item.optJSONObject("gameItem");
+                    if (gameItem != null) {
+                        gameName = gameItem.optString("gameName", "");
+                    }
                 }
+                if (gameName.isEmpty()) {
+                    gameName = taskId + "（无显示名）";
+                }
+                // 0.1885：Ha 信息流任务也计入本轮汇总（同 Ga）。
+                roundTasks++;
                 String via = finishTaskGaHa(sceneCode, gameName, taskId);
                 if (via != null) {
                     Log.farm("肥料任务🎖️完成[" + gameName + "]+" + manureAmount + "g");
                     roundManure += manureAmount;
+                    roundSuccess++;
                     anySuccess = true;
                 }
             }
@@ -2735,12 +2768,15 @@ public class AntOrchard extends ModelTask {
                 if ("FINISHED".equals(stage.getString("status"))) {
                     String sceneCode = stage.getString("sceneCode");
                     String taskType = stage.getString("taskType");
+                    // 0.1885：丰收礼包领奖也计入本轮汇总。
+                    roundTasks++;
                     String result = AntOrchardRpcCall.receiveTaskAward(sceneCode, taskType);
                     JSONObject awardJo = new JSONObject(result);
                     if (MessageUtil.checkResultCode(TAG, awardJo)) {
                         int awardCount = awardJo.getInt("incAwardCount");
                         Log.farm("芭芭农场🎁丰收礼包#获得[" + awardCount + "g肥料]");
                         roundManure += awardCount;
+                        roundSuccess++;
                     } else {
                         // 领奖收口：先按列表复核"已领到"，未确认才交自动拉黑
                         TaskAward.confirmReceivedOrBlackList("芭芭农场🎁丰收礼包",
@@ -2853,6 +2889,8 @@ public class AntOrchard extends ModelTask {
             }
 
             // 执行签到
+            // 0.1885：七天签到也计入本轮汇总。
+            roundTasks++;
             String result = AntOrchardRpcCall.orchardSign();
             JSONObject signJo = new JSONObject(result);
             if (MessageUtil.checkResultCode(TAG, signJo)) {
@@ -2861,6 +2899,7 @@ public class AntOrchard extends ModelTask {
                 int award = newSignInfo.getInt("awardCount");
                 Log.farm("农场任务📅七天签到[第" + continuousDays + "天]#获得[" + award + "g肥料]");
                 roundManure += award;
+                roundSuccess++;
                 Status.flagToday("orchardSign", userId);
             }
         } catch (Throwable t) {
@@ -3118,8 +3157,8 @@ public class AntOrchard extends ModelTask {
      * <p>zmxy_jdrwlb（0.1883）：走 MiniGameReporter.queryGameComponentTask（XR GameTask.js
      * jb [408] 原样），返回 &gt; 0 即 ok（证书数/已领奖数），0 则失败、调用方落到下一段回落。
      * <p>返回 null = 不是游戏任务 / 不在表里；否则返回上报结果（调用方按 ok 与否记行）。
-     * 格式由调用方查 MiniGameTaskTable.formatOf(appId) 后当参数传给上报器——
-     * formatOf 在表里不在路由器里，上报器只接受格式参数不决定格式（0.1877 设计保留）。
+     * 0.1885：不再传 {@code format}——登录与上报的格式由各厂商的适配器各自决定
+     * （见 MiniGameVendorReporter 顶部注册表与 spec-0.1885 §1）。
      */
     private MiniGameReporter.Result reportGameByType(JSONObject tdc, String targetUrl, String title) {
         String type = tdc == null ? "" : tdc.optString("type", "");
@@ -3141,8 +3180,7 @@ public class AntOrchard extends ModelTask {
             }
             return null;
         }
-        String format = MiniGameTaskTable.formatOf(appId);
-        return MiniGameReporter.reportMiniGameByJumpUrl(targetUrl, title, null, format);
+        return MiniGameReporter.reportMiniGameByJumpUrl(targetUrl, title, null);
     }
 
     /**
@@ -3568,6 +3606,8 @@ public class AntOrchard extends ModelTask {
                     //    continue;
                     //}
 
+                    // 0.1885：肥料领取也计入本轮汇总（逐个 FINISHED 任务计）。
+                    roundTasks++;
                     String triggerResponse = AntOrchardRpcCall.triggerTbTask(taskId, taskPlantType);
                     JSONObject triggerJo = new JSONObject(triggerResponse);
                     //检查并标记黑名单任务
@@ -3575,6 +3615,7 @@ public class AntOrchard extends ModelTask {
                     if (MessageUtil.checkResultCode(TAG, triggerJo)) {
                         Log.farm("肥料领取🎖️任务[" + title + "]奖励#获得[" + awardCount + "g]");
                         roundManure += awardCount;
+                        roundSuccess++;
                         // 已领到：打当日标记，后续轮次不再逐个核对
                         Status.flagToday("orchard::tbAward::" + taskId, userId);
                     } else {
@@ -3620,6 +3661,8 @@ public class AntOrchard extends ModelTask {
             }
 
             // 领取礼包
+            // 0.1885：七日礼包也计入本轮汇总；肥料数之前漏计，这里补上。
+            roundTasks++;
             String result = AntOrchardRpcCall.drawLottery();
             JSONObject drawJo = new JSONObject(result);
             if (MessageUtil.checkResultCode(TAG, drawJo)) {
@@ -3638,6 +3681,8 @@ public class AntOrchard extends ModelTask {
                         if (award.optString("itemId", "").equals(itemId)) {
                             int count = award.optInt("awardCount", 1);
                             Log.farm("芭芭农场🎁七日礼包#获得[" + count + "g肥料]");
+                            roundManure += count;
+                            roundSuccess++;
                             Status.flagToday("orchardLotteryPlus", userId);
                             return;
                         }
@@ -3670,10 +3715,13 @@ public class AntOrchard extends ModelTask {
 
                 if ("todayFertilizerWaitTake".equals(status)) {
                     int fertilizerNum = fertilizerPacket.getInt("todayFertilizerNum");
+                    // 0.1885：每日肥料包也计入本轮汇总。
+                    roundTasks++;
                     String takeResult = AntOrchardRpcCall.extraInfoSet();
                     if (MessageUtil.checkResultCode(TAG, new JSONObject(takeResult))) {
                         Log.farm("每日肥料💩[" + fertilizerNum + "g]");
                         roundManure += fertilizerNum;
+                        roundSuccess++;
                         // 回读确认服务端已离开「待领取」态才落当日标记；状态未知时宁可不打，下轮再查
                         JSONObject verify = new JSONObject(AntOrchardRpcCall.extraInfoGet());
                         if (MessageUtil.checkResultCode(TAG, verify)

@@ -350,6 +350,9 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                 }
                 entries = updated
                 revision++
+                // 0.1885:有新条目时重读轮次锚点(同首次读取的 readRuntimeAnchors()),
+                // 否则页面开着时新跑的轮次没有锚点、全被并进上一轮里(2026-12-03 19:49 查实)。
+                runtimeAnchors = withContext(Dispatchers.IO) { readRuntimeAnchors() }
             }
         }
     }

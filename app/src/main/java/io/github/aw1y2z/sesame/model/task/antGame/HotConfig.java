@@ -29,9 +29,10 @@ import java.util.List;
  * 只有功能调试页的「测试厂商登录」按钮显式调 {@link #load()} 现读文件。
  * 0.1873 把 HotConfig.load() 放在 gamesapi2LoginBody/gamesapi2SubmitBody
  * 里是错的——推一个热配置文件会改掉生产轮次发出去的包。0.1874 已改掉。
- * <p>0.1877：热配置的 v3 专属键（login.gid / login.versionApp / login.eventHost /
- * submit.gid / submit.versionAppForSignature）只对格式为 "v3" 的游戏生效；
- * 格式为 "simple" 的游戏（aslk2018 全系）登录/上报体里不用这些参数，改了也无影响。
+ * <p>0.1885：热配置的 v3 专属键（login.gid / login.versionApp / login.eventHost /
+ * submit.gid / submit.versionAppForSignature）只对走 v3 体的路径生效——login.* 只影响
+ * qufang 的 v3 登录（buildV3LoginEnvelope），submit.* 只影响 gamesapi2（aslk2018）
+ * 的 v3 上报；aslk2018 的简单体登录不用这些参数，改了也无影响。
  * <p>背景：0.1872 的 gid 补位（登录外层与 message 内两处都发）是推测——厂商
  * 要求 gid 是实证（16:10、17:32 两次登录被拒，14:47 含 gid 的旧简单体登录
  * 成功），但 gid 在 v3 登录体里的具体位置没有抓到的 XR 包可核对。以后这类
