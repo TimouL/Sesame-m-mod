@@ -2979,6 +2979,11 @@ public class AntOrchard extends ModelTask {
         String title;
         String taskId;
         try {
+            // 0.1886：ANTFARM_* 是庄园任务（漏进农场清单，如 ANTFARM_COLLECT_MANURE
+            // 收集肥料），农场不处理，静默跳过不记日志不计数；庄园模块另行处理。
+            if (task.optString("taskId").startsWith("ANTFARM_")) {
+                return false;
+            }
             if (!task.has("taskDisplayConfig")
                     || !task.getJSONObject("taskDisplayConfig").has("title")) {
                 Log.farm("肥料任务⏭️跳过[无标题任务#" + task.optString("taskId")

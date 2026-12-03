@@ -3864,12 +3864,10 @@ public final class MiniGameVendorReporter {
             }
             report.put("platformType", "alipay");
             report.put("appid", appId);
-            if ("top".equals(hot.submitGid)) {
-                String gid = gidOf(appId);
-                if (gid != null && !gid.isEmpty()) {
-                    report.put("gid", gid);
-                }
-            }
+            // 0.1886：上报体不带 gid。XR GameTask.js fn147（aslk2018 上报 buildHeader）
+            // 造的体只有 version/versionApp/platformType/appid/uid/token/t/message/
+            // signature 九个字段，没有 gid。0.1872 按 fn158/fn134/fn160 加 gid 是错的——
+            // 那些函数是别的厂商的体。gid 只在登录体里（gamesapi2LoginBody），上报体不发。
             report.put("uid", uid);
             report.put("token", token);
             report.put("t", t);

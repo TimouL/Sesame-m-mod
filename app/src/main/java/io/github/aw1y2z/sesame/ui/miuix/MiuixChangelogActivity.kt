@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1886" to listOf(
+        "厂商上报体去掉 gid：0.1885 的 v3 上报被厂商拒 4007「签名为空或不匹配」，逐项抠 XR GameTask.js 后确认签名公式、versionApp（undefined）、Ba 串化、t（毫秒级）都对得上，唯一体结构差异是 mod 的上报体多了个 gid 字段——XR fn147 造的体只有 version/versionApp/platformType/appid/uid/token/t/message/signature 九个字段，没有 gid；0.1872 按 fn158/fn134/fn160 加 gid 是错的，那些函数是别的厂商的体。gid 只在登录体里（登录要 gid 且能成功），上报体不发。另：庄园任务 ANTFARM_COLLECT_MANURE（收集肥料）漏进农场清单、每轮都因无标题跳过刷屏，农场现在静默跳过 ANTFARM_* 任务（庄园模块另行处理）。t 保持毫秒级不动。0.1885 的全部内容也包含在本版，装 0.1886 即可，不用再装 0.1885"
+    ),
     "0.1885" to listOf(
         "厂商上报改走 XR 的厂商适配器：删掉 0.1877 自创的 format 字段——aslk2018 登录走简单体、上报走 v3 签名信封（照 GameTask.js fn144–148），qufang 登录上报都走 v3，其余厂商行为不变；会话建立 + 登录挪进每轮上报循环内（照 XR db），失败后重建会话再登录。修农场挪了个箭上报成功但支付宝不记账的问题。日志查看页：页面开着时新跑的轮次现在也能正常分轮（刷新时重读轮次锚点）。农场本轮汇总现在计入派送/信息流任务、领奖、活动肥料（之前只计主清单）。浏览/派送任务的日志名改读嵌套的 gameItem.gameName，不再打裸任务 id。另查实：炼金页晚间三轮其实都跑了（在 other 日志里），不是没执行，不用修。0.1884 的全部内容也包含在本版，装 0.1885 即可，不用再装 0.1884"
     ),
