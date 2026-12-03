@@ -947,8 +947,8 @@ public class AntOrchard extends ModelTask {
 
     /**
      * Fa [114]：懒加载清单——orchardLazyIndex 取 marketingPopupTask，走 U（b=false，
-     * 即不内联 triggerTbTask；mod 本就不内联领奖，扫尾由 triggerTbTask 负责，
-     * 但该任务不在主清单里，扫尾够不着，故 Fa 自带一次 orchardLazyIndex 重拉核对）。
+     * 即不内联 triggerTbTask；主清单 0.1887 起内联领奖，Fa 任务不在主清单里，
+     * 故 Fa 仍不内联、自己 orchardLazyIndex 重拉核对）。
      * marketingPopupTaskList（CONTINUOUS_SIGN_START 等）Fa 不处理——Fa 只取单字段。
      * <p>Fa 任务不在主清单里：U 触发后立即把它从 pendingVerifyTasks /
      * gameReportedThisRound 摘出来（否则列表核对会因“不在主清单”误认完成），
@@ -2811,12 +2811,10 @@ public class AntOrchard extends ModelTask {
                 handleSignTask(jo.getJSONObject("signTaskInfo"));
             }
 
-            // 处理任务列表
+            // 处理任务列表（TODO 分发 + FINISHED 就地领奖，见 handleTaskList；
+            // 0.1887：照 XR U [61] 每做完一个就地领奖，不再先报完再统一 triggerTbTask 扫尾）。
             JSONArray taskArray = jo.getJSONArray("taskList");
             handleTaskList(taskArray);
-
-            // 触发已完成任务的奖励
-            triggerTbTask();
 
             // 0.1868⑥：清单在轮内会轮转（31→33→35），每轮重拉一次，只处理
             // 第一遍清单里没有的新任务（刮刮乐只在重拉的清单里出现）。
@@ -2847,7 +2845,6 @@ public class AntOrchard extends ModelTask {
                         }
                         if (newTasks.length() > 0) {
                             handleTaskList(newTasks);
-                            triggerTbTask();
                         }
                     }
                 }
@@ -2919,10 +2916,19 @@ public class AntOrchard extends ModelTask {
                     continue;
                 }
 
-                // 跳过黑名单任务
                 String groupId = jo.optString("groupId", "");
                 JSONObject displayConfig = jo.optJSONObject("taskDisplayConfig");
                 String title = displayConfig != null ? displayConfig.optString("title", "未知任务") : "未知任务";
+
+                // 0.1887：照 XR U [61]，已是 FINISHED 的任务就地领奖（上一轮完成未领 /
+                // 别处完成），不经过黑名单——XR 无黑名单，旧 triggerTbTask 扫尾也不查
+                // 黑名单；领到即一条完成日志，领不到走 TaskAward 兜底。
+                if (TaskStatus.FINISHED.name().equals(taskStatus)) {
+                    claimTaskAwardInline(jo, title, jo.optString("taskId", ""), true);
+                    continue;
+                }
+
+                // 跳过黑名单任务
                 if (AntOrchardTaskList.getValue().contains(title)) {
                     continue;
                 }
@@ -2955,8 +2961,6 @@ public class AntOrchard extends ModelTask {
                     }
                     TimeUtil.sleep(500);
                 }
-
-                // 处理已完成的任务奖励（已在triggerTbTask中统一处理）
             }
             // 本日已完成的不再重复上报：静默（每轮恒定的状态，模块汇总行已交代本轮跑过）。
             // 首轮做成时的「肥料任务🧾完成[…]第N次」由 finishTaskTwice 打，那才是结果，照常保留。
@@ -2999,6 +3003,14 @@ public class AntOrchard extends ModelTask {
         roundTasks++;
         int blacklistedBefore = roundBlacklisted;
         boolean ok = finishOrchardTaskInner(task, title, taskId);
+        if (ok) {
+            // 0.1887：照 XR U [61]，分发成功就地领奖（内联 triggerTbTask），
+            // 一条任务一条完成日志，不再等扫尾 sweep。领奖失败（任务还没翻转，
+            // 如游戏上报需厂商回传）不阻塞：任务仍在待核对，由
+            // verifyPendingTasksByList 定论；下轮任务变 FINISHED 时就地领。
+            // Fa（orchardLazyIndexTask）直接调内层、不走这里，故不受影响（b=false）。
+            claimTaskAwardInline(task, title, taskId, false);
+        }
         boolean resolved = pendingVerifyTasks.containsKey(taskId)
                 || gameReportedThisRound.containsKey(taskId)
                 || pendingGameVerifyTasks.containsKey(taskId)
@@ -3026,9 +3038,12 @@ public class AntOrchard extends ModelTask {
      *       → 悬浮球（m 次）→ xlight 兜底 lb。lb 的结果按 XR 被丢弃——即使 xlight 做成了，
      *       U 也返回 false，由下一轮拉表定论（任务进 pendingVerify）。</li>
      * </ol>
-     * FINISHED 分支由调用方的 triggerTbTask() 扫尾领奖（DENGHUO_ORDER 除外，见该方法）。
+     * 0.1887：领奖改 XR U [61] 式就地领——分发成功后由调用方 finishOrchardTask
+     * 立即调 claimTaskAwardInline 内联领奖（DENGHUO_ORDER 除外），领到即一条
+     * 「完成[标题]+Xg」日志；Fa（orchardLazyIndexTask）直接调本方法、不走
+     * finishOrchardTask，故不内联领奖（U 的 b=false），由 Fa 自己重拉核对。
      * <p>响应成功 ≠ 服务端已推进：各分支成功后只进 pendingVerify / gameReportedThisRound，
-     * 不按响应打「完成」，由 verifyPendingTasksByList 用任务列表定论。
+     * 内联领奖失败不阻塞，由 verifyPendingTasksByList 用任务列表定论。
      */
     private boolean finishOrchardTaskInner(JSONObject task, String title, String taskId) {
         try {
@@ -3053,7 +3068,8 @@ public class AntOrchard extends ModelTask {
                         allOk = false;
                         break;
                     }
-                    Log.farm("肥料任务🕓已触发[" + title + "]第" + (m - remain + 1) + "次#" + via + "，结果以任务列表为准");
+                    // 0.1887：kb 逐次成功不再单记行——领到后调用方只打一条「完成[标题]+Xg」
+                    //（XR U 式）；失败由 finishTaskTwice 记行。
                     pendingVerifyTasks.put(taskId, title);
                     remain--;
                     TimeUtil.sleep(500);
@@ -3072,7 +3088,7 @@ public class AntOrchard extends ModelTask {
                 } catch (Throwable ignored) {
                 }
                 if (ok) {
-                    Log.farm("肥料任务🎖️完成[" + title + "]#prize.trigger，结果以任务列表为准");
+                    // 0.1887：prize.trigger 成功不再单记行——领到后调用方只打一条「完成[标题]+Xg」。
                     pendingVerifyTasks.put(taskId, title);
                     return true;
                 }
@@ -3091,17 +3107,18 @@ public class AntOrchard extends ModelTask {
             // 1. handleTask（XR 取 tdc.targetUrl；mod 的 extractTaskUrl 是 0.1866 的四位置并集，
             //    含 tdc.targetUrl，保留——严格超集，不丢 XR 的取值）。
             HandleTaskCall.Result browse = HandleTaskCall.completeBrowseTask(task);
-            Log.farm("肥料任务🔗handleTask[" + title + "]#sceneCode=" + browse.sceneCode
-                    + "#淘宝生活=" + (browse.taobaoLife ? "是" : "否")
-                    + "#" + (browse.success ? "回告成功" : "失败（" + browse.reason + "）"));
             if (browse.success) {
+                // 0.1887：handleTask 成功不再单记行——领到后调用方只打一条「完成[标题]+Xg」。
                 TaskAlternative.markVerifiedToday(taskId);
                 pendingVerifyTasks.put(taskId, title);
                 return true;
             }
+            Log.farm("肥料任务🔗handleTask[" + title + "]#sceneCode=" + browse.sceneCode
+                    + "#淘宝生活=" + (browse.taobaoLife ? "是" : "否")
+                    + "#失败（" + browse.reason + "）");
             // 2. V：悬浮球 1 次 + 游戏上报（V [62]）。
             if (floatingBall(targetUrl, 1, title)) {
-                Log.farm("肥料任务🎈悬浮球[" + title + "]#完成，结果以任务列表为准");
+                // 0.1887：悬浮球成功不再单记行——领到后调用方只打一条「完成[标题]+Xg」。
                 pendingVerifyTasks.put(taskId, title);
                 return true;
             }
@@ -3117,7 +3134,7 @@ public class AntOrchard extends ModelTask {
             }
             // 3. U 的悬浮球（m 次，try/catch 包裹，异常 → false；U 行 379–439）。
             if (m > 0 && floatingBall(targetUrl, m, title)) {
-                Log.farm("肥料任务🎈悬浮球[" + title + "]#完成，结果以任务列表为准");
+                // 0.1887：悬浮球成功不再单记行——领到后调用方只打一条「完成[标题]+Xg」。
                 pendingVerifyTasks.put(taskId, title);
                 return true;
             }
@@ -3574,67 +3591,59 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
-     * 触发淘宝任务奖励（领取所有已完成任务的奖励）
+     * 0.1887：XR U [61] 就地领奖——任务完成（或已是 FINISHED）后立即调
+     * com.alipay.antfarm.triggerTbTask 领奖，领到即一条「完成[标题]+Xg」日志。
+     * <p>旧 triggerTbTask() 扫尾（重拉清单、逐个 FINISHED 领奖）已撤掉：主清单
+     * TODO 任务分发成功后由 finishOrchardTask 调（alreadyFinished=false），
+     * 已是 FINISHED 的任务由 handleTaskList 调（alreadyFinished=true）。
+     * Fa（orchardLazyIndexTask）不走这里（U 的 b=false），自己重拉核对。
+     * <p>alreadyFinished=false 时领奖失败是预期的（任务还没翻转，如游戏上报需
+     * 厂商回传），只返回 false、不拉黑、不走 confirmReceivedOrBlackList，
+     * 任务仍在待核对里由 verifyPendingTasksByList 定论；下轮任务变
+     * FINISHED 时再就地领。alreadyFinished=true 时领奖失败是真问题，
+     * 照旧扫尾走 confirmReceivedOrBlackList。
+     * <p>计数照旧扫尾（0.1885）：每次领奖尝试计 1 任务，领到计 1 成功 + 肥料，
+     * 汇总口径不变。
+     *
+     * @return true = 已领到；false = 未领到
      */
-    private void triggerTbTask() {
+    private boolean claimTaskAwardInline(JSONObject task, String title, String taskId, boolean alreadyFinished) {
         try {
-            String response = AntOrchardRpcCall.orchardListTask();
-            JSONObject jo = new JSONObject(response);
-
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                JSONArray taskList = jo.optJSONArray("taskList");
-                if (taskList == null) {
-                    return;
-                }
-                for (int i = 0; i < taskList.length(); i++) {
-                    JSONObject task = taskList.optJSONObject(i);
-                    if (task == null) {
-                        continue;
-                    }
-                    if (!"FINISHED".equals(task.optString("taskStatus", ""))) {
-                        continue;
-                    }
-
-                    // 0.1882：XR U 的 FINISHED 分支跳过 DENGHUO_ORDER（U 行 606–610）。
-                    // 午夜抓包主清单里无此 groupId（0 条），按 XR 实现（无实际影响）。
-                    if (DENGHUO_ORDER_GROUP.equals(task.optString("groupId", ""))) {
-                        continue;
-                    }
-
-                    String title = task.getJSONObject("taskDisplayConfig").getString("title");
-                    int awardCount = task.optInt("awardCount", 0);
-                    String taskId = task.getString("taskId");
-                    String taskPlantType = task.getString("taskPlantType");
-
-                    // 跳过淘宝类型的任务（需要手动操作）
-                    //if ("TAOBAO".equals(taskPlantType)) {
-                    //    continue;
-                    //}
-
-                    // 0.1885：肥料领取也计入本轮汇总（逐个 FINISHED 任务计）。
-                    roundTasks++;
-                    String triggerResponse = AntOrchardRpcCall.triggerTbTask(taskId, taskPlantType);
-                    JSONObject triggerJo = new JSONObject(triggerResponse);
-                    //检查并标记黑名单任务
-                    MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOrchardTaskList", title, triggerJo);
-                    if (MessageUtil.checkResultCode(TAG, triggerJo)) {
-                        Log.farm("肥料领取🎖️任务[" + title + "]奖励#获得[" + awardCount + "g]");
-                        roundManure += awardCount;
-                        roundSuccess++;
-                        // 已领到：打当日标记，后续轮次不再逐个核对
-                        Status.flagToday("orchard::tbAward::" + taskId, userId);
-                    } else {
-                        // 领奖收口：先按列表复核"已领到"，未确认才交自动拉黑
-                        TaskAward.confirmReceivedOrBlackList("肥料领取🎖️",
-                                k -> probeOrchardTaskAwardStatus(taskId), taskId, title, null,
-                                msg -> Log.farm(msg));
-                    }
-                }
-            } else {
-                Log.record("获取任务列表失败: " + jo.getString("resultDesc"));
+            // 0.1882：XR U 的 FINISHED 分支跳过 DENGHUO_ORDER（U 行 606–610）。
+            // 午夜抓包主清单里无此 groupId（0 条），按 XR 实现（无实际影响）。
+            if (DENGHUO_ORDER_GROUP.equals(task.optString("groupId", ""))) {
+                return false;
             }
+            String taskPlantType = task.optString("taskPlantType", "");
+            int awardCount = task.optInt("awardCount", 0);
+            // 计数照旧扫尾：每次领奖尝试计 1 任务。
+            roundTasks++;
+            String triggerResponse = AntOrchardRpcCall.triggerTbTask(taskId, taskPlantType);
+            JSONObject triggerJo = new JSONObject(triggerResponse);
+            // 只在任务已是 FINISHED 时才按响应拉黑：刚分发完的任务可能还没翻转，
+            // 领奖失败是预期的，不能因此拉黑。
+            if (alreadyFinished) {
+                MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOrchardTaskList", title, triggerJo);
+            }
+            if (MessageUtil.checkResultCode(TAG, triggerJo)) {
+                // XR U 式单行完成日志：完成[标题]+Xg（Fa/Ga 同款格式）。
+                Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "g");
+                roundManure += awardCount;
+                roundSuccess++;
+                // 已领到：打当日标记，后续轮次不再逐个核对
+                Status.flagToday("orchard::tbAward::" + taskId, userId);
+                return true;
+            }
+            if (alreadyFinished) {
+                // 领奖收口：先按列表复核"已领到"，未确认才交自动拉黑
+                TaskAward.confirmReceivedOrBlackList("肥料领取🎖️",
+                        k -> probeOrchardTaskAwardStatus(taskId), taskId, title, null,
+                        msg -> Log.farm(msg));
+            }
+            return false;
         } catch (Throwable t) {
-            Log.err(TAG, "triggerTbTask err:", t);
+            Log.err(TAG, "claimTaskAwardInline err:", t);
+            return false;
         }
     }
 

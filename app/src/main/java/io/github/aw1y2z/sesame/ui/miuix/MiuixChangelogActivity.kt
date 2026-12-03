@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1887" to listOf(
+        "农场执行顺序改 XR 式：做一个任务、就地领一个奖励、再做下一个——不再先报完所有任务再统一领奖。每个任务领到后只打一条「完成[标题]+Xg」日志，不再先打上报行、后打领奖行。已完成但未领的任务（上一轮完成、或别处完成）同样就地领。领奖失败时不拉黑（任务还没翻转时失败是预期的，下轮变 FINISHED 再领），核对仍以任务列表为准。汇总计数口径不变。另含 0.1886 的全部内容（厂商上报体去掉 gid、农场静默跳过 ANTFARM_*），装 0.1887 即可"
+    ),
     "0.1886" to listOf(
         "厂商上报体去掉 gid：0.1885 的 v3 上报被厂商拒 4007「签名为空或不匹配」，逐项抠 XR GameTask.js 后确认签名公式、versionApp（undefined）、Ba 串化、t（毫秒级）都对得上，唯一体结构差异是 mod 的上报体多了个 gid 字段——XR fn147 造的体只有 version/versionApp/platformType/appid/uid/token/t/message/signature 九个字段，没有 gid；0.1872 按 fn158/fn134/fn160 加 gid 是错的，那些函数是别的厂商的体。gid 只在登录体里（登录要 gid 且能成功），上报体不发。另：庄园任务 ANTFARM_COLLECT_MANURE（收集肥料）漏进农场清单、每轮都因无标题跳过刷屏，农场现在静默跳过 ANTFARM_* 任务（庄园模块另行处理）。t 保持毫秒级不动。0.1885 的全部内容也包含在本版，装 0.1886 即可，不用再装 0.1885"
     ),
