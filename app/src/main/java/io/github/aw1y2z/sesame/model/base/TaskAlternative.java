@@ -57,7 +57,8 @@ public final class TaskAlternative {
      */
     private static final String[] LONG_KEYWORDS = {
             // 支付 / 下单 / 缴费 / 充值（拼音连写，长度足够区分）
-            "xiadan", "zhifu", "goumai", "jiaofei", "huankuan", "chongzhi",
+            // 0.1888：zhifu 移出（子串会误伤 zhifubao 支付宝），见 SHORT_KEYWORDS。
+            "xiadan", "goumai", "jiaofei", "huankuan", "chongzhi",
             // 履约：寄件 / 回收
             "kuaidi", "huishou",
             // 酒店
@@ -69,6 +70,10 @@ public final class TaskAlternative {
     /** 英文短词：两侧不得紧邻字母（数字/下划线/连字符/首尾都算边界）。 */
     private static final String[] SHORT_KEYWORDS = {
             "pay", "charge",
+            // 0.1888：zhifu 从 LONG 移来——子串匹配会误伤 zhifubao（支付宝），
+            // 改词界正则：独立的 zhifu 词仍命中，zhifubao 不命中（XR 无此分类器；
+            // 鱼塘 11-27/29/30 三次完成「逛玩赚支付宝赚现金」证明该浏览任务可做）。
+            "zhifu",
             // 租赁 / 出行 / 机票 / 余额宝
             "zulin", "zuche", "dache", "jipiao", "yuebao",
     };

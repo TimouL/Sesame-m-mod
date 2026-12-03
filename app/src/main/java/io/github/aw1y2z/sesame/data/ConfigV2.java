@@ -443,7 +443,22 @@ public class ConfigV2 {
                 ModelFields modelFields = INSTANCE.modelFieldsMap.get(entry.getKey().substring(0, separator));
                 ModelField<?> field = modelFields == null ? null : modelFields.get(entry.getKey().substring(separator + 1));
                 if (field != null) {
-                    field.setObjectValue(entry.getValue());
+                    Object newValue = entry.getValue();
+                    // 0.1888：集合型字段（黑名单 SelectModelField）做并集而不是覆盖。
+                    // readerForUpdating 刚把磁盘值（另一进程的增量）读进 field，
+                    // 直接 setObjectValue 会用本进程的旧集合把它整个盖掉——
+                    // 21:11 hook 进程 52 条 → 21:16 UI 进程写回 17 条的根因。
+                    // 代价：本进程有意删掉的条目、若另一进程同时又加了别的条目，
+                    // 可能被并集“复活”——黑名单条目宁可多留不可丢，接受该折中。
+                    if (newValue instanceof Set) {
+                        Object diskValue = field.getValue();
+                        if (diskValue instanceof Set) {
+                            Set<Object> merged = new LinkedHashSet<>((Set<?>) diskValue);
+                            merged.addAll((Set<?>) newValue);
+                            newValue = merged;
+                        }
+                    }
+                    field.setObjectValue(newValue);
                 }
             }
             Log.record("配置已被其他进程更新，已合并本进程改动后再保存");

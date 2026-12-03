@@ -761,11 +761,17 @@ public class MessageUtil {
     }
 
     public static void MarkTaskBlackList(String ModelFieldsType, String listTitle, String TaskListName, String taskTitle) {
+        MarkTaskBlackList(ModelFieldsType, listTitle, TaskListName, taskTitle, null, null);
+    }
+
+    /** 0.1888：带 taskId/groupId 的重载，dump 日志里能核对来源与条数。 */
+    public static void MarkTaskBlackList(String ModelFieldsType, String listTitle, String TaskListName,
+                                         String taskTitle, String taskId, String groupId) {
         // 延迟拉黑：处于捕获模式时先入缓冲，由调用方在列表核对后决定落盘/丢弃
-        if (deferBlackList(() -> doMarkTaskBlackList(ModelFieldsType, listTitle, TaskListName, taskTitle, false))) {
+        if (deferBlackList(() -> doMarkTaskBlackList(ModelFieldsType, listTitle, TaskListName, taskTitle, false, taskId, groupId))) {
             return;
         }
-        doMarkTaskBlackList(ModelFieldsType, listTitle, TaskListName, taskTitle, false);
+        doMarkTaskBlackList(ModelFieldsType, listTitle, TaskListName, taskTitle, false, taskId, groupId);
     }
 
     /**
@@ -781,11 +787,17 @@ public class MessageUtil {
      */
     public static void MarkTaskBlackListPermanent(String ModelFieldsType, String listTitle, String TaskListName,
                                                   String taskTitle) {
-        doMarkTaskBlackList(ModelFieldsType, listTitle, TaskListName, taskTitle, true);
+        doMarkTaskBlackList(ModelFieldsType, listTitle, TaskListName, taskTitle, true, null, null);
+    }
+
+    /** 0.1888：带 taskId/groupId 的重载，dump 日志里能核对来源与条数。 */
+    public static void MarkTaskBlackListPermanent(String ModelFieldsType, String listTitle, String TaskListName,
+                                                  String taskTitle, String taskId, String groupId) {
+        doMarkTaskBlackList(ModelFieldsType, listTitle, TaskListName, taskTitle, true, taskId, groupId);
     }
 
     private static void doMarkTaskBlackList(String ModelFieldsType, String listTitle, String TaskListName,
-                                            String taskTitle, boolean permanent) {
+                                            String taskTitle, boolean permanent, String taskId, String groupId) {
         ConfigV2 config = ConfigV2.INSTANCE;
         ModelFields TaskModelFields = config.getModelFieldsMap().get(ModelFieldsType);
         if (TaskModelFields == null) {
@@ -808,8 +820,12 @@ public class MessageUtil {
             TaskSelectModelField.add(taskTitle, 0); // 数组类型忽略count，传0
         }
         if (ConfigV2.save(UserIdMap.getCurrentUid(), false)) {
+            // 0.1888：dump 行带 taskId/groupId——手动清黑名单前先核对来源与条数
+            //（21:11 52 条 dump 与 21:16 17 条文件对不上，就是缺了这俩标识）。
+            String idTag = (taskId != null && !taskId.isEmpty() ? "#taskId=" + taskId : "")
+                    + (groupId != null && !groupId.isEmpty() ? "#groupId=" + groupId : "");
             Log.record((permanent ? "自动拉黑🔒永久" : "自动拉黑🏴") + "在[" + TaskListName + "]中添加[" + taskTitle
-                    + "]黑名单:" + TaskSelectModelField.getValue()
+                    + "]黑名单:" + TaskSelectModelField.getValue() + idTag
                     + (permanent ? "#交易/支付类，永不自动解禁" : ""));
             // 记录拉黑日期，供"超期自动解禁重试"使用（只记自动项，用户手动加的不会被解禁）
             if (permanent) {

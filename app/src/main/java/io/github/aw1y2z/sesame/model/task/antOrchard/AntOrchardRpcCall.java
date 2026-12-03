@@ -71,11 +71,50 @@ public class AntOrchardRpcCall {
     /**
      * 施肥。{@code plantScene} 必须是当前已切换到的场景（{@code main}/{@code yeb}）：
      * 报文里声明成别的场景，服务端会回 P03「平行场景信息异常」，余额宝(摇钱树)场景就施肥失败。
+     * <p>0.1888：照 XR ap [16]——单次时省略 {@code useBatchSpread} 字段（只批量时发 true）。
      */
     public static String orchardSpreadManure(String plantScene, Boolean useBatchSpread, String wua) {
-        String useBatchSpreadStr = Boolean.TRUE.equals(useBatchSpread) ? "true" : "false";
         String scene = (plantScene == null || plantScene.isEmpty()) ? "main" : plantScene;
-        return ApplicationHook.requestString("com.alipay.antfarm.orchardSpreadManure", "[{\"plantScene\":\"" + scene + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"useBatchSpread\":" + useBatchSpreadStr + ",\"version\":\"" + VERSION + "\",\"wua\":\"" + (wua != null ? wua : "") + "\"}]");
+        String batchField = Boolean.TRUE.equals(useBatchSpread) ? ",\"useBatchSpread\":true" : "";
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardSpreadManure", "[{\"plantScene\":\"" + scene + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\"" + batchField + ",\"version\":\"" + VERSION + "\",\"wua\":\"" + (wua != null ? wua : "") + "\"}]");
+    }
+
+    /**
+     * 0.1888：XR Ca [67] 的 refinedOperation（取服务端广告清单，xlight 主路）。
+     * 体：actionId + appMode normal + diversionSource 空 + F() 默认字段。
+     * 响应 contentList[].bizExtInfo：有 taskInfo 的是任务型广告；无 taskInfo 的
+     * jumpUrl 里取 spaceCodeFeeds（xlight 广告）。
+     */
+    public static String refinedOperation(String actionId) {
+        return ApplicationHook.requestString("com.alipay.antorchard.refinedOperation",
+                "[{\"actionId\":\"" + actionId + "\",\"appMode\":\"normal\",\"diversionSource\":\"\","
+                        + F_FIELDS + "}]");
+    }
+
+    /**
+     * 0.1888：XR Ra [102] 的 mtop 浇水（施肥 tb 接口，与 ap 的 orchardSpreadManure 并列）。
+     * 参数照 Ra 原样：sceneCode FUGUO、asac 写死、from tmall_farm_shouye；
+     * waterTimes 为本次次数（传 itemId 时强制 20，本版不走道具兑换，只传 count）。
+     * 响应无抓包实证：调用方用 {@link #parseMtopData} 解包后自行判定；失败返回 null。
+     */
+    public static String wateringMtop(int waterTimes) {
+        try {
+            JSONObject data = new JSONObject();
+            data.put("sceneCode", "FUGUO");
+            data.put("asac", "2A19C16IJIE4Y2W1JV7FR3");
+            data.put("from", "tmall_farm_shouye");
+            data.put("bizType", "");
+            data.put("bizToken", "");
+            data.put("extraParams", "");
+            data.put("waterTimes", waterTimes);
+            JSONObject headers = new JSONObject();
+            headers.put("Referer", PLANT_TREE_REFERER);
+            return MtopCaller.call(ApplicationHook.getClassLoader(),
+                    "mtop.tmall.farm.orchard.plant.watering", data.toString(),
+                    headers.toString(), false, false, 15000);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     public static String receiveTaskAward(String sceneCode, String taskType) {
@@ -239,6 +278,25 @@ public class AntOrchardRpcCall {
     public static String enterDrawActivityantorchard(String activityId, String sceneCode, String source) {
         String args = "[{\"activityId\":\"" + activityId + "\",\"context\":{\"appMode\":\"normal\"},\"requestType\":\"RPC\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"" + source + "\"}]";
         return ApplicationHook.requestString("com.alipay.antiepdrawprod.enterDrawActivityantorchard", args);
+    }
+
+    /**
+     * 0.1888：助农刮刮乐专线（XR qa [108]）。
+     * 查助农活动：体 periodId ZHAOTONG_APPLE + F() 默认字段（requestType NORMAL /
+     * sceneCode ORCHARD / source ch_appcenter__chsub_commonapp / version 20261022.01）。
+     * 响应 personal.stages[]，每 stage 有 claimable / stageId / badge / rewardManureAmount。
+     */
+    public static String querySupportAgriActivity() {
+        return ApplicationHook.requestString("com.alipay.antorchard.querySupportAgriActivity",
+                "[{" + F_FIELDS + ",\"periodId\":\"ZHAOTONG_APPLE\"}]");
+    }
+
+    /**
+     * 0.1888：助农刮刮乐领阶段奖励（XR qa [108]）：query 体 + stageId。
+     */
+    public static String claimSupportAgriReward(String stageId) {
+        return ApplicationHook.requestString("com.alipay.antorchard.claimSupportAgriReward",
+                "[{" + F_FIELDS + ",\"periodId\":\"ZHAOTONG_APPLE\",\"stageId\":\"" + stageId + "\"}]");
     }
 
     /**

@@ -96,6 +96,26 @@ public class AntOrchard extends ModelTask {
     /** 本次施肥是否用一键5次批量（由 canSpreadManure 判定，doSpreadManure 消费） */
     private static boolean spreadUseBatchThisTime = false;
 
+    /** 0.1888：本轮已停用的施肥接口（XR Wa 只停当前接口，Va 立即切另一接口继续）。 */
+    /** ap 接口（orchardSpreadManure RPC）本轮是否已停用（低增益/业务拒绝）。 */
+    private static boolean spreadDisabledAp = false;
+    /** tb 接口（mtop watering）本轮是否已停用（低增益/无响应/解析失败）。 */
+    private static boolean spreadDisabledTb = false;
+    /** 本次施肥用的接口（canSpreadManure 判定，doSpreadManure 消费）："ap" 或 "tb"。 */
+    private static String spreadInterfaceThisTime = "ap";
+    /** 本轮已施肥次数（XR 日志“剩 N 次”与轮末复核用）。 */
+    private static int spreadUsedThisRound = 0;
+    /** 上次已知的树阶段（XR 日志用；tb 响应无阶段信息时用上次值）。 */
+    private static int spreadLastStageLevel = -1;
+    private static int spreadLastStagePercent = -1;
+
+    /** trySpreadWithInterface 返回：成功。 */
+    private static final int SPREAD_OK = 1;
+    /** trySpreadWithInterface 返回：接口级失败（可换另一接口再试）。 */
+    private static final int SPREAD_INTERFACE_FAILED = 0;
+    /** trySpreadWithInterface 返回：场景级拒绝（P03/P14，不换接口）。 */
+    private static final int SPREAD_SCENE_DEAD = -1;
+
     /** 本轮是否已记过「已达次数上限」：主场景额度用完后每轮还会再查一次，只留一行 */
     private static boolean spreadLimitLoggedThisRun = false;
 
@@ -115,9 +135,6 @@ public class AntOrchard extends ModelTask {
     private static final int XLIGHT_REWARD_ID_500 = 19300002;
     /** 1000g 卡：rewardId 87400006，rewardNumber 1000。 */
     private static final int XLIGHT_REWARD_ID_1000 = 87400006;
-    /** 每轮最多 facade 会话数（安全上限，防服务端异常时空转）。 */
-    private static final int MAX_XLIGHT_SESSIONS = 100;
-
     /** 活动肥料（1000 任务）：SFLBQFDC 家族（2026-12-02 00:33 主应用轮次抓包实证）。 */
     private static final String XLIGHT_SPACE_CODE_SFLBQFDC = "SFLBQFDC_FEEDS_20250221144710";
     /** SFLBQFDC 的 finish 参数：iepTaskSceneCode 为空，iepTaskType 即 spaceCode 本身。 */
@@ -125,8 +142,9 @@ public class AntOrchard extends ModelTask {
     private static final String XLIGHT_TASK_TYPE_SFLBQFDC = XLIGHT_SPACE_CODE_SFLBQFDC;
     /** SFLBQFDC 每会话 1 张卡（1000g，rewardId 19300002，与 500g 卡同 id，靠 rewardNumber 区分）。 */
     private static final int XLIGHT_REWARD_NUMBER_1000 = 1000;
-    /** SFLBQFDC 每轮最多 facade 会话数（实测每日约 50 次，留余量防空转）。 */
-    private static final int MAX_XLIGHT_1000_SESSIONS = 60;
+    /** 0.1888：XR Ca [67] 的 refinedOperation actionId 清单（xlight 主路，每 id 最多 2 次迭代）。 */
+    private static final String[] XLIGHT_REFINED_ACTION_IDS = {
+            "RECEIVE_SPREAD_MANURE_ACTIVITY_AWARD", "BABAFARM_WATER_BTN_UPGRADE", "ENTERORCHARD"};
 
     /** 丰收扩展：interaction.create(BABA_FARM_EXPAND_FEEDS) → finish（XR AntOrchard.js [65] Aa）。 */
     private static final String XLIGHT_SPACE_CODE_EXPAND_FEEDS = "BABA_FARM_EXPAND_FEEDS";
@@ -226,7 +244,8 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(orchardSpreadManure = new BooleanModelField("orchardSpreadManure", "农场施肥 | 开启", false));
         modelFields.addField(useBatchSpread = new BooleanModelField("useBatchSpread", "一键施肥5次(边界突破)", false)
                 .setDependsOn("orchardSpreadManure")
-                .setDescription("开启后全程一键5次：先单次补足到5的整数倍，之后批量推进，总次数精确等于每日次数；每日次数设为200时额外命中199+5漏洞突破到204（肥料不足5倍时退回单次）"));
+                .setDescription("0.1888 起不再读取：批量改为自动（shouldBatchSpread 判定，先单次补足到5的整数倍再批量，"
+                        + "每日次数设为200时额外命中199+5漏洞突破到204；肥料不足5倍时退回单次）。本开关保留只为兼容旧配置。"));
         modelFields.addField(orchardSpreadManureSceneList = new SelectModelField("orchardSpreadManureSceneList", "农场施肥 | 场景列表", new LinkedHashSet<>(), AlipayPlantScene::getList)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("只对勾选且服务端已下发的场景施肥"));
@@ -400,33 +419,26 @@ public class AntOrchard extends ModelTask {
      * 循环只在 facade 不再返回 playingBizId/出错、或 500g 的 finish 开始失败时停。
      * 日志：每轮只打一条汇总（500g×N，1000g×M，共 Xg），中间过程不逐会话、逐卡打。
      */
+    /**
+     * 活动肥料（500/1000 任务）：70000 家族，xlight facade + interaction.finish，纯 RPC，无 UI。
+     * 每会话 3 张卡（500g×2 + 1000g×1，同一 playingBizId）；500g 必须 finish 成功，
+     * 1000g 顺带（失败不记、不停）。
+     * <p>0.1888：主路改 XR Ca [67] + lb [64]——refinedOperation 拉服务端广告清单 →
+     * 逐个广告位 facade（jumpUrl 作 pageUrl）+ finish；每广告位 hasToday 守卫、
+     * facade 失败最多 3 次，成败都记 verified；清单里没取到 70000 广告时才直调
+     * 一次 facade 兜底。不再 100 次循环直调 facade。
+     * 日志：每轮只打一条汇总（500g×N，1000g×M，共 Xg），中间过程不逐会话打。
+     */
     private void xlightFertilizer() {
-        int count500 = 0;
-        int count1000 = 0;
+        final int[] count500 = {0};
+        final int[] count1000 = {0};
         String stopReason = null;
         try {
-            for (int i = 0; i < MAX_XLIGHT_SESSIONS; i++) {
-                String resp;
-                try {
-                    resp = XlightRpcCall.facade(XLIGHT_SPACE_CODE_70000);
-                } catch (Throwable t) {
-                    stopReason = "facade 调用异常";
-                    Log.err(TAG, "活动肥料 facade err:", t);
-                    break;
-                }
-                if (resp == null || resp.isEmpty()) {
-                    stopReason = "facade 响应为空";
-                    break;
-                }
-                XlightRpcCall.FacadeResult result = XlightRpcCall.parseFacade(resp);
-                if (result == null || result.playingBizId == null || result.playingBizId.isEmpty()) {
-                    stopReason = "facade 未返回 playingBizId";
-                    break;
-                }
-                if (result.cards == null || result.cards.isEmpty()) {
-                    stopReason = "facade 未返回奖励卡片";
-                    break;
-                }
+            List<String[]> ads = new ArrayList<>();
+            for (String actionId : XLIGHT_REFINED_ACTION_IDS) {
+                ads.addAll(xlightAdsViaRefinedOperation(actionId));
+            }
+            XlightAdHandler handler70000 = result -> {
                 List<JSONObject> cards500 = new ArrayList<>();
                 List<JSONObject> cards1000 = new ArrayList<>();
                 for (JSONObject card : result.cards) {
@@ -439,34 +451,58 @@ public class AntOrchard extends ModelTask {
                     }
                 }
                 if (cards500.isEmpty()) {
-                    stopReason = "本轮无 500g 卡";
-                    break;
+                    return -1; // 本轮无 500g 卡，停本家族
                 }
-                boolean failed500 = false;
+                int grams = 0;
                 for (JSONObject card : cards500) {
                     if (!finishXlightCard(card, result.playingBizId, XLIGHT_SCENE_CODE_70000, XLIGHT_TASK_TYPE_70000, true)) {
-                        failed500 = true;
-                        break;
+                        return -2; // 500g finish 失败，停本家族
                     }
-                    count500++;
-                }
-                if (failed500) {
-                    stopReason = "500g finish 失败";
-                    break;
+                    count500[0]++;
+                    grams += 500;
                 }
                 for (JSONObject card : cards1000) {
                     if (finishXlightCard(card, result.playingBizId, XLIGHT_SCENE_CODE_70000, XLIGHT_TASK_TYPE_70000, false)) {
-                        count1000++;
+                        count1000[0]++;
+                        grams += 1000;
                     }
                 }
+                return grams;
+            };
+            boolean any70000Ad = false;
+            for (String[] ad : ads) {
+                String spaceCode = ad[0];
+                String pageUrl = ad[1];
+                if (spaceCode == null || !spaceCode.contains("70000")) {
+                    continue;
+                }
+                any70000Ad = true;
+                int grams = xlightProcessAd(spaceCode, pageUrl, handler70000);
+                if (grams == -1) {
+                    stopReason = "本轮无 500g 卡";
+                    break;
+                }
+                if (grams == -2) {
+                    stopReason = "500g finish 失败";
+                    break;
+                }
                 TimeUtil.sleep(1000);
+            }
+            // 兜底：清单里没取到 70000 广告时，直调一次 facade（旧路，同样守卫）
+            if (!any70000Ad) {
+                int grams = xlightProcessAd(XLIGHT_SPACE_CODE_70000, null, handler70000);
+                if (grams == -1) {
+                    stopReason = "本轮无 500g 卡";
+                } else if (grams == -2) {
+                    stopReason = "500g finish 失败";
+                }
             }
         } catch (Throwable t) {
             Log.err(TAG, "xlightFertilizer err:", t);
         }
-        int totalGrams = count500 * 500 + count1000 * 1000;
+        int totalGrams = count500[0] * 500 + count1000[0] * 1000;
         if (totalGrams > 0) {
-            Log.farm("活动肥料🎖️500g ×" + count500 + "，1000g ×" + count1000 + "，共 " + totalGrams + "g");
+            Log.farm("活动肥料🎖️500g ×" + count500[0] + "，1000g ×" + count1000[0] + "，共 " + totalGrams + "g");
             // 0.1885：活动肥料按方法调用计 1 个任务（不按卡数计），肥料进本轮汇总。
             roundManure += totalGrams;
             roundTasks++;
@@ -474,6 +510,126 @@ public class AntOrchard extends ModelTask {
         } else if (stopReason != null) {
             Log.farm("活动肥料⏭️本轮未领到肥料（" + stopReason + "）");
         }
+    }
+
+    /** 单广告的卡片处理：对一次 facade 返回做 finish。返回领到的克数；-1 无匹配卡，-2 finish 失败（均停本家族）。 */
+    private interface XlightAdHandler {
+        int finish(XlightRpcCall.FacadeResult result);
+    }
+
+    /**
+     * 0.1888：XR Ca [67] 的 refinedOperation 取广告清单。
+     * 每个 actionId 最多 2 次迭代；响应 contentList[].bizExtInfo：有 taskInfo 的是
+     * 任务型广告（跳过），无 taskInfo 的取 jumpUrl 里的 spaceCodeFeeds。
+     * 返回去重后的 (spaceCode, jumpUrl) 对。
+     */
+    private List<String[]> xlightAdsViaRefinedOperation(String actionId) {
+        List<String[]> ads = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        try {
+            for (int iter = 0; iter < 2; iter++) {
+                String res = AntOrchardRpcCall.refinedOperation(actionId);
+                if (res == null || res.isEmpty()) {
+                    break;
+                }
+                JSONObject jo = new JSONObject(res);
+                JSONArray contentList = jo.optJSONArray("contentList");
+                if (contentList == null) {
+                    JSONObject data = jo.optJSONObject("data");
+                    if (data != null) {
+                        contentList = data.optJSONArray("contentList");
+                    }
+                }
+                if (contentList == null || contentList.length() == 0) {
+                    break;
+                }
+                for (int i = 0; i < contentList.length(); i++) {
+                    JSONObject item = contentList.optJSONObject(i);
+                    if (item == null) {
+                        continue;
+                    }
+                    JSONObject bizExtInfo = item.optJSONObject("bizExtInfo");
+                    if (bizExtInfo == null) {
+                        String bizExtStr = item.optString("bizExtInfo", "");
+                        if (!bizExtStr.isEmpty()) {
+                            try {
+                                bizExtInfo = new JSONObject(bizExtStr);
+                            } catch (Throwable ignored) {
+                                continue;
+                            }
+                        }
+                    }
+                    if (bizExtInfo == null) {
+                        continue;
+                    }
+                    // 有 taskInfo 的是任务型广告，不是 xlight 广告
+                    if (bizExtInfo.has("taskInfo")) {
+                        continue;
+                    }
+                    String jumpUrl = bizExtInfo.optString("jumpUrl", "");
+                    if (jumpUrl.isEmpty()) {
+                        continue;
+                    }
+                    String spaceCode = HandleTaskCall.urlParam(jumpUrl, "spaceCodeFeeds");
+                    if (spaceCode == null || spaceCode.isEmpty() || !seen.add(spaceCode)) {
+                        continue;
+                    }
+                    ads.add(new String[]{spaceCode, jumpUrl});
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "xlightAdsViaRefinedOperation err:", t);
+        }
+        return ads;
+    }
+
+    /**
+     * 0.1888：处理单个 xlight 广告位（XR lb [64] 形状）：hasToday 守卫 + facade
+     * 未返回卡时最多 3 次重试，成败都记 verified（今天不再碰这个广告位）。
+     * 返回领到的克数（0 = 今天已做过）；-1 无匹配卡、-2 finish 失败（均停本家族）。
+     */
+    private int xlightProcessAd(String spaceCode, String pageUrl, XlightAdHandler handler) {
+        String marker = "xlight::" + spaceCode;
+        if (TaskAlternative.verifiedToday(marker)) {
+            return 0;
+        }
+        int grams = 0;
+        try {
+            for (int attempt = 0; attempt < XLIGHT_FALLBACK_MAX_TRIES; attempt++) {
+                String resp;
+                try {
+                    resp = XlightRpcCall.facade(spaceCode, pageUrl);
+                } catch (Throwable t) {
+                    Log.err(TAG, "活动肥料 facade err:", t);
+                    break;
+                }
+                if (resp == null || resp.isEmpty()) {
+                    break;
+                }
+                XlightRpcCall.FacadeResult result = XlightRpcCall.parseFacade(resp);
+                if (result == null || result.playingBizId == null || result.playingBizId.isEmpty()
+                        || result.cards == null || result.cards.isEmpty()) {
+                    // facade 未返回卡：再试一次（最多 3 次）
+                    if (attempt < XLIGHT_FALLBACK_MAX_TRIES - 1) {
+                        TimeUtil.sleep(500);
+                        continue;
+                    }
+                    break;
+                }
+                int g = handler.finish(result);
+                if (g < 0) {
+                    return g; // -1/-2：停本家族（finally 里照常记 verified）
+                }
+                grams = g;
+                break; // 取到卡即停（重试只针对取卡失败）
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "xlightProcessAd err:", t);
+        } finally {
+            // lb：循环结束后无论成败都记 verified，今天不再碰这个广告位。
+            TaskAlternative.markVerifiedToday(marker);
+        }
+        return grams;
     }
 
     /**
@@ -500,50 +656,68 @@ public class AntOrchard extends ModelTask {
      * 或 finish 失败时停。
      * 日志：每轮只打一条汇总（1000g×N，共 Xg），中间过程不逐会话打。
      */
+    /**
+     * 活动肥料（1000 任务）：SFLBQFDC 家族，xlight facade + interaction.finish，纯 RPC，无 UI。
+     * 每会话 1 张卡（1000g，rewardId 19300002 与 500g 卡同 id，靠 rewardNumber 区分）；
+     * finish 成功即计 1 次。
+     * <p>0.1888：同 xlightFertilizer，主路改 refinedOperation → facade，每广告位
+     * hasToday 守卫 + facade 失败最多 3 次；清单里没取到 SFLBQFDC 广告时才直调
+     * 一次 facade 兜底。不再 60 次循环直调 facade。
+     * 日志：每轮只打一条汇总（1000g×N，共 Xg），中间过程不逐会话打。
+     */
     private void xlightFertilizer1000() {
-        int count1000 = 0;
+        final int[] count1000 = {0};
         String stopReason = null;
         try {
-            for (int i = 0; i < MAX_XLIGHT_1000_SESSIONS; i++) {
-                String resp;
-                try {
-                    resp = XlightRpcCall.facade(XLIGHT_SPACE_CODE_SFLBQFDC);
-                } catch (Throwable t) {
-                    stopReason = "facade 调用异常";
-                    Log.err(TAG, "活动肥料1000 facade err:", t);
-                    break;
-                }
-                if (resp == null || resp.isEmpty()) {
-                    stopReason = "facade 响应为空";
-                    break;
-                }
-                XlightRpcCall.FacadeResult result = XlightRpcCall.parseFacade(resp);
-                if (result == null || result.playingBizId == null || result.playingBizId.isEmpty()) {
-                    stopReason = "facade 未返回 playingBizId";
-                    break;
-                }
-                if (result.cards == null || result.cards.isEmpty()) {
-                    stopReason = "facade 未返回奖励卡片";
-                    break;
-                }
+            List<String[]> ads = new ArrayList<>();
+            for (String actionId : XLIGHT_REFINED_ACTION_IDS) {
+                ads.addAll(xlightAdsViaRefinedOperation(actionId));
+            }
+            XlightAdHandler handler1000 = result -> {
                 JSONObject card = result.cards.get(0);
                 if (card.optInt("rewardNumber", 0) != XLIGHT_REWARD_NUMBER_1000) {
+                    return -1; // 卡片不是 1000g，停本家族
+                }
+                if (!finishXlightCard(card, result.playingBizId, XLIGHT_SCENE_CODE_SFLBQFDC, XLIGHT_TASK_TYPE_SFLBQFDC, true)) {
+                    return -2; // 1000g finish 失败，停本家族
+                }
+                count1000[0]++;
+                return 1000;
+            };
+            boolean anySflbqfdcAd = false;
+            for (String[] ad : ads) {
+                String spaceCode = ad[0];
+                String pageUrl = ad[1];
+                if (spaceCode == null || !spaceCode.startsWith("SFLBQFDC")) {
+                    continue;
+                }
+                anySflbqfdcAd = true;
+                int grams = xlightProcessAd(spaceCode, pageUrl, handler1000);
+                if (grams == -1) {
                     stopReason = "卡片不是 1000g";
                     break;
                 }
-                if (!finishXlightCard(card, result.playingBizId, XLIGHT_SCENE_CODE_SFLBQFDC, XLIGHT_TASK_TYPE_SFLBQFDC, true)) {
+                if (grams == -2) {
                     stopReason = "1000g finish 失败";
                     break;
                 }
-                count1000++;
                 TimeUtil.sleep(1000);
+            }
+            // 兜底：清单里没取到 SFLBQFDC 广告时，直调一次 facade（旧路，同样守卫）
+            if (!anySflbqfdcAd) {
+                int grams = xlightProcessAd(XLIGHT_SPACE_CODE_SFLBQFDC, null, handler1000);
+                if (grams == -1) {
+                    stopReason = "卡片不是 1000g";
+                } else if (grams == -2) {
+                    stopReason = "1000g finish 失败";
+                }
             }
         } catch (Throwable t) {
             Log.err(TAG, "xlightFertilizer1000 err:", t);
         }
-        int totalGrams = count1000 * 1000;
+        int totalGrams = count1000[0] * 1000;
         if (totalGrams > 0) {
-            Log.farm("活动肥料🎖️1000g ×" + count1000 + "，共 " + totalGrams + "g");
+            Log.farm("活动肥料🎖️1000g ×" + count1000[0] + "，共 " + totalGrams + "g");
             // 0.1885：同 xlightFertilizer，按方法调用计 1 个任务。
             roundManure += totalGrams;
             roundTasks++;
@@ -628,8 +802,34 @@ public class AntOrchard extends ModelTask {
      */
     private void orchardChouChouLe() {
         try {
-            String res = AntOrchardRpcCall.enterDrawActivityantorchard("", "ANTORCHARD_DRAW_TIMES", "antorchard");
+            // XR na [110] 每轮调 qa [108] 两次：ANTORCHARD_DRAW_TIMES（抽抽乐）
+            // 与 ORCHARD_GOODS_DRAW（助农刮刮乐）。
+            orchardChouChouLeByScene("ANTORCHARD_DRAW_TIMES");
+            orchardChouChouLeByScene("ORCHARD_GOODS_DRAW");
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardChouChouLe err:", t);
+        }
+    }
+
+    /**
+     * XR qa [108]：抽奖入口。入口先查“抽奖不存在”标记（今天已确认则不再查，
+     * &gt;10 点用 New 键）；活动不存在则记标记返回。
+     */
+    private void orchardChouChouLeByScene(String sceneCode) {
+        try {
+            String absentKey = "农场抽抽乐不存在"
+                    + (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) > 10 ? "New" : "");
+            if (TaskAlternative.verifiedToday(absentKey)) {
+                return;
+            }
+            String res = AntOrchardRpcCall.enterDrawActivityantorchard("", sceneCode, "antorchard");
             JSONObject resData = new JSONObject(res);
+            // 活动不存在 → 记标记，今天不再查
+            if (resData.optString("resultMessage", "").contains("活动不存在")) {
+                TaskAlternative.markVerifiedToday(absentKey);
+                Log.farm("农场抽抽乐⏭️活动不存在，已标记今天不再查");
+                return;
+            }
             // 该接口只回 code=100000000 + desc=处理成功，没有 success 字段，checkSuccess 会误判失败
             if (!"100000000".equals(resData.optString("code")) && !MessageUtil.checkSuccess(TAG, resData)) {
                 return;
@@ -637,8 +837,8 @@ public class AntOrchard extends ModelTask {
             // 当前响应把 drawActivity 直接放在顶层（对象，非数组）；旧结构才是 drawSceneGroups/drawScene
             JSONObject drawActivity = resData.optJSONObject("drawActivity");
             if (drawActivity != null) {
-                orchardChouChouLeScene(drawActivity.optString("activityId"),
-                        drawActivity.optString("name"), drawActivity.optString("sceneCode"));
+                orchardChouChouLeGroup(drawActivity,
+                        drawActivity.optString("sceneCode", sceneCode));
                 return;
             }
             JSONArray drawSceneGroups = resData.optJSONArray("drawSceneGroups");
@@ -661,11 +861,102 @@ public class AntOrchard extends ModelTask {
                 if (inner == null) {
                     continue;
                 }
-                orchardChouChouLeScene(inner.optString("activityId"),
-                        inner.optString("name"), inner.optString("sceneCode"));
+                // qa [108]：d = group.sceneCode，f = group.drawActivity
+                String groupScene = drawScene.optString("sceneCode", "");
+                if (groupScene.isEmpty()) {
+                    groupScene = inner.optString("sceneCode", sceneCode);
+                }
+                orchardChouChouLeGroup(inner, groupScene);
             }
         } catch (Throwable t) {
             Log.err(TAG, "orchardChouChouLe err:", t);
+        }
+    }
+
+    /**
+     * XR qa [108] 第 5–8 步：单 group 处理。endTime 已过的 group 跳过；
+     * ORCHARD_GOODS_DRAW 先走助农专线领阶段奖励，再抽奖；其余直接抽奖。
+     * （非 GOODS_DRAW 的 zb 第二清单未接——0.1888 只做助农专线。）
+     */
+    private void orchardChouChouLeGroup(JSONObject drawActivity, String groupSceneCode) {
+        try {
+            String activityId = drawActivity.optString("activityId");
+            String name = drawActivity.optString("name");
+            // endTime < now 的 group 跳过（秒/毫秒都兼容：>1e12 当毫秒，否则 ×1000）
+            long endTime = drawActivity.optLong("endTime", 0);
+            if (endTime > 0) {
+                long endMs = endTime > 1_000_000_000_000L ? endTime : endTime * 1000L;
+                if (endMs < System.currentTimeMillis()) {
+                    return;
+                }
+            }
+            Log.farm("农场抽抽乐🎲开始[" + name + "]");
+            if ("ORCHARD_GOODS_DRAW".equals(groupSceneCode)) {
+                orchardSupportAgriStages();
+            }
+            orchardChouChouLeScene(activityId, name, groupSceneCode);
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardChouChouLeGroup err:", t);
+        }
+    }
+
+    /**
+     * XR qa [108] 第 7 步：助农刮刮乐领阶段奖励。
+     * querySupportAgriActivity → personal.stages[]，claimable 的逐个
+     * claimSupportAgriReward，成功记「领取[奖牌名]+Xg」。
+     * 完成标准是“阶段奖励已领 + 抽奖已做”，不因任务未翻 FINISHED 拉黑。
+     */
+    private void orchardSupportAgriStages() {
+        try {
+            String res = AntOrchardRpcCall.querySupportAgriActivity();
+            if (res == null || res.isEmpty()) {
+                return;
+            }
+            JSONObject jo = new JSONObject(res);
+            JSONObject personal = jo.optJSONObject("personal");
+            if (personal == null) {
+                return;
+            }
+            JSONArray stages = personal.optJSONArray("stages");
+            if (stages == null) {
+                return;
+            }
+            for (int i = 0; i < stages.length(); i++) {
+                JSONObject stage = stages.optJSONObject(i);
+                if (stage == null || !stage.optBoolean("claimable", false)) {
+                    continue;
+                }
+                String stageId = stage.optString("stageId");
+                if (stageId == null || stageId.isEmpty()) {
+                    continue;
+                }
+                String claimRes = AntOrchardRpcCall.claimSupportAgriReward(stageId);
+                if (claimRes == null || claimRes.isEmpty()) {
+                    continue;
+                }
+                // 响应形状未抓包实证：success:false 明确失败时跳过，其余按成功记（XR 只判 falsy）
+                try {
+                    JSONObject claimJo = new JSONObject(claimRes);
+                    if (claimJo.has("success") && !claimJo.optBoolean("success", true)) {
+                        continue;
+                    }
+                } catch (Throwable ignored) {
+                    // 非 JSON 响应：按成功记
+                }
+                JSONObject badge = stage.optJSONObject("badge");
+                JSONObject badgeInfo = badge == null ? null : badge.optJSONObject("badgeDisplayInfo");
+                String medalName = badgeInfo == null ? "奖励" : badgeInfo.optString("medalName", "奖励");
+                int amount = badgeInfo == null ? 0 : badgeInfo.optInt("rewardManureAmount", 0);
+                if (amount <= 0) {
+                    amount = stage.optInt("rewardManureAmount", 0);
+                }
+                Log.farm("农场抽抽乐🎖️领取[" + medalName + "]+" + amount + "g");
+                if (amount > 0) {
+                    roundManure += amount;
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardSupportAgriStages err:", t);
         }
     }
 
@@ -1268,7 +1559,7 @@ public class AntOrchard extends ModelTask {
                             || TaskAlternative.isTransactionTask(groupId)
                             || TaskAlternative.isTransactionTask(sceneCode)) {
                         MessageUtil.MarkTaskBlackListPermanent("AntOrchard", "AntOrchardTaskList",
-                                "农场乐园限定任务", title);
+                                "农场乐园限定任务", title, taskType, groupId);
                         Log.farm("农场乐园⏭️交易/履约类[" + title + "]#不申报，已永久拉黑");
                         continue;
                     }
@@ -2448,6 +2739,11 @@ public class AntOrchard extends ModelTask {
             spreadShortageLoggedThisRun = false;
             spreadHappyPoint = -1;
             spreadWateringCost = -1;
+            // 0.1888：每轮重置接口停用标记与已用计数（停用只限本轮，不跨天）。
+            spreadDisabledAp = false;
+            spreadDisabledTb = false;
+            spreadInterfaceThisTime = "ap";
+            spreadUsedThisRound = 0;
             // 轮次上限兜底：每轮最多施肥一次，按「上限/批量步长 + 余量」估算并留足两场景的量
             final int MAX_SPREAD_ROUND = (MAIN_SPREAD_DAILY_LIMIT / BATCH_SPREAD_SIZE + 10) * 8;
             int round = 0;
@@ -2499,64 +2795,163 @@ public class AntOrchard extends ModelTask {
             if (round >= MAX_SPREAD_ROUND) {
                 Log.record("农场施肥⏭️已达单轮循环上限[" + MAX_SPREAD_ROUND + "]，本轮停止");
             }
+            // 0.1888：轮末复核——重拉 orchardIndex，核对已用/目标（XR va 每轮入口 Ja 重拉；
+            // 本版在轮末复核一次，>= 接受，204 越顶也接受）。复核失败不影响本轮结果。
+            try {
+                JSONObject idx = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
+                if (MessageUtil.checkResultCode(TAG, idx)) {
+                    JSONObject accountInfo = idx.getJSONObject("farmMainAccountInfo");
+                    int leftTimes = accountInfo.getInt("wateringLeftTimes");
+                    int used = MAIN_SPREAD_DAILY_LIMIT - leftTimes;
+                    Log.farm("农场施肥📊本轮复核[已用" + used + "/目标" + targetSpreadTimes() + "]");
+                }
+            } catch (Throwable ignored) {
+                // 复核失败不影响本轮结果
+            }
         } catch (Throwable t) {
             Log.err(TAG, "orchardSpreadManure err:", t);
         }
     }
 
     /**
-     * 执行施肥操作
+     * 执行施肥操作（0.1888：照 XR Va [29] 接口切换）。
+     * 选定接口优先，接口级失败则试另一接口（各一次）；P03/P14 是场景级拒绝，不换接口。
+     * 低增益只停当前接口（本轮），下一轮迭代 Va 重选另一接口继续——不再记当日标记。
      */
     private boolean doSpreadManure(PlantScene scene) {
-        try {
-            String sceneName = scene.name();
-            String wua = getWua();
-            String result = AntOrchardRpcCall.orchardSpreadManure(sceneName, spreadUseBatchThisTime, wua);
-            JSONObject jo = new JSONObject(result);
-
-            // 场景侧的业务拒绝（P03 场景未就绪 / P14 摇钱树已达持仓金额上限）再请求也不会变，
-            // 打当日标记后当天不再重放批量请求，也避免被当成 error 打印
-            String resultCode = jo.optString("resultCode", "");
-            if ("P03".equals(resultCode) || "P14".equals(resultCode)) {
-                Status.flagToday("spreadManureLimit:" + sceneName, userId);
-                Log.record("农场施肥⏭️[" + sceneName + "]被拒：" + jo.optString("memo", resultCode));
-                return false;
-            }
-
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                return false;
-            }
-
-            JSONObject taobaoData = new JSONObject(jo.getString("taobaoData"));
-            // 0.1884：本次施肥响应的 canExchange（新鲜值，供浇后复查用；41 次午夜抓包里
-            // taobaoData 顶层就有 canExchange）。
-            lastSpreadCanExchange = taobaoData.optBoolean("canExchange", false);
-            int cost = taobaoData.getInt("currentCost");
-            boolean batch = spreadUseBatchThisTime;
-            Log.farm("芭芭农场🌳" + scene.nickname() + "施肥#消耗[" + cost + "g肥料]"
-                    + (batch ? "#一键5次" : "") + "#目标[" + targetSpreadTimes() + "次]");
-
-            // 检查施肥进度：单次只加 0.01%(1) 或 一键5次只加 0.05%(5) 即被限制施肥，当天不再施肥。
-            // 这是**风控信号**：服务端受理了请求却只让进度挪最小一格，继续施只会白耗肥料，故当日停。
-            if (taobaoData.has("currentStage")) {
-                JSONObject stage = taobaoData.getJSONObject("currentStage");
-                int newProgress = stage.optInt("totalValue", fertilizerProgress);
-                int delta = newProgress - fertilizerProgress;
-                int spreadTimes = batch ? BATCH_SPREAD_SIZE : 1;
-                // delta 为负＝跨场景或基线过期，不作判据（判了会把没被限制的场景也停掉）
-                if (delta >= 0 && delta <= spreadTimes) {
-                    Log.record("施肥" + (batch ? "一键5次只加0.05%" : "1次只加0.01%") + "进度今日停止施肥！");
-                    Status.flagToday("spreadManureLimit:" + sceneName, userId);
-                }
-                fertilizerProgress = newProgress;
-                // 0.1884：同步快照的 totalValue（ua 读的就是施肥后更新的 totalValue，XR va 行 642）。
-                treeTotalValue = newProgress;
-            }
+        String first = spreadInterfaceThisTime;
+        String second = "tb".equals(first) ? "ap" : "tb";
+        int r = trySpreadWithInterface(scene, first);
+        if (r == SPREAD_OK) {
             return true;
-        } catch (Throwable t) {
-            Log.err(TAG, "doSpreadManure err:", t);
+        }
+        if (r == SPREAD_SCENE_DEAD) {
             return false;
         }
+        // 接口级失败：换另一接口再试一次
+        if (("ap".equals(second) && !spreadDisabledAp) || ("tb".equals(second) && !spreadDisabledTb)) {
+            return trySpreadWithInterface(scene, second) == SPREAD_OK;
+        }
+        return false;
+    }
+
+    /**
+     * 单接口施肥一次。返回 SPREAD_OK / SPREAD_INTERFACE_FAILED / SPREAD_SCENE_DEAD。
+     * <p>日志照 XR 格式：芭芭农场💩&lt;A|T&gt;施肥&lt;n&gt;次[&lt;级&gt;级&lt;百分比&gt;%-&lt;totalValue&gt;]剩&lt;剩余&gt;次/&lt;肥料&gt;g
+     * （A=ap RPC，T=tb mtop；剩余=目标-已用；肥料=响应 leftHappyPoint，无则用缓存）。
+     */
+    private int trySpreadWithInterface(PlantScene scene, String iface) {
+        try {
+            String sceneName = scene.name();
+            boolean batch = spreadUseBatchThisTime;
+            int count = batch ? BATCH_SPREAD_SIZE : 1;
+            int newTotalValue = -1;
+            int happyPoint = -1;
+            if ("tb".equals(iface)) {
+                // tb 接口（XR Ra [102] mtop watering）：响应无抓包实证，防御解析。
+                // 无响应/解析失败/明确失败 → 本轮停用 tb（调用方换 ap）。
+                String mtopResp = AntOrchardRpcCall.wateringMtop(count);
+                if (mtopResp == null || mtopResp.isEmpty()) {
+                    spreadDisabledTb = true;
+                    Log.record("农场施肥⏭️[tb]无响应，本轮停用该接口");
+                    return SPREAD_INTERFACE_FAILED;
+                }
+                JSONObject data = AntOrchardRpcCall.parseMtopData(mtopResp);
+                if (data == null) {
+                    spreadDisabledTb = true;
+                    Log.record("农场施肥⏭️[tb]响应解析失败，本轮停用该接口");
+                    return SPREAD_INTERFACE_FAILED;
+                }
+                if (data.has("success") && !data.optBoolean("success", true)) {
+                    spreadDisabledTb = true;
+                    Log.record("农场施肥⏭️[tb]被拒，本轮停用该接口");
+                    return SPREAD_INTERFACE_FAILED;
+                }
+                // totalValue / 阶段信息若在响应里，取来做低增益判定与日志；没有则跳过（不猜）。
+                // canExchange 读不到：lastSpreadCanExchange 保持上次 ap 值
+                //（浇后复查用；纯 tb 轮次可能漏一次收获判定，下一轮 ap 会补上）。
+                newTotalValue = spreadTotalValueFrom(data);
+                happyPoint = data.optInt("leftHappyPoint", -1);
+                JSONObject tbStage = data.optJSONObject("currentStage");
+                if (tbStage != null) {
+                    spreadLastStageLevel = tbStage.optInt("stageLevel", spreadLastStageLevel);
+                    spreadLastStagePercent = tbStage.optInt("currentLevelProgressPercentage", spreadLastStagePercent);
+                }
+            } else {
+                String wua = getWua();
+                String result = AntOrchardRpcCall.orchardSpreadManure(sceneName, batch, wua);
+                JSONObject jo = new JSONObject(result);
+                String resultCode = jo.optString("resultCode", "");
+                if ("P03".equals(resultCode) || "P14".equals(resultCode)) {
+                    // 场景级拒绝（场景未就绪/摇钱树已达持仓金额上限）：不换接口、不记当日标记，本轮不再试该场景。
+                    Log.record("农场施肥⏭️[" + sceneName + "]被拒：" + jo.optString("memo", resultCode));
+                    return SPREAD_SCENE_DEAD;
+                }
+                if (!MessageUtil.checkResultCode(TAG, jo)) {
+                    spreadDisabledAp = true;
+                    Log.record("农场施肥⏭️[ap]调用失败，本轮停用该接口");
+                    return SPREAD_INTERFACE_FAILED;
+                }
+                JSONObject taobaoData = new JSONObject(jo.getString("taobaoData"));
+                // 0.1884：本次施肥响应的 canExchange（新鲜值，供浇后复查用；41 次午夜抓包里
+                // taobaoData 顶层就有 canExchange）。
+                lastSpreadCanExchange = taobaoData.optBoolean("canExchange", false);
+                happyPoint = taobaoData.optInt("leftHappyPoint", -1);
+                if (taobaoData.has("currentStage")) {
+                    JSONObject stage = taobaoData.getJSONObject("currentStage");
+                    newTotalValue = stage.optInt("totalValue", -1);
+                    spreadLastStageLevel = stage.optInt("stageLevel", spreadLastStageLevel);
+                    spreadLastStagePercent = stage.optInt("currentLevelProgressPercentage", spreadLastStagePercent);
+                }
+            }
+
+            // 低增益判定（XR Wa [30]：增量/count <= 1 即停当前接口，本轮）：只在读到 totalValue 时判。
+            // delta 为负＝跨场景或基线过期，不作判据（判了会把没被限制的场景也停掉）。
+            if (newTotalValue >= 0) {
+                int delta = newTotalValue - fertilizerProgress;
+                if (delta >= 0 && delta <= count) {
+                    if ("tb".equals(iface)) {
+                        spreadDisabledTb = true;
+                    } else {
+                        spreadDisabledAp = true;
+                    }
+                    Log.record("农场施肥⏭️单次肥料增益≤1，停用" + iface + "接口（本轮）");
+                }
+                fertilizerProgress = newTotalValue;
+                // 0.1884：同步快照的 totalValue（ua 读的就是施肥后更新的 totalValue，XR va 行 642）。
+                treeTotalValue = newTotalValue;
+            }
+            spreadUsedThisRound += count;
+            int remaining = Math.max(0, targetSpreadTimes() - spreadUsedThisRound);
+            int hp = happyPoint >= 0 ? happyPoint : spreadHappyPoint;
+            String hpStr = hp >= 0 ? String.valueOf(hp) : "?";
+            String tag = "tb".equals(iface) ? "T" : "A";
+            if (spreadLastStageLevel >= 0 && spreadLastStagePercent >= 0 && newTotalValue >= 0) {
+                Log.farm("芭芭农场💩" + tag + "施肥" + count + "次[" + spreadLastStageLevel + "级"
+                        + spreadLastStagePercent + "%-" + newTotalValue + "]剩" + remaining + "次/" + hpStr + "g");
+            } else {
+                Log.farm("芭芭农场💩" + tag + "施肥" + count + "次[剩" + remaining + "次/" + hpStr + "g]");
+            }
+            return SPREAD_OK;
+        } catch (Throwable t) {
+            Log.err(TAG, "trySpreadWithInterface err:", t);
+            return SPREAD_INTERFACE_FAILED;
+        }
+    }
+
+    /** 从 mtop watering 响应 data 里取 totalValue（currentStage.totalValue 优先，其次顶层 totalValue；都没有返回 -1）。 */
+    private static int spreadTotalValueFrom(JSONObject data) {
+        if (data == null) {
+            return -1;
+        }
+        JSONObject stage = data.optJSONObject("currentStage");
+        if (stage != null && stage.has("totalValue")) {
+            return stage.optInt("totalValue", -1);
+        }
+        if (data.has("totalValue")) {
+            return data.optInt("totalValue", -1);
+        }
+        return -1;
     }
 
 
@@ -2634,10 +3029,8 @@ public class AntOrchard extends ModelTask {
      * 检查是否可以施肥
      */
     private boolean canSpreadManure(PlantScene scene) {
-        // 检查是否达到今日限制
-        if (Status.hasFlagToday("spreadManureLimit:" + scene.name())) {
-            return false;
-        }
+        // 0.1888：不再查 spreadManureLimit 当日标记（死刑标记已删；停用只限本轮、只停接口，
+        // 见 spreadDisabledAp/spreadDisabledTb，Va 下一轮重选）。
 
         int limit = targetSpreadTimes();
         if (limit <= 0) {
@@ -2662,8 +3055,8 @@ public class AntOrchard extends ModelTask {
 
                     // 剩余次数为 5 的整数倍时才批量，余数先单次补足，总数精确且不会越过；
                     // 配到 200 时对齐目标取漏洞上限 204，计数序列 4,9,…,199,204 恰在 199 处 +5 突破
-                    boolean batch = Boolean.TRUE.equals(useBatchSpread.getValue())
-                            && shouldBatchSpread(limit, usedTimes);
+                    // 0.1888：批量改为自动（不再读 useBatchSpread 开关；该开关已废弃，仅兼容旧配置）。
+                    boolean batch = shouldBatchSpread(limit, usedTimes);
                     // 一键5次时服务端一次要消耗 5 倍肥料，余额判据必须按批量算，否则会发出注定失败的请求
                     int needCost = batch ? wateringCost * BATCH_SPREAD_SIZE : wateringCost;
                     if (happyPoint < needCost) {
@@ -2687,6 +3080,11 @@ public class AntOrchard extends ModelTask {
                         }
                         return false;
                     }
+                    // 0.1888：Va [29] 接口选择——ap 优先，ap 本轮停用切 tb；两接口都停用则本轮不再施肥。
+                    if (spreadDisabledAp && spreadDisabledTb) {
+                        return false;
+                    }
+                    spreadInterfaceThisTime = spreadDisabledAp ? "tb" : "ap";
                     spreadUseBatchThisTime = batch;
                     return true;
 
@@ -2700,8 +3098,8 @@ public class AntOrchard extends ModelTask {
                     int currentProgress = progressInfo.getInt("spreadProgress");
 
                     // 与主场景同一套对齐规则；余额宝同样适用 199+5 漏洞
-                    boolean batchY = Boolean.TRUE.equals(useBatchSpread.getValue())
-                            && shouldBatchSpread(limit, currentProgress);
+                    // 0.1888：批量改为自动（不再读 useBatchSpread 开关）。
+                    boolean batchY = shouldBatchSpread(limit, currentProgress);
                     // 只有批量需要 5 倍余额，才额外查一次主账号；单次直接用 main 场景已缓存的余额
                     if (batchY) {
                         JSONObject yebMain = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
@@ -2730,6 +3128,11 @@ public class AntOrchard extends ModelTask {
                     if (currentProgress >= limit) {
                         return false;
                     }
+                    // 0.1888：Va [29] 接口选择——ap 优先，ap 本轮停用切 tb；两接口都停用则本轮不再施肥。
+                    if (spreadDisabledAp && spreadDisabledTb) {
+                        return false;
+                    }
+                    spreadInterfaceThisTime = spreadDisabledAp ? "tb" : "ap";
                     spreadUseBatchThisTime = batchY;
                     return true;
 
@@ -2940,7 +3343,7 @@ public class AntOrchard extends ModelTask {
                     if (TaskAlternative.isTransactionTask(jo.optString("taskId"))
                             || TaskAlternative.isTransactionTask(groupId)) {
                         MessageUtil.MarkTaskBlackListPermanent("AntOrchard", "AntOrchardTaskList",
-                                "农场肥料任务", title);
+                                "农场肥料任务", title, jo.optString("taskId"), groupId);
                         Log.farm("肥料任务⏭️交易/履约类[" + title + "]#不申报，已永久拉黑");
                         roundBlacklisted++;
                         continue;
@@ -2986,6 +3389,16 @@ public class AntOrchard extends ModelTask {
             // 0.1886：ANTFARM_* 是庄园任务（漏进农场清单，如 ANTFARM_COLLECT_MANURE
             // 收集肥料），农场不处理，静默跳过不记日志不计数；庄园模块另行处理。
             if (task.optString("taskId").startsWith("ANTFARM_")) {
+                return false;
+            }
+            // 0.1888：助农刮刮乐（GKQDRW_*，drawScene=ORCHARD_GOODS_DRAW）由抽抽乐专线
+            // orchardChouChouLe() 的 qa [108] 路处理（querySupportAgriActivity + 抽奖），
+            // 不走任务列表分发；静默跳过不记日志不计数、不拉黑——完成标准是
+            // “阶段奖励已领 + 抽奖已做”，不是任务翻 FINISHED（XR 自己完成它也未证实）。
+            JSONObject taskBaseInfo = task.optJSONObject("taskBaseInfo");
+            if (task.optString("taskId").startsWith("GKQDRW_")
+                    || "ORCHARD_GOODS_DRAW".equals(task.optString("drawScene"))
+                    || (taskBaseInfo != null && "ORCHARD_GOODS_DRAW".equals(taskBaseInfo.optString("drawScene")))) {
                 return false;
             }
             if (!task.has("taskDisplayConfig")

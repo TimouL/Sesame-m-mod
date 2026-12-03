@@ -57,8 +57,16 @@ public final class XlightRpcCall {
 
     /** 调一次 facade，返回原始响应字符串（为空或抛异常由调用方处理）。 */
     public static String facade(String spaceCode) {
+        return facade(spaceCode, null);
+    }
+
+    /**
+     * 0.1888：调一次 facade，{@code pageUrl} 为服务端广告 jumpUrl（当前值）；
+     * 为 null 时用模板（旧行为，作兜底）。
+     */
+    public static String facade(String spaceCode, String pageUrl) {
         String session = buildSession();
-        return ApplicationHook.requestString(FACADE_OP, buildFacadeParams(spaceCode, session));
+        return ApplicationHook.requestString(FACADE_OP, buildFacadeParams(spaceCode, session, pageUrl));
     }
 
     /**
@@ -234,14 +242,20 @@ public final class XlightRpcCall {
 
     /** facade 参数：照抄 2026-12-01 11:18 分身轮次抓到的真实请求，只换 session 与 spaceCode。 */
     private static String buildFacadeParams(String spaceCode, String session) {
-        String pageUrl = String.format(PAGE_URL_TEMPLATE, spaceCode);
+        return buildFacadeParams(spaceCode, session, null);
+    }
+
+    /** facade 参数（0.1888：pageUrl 为服务端广告 jumpUrl 时用它，null 时用模板）。 */
+    private static String buildFacadeParams(String spaceCode, String session, String pageUrl) {
+        String url = (pageUrl == null || pageUrl.isEmpty())
+                ? String.format(PAGE_URL_TEMPLATE, spaceCode) : pageUrl;
         return "[{\"positionRequest\":{\"extMap\":{},\"referInfo\":{},\"searchInfo\":{},"
                 + "\"spaceCode\":\"" + spaceCode + "\"},"
                 + "\"sdkPageInfo\":{\"adComponentType\":\"FEEDS\",\"adComponentVersion\":\"" + SDK_VERSION + "\","
                 + "\"enableFusion\":true,\"networkType\":\"WIFI\","
                 + "\"pageFrom\":\"" + PAGE_FROM + "\","
                 + "\"pageNo\":1,"
-                + "\"pageUrl\":\"" + pageUrl + "\","
+                + "\"pageUrl\":\"" + url + "\","
                 + "\"session\":\"" + session + "\","
                 + "\"unionAppId\":\"" + UNION_APP_ID + "\",\"usePlayLink\":\"true\","
                 + "\"xlightRuntimeSDKversion\":\"" + SDK_VERSION + "\",\"xlightSDKType\":\"h5\",\"xlightSDKVersion\":\"" + SDK_VERSION + "\"}}]";
