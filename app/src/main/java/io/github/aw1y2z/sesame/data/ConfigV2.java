@@ -44,6 +44,14 @@ public class ConfigV2 {
     @JsonIgnore
     private static final Map<String, String> valueBaseline = new ConcurrentHashMap<>();
 
+    /**
+     * 0.1889：上次同步时集合型字段的 Set 快照（与 valueBaseline 同步更新），用于三路合并时
+     * 算“本进程相对基线删掉的条目”（baselineSet − newValue）。字符串基线解析不靠谱
+     * （条目本身可能含 ", "），直接存 Set 最可靠；没快照的字段回落到 0.1888 的纯并集。
+     */
+    @JsonIgnore
+    private static final Map<String, Set<?>> valueBaselineSets = new ConcurrentHashMap<>();
+
     public void setModelFieldsMap(Map<String, ModelFields> newModels) {
         modelFieldsMap.clear();
         Map<String, ModelConfig> modelConfigMap = ModelTask.getModelConfigMap();
@@ -375,15 +383,24 @@ public class ConfigV2 {
     /** 记录当前各字段的值快照，用于之后判断"本进程改过哪些字段" */
     private static void captureBaseline() {
         Map<String, String> baseline = new HashMap<>();
+        Map<String, Set<?>> baselineSets = new HashMap<>();
         for (Map.Entry<String, ModelFields> modelEntry : INSTANCE.modelFieldsMap.entrySet()) {
             for (ModelField<?> field : modelEntry.getValue().values()) {
                 if (field != null && field.getCode() != null) {
-                    baseline.put(fieldKey(modelEntry.getKey(), field.getCode()), stableValueText(field.getValue()));
+                    String key = fieldKey(modelEntry.getKey(), field.getCode());
+                    baseline.put(key, stableValueText(field.getValue()));
+                    // 0.1889：集合字段额外存一份 Set 快照（复制一份，防之后原地改动污染基线），
+                    // 三路合并时用它算本进程删掉的条目。
+                    if (field.getValue() instanceof Set) {
+                        baselineSets.put(key, new LinkedHashSet<>((Set<?>) field.getValue()));
+                    }
                 }
             }
         }
         valueBaseline.clear();
         valueBaseline.putAll(baseline);
+        valueBaselineSets.clear();
+        valueBaselineSets.putAll(baselineSets);
     }
 
     /**
@@ -444,17 +461,27 @@ public class ConfigV2 {
                 ModelField<?> field = modelFields == null ? null : modelFields.get(entry.getKey().substring(separator + 1));
                 if (field != null) {
                     Object newValue = entry.getValue();
-                    // 0.1888：集合型字段（黑名单 SelectModelField）做并集而不是覆盖。
+                    // 0.1889：集合型字段（黑名单 SelectModelField）做三路合并。
                     // readerForUpdating 刚把磁盘值（另一进程的增量）读进 field，
                     // 直接 setObjectValue 会用本进程的旧集合把它整个盖掉——
                     // 21:11 hook 进程 52 条 → 21:16 UI 进程写回 17 条的根因。
-                    // 代价：本进程有意删掉的条目、若另一进程同时又加了别的条目，
-                    // 可能被并集“复活”——黑名单条目宁可多留不可丢，接受该折中。
+                    // 0.1888 的纯并集修了增量丢失，但把本进程有意删掉的条目又“复活”了
+                    // （23:05 用户在 UI 里清黑名单，23:18 挪了个箭还在）。
+                    // 三路合并：结果 = (disk ∪ new) − (baseline − new)，
+                    // 即并集之后减掉本进程相对基线删掉的条目。另一进程新加的条目
+                    // （不在 baseline 里）不受影响，仍保留；本进程删掉的（在 baseline
+                    // 里、不在 new 里）不再复活。没基线快照时回落到纯并集。
                     if (newValue instanceof Set) {
                         Object diskValue = field.getValue();
                         if (diskValue instanceof Set) {
                             Set<Object> merged = new LinkedHashSet<>((Set<?>) diskValue);
                             merged.addAll((Set<?>) newValue);
+                            Set<?> baselineSet = valueBaselineSets.get(entry.getKey());
+                            if (baselineSet != null) {
+                                Set<Object> removed = new LinkedHashSet<>(baselineSet);
+                                removed.removeAll((Set<?>) newValue);
+                                merged.removeAll(removed);
+                            }
                             newValue = merged;
                         }
                     }

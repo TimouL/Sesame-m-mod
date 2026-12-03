@@ -430,6 +430,15 @@ public class AntOrchard extends ModelTask {
      * 日志：每轮只打一条汇总（500g×N，1000g×M，共 Xg），中间过程不逐会话打。
      */
     private void xlightFertilizer() {
+        // 0.1889：任务级“今天已做完”守卫（XR lb [70] 的 TaskRecord.hasToday，
+        // key 是裸 spaceCode——Ca 调 lb(K, "", K)，K 即 spaceCodeFeeds）。
+        // 开关是用户总闸（run() 里已判断），这道是轮次级：今天已做完一批，
+        // 后面轮次整段跳过，连 refinedOperation/facade 都不调。
+        // 0.1888 的广告位内部守卫（"xlight::"+spaceCode）保持不动，是第二道防线。
+        if (TaskAlternative.verifiedToday(XLIGHT_SPACE_CODE_70000)) {
+            Log.farm("活动肥料⏭️500g 今天已做完，不再尝试");
+            return;
+        }
         final int[] count500 = {0};
         final int[] count1000 = {0};
         String stopReason = null;
@@ -510,6 +519,11 @@ public class AntOrchard extends ModelTask {
         } else if (stopReason != null) {
             Log.farm("活动肥料⏭️本轮未领到肥料（" + stopReason + "）");
         }
+        // 0.1889：按 XR lb 语义，循环结束不管成败都记下——今天已尝试过这批，
+        // 后面轮次不再碰。217“已做完还反复要广告”的拒绝由此根治。
+        // 注意：若本轮一批都没领到（全部失败），记下也会让当天不再试——
+        // 这正是 XR lb 的做法（save 在循环结束后无条件执行），按 XR 为准。
+        TaskAlternative.markVerifiedToday(XLIGHT_SPACE_CODE_70000);
     }
 
     /** 单广告的卡片处理：对一次 facade 返回做 finish。返回领到的克数；-1 无匹配卡，-2 finish 失败（均停本家族）。 */
@@ -666,6 +680,12 @@ public class AntOrchard extends ModelTask {
      * 日志：每轮只打一条汇总（1000g×N，共 Xg），中间过程不逐会话打。
      */
     private void xlightFertilizer1000() {
+        // 0.1889：任务级“今天已做完”守卫，同 xlightFertilizer（XR lb [70]，
+        // key 是裸 spaceCode SFLBQFDC_FEEDS_20250221144710）。开关不动。
+        if (TaskAlternative.verifiedToday(XLIGHT_SPACE_CODE_SFLBQFDC)) {
+            Log.farm("活动肥料1000⏭️1000g 今天已做完，不再尝试");
+            return;
+        }
         final int[] count1000 = {0};
         String stopReason = null;
         try {
@@ -725,6 +745,8 @@ public class AntOrchard extends ModelTask {
         } else if (stopReason != null) {
             Log.farm("活动肥料1000⏭️本轮未领到肥料（" + stopReason + "）");
         }
+        // 0.1889：同 xlightFertilizer，按 XR lb 语义循环结束不管成败都记下。
+        TaskAlternative.markVerifiedToday(XLIGHT_SPACE_CODE_SFLBQFDC);
     }
 
     /**
@@ -3448,7 +3470,8 @@ public class AntOrchard extends ModelTask {
      *       报告初版与任务指令里的“B 金豆 3000→kb”都是错的（U 行 207–222：taskId ∈ ea → 跳过 kb）。</li>
      *   <li>C：taskId == ORCHARD_NORMAL_TAB3 → prize.trigger。</li>
      *   <li>D：通用分支（taskDisplayConfig 非空）：handleTask → V（悬浮球 1 次 + 游戏上报）
-     *       → 悬浮球（m 次）→ xlight 兜底 lb。lb 的结果按 XR 被丢弃——即使 xlight 做成了，
+     *       → CHOUCHOULE_GAME 直调 finishTaskantorchard（0.1889，Bb [110]，无时长后缀
+     *       的只由 V 做）→ 悬浮球（m 次）→ xlight 兜底 lb。lb 的结果按 XR 被丢弃——即使 xlight 做成了，
      *       U 也返回 false，由下一轮拉表定论（任务进 pendingVerify）。</li>
      * </ol>
      * 0.1887：领奖改 XR U [61] 式就地领——分发成功后由调用方 finishOrchardTask
@@ -3545,6 +3568,34 @@ public class AntOrchard extends ModelTask {
                 }
                 Log.farm("肥料任务🎮跳过[" + title + "]#上报失败（" + gr.reason + "），走原有流程");
             }
+            // 2.5 0.1889：CHOUCHOULE_GAME 直调 finishTask（XR Bb [110]）。
+            // 主清单里这类任务没有 sceneCode（第 1 段 handleTask 失败），XR 在第二清单里
+            // 直接调 finishTaskantorchard：taskType=CHOUCHOULE_GAME_<GAME>_30s，
+            // sceneCode 写死 ANTORCHARD_DRAW_TIMES_TASK，source antorchard，
+            // outBizNo=taskType+毫秒+8 位随机（无分隔符）。实测包 2026-12-02 05:01:33
+            //（SGBHSD，success，deltaAwardCount 2，即 2 次抽奖机会）。
+            // Bb 的判定：taskType 含 CHOUCHOULE_GAME_ 或 2611CCL_GAME_ZH_ 且
+            // 匹配 _数字+s/min 才直调；不匹配（无时长后缀）的只由 V 做，V 已失败
+            // 则本轮不再试。成功按 0.1887 惯例进 pendingVerify，由调用方就地领奖、
+            // 下轮列表核对；失败不拉黑，落回后两段继续试。
+            String gameTaskType = chouChouLeGameTaskType(task, targetUrl);
+            if (gameTaskType != null && (gameTaskType.contains("CHOUCHOULE_GAME_")
+                    || gameTaskType.contains("2611CCL_GAME_ZH_"))) {
+                if (!GAME_DURATION_PATTERN.matcher(gameTaskType).find()) {
+                    Log.farm("肥料任务⏭️跳过[" + title + "]#游戏类任务不在此报，结果以任务列表为准");
+                    pendingVerifyTasks.put(taskId, title);
+                    return false;
+                }
+                JSONObject finishJo = new JSONObject(AntOrchardRpcCall.finishTaskantorchard(
+                        gameTaskType, "ANTORCHARD_DRAW_TIMES_TASK"));
+                if (MessageUtil.checkSuccess(TAG, finishJo)) {
+                    Log.farm("肥料任务🧾完成[" + title + "]#抽奖次数任务直调 finish，结果以任务列表为准");
+                    pendingVerifyTasks.put(taskId, title);
+                    return true;
+                }
+                Log.farm("肥料任务🧾跳过[" + title + "]#直调 finish 失败（"
+                        + finishJo.optString("desc", "") + "），走原有流程");
+            }
             // 3. U 的悬浮球（m 次，try/catch 包裹，异常 → false；U 行 379–439）。
             if (m > 0 && floatingBall(targetUrl, m, title)) {
                 // 0.1887：悬浮球成功不再单记行——领到后调用方只打一条「完成[标题]+Xg」。
@@ -3562,6 +3613,40 @@ public class AntOrchard extends ModelTask {
             Log.err(TAG, "finishOrchardTask err:", t);
             return false;
         }
+    }
+
+    /**
+     * 0.1889：取抽奖次数类游戏任务的 taskType（XR Bb [110] 的直调 finish 用）。
+     * 来源优先级：① targetUrl 参数（iepTaskType → taskType → third_task_type，
+     * {@link HandleTaskCall#taskTypeFromUrl}，XR 顺序）；② 任务顶层 taskType 字段。
+     * ③ 任务数据里都没有时，从 taskId 派生：主清单任务 ORCHARD_NCLY_ZHTC0_&lt;CODE&gt;
+     * 的尾段即游戏代码；第二清单实测（2026-12-02 05:01:31 listTaskantorchard，
+     * sceneCode ANTORCHARD_DRAW_TIMES_TASK）里同款游戏的 taskType 是
+     * CHOUCHOULE_GAME_&lt;CODE&gt;_30s（SGBHSD、SJWY 均为 _30s），故拼
+     * CHOUCHOULE_GAME_&lt;CODE&gt;_30s。注意：_30s 只对这两个已实证的游戏成立；
+     * ZJD5000 在第二清单里是无后缀的 CHOUCHOULE_GAME_ZJD5000（Bb 本来就跳过它），
+     * 若它出现在主清单，派生出的 _30s 形式是错的——finish 会被服务端拒绝，
+     * 任务落回 pendingVerify，与今天的行为一致，不拉黑。主清单任务对象本身
+     * 没有顶层 taskType 字段（8 份 XR orchardListTask 响应全都没有），所以
+     * ①② 取不到时只能靠 ③；不要凭空拼别的后缀。
+     */
+    private String chouChouLeGameTaskType(JSONObject task, String targetUrl) {
+        String fromUrl = HandleTaskCall.taskTypeFromUrl(targetUrl);
+        if (fromUrl != null && !fromUrl.isEmpty()) {
+            return fromUrl;
+        }
+        String top = task.optString("taskType", "");
+        if (!top.isEmpty()) {
+            return top;
+        }
+        String id = task.optString("taskId", "");
+        if (id.startsWith("ORCHARD_NCLY_ZHTC0_")) {
+            String code = id.substring("ORCHARD_NCLY_ZHTC0_".length());
+            if (!code.isEmpty()) {
+                return "CHOUCHOULE_GAME_" + code + "_30s";
+            }
+        }
+        return null;
     }
 
     /**
