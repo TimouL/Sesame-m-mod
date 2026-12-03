@@ -30,6 +30,7 @@ import io.github.aw1y2z.sesame.entity.CustomOption;
 import io.github.aw1y2z.sesame.entity.FarmOrnaments;
 import io.github.aw1y2z.sesame.model.base.TaskAlternative;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
+import io.github.aw1y2z.sesame.model.task.callapp.HandleTaskCall;
 import io.github.aw1y2z.sesame.model.extensions.ExtensionsHandle;
 import io.github.aw1y2z.sesame.model.normal.answerAI.AnswerAI;
 import io.github.aw1y2z.sesame.rpc.intervallimit.RpcIntervalLimit;
@@ -1941,10 +1942,16 @@ public class AntFarm extends ModelTask {
         return Outcome.UNSUPPORTED;
     }
 
-    /** 饲料任务普通完成尝试：完成与否以任务列表为准（probeFarmStatus 复核），故此处只转译响应。 */
-    private Outcome attemptFarmTask(String title, String bizKey) {
+    /** 饲料任务普通完成尝试：完成与否以任务列表为准（probeFarmStatus 复核），故此处只转译响应。
+     * 0.1891：走共用包 HandleTaskCall.doFarmTask(bizKey, taskSceneCode)——XR 的
+     * AlipayThirdJumpTask.js doFarmTask 体含 taskSceneCode（requestType RPC）；单参版
+     *（NORMAL、无 taskSceneCode）被服务端 400000040 拒。taskSceneCode 取法（XR 抠出）：
+     * 任务 targetUrl 的 taskSceneCode 参数（点淘任务实证），没有时用 XR 浏览执行器字面量
+     * 'ANTFARM_FOOD_TASK'（AntFarm.js 4945 行 doFarmTask(taskId, 'ANTFARM_FOOD_TASK')；
+     * 228 个庄园任务里 bizKey 与 taskId 全相等，故 bizKey 可直接当第一参）。 */
+    private Outcome attemptFarmTask(String title, String bizKey, String taskSceneCode) {
         try {
-            JSONObject jo = new JSONObject(AntFarmRpcCall.doFarmTask(bizKey));
+            JSONObject jo = HandleTaskCall.doFarmTask(bizKey, taskSceneCode);
             //检查并标记黑名单任务（此处是庄园饲料任务，应写入饲料黑名单而非抽抽乐）
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntFarmDoFarmTaskList", title, jo);
             if (MessageUtil.checkResultCode(TAG, jo)) {
@@ -1954,7 +1961,7 @@ public class AntFarm extends ModelTask {
                 return Outcome.RETRY;
             }
             // 不支持rpc调用（400000040）→ 由 TaskAttemptPolicy 代为伪申报
-            if (TaskAlternative.hit(jo, "")) {
+            if (TaskAlternative.hit(jo, taskSceneCode)) {
                 return Outcome.UNSUPPORTED;
             }
             return Outcome.UNABLE;
@@ -2062,9 +2069,16 @@ public class AntFarm extends ModelTask {
             } else if ("ANSWER".equals(taskId)) {
                 isDoTask = doAnswerTask(title);
             } else {
+                // 0.1891：taskSceneCode 取 targetUrl 的 taskSceneCode 参数，没有时用
+                // XR 浏览执行器字面量 'ANTFARM_FOOD_TASK'；走两参版 doFarmTask。
+                String taskSceneCode = HandleTaskCall.urlParamDeep(task.optString("targetUrl"), "taskSceneCode");
+                if (taskSceneCode == null || taskSceneCode.isEmpty()) {
+                    taskSceneCode = "ANTFARM_FOOD_TASK";
+                }
+                final String sceneCodeArg = taskSceneCode;
                 // 完成判定以任务列表为准，不以 doFarmTask 响应为准（见 TaskAttemptPolicy）
                 Outcome outcome = TaskAttemptPolicy.handle("farm::task::" + bizKey, title, null,
-                        () -> attemptFarmTask(title, bizKey), Log::farm,
+                        () -> attemptFarmTask(title, bizKey, sceneCodeArg), Log::farm,
                         new TaskAttemptPolicy.Site("AntFarmDoFarmTaskList", "庄园饲料任务", bizKey, "",
                                 (k) -> probeFarmStatus(bizKey)));
                 isDoTask = outcome == Outcome.DONE || outcome == Outcome.TRIGGERED;

@@ -471,6 +471,11 @@ public class ConfigV2 {
                     // 即并集之后减掉本进程相对基线删掉的条目。另一进程新加的条目
                     // （不在 baseline 里）不受影响，仍保留；本进程删掉的（在 baseline
                     // 里、不在 new 里）不再复活。没基线快照时回落到纯并集。
+                    // 0.1891：removed 再并上 (baseline − disk)——基线里有、磁盘里没了的，
+                    // 是别的进程删掉的（UI 在另一进程删 X 存盘后，本进程拿着含 X 的旧内存
+                    // 值来保存时，baseline − new 是空集，X 会被 disk ∪ new 复活；
+                    // 12-04 07:13 UI 存空集、07:14 hook 又加回 15 条就是此例）。
+                    // 新加的条目不受影响：新加的不在 baseline 里，不会进 removed。
                     if (newValue instanceof Set) {
                         Object diskValue = field.getValue();
                         if (diskValue instanceof Set) {
@@ -480,6 +485,13 @@ public class ConfigV2 {
                             if (baselineSet != null) {
                                 Set<Object> removed = new LinkedHashSet<>(baselineSet);
                                 removed.removeAll((Set<?>) newValue);
+                                // 别的进程删掉的：基线里有、磁盘里没了
+                                Set<Object> removedByOthers = new LinkedHashSet<>(baselineSet);
+                                removedByOthers.removeAll((Set<?>) diskValue);
+                                removed.addAll(removedByOthers);
+                                if (!removed.isEmpty()) {
+                                    Log.record("三路合并删条目: " + entry.getKey() + " " + removed);
+                                }
                                 merged.removeAll(removed);
                             }
                             newValue = merged;

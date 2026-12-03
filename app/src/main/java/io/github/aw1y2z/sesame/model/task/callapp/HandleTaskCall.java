@@ -4,6 +4,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
+import io.github.aw1y2z.sesame.model.base.TaskAlternative;
+import io.github.aw1y2z.sesame.model.task.readingDada.ReadingDada;
 import io.github.aw1y2z.sesame.mtop.bridge.MtopCaller;
 import io.github.aw1y2z.sesame.util.Log;
 
@@ -501,5 +503,38 @@ public class HandleTaskCall {
             r.reason = "异常";
             return r;
         }
+    }
+
+    /**
+     * XR AlipayThirdJumpTask.js {@code doFarmTask} 的共用入口（0.1891：AlipayThirdJumpTask.js
+     * 完整移植——handleTask / doFarmTask / answerQuestion 三导出全进共用包 model/task/callapp，
+     * 各分组直接调共用函数，不做分发、不设路由器）。
+     * <p>请求体按 XR fn [2] 原样：{"requestType":"RPC","sceneCode":"ANTFARM",
+     * "bizKey":"&lt;bizKey&gt;","source":"H5","taskSceneCode":"&lt;taskSceneCode&gt;"}；
+     * 经 {@link TaskAlternative#request} 发送，另加 version 字段（值与 AntFarmRpcCall
+     * 两参版完全一致，DEFAULT_VERSION == AntFarmRpcCall.VERSION == 1.8.2302070202.46）。
+     * <p>返回原始响应 JSONObject；XR 的「仅 success 且 taskStatus=='FINISHED' 才返回任务」
+     * 语义由调用方判定——庄园 attemptFarmTask 需区分 RETRY / UNSUPPORTED / UNABLE，
+     * 不能只拿一个 null。交易类任务由 TaskAlternative.request 内 isTransactionTask 拦截。
+     * <p>排除表 m：XR fn [2] 闭包引用的 m 在模块初始化 fn [4] 里未赋值，无法抠出内容，
+     * 故不设排除表；如将来抓到 m 的内容再补。
+     */
+    public static JSONObject doFarmTask(String bizKey, String taskSceneCode) {
+        try {
+            return new JSONObject(TaskAlternative.request(bizKey, taskSceneCode, TaskAlternative.DEFAULT_VERSION));
+        } catch (Throwable t) {
+            Log.err(TAG, "doFarmTask err:", t);
+            return new JSONObject();
+        }
+    }
+
+    /**
+     * XR AlipayThirdJumpTask.js {@code answerQuestion} 的共用入口（0.1891）。
+     * 实现在 {@link ReadingDada#answerQuestion}（getQuestion → answered 判 → AI 选题 →
+     * submitAnswer，按 XR fn [3] 原样；activityId/outBizId 从任务跳转链接取）。
+     * 本方法只是共用包的转发入口，让各分组从同一个地方调到三个导出函数。
+     */
+    public static boolean answerQuestion(JSONObject bizInfo) {
+        return ReadingDada.answerQuestion(bizInfo);
     }
 }

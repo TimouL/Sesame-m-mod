@@ -62,6 +62,7 @@ import io.github.aw1y2z.sesame.data.Model
 import io.github.aw1y2z.sesame.data.ModelConfig
 import io.github.aw1y2z.sesame.data.ModelField
 import io.github.aw1y2z.sesame.data.ModelGroup
+import io.github.aw1y2z.sesame.entity.KVNode
 import io.github.aw1y2z.sesame.data.task.ExecUnit
 import io.github.aw1y2z.sesame.data.task.ModelTask
 import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField
@@ -668,9 +669,20 @@ private fun GroupFieldRow(
                 )
             }
             "SELECT", "SELECT_ONE", "SELECT_AND_COUNT", "SELECT_AND_COUNT_ONE" -> {
+                // 0.1891：标题下灰色小字显示当前已选条数（如黑名单「10 条」），删/加后即时变。
+                // 取实时值（field.value），不在 remember 里缓存。
+                val selectedCount: Int = when (field.type) {
+                    "SELECT" -> (field.value as? Set<*>)?.size ?: 0
+                    "SELECT_ONE" -> if ((field.value as? String).isNullOrEmpty()) 0 else 1
+                    "SELECT_AND_COUNT" -> (field.value as? Map<*, *>)?.size ?: 0
+                    else -> if ((field.value as? KVNode<*, *>)?.key == null) 0 else 1
+                }
+                val countSuffix = "（${selectedCount} 条）"
+                val selectSummary = if (field.description.isNullOrBlank()) countSuffix
+                else "${field.description}$countSuffix"
                 ArrowPreference(
                     title = field.name ?: "",
-                    summary = field.description,
+                    summary = selectSummary,
                     onClick = {
                         activity.startActivity(
                             Intent(activity, MiuixSelectionEditActivity::class.java).apply {

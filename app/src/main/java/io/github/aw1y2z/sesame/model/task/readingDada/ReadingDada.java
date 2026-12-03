@@ -36,6 +36,11 @@ public class ReadingDada {
             String s = ReadingDadaRpcCall.getQuestion(activityId);
             JSONObject jo = new JSONObject(s);
             if ("200".equals(jo.optString("resultCode", ""))) {
+                // 0.1891：XR fn [3]：已答过（answered）直接返回 true，不再提交。
+                if (jo.optBoolean("answered", false)) {
+                    Log.other("新村答题🧾[已答过]");
+                    return true;
+                }
                 JSONArray jsonArray = jo.optJSONArray("options");
                 if (jsonArray == null || jsonArray.length() == 0) {
                     Log.record("答题跳过：选项为空");
