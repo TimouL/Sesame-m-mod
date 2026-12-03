@@ -20,8 +20,8 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.model.task.antGame.GameTask;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter;
+import io.github.aw1y2z.sesame.model.task.antGame.MiniGameTaskTable;
 import io.github.aw1y2z.sesame.model.task.callapp.HandleTaskCall;
-import io.github.aw1y2z.sesame.model.task.router.TaskCompletionRouter;
 import io.github.aw1y2z.sesame.model.task.xlight.XlightRpcCall;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
@@ -36,6 +36,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import io.github.aw1y2z.sesame.util.*;
 import io.github.aw1y2z.sesame.util.idMap.AntOrchardTaskListMap;
@@ -121,6 +122,30 @@ public class AntOrchard extends ModelTask {
     /** 丰收扩展每轮最多 create 会话数（XR 每天固定 5 次，留余量防空转）。 */
     private static final int MAX_XLIGHT_EXPAND_SESSIONS = 10;
 
+    /**
+     * XR U [61] 的 kb 入口写死表（0.1882，照 AntOrchard.js _eval_ 行 467–546）：
+     * TRIGGER 家族（U 行 128）、da 趣头条（行 164）、ea 金豆 3000（行 207，<b>排除用</b>）、
+     * fa 金豆任务 6 项（tb 行 228，见 GOLDENBEAN_TASK_TYPES）。
+     * <p>ea 是 kb 循环的排除条件，不是分支——taskId ∈ ea 时跳过 kb，进通用分支 D。
+     */
+    private static final Set<String> TRIGGER_ACTION_TYPES = new HashSet<>(Arrays.asList(
+            "TRIGGER", "ADD_HOME", "WIDGET", "PUSH_SUBSCRIBE", "WUFU_CENTER", "MULTI_STAGE"));
+    private static final String ORCHARD_NORMAL_QUTOUTIAOXCX = "ORCHARD_NORMAL_QUTOUTIAOXCX";
+    private static final String GOLDENBEAN_3000_TASK_ID = "goldenbean_receive3000bean";
+    private static final String ORCHARD_NORMAL_TAB3 = "ORCHARD_NORMAL_TAB3";
+    private static final String DENGHUO_ORDER_GROUP = "DENGHUO_ORDER";
+    private static final Set<String> GOLDENBEAN_TASK_TYPES = new HashSet<>(Arrays.asList(
+            "GOLDEN_BEAN_TASK_YUEBAO", "GOLDEN_BEAN_TASK_XIANXIAZHIFU", "FORTUNE_DRAW_KUAISHOU_PLUS",
+            "GOLDEN_BEAN_TASK_XIANSHANGZHIFU", "GOLDEN_BEAN_TASK_CHANGYONGFANGWEN", "GOLDEN_BEAN_TASK_ZHUHUDNG"));
+    /** 时长类判定：taskId 含数字+秒/s/分钟/min（U 行 182、Bb 行 240、tb 行 342 三处一致）。 */
+    private static final Pattern DURATION_PATTERN = Pattern.compile("\\d+(秒|s|分钟|min)");
+    /** 游戏类跳过 finish 的时长后缀：taskType 含 _数字+s/min（Bb 行 240、tb 行 342）。 */
+    private static final Pattern GAME_DURATION_PATTERN = Pattern.compile("_\\d+(s|min)");
+    /** xlight 兜底 lb [70] 的最多重试次数。 */
+    private static final int XLIGHT_FALLBACK_MAX_TRIES = 3;
+    /** Ha [113] indexFeeds 的递归深度上限（XR 默认 8）。 */
+    private static final int INDEX_FEEDS_MAX_DEPTH = 8;
+
     @Override
     public String getName() {
         return NAME;
@@ -200,6 +225,14 @@ public class AntOrchard extends ModelTask {
                 orchardListTask();
             }
 
+            // 0.1882 P2-4：Ga/Ha/Fa 三入口（主清单外的独有任务，午夜抓包证实）——
+            // Fa 懒加载清单（营销弹窗任务走 U）、Ga 快递/配送入口（走 kb）、Ha 信息流（走 kb）。
+            // 与主清单共用 orchardListTask 开关（同属农场任务执行），无新增开关。
+            if (orchardListTask.getValue()) {
+                orchardLazyIndexTask();
+                orchardIndexDeliveryTask();
+                orchardIndexFeedsTask();
+            }
 
             // 执行施肥逻辑
             if (orchardSpreadManure.getValue()) {
@@ -629,7 +662,8 @@ public class AntOrchard extends ModelTask {
                                     "orchard::chouchoule::" + taskSceneCode + "/" + taskType
                                             + "#" + (rightsTimes + cnt) + "@" + loopCount,
                                     taskName, null,
-                                    () -> attemptChouChouLeFinish(taskSceneCode, taskType, taskName), Log::farm,
+                                    () -> attemptChouChouLeFinish(taskSceneCode, taskType, taskName,
+                                            taskBaseInfo, bizInfo), Log::farm,
                                     chouChouLeSite);
                             if (outcome == Outcome.DONE || outcome == Outcome.TRIGGERED
                                     || outcome == Outcome.AWARDED) {
@@ -712,6 +746,10 @@ public class AntOrchard extends ModelTask {
             // 处理淘宝数据（果树状态）
             handleTaobaoData(jo.getString("taobaoData"));
 
+            // 0.1882 P1-4：xa [69]——orchardIndex 里的 xlightAdActivity（TODO 时）
+            // 调 adtask task.finish（ra 顺序第 3 步，在拉主清单之前）。
+            orchardAdTaskFinish(jo);
+
             // 处理金蛋
             if (drawGameCenterAward.getValue()) {
                 JSONObject goldenEggInfo = jo.optJSONObject("goldenEggInfo");
@@ -741,6 +779,278 @@ public class AntOrchard extends ModelTask {
             Log.err(TAG, "orchardIndex err:", t);
             return false;
         }
+    }
+
+    /**
+     * xa [69]：其他肥料——orchardIndex 响应里的 xlightAdActivity，bizId 取其 bizId，
+     * status 须为 TODO，title 取 schemaInfo.title（无则“其他肥料”）；调 adtask task.finish，
+     * body {"bizId","extendInfo":{"multiStageRewardCount":"1"}}。成功记一行
+     * （奖励克数取响应 extendInfo.rewardInfo.rewardAmount）。
+     */
+    private void orchardAdTaskFinish(JSONObject orchardIndexResp) {
+        try {
+            JSONObject ad = orchardIndexResp == null ? null : orchardIndexResp.optJSONObject("xlightAdActivity");
+            if (ad == null) {
+                return;
+            }
+            String bizId = ad.optString("bizId", "");
+            if (bizId.isEmpty() || !"TODO".equals(ad.optString("status", ""))) {
+                return;
+            }
+            String title = "";
+            JSONObject schemaInfo = ad.optJSONObject("schemaInfo");
+            if (schemaInfo != null) {
+                title = schemaInfo.optString("title", "");
+            }
+            if (title.isEmpty()) {
+                title = "其他肥料";
+            }
+            String resp = AntOrchardRpcCall.adtaskTaskFinish(bizId, "{\"multiStageRewardCount\":\"1\"}");
+            if (resp == null || resp.isEmpty()) {
+                return;
+            }
+            JSONObject respJo = new JSONObject(resp);
+            if (!MessageUtil.checkSuccess(TAG, respJo)) {
+                return;
+            }
+            int reward = 0;
+            JSONObject extendInfo = respJo.optJSONObject("extendInfo");
+            JSONObject rewardInfo = extendInfo == null ? null : extendInfo.optJSONObject("rewardInfo");
+            if (rewardInfo != null) {
+                reward = rewardInfo.optInt("rewardAmount", 0);
+            }
+            Log.farm("农场广告🎖️完成[" + title + "]+" + reward + "g");
+            roundManure += reward;
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardAdTaskFinish err:", t);
+        }
+    }
+
+    /**
+     * Fa [114]：懒加载清单——orchardLazyIndex 取 marketingPopupTask，走 U（b=false，
+     * 即不内联 triggerTbTask；mod 本就不内联领奖，扫尾由 triggerTbTask 负责，
+     * 但该任务不在主清单里，扫尾够不着，故 Fa 自带一次 orchardLazyIndex 重拉核对）。
+     * marketingPopupTaskList（CONTINUOUS_SIGN_START 等）Fa 不处理——Fa 只取单字段。
+     * <p>Fa 任务不在主清单里：U 触发后立即把它从 pendingVerifyTasks /
+     * gameReportedThisRound 摘出来（否则列表核对会因“不在主清单”误认完成），
+     * 改由下面的 orchardLazyIndex 重拉核对。
+     */
+    private void orchardLazyIndexTask() {
+        try {
+            String resp = AntOrchardRpcCall.orchardLazyIndex();
+            if (resp == null || resp.isEmpty()) {
+                return;
+            }
+            JSONObject jo = new JSONObject(resp);
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return;
+            }
+            JSONObject task = jo.optJSONObject("marketingPopupTask");
+            if (task == null) {
+                return;
+            }
+            if (!"TODO".equals(task.optString("taskStatus", ""))) {
+                return;
+            }
+            String taskId = task.optString("taskId", "");
+            if (taskId.isEmpty()) {
+                return;
+            }
+            JSONObject tdc = task.optJSONObject("taskDisplayConfig");
+            String title = tdc == null ? "" : tdc.optString("title", "");
+            if (title.isEmpty()) {
+                title = taskId;
+            }
+            // 场景码缺省时按 XR 的 F() 默认 ORCHARD（Fa 任务可能不带 sceneCode）。
+            if (task.optString("sceneCode", "").isEmpty()) {
+                task.put("sceneCode", "ORCHARD");
+            }
+            roundTasks++;
+            // Fa 调 U(task, false)：b=false 即跳过内联 triggerTbTask。
+            boolean ok = finishOrchardTaskInner(task, title, taskId);
+            // Fa 任务不在主清单里：摘出主清单的待核对集合，改由下面的重拉核对。
+            pendingVerifyTasks.remove(taskId);
+            gameReportedThisRound.remove(taskId);
+            if (!ok) {
+                return;
+            }
+            TimeUtil.sleep(500);
+            String resp2 = AntOrchardRpcCall.orchardLazyIndex();
+            if (resp2 == null || resp2.isEmpty()) {
+                Log.farm("肥料任务⏭️待定[" + title + "]#懒加载任务已触发，重拉核对失败，下轮再定");
+                return;
+            }
+            JSONObject jo2 = new JSONObject(resp2);
+            JSONObject task2 = jo2.optJSONObject("marketingPopupTask");
+            if (task2 != null && "FINISHED".equals(task2.optString("taskStatus", ""))) {
+                int awardCount = task2.optInt("awardCount", 0);
+                Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "g");
+                roundManure += awardCount;
+                roundSuccess++;
+            } else {
+                Log.farm("肥料任务⏭️待定[" + title + "]#懒加载任务已触发，下轮重拉再定");
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardLazyIndexTask err:", t);
+        }
+    }
+
+    /**
+     * Ga [79]：快递/配送入口——orchardIndexDelivery 取 indexDeliveryList，
+     * deliveryBenefitInfo.awardCount > 0 → kb（finishTaskGaHa）；成功记
+     * 「完成[btnText]+Ng」。inTeam=true 是 XR 写死的（午夜抓包泰君 inTeam=true）；
+     * 若本号未入队，响应里无可做项，自然空转。
+     */
+    private void orchardIndexDeliveryTask() {
+        try {
+            String resp = AntOrchardRpcCall.orchardIndexDelivery();
+            if (resp == null || resp.isEmpty()) {
+                return;
+            }
+            JSONObject jo = new JSONObject(resp);
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return;
+            }
+            JSONArray list = jo.optJSONArray("indexDeliveryList");
+            if (list == null) {
+                return;
+            }
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject item = list.optJSONObject(i);
+                if (item == null) {
+                    continue;
+                }
+                JSONObject benefit = item.optJSONObject("deliveryBenefitInfo");
+                if (benefit == null) {
+                    continue;
+                }
+                int awardCount = benefit.optInt("awardCount", 0);
+                if (awardCount <= 0) {
+                    continue;
+                }
+                String sceneCode = benefit.optString("iepSceneCode", "");
+                String taskId = benefit.optString("iepTaskId", "");
+                if (sceneCode.isEmpty() || taskId.isEmpty()) {
+                    continue;
+                }
+                String btnText = "";
+                JSONObject displayInfo = item.optJSONObject("deliveryDisplayInfo");
+                if (displayInfo != null) {
+                    btnText = displayInfo.optString("btnText", "");
+                }
+                if (btnText.isEmpty()) {
+                    btnText = taskId;
+                }
+                String via = finishTaskGaHa(sceneCode, btnText, taskId);
+                if (via != null) {
+                    Log.farm("肥料任务🎖️完成[" + btnText + "]+" + awardCount + "g");
+                    roundManure += awardCount;
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardIndexDeliveryTask err:", t);
+        }
+    }
+
+    /**
+     * Ha [113]：信息流——indexFeeds(pageNum) 取 feedsInfoList，逐条取
+     * itemOutExtMap.orchardBenefitInfo（可能是 JSON 字符串）里的 iepSceneCode /
+     * iepTaskId，manureInfo.manureAmount > 0 → kb（finishTaskGaHa）；
+     * 成功记「完成[gameName]+Ng」。有成功则睡 2 秒后同页递归，深度自 8 起。
+     */
+    private void orchardIndexFeedsTask() {
+        orchardIndexFeedsTask(1, INDEX_FEEDS_MAX_DEPTH);
+    }
+
+    private void orchardIndexFeedsTask(int pageNum, int depthLeft) {
+        if (depthLeft <= 0) {
+            return;
+        }
+        try {
+            String resp = AntOrchardRpcCall.indexFeeds(pageNum);
+            if (resp == null || resp.isEmpty()) {
+                return;
+            }
+            JSONObject jo = new JSONObject(resp);
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return;
+            }
+            JSONArray list = jo.optJSONArray("feedsInfoList");
+            if (list == null) {
+                return;
+            }
+            boolean anySuccess = false;
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject item = list.optJSONObject(i);
+                if (item == null) {
+                    continue;
+                }
+                JSONObject extMap = item.optJSONObject("itemOutExtMap");
+                JSONObject benefit = null;
+                if (extMap != null) {
+                    benefit = extMap.optJSONObject("orchardBenefitInfo");
+                    if (benefit == null) {
+                        // orchardBenefitInfo 可能是 JSON 字符串
+                        String benefitStr = extMap.optString("orchardBenefitInfo", "");
+                        if (!benefitStr.isEmpty()) {
+                            try {
+                                benefit = new JSONObject(benefitStr);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                }
+                if (benefit == null) {
+                    continue;
+                }
+                String sceneCode = benefit.optString("iepSceneCode", "");
+                String taskId = benefit.optString("iepTaskId", "");
+                if (sceneCode.isEmpty() || taskId.isEmpty()) {
+                    continue;
+                }
+                JSONObject manureInfo = item.optJSONObject("manureInfo");
+                int manureAmount = manureInfo == null ? 0 : manureInfo.optInt("manureAmount", 0);
+                if (manureAmount <= 0) {
+                    continue;
+                }
+                String gameName = item.optString("gameName", "");
+                if (gameName.isEmpty()) {
+                    gameName = taskId;
+                }
+                String via = finishTaskGaHa(sceneCode, gameName, taskId);
+                if (via != null) {
+                    Log.farm("肥料任务🎖️完成[" + gameName + "]+" + manureAmount + "g");
+                    roundManure += manureAmount;
+                    anySuccess = true;
+                }
+            }
+            if (anySuccess) {
+                // XR：睡 2×interval 再同页递归；mod 无 interval 字段，取 2000 ms。
+                TimeUtil.sleep(2000);
+                orchardIndexFeedsTask(pageNum, depthLeft - 1);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardIndexFeedsTask err:", t);
+        }
+    }
+
+    /**
+     * Ga/Ha 专用 kb（0.1882 P2-4）：直调 finishTask，成功返回 "finishTask"，失败返回 null。
+     * 不入 pendingVerifyTasks（Ga/Ha 任务不在主清单里，列表核对会误认完成）、
+     * 失败不拉黑（XR 的 Ga/Ha 没有黑名单；下轮再试）。
+     */
+    private static String finishTaskGaHa(String sceneCode, String taskTitle, String taskId) {
+        try {
+            JSONObject finishResponse = new JSONObject(AntOrchardRpcCall.finishTask(sceneCode, taskId));
+            if (MessageUtil.checkSuccess(TAG, finishResponse)) {
+                return "finishTask";
+            }
+            Log.farm("肥料任务⏭️跳过[" + taskTitle + "]#finishTask失败(" + finishResponse.optString("code")
+                    + ")，下轮再试");
+        } catch (Throwable t) {
+            Log.err(TAG, "finishTaskGaHa err:", t);
+        }
+        return null;
     }
 
     //乐园限定活动
@@ -837,11 +1147,18 @@ public class AntOrchard extends ModelTask {
                         // 当日标记把后续档位全挡下、任务停在第一档。单次任务保持原 key，语义不变。
                         String policyKey = "orchard::optionalplay::" + sceneCode + "/" + taskType
                                 + (rightsTimesLimit > 1 ? "#" + rightsTimes : "");
-                        // 走统一策略：400000040 时由 TaskAttemptPolicy 代为 doFarmTask 伪申报，
-                        // 裸调 finishTask 会把 UNSUPPORTED 吞成 false，兜底永不触发
+                        // 0.1882 P0-4：照 XR Ea [78]，TODO 先走 V（悬浮球 1 次 + 游戏上报），
+                        // 失败再落到 finishTaskantorchard 后备；400000040 时不再伪申报——
+                        // Site 的 bizKey 传 null（TaskAttemptPolicy：null 表示不代该调用点伪申报），
+                        // UNSUPPORTED 在 handle 里直接变 UNABLE。Ea 里没有 doFarmTask 这一步。
+                        String playTargetUrl = bizInfo != null ? bizInfo.optString("targetUrl", "") : "";
+                        if (playTargetUrl.isEmpty()) {
+                            playTargetUrl = task.optString("targetUrl", "");
+                        }
+                        final String playUrl = playTargetUrl;
                         TaskAttemptPolicy.Site playSite = new TaskAttemptPolicy.Site(
                                 "AntOrchardTaskList", "农场乐园限定任务",
-                                taskType, sceneCode, TaskAlternative.DEFAULT_VERSION, null,
+                                null, sceneCode, TaskAlternative.DEFAULT_VERSION, null,
                                 (k) -> probeOrchardOptionalPlayStatus(sceneCode, taskType),
                                 (k) -> probeOrchardOptionalPlayExhausted(sceneCode, taskType))
                                 .withScene("ORCHARD").withSource("ANTFARM_ORCHARD");
@@ -852,7 +1169,7 @@ public class AntOrchard extends ModelTask {
                         }
                         Outcome outcome = TaskAttemptPolicy.handle(
                                 policyKey, label, null,
-                                () -> attemptFinishOptionalPlayTask(sceneCode, taskType, label), Log::farm,
+                                () -> attemptOptionalPlayTask(sceneCode, taskType, label, playUrl), Log::farm,
                                 playSite);
                         // 被当日标记挡下（已试过）不算推进，否则每轮都白转一遍
                         if (outcome != Outcome.TRIED_TODAY && outcome != Outcome.SKIPPED) {
@@ -879,6 +1196,34 @@ public class AntOrchard extends ModelTask {
      */
     private static final int MAX_OPTIONAL_PLAY_ROUNDS = 12;
 
+    /**
+     * 乐园 TODO（Ea [78] + 0.1882 P0-4）：先走 V——悬浮球 1 次 + 游戏上报（type 置
+     * nongchangleyuan，照 Ea 行 222–239），成功 → TRIGGERED（列表探针核对）；
+     * V 做不了（无 targetUrl / 不是游戏任务）或上报失败 → 落到 finishTaskantorchard 后备。
+     * 400000040 时不再伪申报：调用点 Site 的 bizKey 已传 null，UNSUPPORTED 在
+     * TaskAttemptPolicy.handle 里直接变 UNABLE（不调 doFarmTask）。
+     */
+    private Outcome attemptOptionalPlayTask(String sceneCode, String taskType, String label, String targetUrl) {
+        if (targetUrl != null && !targetUrl.isEmpty()) {
+            if (floatingBall(targetUrl, 1, label)) {
+                Log.farm("农场乐园🎈悬浮球[" + label + "]#完成，结果以任务列表为准");
+                return Outcome.TRIGGERED;
+            }
+            JSONObject vTdc = new JSONObject();
+            try {
+                vTdc.put("type", "nongchangleyuan");
+            } catch (Throwable ignored) {
+            }
+            MiniGameReporter.Result gr = reportGameByType(vTdc, targetUrl, label);
+            if (gr != null && gr.ok) {
+                Log.farm("农场乐园🎮上报[" + label + "]#厂商进度已上报 " + gr.done + "/" + gr.need + "，结果以任务列表为准");
+                return Outcome.TRIGGERED;
+            }
+            // gr == null（不是游戏任务/不在表里）或上报失败：落到 finishTaskantorchard 后备。
+        }
+        return attemptFinishOptionalPlayTask(sceneCode, taskType, label);
+    }
+
     /** 乐园限定任务完成上报：{@code com.alipay.antieptask.finishTaskantorchard}。 */
     private Outcome attemptFinishOptionalPlayTask(String sceneCode, String taskType, String label) {
         try {
@@ -892,7 +1237,8 @@ public class AntOrchard extends ModelTask {
             if (MessageUtil.isRetryable(jo) || MessageUtil.isServerBusy(jo)) {
                 return Outcome.RETRY;
             }
-            // 400000040 不支持 rpc 调用 → 交回统一策略代为伪申报
+            // 400000040 不支持 rpc 调用 → UNSUPPORTED。0.1882 起调用点 Site 的 bizKey 为 null，
+            // TaskAttemptPolicy 不再代为 doFarmTask 伪申报（Ea 里没有这一步），直接变 UNABLE。
             if (TaskAlternative.hit(jo, sceneCode)) {
                 return Outcome.UNSUPPORTED;
             }
@@ -991,8 +1337,64 @@ public class AntOrchard extends ModelTask {
     }
 
     /** 农场抽抽乐完成上报：两条腿互备（{@code finishTaskantorchard} → {@code finishTaskantorchardV2}）。 */
-    private Outcome attemptChouChouLeFinish(String taskSceneCode, String taskType, String taskName) {
+    /**
+     * 第二清单 TODO（Bb [110] + 0.1882 P0-2）：CALL_APP_OUT_TASK → handleTask
+     * （targetUrl || taskJumpUrl），成功即 DONE，失败落到 V；否则 V（title=desc，
+     * type 置 nongchangleyuan；悬浮球 1 次 + 游戏上报），成功 → TRIGGERED；
+     * 游戏类（taskType 含 CHOUCHOULE_GAME_ / 2611CCL_GAME_ZH_ 且不含 _数字+s/min）
+     * 跳过 finish（只由 V 做，V 已失败则本轮不再试）；其余调 finishTaskantorchard
+     * （Bb 体，互备腿 V2 不变）。成功 → DONE，列表探针核对。
+     * <p>FINISHED 的领奖仍在 orchardChouChouLeScene 里用 receiveDrawTaskAwardantorchard
+     * （已验证可领，与 Bb 的 receiveTaskAwardantorchard 同 op、体差 extend.appMode，
+     * 不动——见 spec-0.1882）。
+     */
+    private Outcome attemptChouChouLeFinish(String taskSceneCode, String taskType, String taskName,
+                                            JSONObject taskBaseInfo, JSONObject bizInfo) {
         try {
+            // Bb：CALL_APP_OUT_TASK → handleTask(targetUrl || taskJumpUrl)。
+            String taskProdPlayType = taskBaseInfo == null ? "" : taskBaseInfo.optString("taskProdPlayType", "");
+            String targetUrl = bizInfo == null ? "" : bizInfo.optString("targetUrl", "");
+            if (targetUrl.isEmpty() && bizInfo != null) {
+                targetUrl = bizInfo.optString("taskJumpUrl", "");
+            }
+            if ("CALL_APP_OUT_TASK".equals(taskProdPlayType) && !targetUrl.isEmpty()) {
+                JSONObject task = new JSONObject();
+                task.put("taskDisplayConfig", bizInfo == null ? new JSONObject() : bizInfo);
+                HandleTaskCall.Result browse = HandleTaskCall.completeBrowseTask(task);
+                if (browse.success) {
+                    Log.farm("农场抽抽乐🔗完成[" + taskName + "]#handleTask 回告成功");
+                    return Outcome.DONE;
+                }
+                // handleTask 失败 → Bb 落到 V（不直接返回）。
+            }
+            // Bb：V（title=desc，type 置 nongchangleyuan；悬浮球 1 次 + 游戏上报）。
+            if (!targetUrl.isEmpty()) {
+                if (floatingBall(targetUrl, 1, taskName)) {
+                    Log.farm("农场抽抽乐🎈悬浮球[" + taskName + "]#完成，结果以任务列表为准");
+                    return Outcome.TRIGGERED;
+                }
+                JSONObject vTdc = new JSONObject();
+                try {
+                    vTdc.put("type", "nongchangleyuan");
+                } catch (Throwable ignored) {
+                }
+                String gameTitle = bizInfo == null ? taskName : bizInfo.optString("desc", taskName);
+                if (gameTitle.isEmpty()) {
+                    gameTitle = taskName;
+                }
+                MiniGameReporter.Result gr = reportGameByType(vTdc, targetUrl, gameTitle);
+                if (gr != null && gr.ok) {
+                    Log.farm("农场抽抽乐🎮上报[" + taskName + "]#厂商进度已上报 " + gr.done + "/" + gr.need + "，结果以任务列表为准");
+                    return Outcome.TRIGGERED;
+                }
+            }
+            // Bb：游戏类跳过 finish（只由 V 做，V 已失败则本轮不再试）。
+            if ((taskType.contains("CHOUCHOULE_GAME_") || taskType.contains("2611CCL_GAME_ZH_"))
+                    && !GAME_DURATION_PATTERN.matcher(taskType).find()) {
+                Log.farm("农场抽抽乐⏭️跳过[" + taskName + "]#游戏类任务不在此报，结果以任务列表为准");
+                return Outcome.UNABLE;
+            }
+            // 其余 → finishTaskantorchard（Bb 体）→ V2 互备腿（不变）。
             JSONObject jo = new JSONObject(AntOrchardRpcCall.finishTaskantorchard(taskType, taskSceneCode));
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 Log.farm("农场抽抽乐🧾完成[" + taskName + "]");
@@ -1820,157 +2222,384 @@ public class AntOrchard extends ModelTask {
         return ok;
     }
 
-    /** finishOrchardTask 的内层：标题已取到，依次走路由器 / 游戏上报 / finishTaskTwice。 */
+    /**
+     * finishOrchardTask 的内层：照 XR AntOrchard.js U [61] 的分发形状（0.1882 手术式移除
+     * TaskCompletionRouter 后，AntOrchard 自己直接分发；路由器只剩这一个调用方，价值已尽）。
+     * <p>TODO 分支按判断顺序，先中先走：
+     * <ol>
+     *   <li>A1/A2/A3/f：actionType ∈ TRIGGER 家族、taskId ∈ da（趣头条）、taskId 含时长、
+     *       groupId == DENGHUO_ORDER，且 taskId ∉ ea（金豆 3000）→ kb（finishTaskTwice）
+     *       循环 m 次，一次失败即停；全部成功才算分支成功。ea 是 kb 的<b>排除条件</b>不是分支——
+     *       报告初版与任务指令里的“B 金豆 3000→kb”都是错的（U 行 207–222：taskId ∈ ea → 跳过 kb）。</li>
+     *   <li>C：taskId == ORCHARD_NORMAL_TAB3 → prize.trigger。</li>
+     *   <li>D：通用分支（taskDisplayConfig 非空）：handleTask → V（悬浮球 1 次 + 游戏上报）
+     *       → 悬浮球（m 次）→ xlight 兜底 lb。lb 的结果按 XR 被丢弃——即使 xlight 做成了，
+     *       U 也返回 false，由下一轮拉表定论（任务进 pendingVerify）。</li>
+     * </ol>
+     * FINISHED 分支由调用方的 triggerTbTask() 扫尾领奖（DENGHUO_ORDER 除外，见该方法）。
+     * <p>响应成功 ≠ 服务端已推进：各分支成功后只进 pendingVerify / gameReportedThisRound，
+     * 不按响应打「完成」，由 verifyPendingTasksByList 用任务列表定论。
+     */
     private boolean finishOrchardTaskInner(JSONObject task, String title, String taskId) {
         try {
-            String actionType = task.getString("actionType");
+            String actionType = task.optString("actionType", "");
             String sceneCode = task.optString("sceneCode");
+            String groupId = task.optString("groupId", "");
+            JSONObject tdc = task.optJSONObject("taskDisplayConfig");
+            int m = remainingTimes(task);
 
-            // P0 浏览/跳转（0.1870）与 P1 游戏类（0.1877）：改走共享 TaskCompletionRouter；
-            // 行为与原 inline 块完全一致。路由器内部照 XR 顺序 handleTask → handleGame：
-            // 游戏任务先试浏览，成功即回；失败再按（类型，格式）分发游戏上报（格式由表解析）。
-            // 取链接顺序照 XR（顶层 targetUrl → 顶层 taskJumpUrl →
-            // taskDisplayConfig.targetUrl → taskDisplayConfig.taskJumpUrl），见 spec-0.1866 §1；
-            // 浏览成功 → 打当日标记 + 进 pendingVerify（由 verifyPendingTasksByList 用列表核对），跳过 finishTaskTwice；
-            // 游戏上报成功 → 记 🎮 行 + gameReportedThisRound，跳过 finishTaskTwice
-            // （0.1869③：推迟一轮再核对，防厂商回传慢；不进同轮 pendingVerify，轮末移入 pendingGameVerifyTasks）；
-            // 失败/未处理 → 照现有流程继续走 finishTaskTwice。
-            TaskCompletionRouter.Result routerResult = TaskCompletionRouter.complete(task);
-            String targetUrl = routerResult.targetUrl;
-            if (routerResult.attempted) {
-                // 🔗 行仍由调用方记（路由器不记任务日志）。GAME 分支先试浏览时也会填 browse。
-                if (routerResult.browse != null) {
-                    HandleTaskCall.Result r = routerResult.browse;
-                    Log.farm("肥料任务🔗handleTask[" + title + "]#sceneCode=" + r.sceneCode
-                            + "#淘宝生活=" + (r.taobaoLife ? "是" : "否")
-                            + "#" + (r.success ? "回告成功" : "失败（" + r.reason + "）"));
-                    if (r.success) {
-                        TaskAlternative.markVerifiedToday(taskId);
-                        pendingVerifyTasks.put(taskId, title);
-                        return true;
-                    }
-                }
-                // 🎮 行仍由调用方记。GAME 分支的游戏上报结果（路由器已按表解析格式并分发）：
-                // 成功 → gameReportedThisRound + return true；失败 → 记行后走 finishTaskTwice。
-                if (routerResult.game != null) {
-                    MiniGameReporter.Result gr = routerResult.game;
-                    if (gr.ok) {
-                        Log.farm("肥料任务🎮上报[" + title + "]#厂商进度已上报 "
-                                + gr.done + "/" + gr.need + "，结果以任务列表为准，下轮清单核对");
-                        gameReportedThisRound.put(taskId, title);
-                        return true;
-                    }
-                    Log.farm("肥料任务🎮跳过[" + title + "]#上报失败（" + gr.reason + "），走原有流程");
-                } else if (routerResult.branch == TaskCompletionRouter.Branch.BROWSE
-                        && !targetUrl.isEmpty()
-                        && ("VISIT".equals(actionType) || "GAME_CENTER".equals(actionType)
-                        || "TRIGGER".equals(actionType))
-                        && isOrchardGameTask(task)) {
-                    // 游戏任务但不在表里（路由器只把表里有的判为 GAME）：保留原先的提示行。
-                    // 分支已是 BROWSE 即说明表里无此游戏（否则会被判为 GAME）；容器 appId
-                    // 20002133 不是游戏，不记这行。
-                    String gameAppId = appIdFromUrl(targetUrl);
-                    if (!gameAppId.isEmpty() && !"20002133".equals(gameAppId)) {
-                        Log.farm("肥料任务🎮跳过[" + title + "]#游戏不在表里，走原有流程");
-                    }
-                }
-                // 失败则继续往下走 finishTaskTwice（0.1868⑤）
-            }
-
-            // 处理广告任务（VISIT、XLIGHT类型）
-            if ("VISIT".equals(actionType) || "XLIGHT".equals(actionType)) {
-                int rightsTimes = task.optInt("rightsTimes", 0);
-                int rightsTimesLimit = task.optInt("rightsTimesLimit", 0);
-
-                // 从extend字段获取限制次数
-                JSONObject extend = task.optJSONObject("extend");
-                if (extend != null && rightsTimesLimit <= 0) {
-                    String limitStr = extend.optString("rightsTimesLimit", "");
-                    if (!limitStr.isEmpty()) {
-                        try {
-                            rightsTimesLimit = Integer.parseInt(limitStr);
-                        } catch (Exception ignored) {
-                            // 坏值等于没给：这条任务会被当单档跑，必须留痕
-                            Log.i(TAG, "rightsTimesLimit 非法，按单档处理: " + limitStr);
-                        }
-                    }
-                }
-
-                int timesToDo = (rightsTimesLimit > 0) ? (rightsTimesLimit - rightsTimes) : 1;
-                if (timesToDo <= 0) {
-                    return true;
-                }
-
-                for (int cnt = 0; cnt < timesToDo; cnt++) {
-                    // taskId 当作 taskType 传给 finishTask（该 RPC 的参数名就叫 taskType）
+            // A1/A2/A3/f：kb 循环（U 行 128–258）。ea 是排除条件，不是分支。
+            boolean kbEntry = (TRIGGER_ACTION_TYPES.contains(actionType)
+                    || ORCHARD_NORMAL_QUTOUTIAOXCX.equals(taskId)
+                    || DURATION_PATTERN.matcher(taskId).find()
+                    || DENGHUO_ORDER_GROUP.equals(groupId))
+                    && !GOLDENBEAN_3000_TASK_ID.equals(taskId);
+            if (kbEntry) {
+                int remain = m;
+                boolean allOk = true;
+                while (remain > 0) {
                     String via = finishTaskTwice(sceneCode, title, taskId);
-                    if (via != null) {
-                        // 响应成功 ≠ 服务端已推进：部分任务回成功但任务仍 0/N（如"逛一逛快手/逛一逛淘宝拍照"）
-                        // 故不再按响应打「完成」，交 verifyPendingTasksByList 用任务列表定论
-                        // （做成→打当日标记；没做成→交自动拉黑），避免假完成与每轮重刷。
-                        Log.farm("肥料任务🕓已触发[" + title + "]第" + (rightsTimes + cnt + 1) + "次#" + via
-                                + "，结果以任务列表为准");
-                        pendingVerifyTasks.put(taskId, title);
-                    } else {
+                    if (via == null) {
+                        allOk = false;
                         break;
                     }
+                    Log.farm("肥料任务🕓已触发[" + title + "]第" + (m - remain + 1) + "次#" + via + "，结果以任务列表为准");
+                    pendingVerifyTasks.put(taskId, title);
+                    remain--;
                     TimeUtil.sleep(500);
                 }
-                return true;
+                // XR：k = (m <= 0)。循环跑满（或 m 本来就 ≤0）→ 分支成功；中途失败 → 返回 false，
+                // 任务已在 pendingVerify（400000040）或黑名单（其它失败）里，由列表核对定论。
+                return allOk;
             }
 
-            // 处理触发型任务
-            if ("TRIGGER".equals(actionType) || "ADD_HOME".equals(actionType) || "PUSH_SUBSCRIBE".equals(actionType)) {
-                // taskId 当作 taskType 传递。同 VISIT：响应成功 ≠ 服务端已推进
-                // （"试玩农场爆款游戏"回成功但任务仍 0/1），故不按响应打「完成」，
-                // 交 verifyPendingTasksByList 用任务列表定论。
-                String via = finishTaskTwice(sceneCode, title, taskId);
-                if (via != null) {
-                    Log.farm("肥料任务🕓已触发[" + title + "]#" + via + "，结果以任务列表为准");
-                    pendingVerifyTasks.put(taskId, title);
+            // C：TAB3 → prize.trigger（U 行 261–306）。
+            if (ORCHARD_NORMAL_TAB3.equals(taskId)) {
+                String resp = AntOrchardRpcCall.prizeTrigger(taskId);
+                boolean ok = false;
+                try {
+                    ok = resp != null && !resp.isEmpty() && MessageUtil.checkSuccess(TAG, new JSONObject(resp));
+                } catch (Throwable ignored) {
                 }
-                return true;
+                if (ok) {
+                    Log.farm("肥料任务🎖️完成[" + title + "]#prize.trigger，结果以任务列表为准");
+                    pendingVerifyTasks.put(taskId, title);
+                    return true;
+                }
+                Log.farm("肥料任务⏭️跳过[" + title + "]#prize.trigger 失败，结果以任务列表为准");
+                pendingVerifyTasks.put(taskId, title);
+                return false;
             }
 
-            // 兜底：actionType 未知（SYSTEM_SWITCH / ANTFARM_COLLECT_MANURE / ANTFOREST_DEFOLIATION /
-            // JUMP / P2P_NEW / GAME_CENTER 等）。这类任务多为"外跳打开淘宝/Tmall 页"或需真人操作，
-            // finishTask/doFarmTask 的**响应会撒谎**——回成功但任务仍 0/N（如"去淘宝农场得肥料"
-            // 需真打开淘宝页，Alipay 侧根本没有完成 RPC）。
-            // 故不再按响应打「完成」：触发后统一交 verifyPendingTasksByList 用任务列表定论
-            // （做成→打当日标记；没做成→交自动拉黑），并打当日标记避免同一天每轮重发、刷屏。
-            // 多阶段任务（如玩一玩小游戏，访问即得、最多 3500 肥）按 rightsTimesLimit - rightsTimes 循环推满；
-            // 单阶段任务循环 1 次，行为不变。上限 100：当 rightsTimesLimit 以肥料额编码时避免循环爆量。
-            if (Status.hasFlagToday("orchard::fallback::" + taskId)) {
+            // D：通用分支（U 行 309–565）。tdc 为空 → XR 返回 false。
+            if (tdc == null || tdc.length() == 0) {
+                Log.farm("肥料任务⏭️跳过[" + title + "]#无任务显示配置，结果以任务列表为准");
+                pendingVerifyTasks.put(taskId, title);
+                return false;
+            }
+            String targetUrl = HandleTaskCall.extractTaskUrl(task);
+            // 1. handleTask（XR 取 tdc.targetUrl；mod 的 extractTaskUrl 是 0.1866 的四位置并集，
+            //    含 tdc.targetUrl，保留——严格超集，不丢 XR 的取值）。
+            HandleTaskCall.Result browse = HandleTaskCall.completeBrowseTask(task);
+            Log.farm("肥料任务🔗handleTask[" + title + "]#sceneCode=" + browse.sceneCode
+                    + "#淘宝生活=" + (browse.taobaoLife ? "是" : "否")
+                    + "#" + (browse.success ? "回告成功" : "失败（" + browse.reason + "）"));
+            if (browse.success) {
+                TaskAlternative.markVerifiedToday(taskId);
+                pendingVerifyTasks.put(taskId, title);
                 return true;
             }
-            Status.flagToday("orchard::fallback::" + taskId);
-            int fbRights = task.optInt("rightsTimes", 0);
-            int fbLimit = task.optInt("rightsTimesLimit", 0);
-            JSONObject fbExtend = task.optJSONObject("extend");
-            if (fbExtend != null && fbLimit <= 0) {
-                String fbLimitStr = fbExtend.optString("rightsTimesLimit", "");
-                if (!fbLimitStr.isEmpty()) {
-                    try {
-                        fbLimit = Integer.parseInt(fbLimitStr);
-                    } catch (Exception ignored) {
-                        Log.i(TAG, "rightsTimesLimit 非法，按单档处理: " + fbLimitStr);
-                    }
+            // 2. V：悬浮球 1 次 + 游戏上报（V [62]）。
+            if (floatingBall(targetUrl, 1, title)) {
+                Log.farm("肥料任务🎈悬浮球[" + title + "]#完成，结果以任务列表为准");
+                pendingVerifyTasks.put(taskId, title);
+                return true;
+            }
+            MiniGameReporter.Result gr = reportGameByType(tdc, targetUrl, title);
+            if (gr != null) {
+                if (gr.ok) {
+                    Log.farm("肥料任务🎮上报[" + title + "]#厂商进度已上报 "
+                            + gr.done + "/" + gr.need + "，结果以任务列表为准，下轮清单核对");
+                    gameReportedThisRound.put(taskId, title);
+                    return true;
+                }
+                Log.farm("肥料任务🎮跳过[" + title + "]#上报失败（" + gr.reason + "），走原有流程");
+            }
+            // 3. U 的悬浮球（m 次，try/catch 包裹，异常 → false；U 行 379–439）。
+            if (m > 0 && floatingBall(targetUrl, m, title)) {
+                Log.farm("肥料任务🎈悬浮球[" + title + "]#完成，结果以任务列表为准");
+                pendingVerifyTasks.put(taskId, title);
+                return true;
+            }
+            // 4. xlight 兜底 lb（U 行 520–565）：结果按 XR 被丢弃——即使做成了也返回 false，
+            //    由下一轮拉表定论；任务进 pendingVerify。
+            String spaceCodeFeeds = HandleTaskCall.urlParam(targetUrl, "spaceCodeFeeds");
+            xlightFallback(spaceCodeFeeds, sceneCode, taskId, title);
+            Log.farm("肥料任务⏭️跳过[" + title + "]#四段回落均未完成，结果以任务列表为准");
+            pendingVerifyTasks.put(taskId, title);
+            return false;
+        } catch (Throwable t) {
+            Log.err(TAG, "finishOrchardTask err:", t);
+            return false;
+        }
+    }
+
+    /**
+     * 剩余次数 m = (rightsTimesLimit||1) − (rightsTimes||0)（XR U/kb/tb 三处一致）。
+     * mod 的 extend 回落保留：顶层无 rightsTimesLimit 时读 extend.rightsTimesLimit（字符串）。
+     */
+    private static int remainingTimes(JSONObject task) {
+        int rightsTimes = task.optInt("rightsTimes", 0);
+        int rightsTimesLimit = task.optInt("rightsTimesLimit", 0);
+        JSONObject extend = task.optJSONObject("extend");
+        if (extend != null && rightsTimesLimit <= 0) {
+            String limitStr = extend.optString("rightsTimesLimit", "");
+            if (!limitStr.isEmpty()) {
+                try {
+                    rightsTimesLimit = Integer.parseInt(limitStr);
+                } catch (Exception ignored) {
+                    Log.i(TAG, "rightsTimesLimit 非法，按单档处理: " + limitStr);
                 }
             }
-            int fbTimes = (fbLimit > 0) ? Math.min(100, Math.max(1, fbLimit - fbRights)) : 1;
-            for (int cnt = 0; cnt < fbTimes; cnt++) {
-                String via = finishTaskTwice(sceneCode, title, taskId);
-                if (via != null) {
-                    Log.farm("肥料任务🕓已触发[" + title + "]第" + (fbRights + cnt + 1) + "次#" + via + "，结果以任务列表为准");
-                    pendingVerifyTasks.put(taskId, title);
-                } else {
-                    break;
+        }
+        int limit = rightsTimesLimit > 0 ? rightsTimesLimit : 1;
+        return Math.max(0, limit - rightsTimes);
+    }
+
+    /**
+     * V [62] 的游戏上报一步（不含悬浮球）：type 须为 nongchangleyuan/goldenbean；
+     * zmxy_jdrwlb 记一行跳过（mod 无 queryGameComponentTask）；其余 type 返回 null。
+     * <p>返回 null = 不是游戏任务 / 不在表里；否则返回上报结果（调用方按 ok 与否记行）。
+     * 格式由调用方查 MiniGameTaskTable.formatOf(appId) 后当参数传给上报器——
+     * formatOf 在表里不在路由器里，上报器只接受格式参数不决定格式（0.1877 设计保留）。
+     */
+    private MiniGameReporter.Result reportGameByType(JSONObject tdc, String targetUrl, String title) {
+        String type = tdc == null ? "" : tdc.optString("type", "");
+        if ("zmxy_jdrwlb".equals(type)) {
+            Log.farm("肥料任务🎮跳过[" + title + "]#芝麻游戏组件任务（zmxy_jdrwlb）暂不支持，走原有流程");
+            return null;
+        }
+        if (!"nongchangleyuan".equals(type) && !"goldenbean".equals(type)) {
+            return null;
+        }
+        String appId = appIdFromUrl(targetUrl);
+        if (appId.isEmpty() || MiniGameTaskTable.get(appId) == null) {
+            if (!appId.isEmpty() && !"20002133".equals(appId)) {
+                Log.farm("肥料任务🎮跳过[" + title + "]#游戏不在表里，走原有流程");
+            }
+            return null;
+        }
+        String format = MiniGameTaskTable.formatOf(appId);
+        return MiniGameReporter.reportMiniGameByJumpUrl(targetUrl, title, null, format);
+    }
+
+    /**
+     * 悬浮球（GameTask.js ib [416] handleGameFloatingBall）：按 URL 参数分流。
+     * <p>无 trafficDriverId 且无 channelTaskPassThrough → 直接 false（午夜抓包 151 个农场
+     * 任务链接里 0 个带这两个参数，该步对农场任务基本恒为 false，走后续回落）。
+     * driverId 分支（ub）未接线：它要 requestString 的 5 参数形态（'"params":[{...}]'），
+     * mod 的 RpcBridge 没有对应形态，无法按 XR 原样发包；且 0/151 的链接带该参数，
+     * 先记一行、返回 false，待出现真实 driverId 链接时抓包再接（见 spec-0.1882）。
+     * consult/complete 分支按 XR 原样：body = {"passThrough": &lt;解码后的 JSON 对象&gt;,
+     * "source": chInfo}；consult 无 floatingBallVO → false；complete 失败 → false；
+     * 任一 attempt 失败立即返回 false，全部成功才返回 true。
+     * <p>ib 的 ctx 参数：农场流程里 U 传 2 参、V 传 1 参，都不传 ctx，故不拼 sceneId。
+     */
+    private boolean floatingBall(String targetUrl, int count, String title) {
+        if (targetUrl == null || targetUrl.isEmpty() || count <= 0) {
+            return false;
+        }
+        try {
+            String passThrough = HandleTaskCall.urlParam(targetUrl, "channelTaskPassThrough");
+            String chInfo = HandleTaskCall.urlParam(targetUrl, "chInfo");
+            String driverId = HandleTaskCall.urlParam(targetUrl, "trafficDriverId");
+            if ((driverId == null || driverId.isEmpty())
+                    && (passThrough == null || passThrough.isEmpty())) {
+                return false;
+            }
+            for (int i = 0; i < count; i++) {
+                if (driverId != null && !driverId.isEmpty()) {
+                    Log.farm("肥料任务🎈跳过[" + title + "]#悬浮球 driver 分支未接线（trafficDriverId=" + driverId + "），见 spec-0.1882");
+                    return false;
                 }
-                TimeUtil.sleep(500);
+                String consultResp = AntOrchardRpcCall.floatingBallConsult(passThrough, chInfo);
+                boolean hasBall = false;
+                try {
+                    JSONObject consultJo = new JSONObject(consultResp);
+                    JSONObject data = consultJo.optJSONObject("data");
+                    hasBall = data != null && data.optJSONObject("floatingBallVO") != null;
+                } catch (Throwable ignored) {
+                }
+                if (!hasBall) {
+                    return false;
+                }
+                String completeResp = AntOrchardRpcCall.floatingBallComplete(passThrough, chInfo);
+                boolean completeOk = false;
+                try {
+                    completeOk = completeResp != null && !completeResp.isEmpty()
+                            && MessageUtil.checkSuccess(TAG, new JSONObject(completeResp));
+                } catch (Throwable ignored) {
+                }
+                if (!completeOk) {
+                    return false;
+                }
             }
             return true;
         } catch (Throwable t) {
-            Log.err(TAG, "finishOrchardTask err:", t);
+            Log.err(TAG, "floatingBall err:", t);
+            return false;
+        }
+    }
+
+    /**
+     * xlight 兜底 lb [70]：spaceCodeFeeds 为空或当日已试过 → false；否则最多 3 次调
+     * xlight（facade 取 playingBizId/卡片 → 每张卡 interaction.finish，与
+     * xlightFertilizer 同款调用；lb 的 xlightPlugin 是服务端侧同款驱动）。
+     * 结果为 false 时重试；循环结束后无论成败都记当日已试（TaskAlternative 每日标记，
+     * 相当于 XR 的 TaskRecord.save），返回 true 表示“已尝试”——调用方仍按 U 的语义
+     * 返回 false、由下一轮拉表定论。
+     */
+    private boolean xlightFallback(String spaceCodeFeeds, String sceneCode, String taskId, String title) {
+        if (spaceCodeFeeds == null || spaceCodeFeeds.isEmpty()) {
+            return false;
+        }
+        String marker = "xlight::" + taskId;
+        if (TaskAlternative.verifiedToday(marker)) {
+            return false;
+        }
+        boolean attempted = false;
+        try {
+            int tries = XLIGHT_FALLBACK_MAX_TRIES;
+            boolean ok = false;
+            while (tries > 0) {
+                String resp = XlightRpcCall.facade(spaceCodeFeeds);
+                XlightRpcCall.FacadeResult result = XlightRpcCall.parseFacade(resp);
+                if (result == null || result.playingBizId == null || result.playingBizId.isEmpty()
+                        || result.cards == null || result.cards.isEmpty()) {
+                    ok = false;
+                } else {
+                    ok = true;
+                    for (JSONObject card : result.cards) {
+                        if (!finishXlightCard(card, result.playingBizId, sceneCode, taskId, false)) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if (ok) {
+                    Log.farm("肥料任务✨xlight[" + title + "]#已完成，结果以任务列表为准");
+                    break;
+                }
+                tries--;
+                if (tries > 0) {
+                    TimeUtil.sleep(500);
+                }
+            }
+            if (!ok) {
+                Log.farm("肥料任务✨xlight[" + title + "]#3 次尝试未完成，结果以任务列表为准");
+            }
+            attempted = true;
+        } catch (Throwable t) {
+            Log.err(TAG, "xlightFallback err:", t);
+        } finally {
+            // lb：循环结束后无论成败都 TaskRecord.save（当日不再试）。
+            TaskAlternative.markVerifiedToday(marker);
+        }
+        return attempted;
+    }
+
+    /**
+     * 金豆/矿工/财运签执行器 tb [90]（0.1882 新增，方法已实现、暂未接驱动）。
+     * <p>调用方是金豆列表驱动 pa/pb/vb（bizType 取 pa 循环变量 h ∈ {MASTER, ZHIMA}，
+     * 实名时才加 ZHIMA）与 sb（财运签，写死 MASTER）。农场主/第二/乐园清单不调 tb，
+     * 故本版只实现方法、不接入 run()；金豆列表驱动是后续工作（见 spec-0.1882）。
+     * <p>流程（tb 行 90–518）：spmExtend → adtask task.finish（extendInfo={}），成功记
+     * 「完成[title]+N豆」；handleTask（成功且 bizType ≠ ZHIMA → true，ZHIMA → false）；
+     * 游戏类（fa 表 / GAME_GROUP / _youxi / GOLDENBEAN_GAME_ / type 含 GAME_，
+     * 且非时长类、有 targetUrl、非 MULTI_STAGE）→ V（type 按 bizType 置
+     * zmxy_jdrwlb/goldenbean，title 拼 desc），结果丢弃、返回 false；
+     * 否则 finishTaskantorchardTb 循环剩余次数，全部成功才返回 true。
+     */
+    private boolean executeTbTask(JSONObject task, String bizType) {
+        try {
+            String taskId = task.optString("taskId", "");
+            String sceneCode = task.optString("sceneCode", "");
+            JSONObject tdc = task.optJSONObject("taskDisplayConfig");
+            String title = tdc == null ? "" : tdc.optString("title", "");
+            String targetUrl = tdc == null ? "" : tdc.optString("targetUrl", "");
+            int awardCount = task.optInt("awardCount", 0);
+            String groupId = task.optString("groupId", "");
+            String actionType = task.optString("actionType", "");
+            int m = remainingTimes(task);
+
+            // spmExtend → adtask task.finish（extendInfo={}）。
+            String adBizId = null;
+            JSONObject spmExtend = task.optJSONObject("spmExtend");
+            if (spmExtend != null) {
+                JSONObject xlightLogExtMap = spmExtend.optJSONObject("xlightLogExtMap");
+                if (xlightLogExtMap != null) {
+                    adBizId = xlightLogExtMap.optString("bizId", "");
+                }
+            }
+            if (adBizId != null && !adBizId.isEmpty()) {
+                String resp = AntOrchardRpcCall.adtaskTaskFinish(adBizId, "{}");
+                boolean ok = false;
+                try {
+                    ok = resp != null && !resp.isEmpty() && MessageUtil.checkSuccess(TAG, new JSONObject(resp));
+                } catch (Throwable ignored) {
+                }
+                if (ok) {
+                    Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "豆");
+                    return true;
+                }
+            }
+
+            // handleTask：成功且 bizType ≠ ZHIMA → true；ZHIMA → false（tb 行 218–227）。
+            if (targetUrl != null && !targetUrl.isEmpty()) {
+                HandleTaskCall.Result browse = HandleTaskCall.completeBrowseTask(task);
+                if (browse.success) {
+                    return !"ZHIMA".equals(bizType);
+                }
+            }
+
+            // 游戏类判定（tb 行 228–371）。
+            boolean isGame = GOLDENBEAN_TASK_TYPES.contains(taskId)
+                    || groupId.contains("GAME_GROUP")
+                    || taskId.contains("_youxi")
+                    || groupId.contains("_youxi")
+                    || taskId.contains("GOLDENBEAN_GAME_")
+                    || (tdc != null && tdc.optString("type", "").contains("GAME_"));
+            if (isGame && !GAME_DURATION_PATTERN.matcher(taskId).find()
+                    && targetUrl != null && !targetUrl.isEmpty()
+                    && !"MULTI_STAGE".equals(actionType)) {
+                // V：type 按 bizType 置 zmxy_jdrwlb（ZHIMA）/ goldenbean（MASTER），title 拼 desc；
+                // 结果丢弃、返回 false（列表重拉定论）。
+                JSONObject vTdc = new JSONObject(tdc == null ? "{}" : tdc.toString());
+                vTdc.put("type", "ZHIMA".equals(bizType) ? "zmxy_jdrwlb" : "goldenbean");
+                vTdc.put("title", vTdc.optString("title", "") + vTdc.optString("desc", ""));
+                floatingBall(targetUrl, 1, title);
+                reportGameByType(vTdc, targetUrl, title);
+                return false;
+            }
+
+            // finishTaskantorchardTb 循环剩余次数（tb 行 425–518）：一次失败即停，
+            // 全部成功才返回 true。
+            int remain = m;
+            while (remain > 0) {
+                String resp = AntOrchardRpcCall.finishTaskantorchardTb(taskId, sceneCode, bizType);
+                boolean ok = false;
+                try {
+                    ok = resp != null && !resp.isEmpty() && MessageUtil.checkSuccess(TAG, new JSONObject(resp));
+                } catch (Throwable ignored) {
+                }
+                if (!ok) {
+                    break;
+                }
+                remain--;
+            }
+            return remain <= 0;
+        } catch (Throwable t) {
+            Log.err(TAG, "executeTbTask err:", t);
             return false;
         }
     }
@@ -2017,17 +2646,6 @@ public class AntOrchard extends ModelTask {
             e++;
         }
         return e > s ? url.substring(s, e) : "";
-    }
-
-    /** 是否看着像农场乐园游戏任务：taskId ORCHARD_NCLY_* 或 groupId 含 GAME / FLOATBALL。
-     * 跳转容器（appId 20002133，快手/菜鸟/汽水音乐走它）不是游戏，不算。 */
-    private static boolean isOrchardGameTask(JSONObject task) {
-        String taskId = task.optString("taskId", "");
-        if (taskId.startsWith("ORCHARD_NCLY_")) {
-            return true;
-        }
-        String groupId = task.optString("groupId", "");
-        return groupId.contains("GAME") || groupId.contains("FLOATBALL");
     }
 
     /**
@@ -2179,6 +2797,12 @@ public class AntOrchard extends ModelTask {
                         continue;
                     }
                     if (!"FINISHED".equals(task.optString("taskStatus", ""))) {
+                        continue;
+                    }
+
+                    // 0.1882：XR U 的 FINISHED 分支跳过 DENGHUO_ORDER（U 行 606–610）。
+                    // 午夜抓包主清单里无此 groupId（0 条），按 XR 实现（无实际影响）。
+                    if (DENGHUO_ORDER_GROUP.equals(task.optString("groupId", ""))) {
                         continue;
                     }
 

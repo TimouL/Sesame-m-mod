@@ -590,7 +590,7 @@ public final class MiniGameVendorReporter {
      * 需要 authCode 的厂商在各自 loginXxx 里现取一个新码（一次性，不复用、不缓存）。
      * <p>格式由调用方从表解析后传入（见 {@link MiniGameTaskTable#formatOf(String)}），
      * 只对 gamesapi2（aslk2018）生效——其余厂商各有自己的实现，不用格式参数；
-     * qufang 的 loginQufang 本身就是 v3 实现，格式由路由器按表解析为 "v3" 后分发到它，
+     * qufang 的 loginQufang 本身就是 v3 实现，格式由调用方查表解析为 "v3" 后传入，
      * 不再另传。
      */
     private static Session login(Vendor vendor, Meta meta, String appId, String action,
@@ -1379,7 +1379,7 @@ public final class MiniGameVendorReporter {
      * hot 参数），测的就是生产代码；channel 固定用农场挪了个箭那轮的
      * "P2E_GAME_TRAN_CHANNEL"，与 17:32 生产登录一致。
      * <p>0.1877：格式由表解析（见 {@link MiniGameTaskTable#formatOf(String)}），与生产
-     * 的路由器分发同一套判定：simple 格式按 {@code code==1 + data.token} 判成功，
+     * 的调用方分发同一套判定：simple 格式按 {@code code==1 + data.token} 判成功，
      * v3 格式按 {@code ok==1 + d.uid/d.token/d.server_time} 判成功；格式未知时
      * 直接返回不支持，不登录、不回落。热配置的 login.* / submit.* 改写只对 v3
      * 格式生效（simple 体里不用这些参数）。
@@ -3785,8 +3785,9 @@ public final class MiniGameVendorReporter {
      * 调试页的测试按钮传 HotConfig.load() 的结果。hot 为 null 时按编译默认。
      * 有改写时记一行运行日志（只写参数名与值，不写令牌）。
      * <p>0.1877：aslk2018 的 v3 登录被厂商拒（18:51 "登录错误: 登录失败"），旧简单体
-     * 登录成功——格式改由路由器按表分发（见 TaskCompletionRouter），aslk2018 走
-     * simple、qufang 走 v3；本体不再假设格式。
+     * 登录成功——格式由调用方查表传入（见 {@link MiniGameTaskTable#formatOf(String)}），
+     * aslk2018 走 simple、qufang 走 v3；本体不再假设格式。
+     * （0.1882：路由器已手术式移除，格式分发在各调用方——见 AntOrchard.reportGameByType。）
      */
     public static String gamesapi2LoginBody(String appId, String versionApp, String authCode,
                                             String channel, HotConfig.Effective hot, String format) {
@@ -3885,8 +3886,9 @@ public final class MiniGameVendorReporter {
      * 调试页的测试按钮传 HotConfig.load() 的结果。hot 为 null 时按编译默认。
      * 体自身的 versionApp 字段仍按编译默认（只取表值），不在热配置 schema 里。
      * 无文件或值非法时按编译默认；有改写时记一行运行日志（只写参数名与值）。
-     * <p>0.1877：格式改由路由器按表分发（见 TaskCompletionRouter），aslk2018 走
-     * simple、qufang 走 v3；本体不再假设格式。
+     * <p>0.1877：格式由调用方查表传入（见 {@link MiniGameTaskTable#formatOf(String)}），
+     * aslk2018 走 simple、qufang 走 v3；本体不再假设格式。
+     * （0.1882：路由器已手术式移除，格式分发在各调用方——见 AntOrchard.reportGameByType。）
      */
     public static String gamesapi2SubmitBody(String appId, String versionApp, String uid,
                                              String token, long t, String action, String channel,

@@ -2,7 +2,15 @@ package io.github.aw1y2z.sesame.model.task.antOrchard;
 
 import android.util.Base64;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.model.base.TaskAlternative;
@@ -74,7 +82,42 @@ public class AntOrchardRpcCall {
     }
 
     public static String orchardListTask() {
-        return ApplicationHook.requestString("com.alipay.antfarm.orchardListTask", "[{\"plantHiddenMMC\":\"false\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
+        // 0.1882 P2-1：照 XR za [60] + 午夜抓包补齐四字段；version 改 F() 的 20261022.01；
+        // source 不再写死 9patch——照 za 的 p 表轮换（见 nextListSource）。
+        String args = "[{\"enableSwitchSceneList\":[\"main\",\"yeb\"],\"enableTeamType\":[\"help\",\"team\"],\"addWidget\":false,\"hasYebActivityEntrance\":true,\"plantHiddenMMC\":\"false\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"" + nextListSource() + "\",\"version\":\"" + LIST_TASK_VERSION + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardListTask", args);
+    }
+
+    /** orchardListTask 的 version：XR 侧 F() 的统一版本（finishTask/triggerTbTask 同款）。 */
+    private static final String LIST_TASK_VERSION = "20261022.01";
+
+    /**
+     * orchardListTask 的 source 轮换（XR za [60] / _eval_ 行 467–495）：
+     * p = [zhifujianglizhitiao1000, wodekuaidi, senlinluoye, gonggexiguan, xianyu]，
+     * 每拉一次取一个当日未用过的，用完则随机（照 za：r 用完取随机）。
+     * sceneCode 恒为 ORCHARD（F 默认值），轮换的是 source——报告初版“sceneCode 轮换”是错的。
+     */
+    private static final String[] LIST_SOURCES = {
+            "zhifujianglizhitiao1000", "wodekuaidi", "senlinluoye", "gonggexiguan", "xianyu"
+    };
+    private static String listSourceDate = "";
+    private static final Set<String> listSourcesUsedToday = new HashSet<>();
+
+    private static synchronized String nextListSource() {
+        String today = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date());
+        if (!today.equals(listSourceDate)) {
+            listSourceDate = today;
+            listSourcesUsedToday.clear();
+        }
+        for (String s : LIST_SOURCES) {
+            if (!listSourcesUsedToday.contains(s)) {
+                listSourcesUsedToday.add(s);
+                return s;
+            }
+        }
+        String s = LIST_SOURCES[(int) (Math.random() * LIST_SOURCES.length)];
+        listSourcesUsedToday.add(s);
+        return s;
     }
 
     public static String orchardSign() {
@@ -105,7 +148,9 @@ public class AntOrchardRpcCall {
     }
 
     public static String triggerTbTask(String taskId, String taskPlantType) {
-        return ApplicationHook.requestString("com.alipay.antfarm.triggerTbTask", "[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"taskId\":\"" + taskId + "\",\"taskPlantType\":\"" + taskPlantType + "\",\"version\":\"" + VERSION + "\"}]");
+        // 0.1882 P2-3：照 XR U 的 triggerTbTask（F() 默认）：source 改 commonapp、
+        // version 改 20261022.01（mod 原 9patch/20250812.01 已验证可领奖，低优先级对齐）。
+        return ApplicationHook.requestString("com.alipay.antfarm.triggerTbTask", "[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"" + FINISH_TASK_SOURCE + "\",\"taskId\":\"" + taskId + "\",\"taskPlantType\":\"" + taskPlantType + "\",\"version\":\"" + FINISH_TASK_VERSION + "\"}]");
     }
 
     public static String orchardSeedList() {
@@ -226,12 +271,105 @@ public class AntOrchardRpcCall {
 
     /**
      * 农场抽抽乐-完成任务（小游戏/广告等 TODO 任务，尝试自动完成，失败由调用方拉黑）
-     * 与 listTaskantorchard 同 facade(antieptask)，参数格式参照庄园 finishTaskopengreen
+     * 与 listTaskantorchard 同 facade(antieptask)。
+     * <p>0.1882 P1-3：体对齐 XR Bb [110] + 午夜抓包实证（2 条 XR 真实包均 success:true）：
+     * 去掉 requestType，outBizNo 改 taskType+时间戳+8 位随机串、无 {@code _} 分隔。
+     * mod 旧体（requestType RPC + {@code _} 分隔）的成功率无法证实——farm.log 3 条完成行
+     * 两条腿记同一行、runtime log 无记录，无法归因；以 XR 实证为准对齐。
      */
     public static String finishTaskantorchard(String taskType, String sceneCode) {
-        String taskTypeRandom = taskType + "_" + System.currentTimeMillis() + "_" + RandomUtil.getRandomString(8);
-        String requestData = "[{\"outBizNo\":\"" + taskTypeRandom + "\",\"requestType\":\"RPC\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"antorchard\",\"taskType\":\"" + taskType + "\"}]";
+        String taskTypeRandom = taskType + System.currentTimeMillis() + RandomUtil.getRandomString(8);
+        String requestData = "[{\"outBizNo\":\"" + taskTypeRandom + "\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"antorchard\",\"taskType\":\"" + taskType + "\"}]";
         return ApplicationHook.requestString("com.alipay.antieptask.finishTaskantorchard", requestData);
+    }
+
+    /**
+     * tb 形 finishTaskantorchard（金豆/矿工/财运签执行器 tb [90] 行 436–508）：
+     * body = finishBusinessInfo.bizType + outBizNo(userId+时间戳) + X(bizType)。
+     * bizType 只取 'MASTER' / 'ZHIMA'（pa 循环变量；'babafarm' 只是 X 的 source 默认值，
+     * 从未作为 tb 的 arg1 出现）。
+     */
+    public static String finishTaskantorchardTb(String taskType, String sceneCode, String bizType) {
+        String userId = UserIdMap.getCurrentUid();
+        String requestData = "[{\"finishBusinessInfo\":{\"bizType\":\"" + bizType + "\"},\"outBizNo\":\"" + userId + System.currentTimeMillis() + "\",\"sceneCode\":\"" + sceneCode + "\",\"taskType\":\"" + taskType + "\",\"bizType\":\"" + bizType + "\",\"source\":\"babafarm\",\"version\":\"20260901.01\"}]";
+        return ApplicationHook.requestString("com.alipay.antieptask.finishTaskantorchard", requestData);
+    }
+
+    /**
+     * TAB3 prize.trigger（XR U [61] 行 261–306）：除 contentId=taskId 外全写死。
+     */
+    public static String prizeTrigger(String taskId) {
+        String args = "[{\"activityType\":\"antorchard\",\"seriesId\":\"\",\"contentId\":\"" + taskId + "\"}]";
+        return ApplicationHook.requestString("alipay.content.cntactivitymodule.activity.prize.trigger", args);
+    }
+
+    /**
+     * adtask task.finish（xa [69] 与 tb-spmExtend [90] 行 125–204 共用）：
+     * bizId 取广告活动 id，extendInfo 由调用方按 XR 传——xa 传
+     * {@code {"multiStageRewardCount":"1"}}，tb-spmExtend 传 {@code {}}。
+     */
+    public static String adtaskTaskFinish(String bizId, String extendInfoJson) {
+        String args = "[{\"bizId\":\"" + bizId + "\",\"extendInfo\":" + extendInfoJson + "}]";
+        return ApplicationHook.requestString("com.alipay.adtask.biz.mobilegw.service.task.finish", args);
+    }
+
+    /**
+     * Ga：orchardIndexDelivery（XR [79] + 午夜抓包实证：inTeam/teamType 等全写死，F() 默认）。
+     */
+    public static String orchardIndexDelivery() {
+        String args = "[{\"commonDegradeResult\":{\"deviceLevel\":\"high\",\"resultReason\":0,\"resultType\":0},\"enableTeamType\":[\"team\"],\"inTeam\":true,\"teamPositionSwitch\":true,\"teamType\":\"team\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_commonapp\",\"version\":\"20261022.01\"}]";
+        return ApplicationHook.requestString("com.alipay.antorchard.orchardIndexDelivery", args);
+    }
+
+    /**
+     * Ha：indexFeeds（XR [113] + 午夜抓包实证：pageNum 运行时，resultType=0，F() 默认）。
+     */
+    public static String indexFeeds(int pageNum) {
+        String args = "[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_commonapp\",\"version\":\"20261022.01\",\"pageNum\":" + pageNum + ",\"resultType\":0}]";
+        return ApplicationHook.requestString("com.alipay.antorchard.indexFeeds", args);
+    }
+
+    /**
+     * Fa：orchardLazyIndex（XR [114] + 午夜抓包实证：appMode/currentPlantScene/diversionSource/
+     * hasWaitExchange 全写死，F() 默认）。
+     */
+    public static String orchardLazyIndex() {
+        String args = "[{\"appMode\":\"normal\",\"canAddHome\":true,\"currentPlantScene\":\"main\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_commonapp\",\"version\":\"20261022.01\",\"diversionSource\":\"DEFAULT\",\"hasWaitExchange\":true}]";
+        return ApplicationHook.requestString("com.alipay.antorchard.orchardLazyIndex", args);
+    }
+
+    /**
+     * 悬浮球 consult（GameTask.js ib [416]）：body = {"passThrough": &lt;解码后的 JSON 对象&gt;,
+     * "source": chInfo}。passThrough 由调用方把 URL 里的 channelTaskPassThrough 解码后原样传入。
+     */
+    public static String floatingBallConsult(String passThroughJson, String chInfo) {
+        try {
+            JSONObject args = new JSONObject();
+            args.put("passThrough", new JSONObject(passThroughJson));
+            args.put("source", chInfo == null ? "" : chInfo);
+            return ApplicationHook.requestString(
+                    "com.alipay.gamecenteruprod.biz.rpc.channeltask.floatingball.consult",
+                    new JSONArray().put(args).toString());
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 悬浮球 complete（GameTask.js ib [416]）：与 consult 同体；仅当 consult 响应里有
+     * data.floatingBallVO 时才调。
+     */
+    public static String floatingBallComplete(String passThroughJson, String chInfo) {
+        try {
+            JSONObject args = new JSONObject();
+            args.put("passThrough", new JSONObject(passThroughJson));
+            args.put("source", chInfo == null ? "" : chInfo);
+            return ApplicationHook.requestString(
+                    "com.alipay.gamecenteruprod.biz.rpc.channeltask.floatingball.complete",
+                    new JSONArray().put(args).toString());
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /**
