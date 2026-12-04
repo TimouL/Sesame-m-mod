@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1902" to listOf(
+        "农场广告里的任务补上了：以前 refinedOperation 拉回的清单里，带 taskInfo 的任务型广告（比如玩闯关挪挪车30秒、玩小游戏30秒得肥料，各 1000g）直接被跳过，XR 是当场做掉的；现在每轮按 XR 的 Ca 分支跑一遍，任务来了就走 U 分发（这两个都是直接调 finishTask 完成的）。另修了一个大小写问题：XR 的时长判断认大写 S（30S 也算“玩30秒”），mod 以前只认小写 s，带 30S 的任务走错了分支。注意：Ca 的任务不走内联领奖（XR 原样就是这样，奖金在 finishTask 响应里直接给了），完成行还是照常记。另含 0.1901 的全部内容，装 0.1902 即可"
+    ),
     "0.1901" to listOf(
         "农场子场景活动（Ba）接通：以前查询子场景活动的代码在 run() 里根本没人调，落叶肥料从来没领过；现在每轮按 XR 的顺序跑一遍——许愿、落叶、七日礼包都按状态分发。落叶是去森林领的（活动Id写死 antorchard_defoliation），有就领、记“农场落叶+Xg”。另修了一个参数错位 bug：以前把 \"WISH\" 当成树等级发给了服务端，现在传真实树等级（首轮 1）。七日礼包那支以前就从 orchardIndex 走了，现在 Ba 里也按 XR 的分支跑，两边用同一个已领标记，不会重复领。营地接管那支 XR 里没有，mod 现有的处理先不动。另含 0.1900 的全部内容，装 0.1901 即可"
     ),

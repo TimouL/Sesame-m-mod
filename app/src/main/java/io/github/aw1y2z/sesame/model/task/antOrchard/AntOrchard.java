@@ -264,8 +264,9 @@ public class AntOrchard extends ModelTask {
     private static final Set<String> GOLDENBEAN_TASK_TYPES = new HashSet<>(Arrays.asList(
             "GOLDEN_BEAN_TASK_YUEBAO", "GOLDEN_BEAN_TASK_XIANXIAZHIFU", "FORTUNE_DRAW_KUAISHOU_PLUS",
             "GOLDEN_BEAN_TASK_XIANSHANGZHIFU", "GOLDEN_BEAN_TASK_CHANGYONGFANGWEN", "GOLDEN_BEAN_TASK_ZHUHUDNG"));
-    /** 时长类判定：taskId 含数字+秒/s/分钟/min（U 行 182、Bb 行 240、tb 行 342 三处一致）。 */
-    private static final Pattern DURATION_PATTERN = Pattern.compile("\\d+(秒|s|分钟|min)");
+    /** 时长类判定：taskId 含数字+秒/s/分钟/min（U 行 182、Bb 行 240、tb 行 342 三处一致）。
+     * 0.1902：加 CASE_INSENSITIVE——XR 的正则匹配 "30S"（SFLB 任务抓包证实）。 */
+    private static final Pattern DURATION_PATTERN = Pattern.compile("\\d+(秒|s|分钟|min)", Pattern.CASE_INSENSITIVE);
     /** 游戏类跳过 finish 的时长后缀：taskType 含 _数字+s/min（Bb 行 240、tb 行 342）。 */
     private static final Pattern GAME_DURATION_PATTERN = Pattern.compile("_\\d+(s|min)");
 
@@ -438,6 +439,14 @@ public class AntOrchard extends ModelTask {
             // 完成游戏时长任务: 极速模拟游玩悬浮球游戏领肥料
             if (receiveOrchardGameStay.getValue()) {
                 AntOrchardGameStayTask.execute();
+            }
+
+            // 0.1902 P0-2：Ca [67] taskInfo 分支——广告清单里的任务型广告当场做掉
+            // （XR ra 顺序里 Ca 在 xlight 拿卡之前；mod 的 Ca 任务分支不经过
+            // xlightFertilizer / xlightFertilizer1000 的 verifiedToday 入口守卫，
+            // 与主清单同一 orchardListTask 开关，无新增开关）。
+            if (orchardListTask.getValue()) {
+                executeXlightTaskInfoTasks();
             }
 
             // 活动肥料（500 任务）：xlight 拿肥料，每会话三张卡全 finish
@@ -724,6 +733,186 @@ public class AntOrchard extends ModelTask {
             Log.err(TAG, "xlightAdsViaRefinedOperation err:", t);
         }
         return ads;
+    }
+
+    /**
+     * 0.1902 P0-2：XR Ca [67] 的 taskInfo 分支——refinedOperation 取任务型广告。
+     * 与 {@link #xlightAdsViaRefinedOperation} 同形状（每 actionId 最多 2 次迭代，
+     * contentList 顶层或 data 下，bizExtInfo 对象或 JSON 串），但收集的是
+     * bizExtInfo.taskInfo（H [115] 式解析：字符串 → JSON.parse，非字符串原样，
+     * 空值/解析失败跳过），返回解析后的任务对象列表（不去重——去重由调用方按 XR 的 h
+     * 集合在执行时做，成功才记入）。
+     */
+    private List<JSONObject> xlightTaskInfoViaRefinedOperation(String actionId) {
+        List<JSONObject> tasks = new ArrayList<>();
+        try {
+            for (int iter = 0; iter < 2; iter++) {
+                String res = AntOrchardRpcCall.refinedOperation(actionId);
+                if (res == null || res.isEmpty()) {
+                    break;
+                }
+                JSONObject jo = new JSONObject(res);
+                JSONArray contentList = jo.optJSONArray("contentList");
+                if (contentList == null) {
+                    JSONObject data = jo.optJSONObject("data");
+                    if (data != null) {
+                        contentList = data.optJSONArray("contentList");
+                    }
+                }
+                if (contentList == null || contentList.length() == 0) {
+                    break;
+                }
+                for (int i = 0; i < contentList.length(); i++) {
+                    JSONObject item = contentList.optJSONObject(i);
+                    if (item == null) {
+                        continue;
+                    }
+                    JSONObject bizExtInfo = item.optJSONObject("bizExtInfo");
+                    if (bizExtInfo == null) {
+                        String bizExtStr = item.optString("bizExtInfo", "");
+                        if (!bizExtStr.isEmpty()) {
+                            try {
+                                bizExtInfo = new JSONObject(bizExtStr);
+                            } catch (Throwable ignored) {
+                                continue;
+                            }
+                        }
+                    }
+                    if (bizExtInfo == null || !bizExtInfo.has("taskInfo")) {
+                        continue;
+                    }
+                    // H [115]：taskInfo 是 JSON 字符串（抓包证实）；非字符串原样返回；空值 → null。
+                    Object taskInfo = bizExtInfo.opt("taskInfo");
+                    JSONObject task = null;
+                    if (taskInfo instanceof JSONObject) {
+                        task = (JSONObject) taskInfo;
+                    } else if (taskInfo instanceof String) {
+                        String s = ((String) taskInfo).trim();
+                        if (!s.isEmpty()) {
+                            try {
+                                task = new JSONObject(s);
+                            } catch (Throwable ignored) {
+                                task = null;
+                            }
+                        }
+                    }
+                    if (task != null) {
+                        tasks.add(task);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "xlightTaskInfoViaRefinedOperation err:", t);
+        }
+        return tasks;
+    }
+
+    /**
+     * 0.1902 P0-2：XR U [61] 的标题回落链（日志标题用）。
+     * tdc.title → task.gameTitle → tdc.floatBallConfig.floatBallText
+     * → bizInfo.floatBallConfig.floatBallText → tdc.completeBtn → "任务"。
+     * 实测：CGNNC 有 tdc.title「玩闯关挪挪车30s」；NCDDP 无 title，tdc 与 bizInfo
+     * 的 floatBallText 均为「玩小游戏30s得肥料」，与 XR farm.log 的完成行一致。
+     */
+    private static String resolveXlightTaskTitle(JSONObject task) {
+        JSONObject tdc = task.optJSONObject("taskDisplayConfig");
+        if (tdc != null) {
+            String title = tdc.optString("title", "");
+            if (!title.isEmpty()) {
+                return title;
+            }
+        }
+        String gameTitle = task.optString("gameTitle", "");
+        if (!gameTitle.isEmpty()) {
+            return gameTitle;
+        }
+        if (tdc != null) {
+            JSONObject fb = tdc.optJSONObject("floatBallConfig");
+            if (fb != null) {
+                String text = fb.optString("floatBallText", "");
+                if (!text.isEmpty()) {
+                    return text;
+                }
+            }
+        }
+        JSONObject bizInfo = task.optJSONObject("bizInfo");
+        if (bizInfo != null) {
+            JSONObject fb = bizInfo.optJSONObject("floatBallConfig");
+            if (fb != null) {
+                String text = fb.optString("floatBallText", "");
+                if (!text.isEmpty()) {
+                    return text;
+                }
+            }
+        }
+        if (tdc != null) {
+            String btn = tdc.optString("completeBtn", "");
+            if (!btn.isEmpty()) {
+                return btn;
+            }
+        }
+        return "任务";
+    }
+
+    /**
+     * 0.1902 P0-2：XR Ca [67] 的 taskInfo 分支——广告清单里的任务型广告当场做掉。
+     * <p>每 actionId 一个 h 集合（成功才记入，与 XR 一致）；任务对象直接调
+     * {@link #finishOrchardTaskInner}，不走 {@link #finishOrchardTask}——
+     * Ca 调 U 传的是 false（反汇编 Ca 偏移 336–338：push_1; lnot; call2，
+     * 即 U(n, false)），U 跳过 triggerTbTask 内联领奖（抓包佐证：SFLB 两任务
+     * 只有 finishTask，0 条 triggerTbTask；完成行与 finishTask 同毫秒）。
+     * 奖金来自 finishTask 自身的 finishAwardResultVO（deltaAwardCount 1000g）。
+     * <p>计数：每尝试一个任务计 roundTasks++；成功计 roundSuccess++、
+     * roundManure += confAwardCount（回落 awardCount），并打 XR U 式完成行
+     * 「完成[标题]+Ng」（无克数时后缀为 tdc.desc）。成功打当日标记。
+     * 失败：从 pendingVerifyTasks / gameReportedThisRound 里摘掉——这些任务从不
+     * 在主清单出现，verifyDetailed 会把“不在列表”当成已完成而误确认；失败在 XR
+     * 里就是什么也不做（不拉黑、不待核对），下轮清单里还在就再试。
+     * <p>不经过 xlightFertilizer / xlightFertilizer1000 的 70000/SFLBQFDC
+     * verifiedToday 入口守卫——XR 的 Ca 没有整方法守卫，任务分支每轮都跑。
+     */
+    private void executeXlightTaskInfoTasks() {
+        try {
+            for (String actionId : XLIGHT_REFINED_ACTION_IDS) {
+                List<JSONObject> tasks = xlightTaskInfoViaRefinedOperation(actionId);
+                if (tasks.isEmpty()) {
+                    continue;
+                }
+                Set<String> done = new HashSet<>();
+                for (JSONObject task : tasks) {
+                    String taskId = task.optString("taskId", "");
+                    if (taskId.isEmpty() || done.contains(taskId)) {
+                        continue;
+                    }
+                    String title = resolveXlightTaskTitle(task);
+                    if (AntOrchardTaskList.getValue().contains(title)) {
+                        Log.farm("肥料任务⏭️跳过[" + title + "]#黑名单任务，Ca taskInfo 分支不做");
+                        continue;
+                    }
+                    roundTasks++;
+                    boolean ok = finishOrchardTaskInner(task, title, taskId);
+                    pendingVerifyTasks.remove(taskId);
+                    gameReportedThisRound.remove(taskId);
+                    if (ok) {
+                        done.add(taskId);
+                        int awardCount = task.has("confAwardCount")
+                                ? task.optInt("confAwardCount", 0) : task.optInt("awardCount", 0);
+                        TaskAlternative.markVerifiedToday(taskId);
+                        if (awardCount > 0) {
+                            Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "g");
+                            roundManure += awardCount;
+                        } else {
+                            JSONObject tdc = task.optJSONObject("taskDisplayConfig");
+                            String desc = tdc != null ? tdc.optString("desc", "") : "";
+                            Log.farm("肥料任务🎖️完成[" + title + desc + "]");
+                        }
+                        roundSuccess++;
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "executeXlightTaskInfoTasks err:", t);
+        }
     }
 
     /**
