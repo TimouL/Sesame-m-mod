@@ -555,11 +555,24 @@ public class HandleTaskCall {
      * <p>返回原始响应 JSONObject；XR 的「仅 success 且 taskStatus=='FINISHED' 才返回任务」
      * 语义由调用方判定——庄园 attemptFarmTask 需区分 RETRY / UNSUPPORTED / UNABLE，
      * 不能只拿一个 null。交易类任务由 TaskAlternative.request 内 isTransactionTask 拦截。
-     * <p>排除表 m：XR fn [2] 闭包引用的 m 在模块初始化 fn [4] 里未赋值，无法抠出内容，
-     * 故不设排除表；如将来抓到 m 的内容再补。
+     * <p>排除表 m：XR fn [2] 闭包引用的 m 在旧版模块初始化 fn [4] 里未赋值，无法抠出内容，
+     * 故 0.1891 未设排除表；**0.1903 按新版 AlipayThirdJumpTask.js fn [4] 逐字补 15 值表**
+     * （{@code _APP__0fae82ac.dis.txt} L26），bizKey 在表里直接返空对象、不发包。
      */
+    private static final java.util.Set<String> DO_FARM_TASK_EXCLUDE = new java.util.HashSet<>(
+            java.util.Arrays.asList(
+                    "FOREST_CONTINUOUS_COLLECT_ENERGY_7", "2026cc_1000lyb_A&h", "ANTFARM_pay_6",
+                    "20260525_chouchoulechoukuan2", "IP_chouchoule_juankuan", "HEART_DONATE",
+                    "HEART_DONATION_ADVANCED_FOOD_V2", "MYZY_pay_xjsl_xddq", "monthlyCard",
+                    "SHANGOU_xiadan", "SHOUQIANMA_DN260828", "OFFLINE_PAY",
+                    "FAMILY_TREAD_MALL", "GREETING", "TREAT"));
+
     public static JSONObject doFarmTask(String bizKey, String taskSceneCode) {
         try {
+            if (bizKey != null && DO_FARM_TASK_EXCLUDE.contains(bizKey)) {
+                Log.farm("doFarmTask⏭️跳过[" + bizKey + "]#在 XR 排除表 m 里");
+                return new JSONObject();
+            }
             return new JSONObject(TaskAlternative.request(bizKey, taskSceneCode, TaskAlternative.DEFAULT_VERSION));
         } catch (Throwable t) {
             Log.err(TAG, "doFarmTask err:", t);

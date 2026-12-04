@@ -332,9 +332,12 @@ public class AntOrchardRpcCall {
 
     /**
      * 农场抽抽乐-领取任务奖励（与 {@link #receiveTaskAwardantorchard} 区分：抽抽乐场景无 awardCountForReceive 字段）
+     * <p>0.1903 P0-3：体补 {@code extend.appMode}（抓包：XR 第二清单领奖包体含此字段）；
+     * taskType 先做引号转义（XR Bb [110] 的 replace(/"/g, '\\"')，本方法拼字符串体）。
      */
     public static String receiveDrawTaskAwardantorchard(String sceneCode, String taskType) {
-        String args = "[{\"ignoreLimit\":true,\"requestType\":\"RPC\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"antorchard\",\"taskType\":\"" + taskType + "\"}]";
+        String escapedTaskType = taskType == null ? "" : taskType.replace("\"", "\\\"");
+        String args = "[{\"extend\":{\"appMode\":\"normal\"},\"ignoreLimit\":true,\"requestType\":\"RPC\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"antorchard\",\"taskType\":\"" + escapedTaskType + "\"}]";
         return ApplicationHook.requestString("com.alipay.antieptask.receiveTaskAwardantorchard", args);
     }
 
@@ -363,8 +366,11 @@ public class AntOrchardRpcCall {
      * 两条腿记同一行、runtime log 无记录，无法归因；以 XR 实证为准对齐。
      */
     public static String finishTaskantorchard(String taskType, String sceneCode) {
-        String taskTypeRandom = taskType + System.currentTimeMillis() + RandomUtil.getRandomString(8);
-        String requestData = "[{\"outBizNo\":\"" + taskTypeRandom + "\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"antorchard\",\"taskType\":\"" + taskType + "\"}]";
+        // 0.1903 P0-3：XR Bb [110] 先对 taskType 做引号转义（replace(/"/g, '\\"')），
+        // 再拼进字符串体（outBizNo 与 taskType 两处都用转义后的值）。
+        String escapedTaskType = taskType == null ? "" : taskType.replace("\"", "\\\"");
+        String taskTypeRandom = escapedTaskType + System.currentTimeMillis() + RandomUtil.getRandomString(8);
+        String requestData = "[{\"outBizNo\":\"" + taskTypeRandom + "\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"antorchard\",\"taskType\":\"" + escapedTaskType + "\"}]";
         return ApplicationHook.requestString("com.alipay.antieptask.finishTaskantorchard", requestData);
     }
 
