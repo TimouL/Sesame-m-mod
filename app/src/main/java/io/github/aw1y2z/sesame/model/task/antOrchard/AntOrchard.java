@@ -455,6 +455,15 @@ public class AntOrchard extends ModelTask {
                 xlightFertilizerExpand();
             }
 
+            // 0.1901 P0-1：Ba [65]——子场景活动（XR ra 顺序：Aa 之后、Ca 之前；mod 的 Ca
+            // 在 Aa 之前，故 Ba 接在 Aa 之后，为当前顺序下最接近 XR 的位置）。WISH /
+            // DEFOLIATION / LOTTERY_PLUS 按 Ba 分发；BATTLE / HELP_FARMER /
+            // LIMITED_TIME_CHALLENGE 按 XR 无分支；CAMP_TAKEOVER 现有处理保留。
+            // 与主清单同一 orchardListTask 开关，无新增开关。
+            if (orchardListTask.getValue()) {
+                querySubplotsActivity();
+            }
+
             // 0.1869④：本轮汇总（只在农场任务开关开着时写，任务轮才有汇总意义）
             if (orchardListTask.getValue()) {
                 logRoundSummary();
@@ -4708,31 +4717,101 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
-     * 查询子场景活动（许愿、营地接管等）
+     * 0.1901 P0-1：Ba [65]——子场景活动入口（XR ra 顺序：Aa 之后、Ca 之前）。
+     * 查询全部 7 类活动并按 activityType 分发。WISH FINISHED 时按 XR 递归重查全表。
+     * 注意：0.1901 之前本方法取 activityType 参数、却原样传给 RpcCall 当 treeLevel
+     * （拼成 treeLevel:"WISH" 的参数错位 bug），现已改为无参、treeLevel 传当前树等级。
      */
-    private void querySubplotsActivity(String activityType) {
+    private void querySubplotsActivity() {
         try {
-            String result = AntOrchardRpcCall.querySubplotsActivity(activityType);
+            // U-3：treeLevel 取当前树等级（首轮 1）；treeStageLevel 在 checkOrchardOpen
+            // 的 handleTaobaoData 里已解析（无树/未解析时为 0，取 1）。
+            int level = treeStageLevel > 0 ? treeStageLevel : 1;
+            String result = AntOrchardRpcCall.querySubplotsActivity(String.valueOf(level));
             JSONObject jo = new JSONObject(result);
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 return;
             }
 
-            JSONArray activityList = jo.getJSONArray("subplotsActivityList");
+            JSONArray activityList = jo.optJSONArray("subplotsActivityList");
+            if (activityList == null) {
+                return;
+            }
             for (int i = 0; i < activityList.length(); i++) {
-                JSONObject activity = activityList.getJSONObject(i);
-                if (!activityType.equals(activity.getString("activityType"))) {
+                JSONObject activity = activityList.optJSONObject(i);
+                if (activity == null) {
                     continue;
                 }
-
-                if ("WISH".equals(activityType)) {
+                String type = activity.optString("activityType", "");
+                if ("WISH".equals(type)) {
                     handleWishActivity(activity);
-                } else if ("CAMP_TAKEOVER".equals(activityType)) {
+                } else if ("DEFOLIATION".equals(type)) {
+                    handleDefoliationActivity(activity);
+                } else if ("LOTTERY_PLUS".equals(type)) {
+                    handleLotteryPlusActivity(activity);
+                } else if ("CAMP_TAKEOVER".equals(type)) {
+                    // 0.1901：XR 的 Ba 不处理 CAMP_TAKEOVER（U-25）；mod 现有处理保留，不动。
                     handleCampTakeoverActivity(activity);
                 }
+                // BATTLE / HELP_FARMER / LIMITED_TIME_CHALLENGE：XR 的 Ba 无分支，直接跳过。
             }
         } catch (Throwable t) {
             Log.err(TAG, "querySubplotsActivity err:", t);
+        }
+    }
+
+    /**
+     * 0.1901 P0-1：DEFOLIATION 落叶（Ba [65] 偏移 773–921）。
+     * extend.convertManureStatus 为真 → triggerSubplotsActivity（activityId 写死
+     * "antorchard_defoliation"，无 optionKey，source "senlinluoye"），响应 extend 取
+     * manureCount 记“农场落叶+Ng”。
+     */
+    private void handleDefoliationActivity(JSONObject activity) {
+        try {
+            JSONObject extend = new JSONObject(activity.optString("extend", "{}"));
+            if (!extend.optBoolean("convertManureStatus", false)) {
+                return;
+            }
+            String result = AntOrchardRpcCall.triggerSubplotsActivityDefoliation();
+            JSONObject jo = new JSONObject(result);
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return;
+            }
+            JSONObject respExtend = jo.optJSONObject("extend");
+            if (respExtend == null) {
+                respExtend = new JSONObject(jo.optString("extend", "{}"));
+            }
+            int manure = respExtend.optInt("manureCount", 0);
+            if (manure > 0) {
+                Log.farm("农场落叶+" + manure + "g");
+                roundManure += manure;
+                roundSuccess++;
+                roundTasks++;
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "handleDefoliationActivity err:", t);
+        }
+    }
+
+    /**
+     * 0.1901 P0-1：LOTTERY_PLUS 七日礼包（Ba [65] 偏移 368–772）。
+     * extend.endTime 为未来时间戳才继续（XR 门控）；其余逻辑复用现有 drawLotteryPlus
+     *（extend 含 itemId 与 userSevenDaysGiftsItem，与其入参 shape 一致）。
+     * 与 checkOrchardOpen 处的 drawLotteryPlus 调用幂等（当日标记 + received 检查）。
+     */
+    private void handleLotteryPlusActivity(JSONObject activity) {
+        try {
+            JSONObject extend = new JSONObject(activity.optString("extend", "{}"));
+            long endTime = extend.optLong("endTime", 0);
+            if (endTime <= 0 || endTime < System.currentTimeMillis()) {
+                return;
+            }
+            if (!extend.has("itemId") || !extend.has("userSevenDaysGiftsItem")) {
+                return;
+            }
+            drawLotteryPlus(extend);
+        } catch (Throwable t) {
+            Log.err(TAG, "handleLotteryPlusActivity err:", t);
         }
     }
 
@@ -4751,7 +4830,7 @@ public class AntOrchard extends ModelTask {
                 if (MessageUtil.checkResultCode(TAG, jo)) {
                     int amount = jo.getInt("amount");
                     Log.farm("农场许愿✨完成承诺#获得[" + amount + "g肥料]");
-                    querySubplotsActivity("WISH"); // 重新查询状态
+                    querySubplotsActivity(); // 重新查询状态（0.1901：XR 的 Ba 递归，重查全表）
                 }
                 return;
             }
@@ -4822,7 +4901,7 @@ public class AntOrchard extends ModelTask {
             if ("TO_DO_TASK".equals(status)) {
                 JSONArray tasks = currentInfo.getJSONArray("taskList");
                 handleTaskList(tasks);
-                querySubplotsActivity("CAMP_TAKEOVER"); // 重新查询状态
+                querySubplotsActivity(); // 重新查询状态（0.1901：XR 的 Ba 递归，重查全表）
             }
         } catch (Throwable t) {
             Log.err(TAG, "handleCampTakeoverActivity err:", t);

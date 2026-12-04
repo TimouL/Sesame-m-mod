@@ -47,8 +47,18 @@ public class AntOrchardRpcCall {
         return ApplicationHook.requestString("com.alipay.antorchard.extraInfoSet", "[{\"bizCode\":\"fertilizerPacket\",\"bizParam\":{\"action\":\"queryCollectFertilizerPacket\"},\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
     }
 
+    /* 0.1901 P0-1：Ba [65] 查询报文——activityType 补为 XR 的 7 项（原 5 项缺
+     * LIMITED_TIME_CHALLENGE 与 LOTTERY_PLUS）；treeLevel 参数由调用方传当前树等级
+     * （首轮 1，U-3）。source/version 不动，P0-4 再统一。 */
     public static String querySubplotsActivity(String treeLevel) {
-        return ApplicationHook.requestString("com.alipay.antorchard.querySubplotsActivity", "[{\"activityType\":[\"WISH\",\"BATTLE\",\"HELP_FARMER\",\"DEFOLIATION\",\"CAMP_TAKEOVER\"],\"inHomepage\":false,\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\"," + "\"source" + "\":\"ch_appcenter__chsub_9patch\",\"treeLevel\":\"" + treeLevel + "\",\"version\":\"" + VERSION + "\"}]");
+        return ApplicationHook.requestString("com.alipay.antorchard.querySubplotsActivity", "[{\"activityType\":[\"WISH\",\"BATTLE\",\"HELP_FARMER\",\"DEFOLIATION\",\"CAMP_TAKEOVER\",\"LIMITED_TIME_CHALLENGE\",\"LOTTERY_PLUS\"],\"inHomepage\":false,\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\"," + "\"source" + "\":\"ch_appcenter__chsub_9patch\",\"treeLevel\":\"" + treeLevel + "\",\"version\":\"" + VERSION + "\"}]");
+    }
+
+    /* 0.1901 P0-1：Ba [65] DEFOLIATION 分支——activityId 写死 "antorchard_defoliation"，
+     * 无 optionKey 字段，source "senlinluoye"（XR 的 F(undefined, "senlinluoye")；
+     * 这是该分支的逐调用值，不是全局 F 缺省的改动）。version 仍用 VERSION 常量，P0-4 再统一。 */
+    public static String triggerSubplotsActivityDefoliation() {
+        return ApplicationHook.requestString("com.alipay.antorchard.triggerSubplotsActivity", "[{\"activityId\":\"antorchard_defoliation\",\"activityType\":\"DEFOLIATION\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"senlinluoye\",\"version\":\"" + VERSION + "\"}]");
     }
 
     public static String triggerSubplotsActivity(String activityId, String activityType, String optionKey) {
