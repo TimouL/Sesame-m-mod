@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1896" to listOf(
+        "农场逛助农好货得肥料：天猫 H5 浏览任务（15 秒得 100 肥料），XR 的四段全堵死、XR 也从没做过它（农场脚本里根本没有淘宝任务的处理）。现在按点淘的先例直调 finishTask（方法取自 XR，参数是任务实值），服务端认就完成、不认就下轮再试、永不拉黑。另含 0.1895 的全部内容，装 0.1896 即可"
+    ),
     "0.1895" to listOf(
         "农场 4 个逛一逛任务修好：①逛一逛支付宝会员——0.1886 的庄园拦截把农场任务自己的 ANTFARM_ORCHARD_* 也静默跳过了（日志里完全没行），现在只拦不含 ORCHARD 的真庄园任务，会员放行后走 TRIGGER 的 finishTask（XR 抓包证实服务端认，+100g）。②逛支付宝金豆夺宝、逛一逛芝麻金豆——它俩不是进度任务，金豆 side effect 翻不了（只有攒3000豆是进度任务，11:52 轮已翻+1000g）；12-04 它俩的 actionType 从 TRIGGER 变 VISIT，通用四段全堵死，现在直调 finishTask（金豆夺宝有 XR 抓包证明服务端认，+300g；芝麻金豆同页同型类推），失败不拉黑、下轮再试。③逛一逛点淘——同样是前缀拦截误杀；放行后 handleTask 与 queryCallAppSchema 两条路都已证实走不通（链接无场景码、服务端不给 token），改走直调 finishTask，失败不拉黑。另含 0.1894 的全部内容，装 0.1895 即可"
     ),

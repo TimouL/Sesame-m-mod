@@ -233,10 +233,22 @@ public class AntOrchard extends ModelTask {
      * 均已证实走不通（URL 无 sceneCode；queryCallAppSchema(ANTFARM_ORCHARD_TASK_V2)
      * success=false、无 token，2026-12-04 只读查询证实）；finishTask 是 XR 的
      * 浏览任务完成法，无直接证据，失败则下轮再试、永不拉黑。
+     * 0.1896：逛助农好货得肥料 "104322"：VISIT，天猫 H5（pages.tmall.com），
+     * tdcType=other，taskPlantType=TAOBAO，sceneCode 字段="10021"（淘宝侧 sceneId，
+     * 非农场 sceneCode），taskId 为数字型淘宝 deliveryId。全量 JSON 见
+     * logs-1204-0022/query-zhunong-result.txt（desc「浏览15秒助农专场，得100肥料」）。
+     * 证据等级：<b>无 XR 直接证据</b>——XR 的 AntOrchard.js 全文无 taobaoTaskParams/
+     * 10021/TAOBAO 处理；XR 全部 finishTask 包里 0 次出现 104322/"10021"；
+     * XR farm.log 0 条「助农好货」完成记录；今日清单里 2 个 TAOBAO 任务（104322、
+     * 58298）全部 TODO、0 个已完成。直调 finishTask 是 XR 自身的浏览任务完成法
+     * （kb [63]），参数是任务实值（sceneCode=10021、taskType=104322），按 0.1895
+     * 点淘的先例加入本表：服务端接受即完成，拒绝（400000040 等）则下轮再试、
+     * 永不拉黑，届时定论为「做不了」。注意：本任务的 sceneCode 与金豆夺宝等不同
+     * （10021 是淘宝侧 sceneId，非 ANTFARM_ORCHARD_TASK_V2），类推强度低于点淘。
      */
     private static final Set<String> KB_VISIT_FINISH_TASK_IDS = new HashSet<>(Arrays.asList(
             "ORCHARD_NORMAL_JINDOUDUOBAO", "ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU_NEW",
-            "ANTFARM_ORCHARD_NORMAL_DIANTAO_CH"));
+            "ANTFARM_ORCHARD_NORMAL_DIANTAO_CH", "104322"));
     private static final String ORCHARD_NORMAL_TAB3 = "ORCHARD_NORMAL_TAB3";
     private static final String DENGHUO_ORDER_GROUP = "DENGHUO_ORDER";
     private static final Set<String> GOLDENBEAN_TASK_TYPES = new HashSet<>(Arrays.asList(
