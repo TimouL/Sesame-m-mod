@@ -276,11 +276,32 @@ public class AntOrchardRpcCall {
         return ApplicationHook.requestString("com.alipay.antorchard.smashedGoldenEgg", "[{\"batchSmashCount\":" + batchSmashCount + ",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_commonapp\",\"version\":\"20261022.01\"}]");
     }
 
-    /* 助力好友 */
-    public static String achieveBeShareP2P(String friendUserId) {
-        String shareId = Base64.encodeToString((friendUserId + "-" + RandomUtil.getRandom(5) + "ANTFARM_ORCHARD_SHARE_P2P").getBytes(), Base64.NO_WRAP);
-        String args = "[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM_ORCHARD_SHARE_P2P\",\"shareId\":\"" + shareId + "\",\"source\":\"share\"}]";
+    /* 0.1905 P0-5：P2P 互助框架——XR AntOrchard.js [0] extract + [1] invoke + [5] fetchCode。
+     * [0]：code = 已有 shareId，否则 Base64(userId + RandomUtil.getRandomString(5)
+     * + 'ANTFARM_ORCHARD_SHARE_P2P')（无分隔符；mod 的同名 getRandomString 是 [a-z0-9] 5 位，
+     * 旧实现用的 getRandom 纯数字 + "-" 是错的）。
+     * [1]：requestStringAll('com.alipay.antiep.achieveBeShareP2P',
+     * '"requestType":"RPC","sceneCode":"ANTFARM_ORCHARD_SHARE_P2P","shareId":"<code>",
+     * "source":"ANTFARM_ORCHARD","systemType":"android","version":"0.1.2407011521.59"',
+     * executeIntervalInt*2)。第三参未传：U-13 未证实（值与语义都不明），mod 的
+     * requestString 重载是 (tryCount, retryInterval) 两参、无单 interval 参可对，
+     * 按现有 mod 用法走 2 参调用（见 spec-0.1905 §6）。
+     * [5]：shareP2P 体就是 F('ANTFARM_ORCHARD_SHARE_P2P')（NORMAL + 该 sceneCode +
+     * commonapp + 20261022.01），无业务字段、无第三参。 */
+    public static String p2pShareCode(String userId, String existingShareId) {
+        if (existingShareId != null && !existingShareId.isEmpty()) {
+            return existingShareId;
+        }
+        return Base64.encodeToString((userId + RandomUtil.getRandomString(5) + "ANTFARM_ORCHARD_SHARE_P2P").getBytes(), Base64.NO_WRAP);
+    }
+
+    public static String achieveBeShareP2P(String shareId) {
+        String args = "[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM_ORCHARD_SHARE_P2P\",\"shareId\":\"" + shareId + "\",\"source\":\"ANTFARM_ORCHARD\",\"systemType\":\"android\",\"version\":\"0.1.2407011521.59\"}]";
         return ApplicationHook.requestString("com.alipay.antiep.achieveBeShareP2P", args);
+    }
+
+    public static String shareP2P() {
+        return ApplicationHook.requestString("com.alipay.antiep.shareP2P", "[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM_ORCHARD_SHARE_P2P\",\"source\":\"ch_appcenter__chsub_commonapp\",\"version\":\"20261022.01\"}]");
     }
 
     /* 0.1904 P0-4：W [81]——'"plantScene": "' + scene + '",' + F() 缺省

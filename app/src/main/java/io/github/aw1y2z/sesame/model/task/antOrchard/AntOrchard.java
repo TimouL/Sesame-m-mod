@@ -173,6 +173,23 @@ public class AntOrchard extends ModelTask {
     /** 兑换页无可兑换商品时的默认 petId（XR sa [35] 写死）。 */
     private static final String EXCHANGE_DEFAULT_PET_ID = "111235894000";
 
+    /* ============ P2P 互助框架（0.1905，XR AntOrchard.js [0]–[6] + AssistTask.js D/F） ============ */
+
+    /** XR ma [6] 注册的适配器 key（D 的 TaskRecord tag 前缀）。 */
+    private static final String P2P_ASSIST_KEY = "AntOrchardP2P";
+    /** D 每日门控 tag：key + ':已助力'（isDone 缺省 → hasToday 该 tag；DAILY_LIMIT 时打上）。 */
+    private static final String P2P_DONE_FLAG = "orchardAssist:" + P2P_ASSIST_KEY + ":已助力";
+    /** D 周满 tag：key + ':周助力已满'（classify 永不返回 WEEK_LIMIT，该支是死代码、为框架完整保留）。 */
+    private static final String P2P_WEEK_DONE_FLAG = "orchardAssist:" + P2P_ASSIST_KEY + ":周助力已满";
+    /** F 上传码每日门控 tag：key + ':助力码已上传'。 */
+    private static final String P2P_CODE_UPLOADED_FLAG = "orchardAssist:" + P2P_ASSIST_KEY + ":助力码已上传";
+    /** D 缺省 maxFailures = 3（FAIL/单项异常各耗 1，IGNORE 与 SUCCESS 不耗）。 */
+    private static final int P2P_MAX_FAILURES = 3;
+    /** D 的 RATE_LIMIT 睡眠本是 executeIntervalInt（U-13 未证实）；5000ms 是 mod 现有助力节流值、暂作代用。 */
+    private static final long P2P_RATE_LIMIT_SLEEP_MS = 5000;
+    /** 好友间节流 5000ms（mod 沿用旧值；XR 适配器无 itemSleep，见 orchardAssistFriend 注释）。 */
+    private static final long P2P_ITEM_SLEEP_MS = 5000;
+
     /** 本轮是否已因收获失败停轮（XR oa/va：sa 失败即停轮，不浇水；任务已跑完，不跳过任务）。 */
     private static boolean harvestFailedThisRound = false;
     /** 自动换种每轮标志（XR ua 的 ja/ka，_eval_ 每轮初始化 false）。 */
@@ -382,11 +399,21 @@ public class AntOrchard extends ModelTask {
             changeSeedHighDoneThisRound = false;
             teamJsonWrittenThisRound = false;
             treeReplantedThisRound = false;
+            // 0.1905 P0-5：XR na [11]——runAssist 在 oa（checkOrchardOpen）之前跑，
+            // 与农场是否开通无关。
+            if (assistFriend.getValue()) {
+                orchardAssistFriend();
+            }
             if (!checkOrchardOpen()) {
                 return;
             }
             // 0.1869④：本轮计数清零
             resetRoundCounters();
+
+            // 0.1905 P0-5：XR ra [14]——uploadAssistCode 在轮首（wa 之后、xa 之前）；
+            // mod 近似位置：checkOrchardOpen 之后、extraInfoGet 之前。XR 无开关，
+            // 每轮都调、每日标记拦第二次；mod 同样不跟 assistFriend 开关。
+            uploadOrchardAssistCode();
 
             //初始任务列表
             if (!Status.hasFlagToday("BlackList::initAntOrchard")) {
@@ -424,11 +451,6 @@ public class AntOrchard extends ModelTask {
                 } else {
                     orchardSpreadManure();
                 }
-            }
-
-            // 好友助力
-            if (assistFriend.getValue()) {
-                orchardAssistFriend();
             }
 
             // 农场抽抽乐
@@ -4843,35 +4865,163 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
-     * 好友助力
+     * 0.1905 P0-5：[2] isSuccess——`!!resp.success`（只读 success 字段；
+     * 旧 checkResultCode 读 resultCode 是另一字段，不等价）。
+     */
+    private boolean p2pIsSuccess(JSONObject jo) {
+        return jo != null && jo.optBoolean("success", false);
+    }
+
+    /**
+     * 0.1905 P0-5：[3] classify——按响应 code 分桶：600000027→DAILY_LIMIT；
+     * 600000031→RATE_LIMIT；600000028/029/010→IGNORE；其余→FAIL。
+     */
+    private String p2pClassify(JSONObject jo) {
+        String code = jo == null ? "" : jo.optString("code", "");
+        if ("600000027".equals(code)) {
+            return "DAILY_LIMIT";
+        }
+        if ("600000031".equals(code)) {
+            return "RATE_LIMIT";
+        }
+        if ("600000028".equals(code) || "600000029".equals(code) || "600000010".equals(code)) {
+            return "IGNORE";
+        }
+        return "FAIL";
+    }
+
+    /**
+     * 0.1905 P0-5：[4] failMessage——`resp.desc || ''`。
+     */
+    private String p2pFailMessage(JSONObject jo) {
+        return jo == null ? "" : jo.optString("desc", "");
+    }
+
+    /**
+     * 0.1905 P0-5：[5] fetchCode——调 shareP2P 取自己的分享码；无 shareId 或
+     * finishShareTired 为真则返回 null。解析失败也返回 null（F 的外层 catch 同效）。
+     */
+    private String p2pFetchCode() {
+        try {
+            String result = AntOrchardRpcCall.shareP2P();
+            if (result == null || result.isEmpty()) {
+                return null;
+            }
+            JSONObject jo = new JSONObject(result);
+            String shareId = jo.optString("shareId", "");
+            if (shareId.isEmpty() || jo.optBoolean("finishShareTired", false)) {
+                return null;
+            }
+            return shareId;
+        } catch (Throwable t) {
+            Log.err(TAG, "p2pFetchCode err:", t);
+            return null;
+        }
+    }
+
+    /**
+     * 0.1905 P0-5：[6] ma 的 upload.uploadAssistCode——AssistTask.js F [6]：
+     * 当日已传（hasToday(key+':助力码已上传')）则返 false；否则 fetchCode 取码，
+     * 无码返 false；有码则 XR POST 到 HttpSettings.ADD_ASSIST_CODE + key + '/' + userId
+     * 并记当日标记。mod 无 XR 服务端、POST 无法移植（见 spec-0.1905 §4③）：取到码后
+     * 只记日志并打当日标记，返回 true；无码返回 false。
+     */
+    private boolean uploadOrchardAssistCode() {
+        try {
+            if (Status.hasFlagToday(P2P_CODE_UPLOADED_FLAG)) {
+                return false;
+            }
+            String shareId = p2pFetchCode();
+            if (shareId == null) {
+                return false;
+            }
+            Log.farm("芭芭农场🌳助力码已取回[" + shareId + "]");
+            Status.flagToday(P2P_CODE_UPLOADED_FLAG, userId);
+            return true;
+        } catch (Throwable t) {
+            Log.err(TAG, "uploadOrchardAssistCode err:", t);
+            return false;
+        }
+    }
+
+    /**
+     * 好友助力——0.1905 P0-5：AssistTask.js D runAssist 的完整移植（适配器 [6] 缺省值版）。
+     * 流程：① 每日门控（XR isDone 缺省 → hasToday('AntOrchardP2P:已助力')，即
+     * P2P_DONE_FLAG；旧 orchardAssistLimit 旗改名对齐，见 spec §4）；② 逐好友 extract→invoke→
+     * isSuccess/classify；③ SUCCESS 记成功行（XR：displayName+'助力成功['+userId+']'，
+     * mod 沿用好友显示名）；④ DAILY_LIMIT/WEEK_LIMIT 记上限行并停轮（DAILY_LIMIT 打
+     * 当日完成标记，WEEK_LIMIT 打周满标记；classify 永不返回 WEEK_LIMIT，该支是死代码、
+     * 为框架完整保留）；⑤ RATE_LIMIT 睡 P2P_RATE_LIMIT_SLEEP_MS 后继续；
+     * ⑥ IGNORE 不耗预算、FAIL 耗 1 预算（maxFailures=3，耗尽停轮）；⑦ 单项异常
+     * （含无响应/解析失败）记栈、耗 1 预算，abortOnItemError=true 故立即断轮。
+     * XR 无对应物的 mod 保留：逐好友当日标记（静态列表需自过滤）、好友间 5s 节流
+     * （XR 适配器无 itemSleep；D 的 itemSleep 检查只在非末项且预算未耗尽时跑，本实现同形）。
      */
     private void orchardAssistFriend() {
-        if (Status.hasFlagToday("orchardAssistLimit")) {
+        if (Status.hasFlagToday(P2P_DONE_FLAG)) {
             return;
         }
-
         Set<String> friendList = assistFriendList.getValue();
         if (friendList == null || friendList.isEmpty()) {
             return;
         }
-
+        int failuresLeft = P2P_MAX_FAILURES;
         try {
+            int index = 0;
+            int size = friendList.size();
             for (String friendId : friendList) {
-                if (Status.hasFlagToday("orchardAssist:" + friendId)) {
-                    continue;
+                if (failuresLeft <= 0) {
+                    break;
                 }
-
-                String result = AntOrchardRpcCall.achieveBeShareP2P(friendId);
-                JSONObject jo = new JSONObject(result);
-                if (MessageUtil.checkResultCode(TAG, jo)) {
-                    Log.farm("芭芭农场🌳助力好友[" + UserIdMap.getShowName(friendId) + "]");
-                } else if ("600000027".equals(jo.optString("code"))) {
-                    Status.flagToday("orchardAssistLimit", userId);
-                    return;
+                boolean isLast = (++index >= size);
+                try {
+                    if (Status.hasFlagToday("orchardAssist:" + friendId)) {
+                        continue;
+                    }
+                    // [0] extract：mod 无好友已存 shareId 来源（XR 列表由服务端带 shareId），
+                    // 恒走合成支；复用支保留在 p2pShareCode 内。
+                    String code = AntOrchardRpcCall.p2pShareCode(friendId, null);
+                    if (code == null || code.isEmpty()) {
+                        continue;
+                    }
+                    // [1] invoke：无响应/空串时 new JSONObject 抛错，走单项异常支
+                    //（XR：null.success 抛 TypeError，同样走 D 的单项 catch）。
+                    String result = AntOrchardRpcCall.achieveBeShareP2P(code);
+                    JSONObject jo = new JSONObject(result);
+                    String outcome = p2pIsSuccess(jo) ? "SUCCESS" : p2pClassify(jo);
+                    String showName = UserIdMap.getShowName(friendId);
+                    if ("SUCCESS".equals(outcome)) {
+                        // successCostsBudget 未定义 → 成功不耗预算。
+                        Log.farm("芭芭农场🌳助力成功[" + showName + "]");
+                        Status.flagToday("orchardAssist:" + friendId, userId);
+                    } else if ("DAILY_LIMIT".equals(outcome) || "WEEK_LIMIT".equals(outcome)) {
+                        if ("DAILY_LIMIT".equals(outcome)) {
+                            Status.flagToday(P2P_DONE_FLAG, userId);
+                        } else {
+                            Status.flagToday(P2P_WEEK_DONE_FLAG, userId);
+                        }
+                        Log.farm("芭芭农场🌳今日助力他人次数上限");
+                        failuresLeft = 0;
+                    } else {
+                        if ("RATE_LIMIT".equals(outcome)) {
+                            TimeUtil.sleep(P2P_RATE_LIMIT_SLEEP_MS);
+                        } else if (!"IGNORE".equals(outcome)) {
+                            failuresLeft--;
+                        }
+                        Log.farm("芭芭农场🌳助力失败[" + showName + "]" + p2pFailMessage(jo));
+                        Status.flagToday("orchardAssist:" + friendId, userId);
+                    }
+                } catch (Throwable t) {
+                    // D 单项 catch：记栈、耗 1 预算；abortOnItemError=true → 断轮。
+                    Log.err(TAG, "orchardAssistFriend err:", t);
+                    failuresLeft--;
+                    break;
                 }
-
-                Status.flagToday("orchardAssist:" + friendId, userId);
-                TimeUtil.sleep(5000);
+                // D 的 itemSleep 检查：有 sleep 且非末项且预算未耗尽才睡。
+                // XR 适配器无 itemSleep，mod 保留 5s 节流（见方法注释）。
+                if (!isLast && failuresLeft > 0) {
+                    TimeUtil.sleep(P2P_ITEM_SLEEP_MS);
+                }
             }
         } catch (Throwable t) {
             Log.err(TAG, "orchardAssistFriend err:", t);

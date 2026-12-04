@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1905" to listOf(
+        "农场好友助力按 XR 的 P2P 互助框架重做了：以前助力是手写循环、每次现算分享码（带一个 XR 没有的“-”号、随机串还是纯数字）、请求体也是旧版（NORMAL/share、缺 systemType 和 version），成功只看 resultCode、一天上限之外的错误码都没分流；现在按 XR 的适配器走——分享码复用已有的、没有才按 XR 的算法现算，请求体改成 RPC/ANTFARM_ORCHARD_SHARE_P2P + systemType/version，成功看 success 字段，错误码按 XR 分桶（一天上限就停轮并记当日标记、限流就等一会儿再试、可忽略的码不耗失败预算，最多连败 3 次停轮、单项出错立即断轮）。轮首还会取一次自己的助力码（每天一次，记在日志里方便手动分享）。另含 0.1904 的全部内容，装 0.1905 即可"
+    ),
     "0.1904" to listOf(
         "农场核心接口的版本和来源按 XR 统一了：以前农场首页、施肥、领奖、肥料包、子场景查询这些接口发的是页面那套版本号和来源（9patch/20250812.01），现在改成 XR 脚本那套（commonapp/20261022.01），许愿领奖的包体也去掉了一个 XR 没有的 activityType 字段，施肥包体补上了 XR 的 useWua/wua 字段。另改了一个成功判定：以前服务端回错误码就算任务失败，现在按 XR 的规矩——只要服务端给了响应就算成功（XR 自己就是这么判的，错误码响应也是个完整对象）；没响应才算失败、下轮再试。另含 0.1903 的全部内容，装 0.1904 即可"
     ),
