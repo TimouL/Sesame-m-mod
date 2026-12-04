@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1895" to listOf(
+        "农场 4 个逛一逛任务修好：①逛一逛支付宝会员——0.1886 的庄园拦截把农场任务自己的 ANTFARM_ORCHARD_* 也静默跳过了（日志里完全没行），现在只拦不含 ORCHARD 的真庄园任务，会员放行后走 TRIGGER 的 finishTask（XR 抓包证实服务端认，+100g）。②逛支付宝金豆夺宝、逛一逛芝麻金豆——它俩不是进度任务，金豆 side effect 翻不了（只有攒3000豆是进度任务，11:52 轮已翻+1000g）；12-04 它俩的 actionType 从 TRIGGER 变 VISIT，通用四段全堵死，现在直调 finishTask（金豆夺宝有 XR 抓包证明服务端认，+300g；芝麻金豆同页同型类推），失败不拉黑、下轮再试。③逛一逛点淘——同样是前缀拦截误杀；放行后 handleTask 与 queryCallAppSchema 两条路都已证实走不通（链接无场景码、服务端不给 token），改走直调 finishTask，失败不拉黑。另含 0.1894 的全部内容，装 0.1895 即可"
+    ),
     "0.1894" to listOf(
         "农场金豆接线：照 XR 的金豆驱动（ob→ub→tb）把金豆清单接进农场轮次——每轮跑完农场清单后调 goldenbean.sync 拉金豆任务、对清单任务调金豆完成器并领奖；去金豆夺宝攒3000豆、逛支付宝金豆夺宝、逛一逛芝麻金豆不再走农场 U 的四段（那四段对它们全堵死）也不再被拉黑，靠金豆 side effect 完成、翻 FINISHED 后就地领奖。另：逛一逛淘金币查到底了——token 全程缺席（整段任务数据 1614 字符无 token 字段）、XR 也没有做过它、四条路全堵死，做不了，不造 token。另含 0.1893 的全部内容，装 0.1894 即可"
     ),

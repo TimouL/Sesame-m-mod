@@ -211,12 +211,32 @@ public class AntOrchard extends ModelTask {
     private static final String ORCHARD_NORMAL_QUTOUTIAOXCX = "ORCHARD_NORMAL_QUTOUTIAOXCX";
     private static final String GOLDENBEAN_3000_TASK_ID = "goldenbean_receive3000bean";
     /**
-     * 0.1894：ob side effect 完成型的 3 个金豆农场任务（见 finishOrchardTask 的豁免注释
+     * 0.1894：ob side effect 完成型的金豆农场任务（见 finishOrchardTask 的豁免注释
      * 与 spec-0.1894 §1.8/§2）。TODO 时静默跳过 U、不拉黑；FINISHED 时就地领奖。
+     * 0.1895 修正：只有 goldenbean_receive3000bean（攒3000豆）是真正的进度任务
+     * （taskProgress=3000/taskRequire=3000），ob 的 side effect 只翻它；
+     * ORCHARD_NORMAL_JINDOUDUOBAO（金豆夺宝）与 ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU_NEW
+     * （芝麻金豆）是普通 VISIT 任务、无进度字段，side effect 不翻它们——
+     * 0.1895 把它俩移出本表，改走 KB_VISIT_FINISH_TASK_IDS 直调 finishTask。
      */
     private static final Set<String> GOLDENBEAN_SIDE_EFFECT_TASK_IDS = new HashSet<>(Arrays.asList(
-            "goldenbean_receive3000bean", "ORCHARD_NORMAL_JINDOUDUOBAO",
-            "ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU_NEW"));
+            "goldenbean_receive3000bean"));
+    /**
+     * 0.1895：VISIT 任务直调 finishTask（kb 体）的 taskId 表。
+     * 金豆夺宝 ORCHARD_NORMAL_JINDOUDUOBAO：XR 2026-12-03 10:51:50 直调 finishTask
+     * 成功 +300g（当时 actionType=TRIGGER）；12-04 变 VISIT，U 的 kb 分支不再适用、
+     * 四段全堵死；服务端既已认过同一 taskId+sceneCode 的 finishTask，actionType
+     * 只是当日路由提示，直调是 XR 自身方法、参数是任务实值。
+     * 芝麻金豆 ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU_NEW：同页同型（金豆 render 页、
+     * VISIT、300g），无 XR 直接证据，按金豆夺宝类推。
+     * 点淘 ANTFARM_ORCHARD_NORMAL_DIANTAO_CH：handleTask/queryCallAppSchema 两条路
+     * 均已证实走不通（URL 无 sceneCode；queryCallAppSchema(ANTFARM_ORCHARD_TASK_V2)
+     * success=false、无 token，2026-12-04 只读查询证实）；finishTask 是 XR 的
+     * 浏览任务完成法，无直接证据，失败则下轮再试、永不拉黑。
+     */
+    private static final Set<String> KB_VISIT_FINISH_TASK_IDS = new HashSet<>(Arrays.asList(
+            "ORCHARD_NORMAL_JINDOUDUOBAO", "ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU_NEW",
+            "ANTFARM_ORCHARD_NORMAL_DIANTAO_CH"));
     private static final String ORCHARD_NORMAL_TAB3 = "ORCHARD_NORMAL_TAB3";
     private static final String DENGHUO_ORDER_GROUP = "DENGHUO_ORDER";
     private static final Set<String> GOLDENBEAN_TASK_TYPES = new HashSet<>(Arrays.asList(
@@ -3546,7 +3566,13 @@ public class AntOrchard extends ModelTask {
         try {
             // 0.1886：ANTFARM_* 是庄园任务（漏进农场清单，如 ANTFARM_COLLECT_MANURE
             // 收集肥料），农场不处理，静默跳过不记日志不计数；庄园模块另行处理。
-            if (task.optString("taskId").startsWith("ANTFARM_")) {
+            // 0.1895 修正：农场任务自己的 taskId 也可以是 ANTFARM_ORCHARD_*
+            // （逛一逛支付宝会员 ANTFARM_ORCHARD_NORMAL_HUIYUAN、逛一逛点淘
+            // ANTFARM_ORCHARD_NORMAL_DIANTAO_CH、天天分享得肥料 ANTFARM_ORCHARD_P2P_SHARER），
+            // 0.1886 的无条件前缀拦截把它们也静默跳过了（farm.log 0 行）。改：只跳过
+            // 不含 ORCHARD 的 ANTFARM_*（即真正的庄园漏网任务，如 ANTFARM_COLLECT_MANURE）。
+            if (task.optString("taskId").startsWith("ANTFARM_")
+                    && !task.optString("taskId").contains("ORCHARD")) {
                 return false;
             }
             // 0.1890：去庄园喂鸡（ORCHARD_NORMAL_MYZY_ZHRW）是庄园任务漏进农场清单，
@@ -3570,15 +3596,19 @@ public class AntOrchard extends ModelTask {
                     || task.optString("taskId").startsWith("ORCHARD_TEAM_SPREAD_PERSON_")) {
                 return false;
             }
-            // 0.1894：金豆 3 任务（去金豆夺宝攒3000豆 / 逛支付宝金豆夺宝 / 逛一逛芝麻金豆）
-            // 是 ob side effect 完成型——XR 的 U 通用分支四段对它们全堵死（handleTask 无
-            // token/sceneCode/taskType；V 不认 JINDOUDUOBAO/ZHIMAXINYONG_JINDOU_NEW；
+            // 0.1894：金豆任务去金豆夺宝攒3000豆（goldenbean_receive3000bean）是 ob side
+            // effect 完成型——它是进度任务（taskProgress=3000/taskRequire=3000），XR 的
+            // U 通用分支四段对它全堵死（handleTask 无 token/sceneCode/taskType；V 不认；
             // 悬浮球 URL 无 trafficDriverId/channelTaskPassThrough；xlight 无
             // spaceCodeFeeds），失败是预期的；XR 全脚本无黑名单、永不拉黑，靠 ob 跑金豆
-            // 功能后服务端把任务标 FINISHED（见 spec-0.1894 §1.8/§2，side effect 假说待
-            // 上机验证）。TODO 时静默跳过，不调 finishOrchardTaskInner、不记 pending、
+            // 功能后服务端把任务标 FINISHED（见 spec-0.1894 §1.8/§2；11:52 轮已证实
+            // +1000g）。TODO 时静默跳过，不调 finishOrchardTaskInner、不记 pending、
             // 不拉黑、不计数；FINISHED 时 handleTaskList 的 FINISHED 路（绕过黑名单）
             // 就地领奖。豁免按 taskId 列（完成机制是任务固有的，不是参数提取问题）。
+            // 0.1895：ORCHARD_NORMAL_JINDOUDUOBAO（金豆夺宝）与
+            // ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU_NEW（芝麻金豆）已从本表移出——它俩是
+            // 普通 VISIT 任务、无进度字段，side effect 不翻它们，改走
+            // KB_VISIT_FINISH_TASK_IDS 直调 finishTask（见 finishOrchardTaskInner）。
             if (GOLDENBEAN_SIDE_EFFECT_TASK_IDS.contains(task.optString("taskId"))) {
                 return false;
             }
@@ -3621,7 +3651,11 @@ public class AntOrchard extends ModelTask {
                 || noUrlSkippedTasks.contains(taskId)
                 || TaskAlternative.verifiedToday(taskId)
                 || roundBlacklisted > blacklistedBefore
-                || AntOrchardTaskList.getValue().contains(title);
+                || AntOrchardTaskList.getValue().contains(title)
+                // 0.1895：直调 finishTask 的 3 个 VISIT 任务（KB_VISIT_FINISH_TASK_IDS）
+                // 失败不进核对拉黑——kb 分支内已从 pendingVerify 移除，这里也不再补加，
+                // 否则一次 finishTask 失败仍会被 verifyDetailed 拉黑；下轮再试。
+                || KB_VISIT_FINISH_TASK_IDS.contains(taskId);
         if (!resolved) {
             Log.farm("肥料任务⏭️跳过[" + title + "]#本轮未进入待核对，交任务列表核对");
             pendingVerifyTasks.put(taskId, title);
@@ -3637,7 +3671,10 @@ public class AntOrchard extends ModelTask {
      *   <li>A1/A2/A3/f：actionType ∈ TRIGGER 家族、taskId ∈ da（趣头条）、taskId 含时长、
      *       groupId == DENGHUO_ORDER，且 taskId ∉ ea（金豆 3000）→ kb（finishTaskTwice）
      *       循环 m 次，一次失败即停；全部成功才算分支成功。ea 是 kb 的<b>排除条件</b>不是分支——
-     *       报告初版与任务指令里的“B 金豆 3000→kb”都是错的（U 行 207–222：taskId ∈ ea → 跳过 kb）。</li>
+     *       报告初版与任务指令里的“B 金豆 3000→kb”都是错的（U 行 207–222：taskId ∈ ea → 跳过 kb）。
+     *       0.1895：taskId ∈ KB_VISIT_FINISH_TASK_IDS（金豆夺宝/芝麻金豆/点淘）也进 kb——
+     *       金豆夺宝有 XR 抓包证明服务端接受直调 finishTask（2026-12-03 10:51:50，+300g），
+     *       另两个按同型类推；这 3 个任务失败不进 pendingVerify、不拉黑（见 kb 分支内注释）。</li>
      *   <li>C：taskId == ORCHARD_NORMAL_TAB3 → prize.trigger。</li>
      *   <li>D：通用分支（taskDisplayConfig 非空）：handleTask → V（悬浮球 1 次 + 游戏上报）
      *       → 悬浮球（m 次）→ xlight 兜底 lb。lb 的结果按 XR 被丢弃——即使 xlight 做成了，
@@ -3661,10 +3698,13 @@ public class AntOrchard extends ModelTask {
             int m = remainingTimes(task);
 
             // A1/A2/A3/f：kb 循环（U 行 128–258）。ea 是排除条件，不是分支。
+            // 0.1895：KB_VISIT_FINISH_TASK_IDS（金豆夺宝/芝麻金豆/点淘）也进 kb——
+            // 金豆夺宝有 XR 抓包证明服务端接受直调 finishTask，另两个按同型类推。
             boolean kbEntry = (TRIGGER_ACTION_TYPES.contains(actionType)
                     || ORCHARD_NORMAL_QUTOUTIAOXCX.equals(taskId)
                     || DURATION_PATTERN.matcher(taskId).find()
-                    || DENGHUO_ORDER_GROUP.equals(groupId))
+                    || DENGHUO_ORDER_GROUP.equals(groupId)
+                    || KB_VISIT_FINISH_TASK_IDS.contains(taskId))
                     && !GOLDENBEAN_3000_TASK_ID.equals(taskId);
             if (kbEntry) {
                 int remain = m;
@@ -3684,6 +3724,15 @@ public class AntOrchard extends ModelTask {
                 // XR：k = (m <= 0)。循环跑满（或 m 本来就 ≤0）→ 分支成功；中途失败 → 返回 false，
                 // 任务已在 pendingVerify 里（0.1890：kb 失败不直接拉黑，照 XR 的静默失败），
                 // 由列表核对定论。
+                // 0.1895：直调 finishTask 的 3 个 VISIT 任务不进核对拉黑（XR 无黑名单、
+                // 每轮重拉）。成功/失败都从 pendingVerify 移除（finishTaskTwice 失败时
+                // 也 put 过）：成功由调用方内联领奖（或下轮 FINISHED 路）定论，失败下轮再试。
+                if (KB_VISIT_FINISH_TASK_IDS.contains(taskId)) {
+                    pendingVerifyTasks.remove(taskId);
+                    if (!allOk) {
+                        Log.farm("肥料任务⏭️跳过[" + title + "]#finishTask 失败，下轮再试（不拉黑）");
+                    }
+                }
                 return allOk;
             }
 
