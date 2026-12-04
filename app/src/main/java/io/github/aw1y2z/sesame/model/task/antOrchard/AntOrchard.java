@@ -21,6 +21,7 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.StringModelField;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameTaskTable;
+import io.github.aw1y2z.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.aw1y2z.sesame.model.task.callapp.HandleTaskCall;
 import io.github.aw1y2z.sesame.model.task.xlight.XlightRpcCall;
 import io.github.aw1y2z.sesame.util.Log;
@@ -4894,9 +4895,15 @@ public class AntOrchard extends ModelTask {
      * <p>与旧版的两处偏差已改：① 旧版只在 unsmashed==0 时才赚机会，XR 是 d&gt;0 就赚
      * （无论 unsmashed）；② 旧版赚机会步写死单个 vendor 游戏农场上车车
      * （第一上报即 4007）——XR 的 mb 遍历
-     * queryGameCenter 的全部 gameInfoVOS、走 enterGame + 首帧（非 vendor），见
+     * queryGameCenter 的全部 gameInfoVOS、走厂商上报（db）赚机会，见
      * {@link #earnGoldenEggChances}。queryGameCenter 调失败时退化为只砸
      * orchardIndex 里的现成蛋（不赚机会），下轮再试。
+     * <p>0.1899 修正 0.1898 的机制错误：0.1898 的 nb 只建会话（enterGame + 首帧），
+     * 真机验证（15:31 轮 + 只读脚本 v2/v3）证明会话本身一分机会都赚不到
+     * （表内游戏 + 全套模拟游玩，会话与时长上报全 success，rights 仍 0-&gt;0）；
+     * XR farm.log 12-03 11:00 轮证明机会是厂商上报赚的——一步两步登录后连报 8 次、
+     * 森林小车车登录后连报 20 次、智商乐消消登录后连报 2 次（见 spec-0.1899 §2）。
+     * 故 nb 改走 {@link MiniGameVendorReporter#report}（db），按机会数折算提交次数。
      *
      * @param orchardGoldenEggInfo orchardIndex 响应里的 goldenEggInfo（仅作 queryGameCenter
      *                             失败时的退化来源；正常走 queryGameCenter 的 goldenEggInfoVO）
@@ -4976,15 +4983,21 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
-     * nb [77]（0.1898）：取 taskInfoList 里剩余最多的那项，建会话赚机会。
+     * nb [77]（0.1899）：取 taskInfoList 里剩余最多的那项，走厂商上报赚机会。
      * <p>XR 原样（`__3385d818.dis.txt` 行 6765–6878）：taskInfoList 为空直接返回；
      * 任一 taskInfo 的 min(remaining, limit-rights) &lt;= 0 即整游戏跳过（[76] some 守卫）；
      * maxRemaining = 各 taskInfo 的 min 值取最大；handleGame 成功才扣减。
-     * <p>handleGame 的落点：XR nb 调 B.handleGame(gameUrl, newTodoDesc,
+     * <p>handleGame 的落点（0.1899 修正）：XR nb 调 B.handleGame(gameUrl, newTodoDesc,
      * 'nongchangleyuan', maxRemaining, true)；hb [402] 按 desc 分流，但 gameInfoVOS 的
      * newTodoDesc 全是「通过1关/合成30次」型（167 个里 0 个匹配 duration 正则），故全走
-     * ib 悬浮球分支；而 XR 真包（12-03 11:00 轮）证明实际赚机会只靠 enterGame +
-     * GAME_FIRST_FRAME，与 mod 的 MiniGameReporter.establishGameSession 同款，故直接建会话。
+     * ib 悬浮球分支；而 XR farm.log 12-03 11:00 轮证明实际赚机会是厂商上报（db）：
+     * 一步两步登录后连报 8 次、森林小车车登录后连报 20 次、智商乐消消登录后连报 2 次，
+     * 提交数 = ceil(机会数 × 每机会动作数 / every)，与 newTodoDesc 的动作数对得上
+     * （见 spec-0.1899 §2）。0.1898 只建会话是错的——真机 v2/v3 脚本证明会话本身
+     * （含全套模拟游玩）一分机会都赚不到。故本版直接调
+     * {@link MiniGameVendorReporter#report}（db，内含建会话 + 登录 + 提交），
+     * 按赚到的机会数扣减 remaining；上报 0 次（不在表里/动作码不明/登录失败，如
+     * aslk2018 的 4007）即返回原值、mb 继续下一个游戏，与 XR 遇登录失败跳过的行为一致。
      * gameId 直接取 gameInfoVOS[].gameId（等于 gameUrl 里的 appId）。
      *
      * @return 扣减后的 remaining；跳过/失败返回原值
@@ -5016,12 +5029,66 @@ public class AntOrchard extends ModelTask {
         if (gameId.isEmpty()) {
             return remaining;
         }
-        boolean ok = MiniGameReporter.establishGameSession(gameId, "nongchangleyuan");
-        if (ok) {
-            Log.i(TAG, "金蛋赚机会[" + game.optString("title", gameId) + "]+" + maxRemaining + "次");
-            return remaining - maxRemaining;
+        String title = game.optString("title", gameId);
+        String desc = game.optString("newTodoDesc", "");
+        // 解析 newTodoDesc：'<动作><N><单位>+<M>#egg#'，N=每得 1 次机会要做的游戏内动作数，
+        // M=每完成一次给的机会数（如 '通过1关+1#egg#' N=1 M=1；'开20辆车+1#egg#' N=20 M=1）。
+        int[] nm = parseEggDesc(desc);
+        if (nm == null) {
+            Log.i(TAG, "金蛋赚机会[" + title + "]跳过：newTodoDesc 无法解析（" + desc + "）");
+            return remaining;
         }
-        return remaining;
+        int perChance = nm[0];
+        int perComplete = nm[1];
+        String action = MiniGameVendorReporter.resolveAction(gameId, desc);
+        if (action.isEmpty()) {
+            Log.i(TAG, "金蛋赚机会[" + title + "]跳过：无法确定动作码（" + desc + "）");
+            return remaining;
+        }
+        int every = MiniGameTaskTable.everyOf(gameId, action);
+        if (every <= 0) {
+            Log.i(TAG, "金蛋赚机会[" + title + "]跳过：动作 " + action + " 无 every");
+            return remaining;
+        }
+        // 目标游戏内动作数 = 机会数 × 每机会动作数 / 每完成机会数；提交次数 = ceil(目标 / every)。
+        // 与 XR farm.log 12-03 11:00 对得上：一步两步 8 机会×1/1 every=1 → 8 次；
+        // 森林小车车 10 机会×20/1 every=10 → 20 次；智商乐消消 1 机会×20/1 every=10 → 2 次。
+        int target = maxRemaining * perChance / perComplete;
+        int times = Math.max(1, (target + every - 1) / every);
+        int done = MiniGameVendorReporter.report(gameId, title, "nongchangleyuan", action, times, "AntOrchard");
+        if (done <= 0) {
+            return remaining;
+        }
+        int earned = done * every * perComplete / perChance;
+        if (earned <= 0) {
+            return remaining;
+        }
+        Log.i(TAG, "金蛋赚机会[" + title + "]+" + earned + "次（上报 " + done + "/" + times + " 次）");
+        return remaining - earned;
+    }
+
+    /**
+     * 解析砸蛋机会描述：'&lt;动作&gt;&lt;N&gt;&lt;单位&gt;+&lt;M&gt;#egg#'。
+     * @return int[2] = {N 每机会动作数, M 每完成机会数}；解析失败返回 null。
+     */
+    private static int[] parseEggDesc(String desc) {
+        if (desc == null || desc.isEmpty()) {
+            return null;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)[^0-9+]*\\+(\\d+)#egg#").matcher(desc);
+        if (!m.find()) {
+            return null;
+        }
+        try {
+            int n = Integer.parseInt(m.group(1));
+            int mm = Integer.parseInt(m.group(2));
+            if (n <= 0 || mm <= 0) {
+                return null;
+            }
+            return new int[]{n, mm};
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /**
