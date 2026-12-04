@@ -206,7 +206,12 @@ public class AntOrchardRpcCall {
 
     /* 砸金蛋 */
     public static String queryGameCenter() {
-        return ApplicationHook.requestString("com.alipay.antorchard.queryGameCenter", "[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
+        // 0.1898：体对齐 XR Da [73] 行 44–69 的 queryGameCenter 调用（真包
+        // rpc_com.alipay.antorchard.queryGameCenter_20261203-025835-051_250.js params）：
+        // 须带 "queryGameCenterTheme":true（取 gameThemeList），source 是
+        // ch_appcenter__chsub_commonapp（不是 9patch），version 20261022.01
+        //（不是 VERSION 的 20250812.01）。旧体三处不符。
+        return ApplicationHook.requestString("com.alipay.antorchard.queryGameCenter", "[{\"queryGameCenterTheme\":true,\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_commonapp\",\"version\":\"20261022.01\"}]");
     }
 
     public static String noticeGame(String appId) {

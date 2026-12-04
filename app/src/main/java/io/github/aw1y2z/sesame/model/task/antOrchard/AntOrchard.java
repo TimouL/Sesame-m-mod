@@ -19,7 +19,6 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.StringModelField;
-import io.github.aw1y2z.sesame.model.task.antGame.GameTask;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameTaskTable;
 import io.github.aw1y2z.sesame.model.task.callapp.HandleTaskCall;
@@ -1340,24 +1339,9 @@ public class AntOrchard extends ModelTask {
             // 调 adtask task.finish（ra 顺序第 3 步，在拉主清单之前）。
             orchardAdTaskFinish(jo);
 
-            // 处理金蛋
+            // 处理金蛋（XR Da [73]：queryGameCenter → mb 玩游戏赚机会 → smashedGoldenEgg；0.1898）
             if (drawGameCenterAward.getValue()) {
-                JSONObject goldenEggInfo = jo.optJSONObject("goldenEggInfo");
-                if (goldenEggInfo != null) {
-                    int unsmashedGoldenEggs = goldenEggInfo.optInt("unsmashedGoldenEggs");
-                    int limit = goldenEggInfo.optInt("goldenEggLimit");
-                    int smashed = goldenEggInfo.optInt("smashedGoldenEggs");
-
-                    if (unsmashedGoldenEggs > 0) {
-                        // 现成的蛋先砸了
-                        smashedGoldenEgg(unsmashedGoldenEggs);
-                    } else {
-                        int remain = limit - smashed;
-                        if (remain > 0) {
-                            GameTask.Orchard_ncscc.report("农场", remain);
-                        }
-                    }
-                }
+                earnGoldenEggChancesAndSmash(jo.optJSONObject("goldenEggInfo"));
                 queryOptionalPlay();
             }
             // 处理回访/浏览奖励：官方每次进农场都会调一次；
@@ -4902,6 +4886,145 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
+     * 金蛋 Da [73]（0.1898，见 spec-0.1898 §2/§5）：queryGameCenter → mb 赚机会 → 砸蛋。
+     * <p>XR Da 原样（`__3385d818.dis.txt` 行 6462–6764）：hasToday('smashedGoldenEgg')
+     * 则跳过；queryGameCenter 取 goldenEggInfoVO；c=unsmashed，d=limit-smashed-c；
+     * d&gt;0 则 mb 赚机会，赚满（返回 true）时 c+=d；c&gt;0 则一次批量砸 c 个蛋；
+     * d&lt;=0 且当前小时&gt;=4 时记今日完成。
+     * <p>与旧版的两处偏差已改：① 旧版只在 unsmashed==0 时才赚机会，XR 是 d&gt;0 就赚
+     * （无论 unsmashed）；② 旧版赚机会步写死单个 vendor 游戏农场上车车
+     * （第一上报即 4007）——XR 的 mb 遍历
+     * queryGameCenter 的全部 gameInfoVOS、走 enterGame + 首帧（非 vendor），见
+     * {@link #earnGoldenEggChances}。queryGameCenter 调失败时退化为只砸
+     * orchardIndex 里的现成蛋（不赚机会），下轮再试。
+     *
+     * @param orchardGoldenEggInfo orchardIndex 响应里的 goldenEggInfo（仅作 queryGameCenter
+     *                             失败时的退化来源；正常走 queryGameCenter 的 goldenEggInfoVO）
+     */
+    private void earnGoldenEggChancesAndSmash(JSONObject orchardGoldenEggInfo) {
+        try {
+            if (Status.hasFlagToday("AntOrchard::smashedGoldenEgg")) {
+                return;
+            }
+            String resp = AntOrchardRpcCall.queryGameCenter();
+            JSONObject gc = null;
+            JSONObject egg = null;
+            if (resp != null && resp.length() > 0) {
+                try {
+                    gc = new JSONObject(resp);
+                    egg = gc.optJSONObject("goldenEggInfoVO");
+                } catch (Throwable t) {
+                    Log.i(TAG, "金蛋 queryGameCenter 解析失败: " + t.getMessage());
+                }
+            }
+            if (egg == null) {
+                // 退化：只砸 orchardIndex 里的现成蛋，不赚机会（下轮再试）。
+                if (orchardGoldenEggInfo != null) {
+                    int unsmashed = orchardGoldenEggInfo.optInt("unsmashedGoldenEggs");
+                    if (unsmashed > 0) {
+                        smashedGoldenEgg(unsmashed);
+                    }
+                }
+                return;
+            }
+            int limit = egg.optInt("goldenEggLimit");
+            int smashed = egg.optInt("smashedGoldenEggs");
+            int unsmashed = egg.optInt("unsmashedGoldenEggs");
+            int c = unsmashed;
+            int d = limit - smashed - c;
+            if (d > 0 && gc != null) {
+                boolean allEarned = earnGoldenEggChances(gc, d);
+                if (allEarned) {
+                    c += d;
+                }
+            }
+            if (c > 0) {
+                smashedGoldenEgg(c);
+            }
+            if (d <= 0 && java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) >= 4) {
+                Status.flagToday("AntOrchard::smashedGoldenEgg", UserIdMap.getCurrentUid());
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "earnGoldenEggChancesAndSmash err:", t);
+        }
+    }
+
+    /**
+     * mb [74]（0.1898）：遍历 queryGameCenter 的 gameInfoVOS，逐个 nb 赚机会。
+     * <p>XR 原样（`__3385d818.dis.txt` 行 6635–6764）：remaining 扣到 &lt;=0 即返回 true；
+     * gameThemeList 的 orchardGameInfoList 在真包里不存在（只有 gameThemeItemList），
+     * 故主题循环是空操作；兜底 handleTask('2021004170628696', remaining*10,
+     * 'nongchangleyuan') 是 aslk2018 厂商游戏「农场文字秀」，走 vendor 上报必 4007
+     * （见 spec-0.1898 §1.5），本版不调——赚不满即返回 false，Da 只砸现成蛋，下轮再试。
+     *
+     * @return true 表示机会已赚满（remaining &lt;= 0）
+     */
+    private boolean earnGoldenEggChances(JSONObject gameCenterResp, int chancesNeeded) {
+        JSONArray games = gameCenterResp.optJSONArray("gameInfoVOS");
+        if (games == null) {
+            return false;
+        }
+        int remaining = chancesNeeded;
+        for (int i = 0; i < games.length() && remaining > 0; i++) {
+            JSONObject game = games.optJSONObject(i);
+            if (game == null) {
+                continue;
+            }
+            remaining = playGameCenterGame(game, remaining);
+        }
+        return remaining <= 0;
+    }
+
+    /**
+     * nb [77]（0.1898）：取 taskInfoList 里剩余最多的那项，建会话赚机会。
+     * <p>XR 原样（`__3385d818.dis.txt` 行 6765–6878）：taskInfoList 为空直接返回；
+     * 任一 taskInfo 的 min(remaining, limit-rights) &lt;= 0 即整游戏跳过（[76] some 守卫）；
+     * maxRemaining = 各 taskInfo 的 min 值取最大；handleGame 成功才扣减。
+     * <p>handleGame 的落点：XR nb 调 B.handleGame(gameUrl, newTodoDesc,
+     * 'nongchangleyuan', maxRemaining, true)；hb [402] 按 desc 分流，但 gameInfoVOS 的
+     * newTodoDesc 全是「通过1关/合成30次」型（167 个里 0 个匹配 duration 正则），故全走
+     * ib 悬浮球分支；而 XR 真包（12-03 11:00 轮）证明实际赚机会只靠 enterGame +
+     * GAME_FIRST_FRAME，与 mod 的 MiniGameReporter.establishGameSession 同款，故直接建会话。
+     * gameId 直接取 gameInfoVOS[].gameId（等于 gameUrl 里的 appId）。
+     *
+     * @return 扣减后的 remaining；跳过/失败返回原值
+     */
+    private int playGameCenterGame(JSONObject game, int remaining) {
+        JSONArray taskInfos = game.optJSONArray("taskInfoList");
+        if (taskInfos == null || taskInfos.length() == 0) {
+            return remaining;
+        }
+        int maxRemaining = 0;
+        for (int i = 0; i < taskInfos.length(); i++) {
+            JSONObject t = taskInfos.optJSONObject(i);
+            if (t == null) {
+                continue;
+            }
+            int r = Math.min(remaining,
+                    t.optInt("rightsTimesLimit", 0) - t.optInt("rightsTimes", 0));
+            if (r <= 0) {
+                return remaining;
+            }
+            if (r > maxRemaining) {
+                maxRemaining = r;
+            }
+        }
+        if (maxRemaining <= 0) {
+            return remaining;
+        }
+        String gameId = game.optString("gameId", "");
+        if (gameId.isEmpty()) {
+            return remaining;
+        }
+        boolean ok = MiniGameReporter.establishGameSession(gameId, "nongchangleyuan");
+        if (ok) {
+            Log.i(TAG, "金蛋赚机会[" + game.optString("title", gameId) + "]+" + maxRemaining + "次");
+            return remaining - maxRemaining;
+        }
+        return remaining;
+    }
+
+    /**
      * 砸金蛋（XR Da [73] 原样）。
      * <p>0.1897：旧版逐个调 smashedGoldenEgg（注释称“RPC 方法不支持批量”）是错的——
      * XR Da 一次调 batchSmashCount=c（c=unsmashedGoldenEggs），体是
@@ -4910,8 +5033,8 @@ public class AntOrchard extends ModelTask {
      * 旧体缺 batchSmashCount、"seneCode" 拼错（少个 c）、source 9patch、
      * version 20250812.01，四处与 XR 不符。响应 batchSmashedList 逐项 manureCount
      * 求和记一条「砸金蛋+Xg」（Da 行 193–280）。无蛋可砸时不调（调用方已守卫）。
-     * 注意：本版只对齐 RPC 体；蛋从哪来（Da mb 玩游戏赚机会）仍被 4007 挡住
-     * （见 spec-0.1897 §5），故今日仍无蛋可砸、本方法仍不触发。
+     * <p>0.1898：蛋的来源由 Da/mb/nb（{@link #earnGoldenEggChancesAndSmash}）接管——
+     * queryGameCenter 遍历建会话赚机会，不再走 vendor（见 spec-0.1898 §2）。
      */
     private void smashedGoldenEgg(int unsmashedGoldenEggs) {
         try {
