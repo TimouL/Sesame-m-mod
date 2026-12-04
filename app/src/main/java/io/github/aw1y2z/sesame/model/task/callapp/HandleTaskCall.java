@@ -176,12 +176,19 @@ public class HandleTaskCall {
         return null;
     }
 
-    /** URL 参数解析（含嵌套 url 递归，0.1868③）：外层没有时，往嵌套的 url 参数里找
-     *（URL-decode 后再 parse query），最多 3 层。只影响菜鸟型任务（外层无 sceneCode、内层有，
-     * 如 babafarm_cainiao_0509）；快手 / 汽水音乐外层已有，不受影响。
-     * 0.1890：XR 实证只支持「钻嵌套 url 至少 1 层」（菜鸟任务的 query 实证），3 层未证实
-     * 但无害；另 XR 的 getUrlParam 不递归进嵌套 query 参数（日历通实证），本方法只钻 url 键，
-     * 与此一致。 */
+    /** URL 参数解析（含嵌套递归，0.1868③/0.1893）：外层没有时，往嵌套参数里找
+     *（URL-decode 后再 parse query），最多 3 层。
+     * 0.1893：嵌套键从只有 url 扩到 url/targetUrl/query，并加 external_task_param JSON。
+     * 证据（2026-12-04 09:19 真机清单，query-14-tdc-type-result.txt）：
+     * 日历通的 token/sceneCode/taskType 藏在编码的 query 参数里
+     * （third_token/third_scene_code/third_task_type）；淘宝拍照的藏在
+     * targetUrl 内层 URL 的 external_task_param JSON 的 params 里
+     * （iepTaskType/iepTaskSceneCode/userToken）；淘金币的藏在 targetUrl 内层 URL 里
+     * （taskType/sceneCode=ORCHARD，但无 token，仍做不完）。
+     * 注意：XR 的 getUrlParam 不钻这些嵌套参数（0.1890 日历通实证），所以 XR 做不了
+     * 日历通/淘宝拍照；本修法是 mod 超出 XR 的提取——值全是服务端在任务 URL 里下发的，
+     * 不是猜的；上报方法仍是 XR 自己的 Taobao Life Mtop（AlipayThirdJumpTask.js [0]）。
+     * 只影响外层无该 key 的任务（外层有则直接返回，不受影响）。 */
     public static String urlParamDeep(String url, String key) {
         return urlParamDeep(url, key, 3);
     }
@@ -197,11 +204,43 @@ public class HandleTaskCall {
         if (depth <= 0) {
             return null;
         }
-        String nested = urlParam(url, "url");
-        if (nested == null || nested.isEmpty()) {
-            return null;
+        // 嵌套 URL 参数：url（金豆夺宝等 render 链接）、targetUrl（星链中转）、
+        // query（日历通的 alipays 跳转）。urlParam 已 URL-decode 取值；query 的值是
+        // 裸查询串（无 ?），补一个 ? 再解析。
+        for (String nestedKey : new String[]{"url", "targetUrl", "query"}) {
+            String nested = urlParam(url, nestedKey);
+            if (nested == null || nested.isEmpty()) {
+                continue;
+            }
+            String toParse = nested.contains("?") ? nested : ("?" + nested);
+            String found = urlParamDeep(toParse, key, depth - 1);
+            if (found != null && !found.isEmpty()) {
+                return found;
+            }
         }
-        return urlParamDeep(nested, key, depth - 1);
+        // external_task_param：URL 编码的 JSON（淘宝拍照），params 里带
+        // iepTaskType/iepTaskSceneCode/userToken。urlParam 已 decode，直接解析。
+        String jsonStr = urlParam(url, "external_task_param");
+        if (jsonStr != null && !jsonStr.isEmpty()) {
+            try {
+                JSONObject jo = new JSONObject(jsonStr);
+                JSONObject params = jo.optJSONObject("params");
+                if (params != null && params.has(key)) {
+                    String pv = params.optString(key, "");
+                    if (!pv.isEmpty()) {
+                        return pv;
+                    }
+                }
+                if (jo.has(key)) {
+                    String jv = jo.optString(key, "");
+                    if (!jv.isEmpty()) {
+                        return jv;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
     }
 
     /** 最小 URL 参数解析（不依赖 Android Uri，避免宿主进程外行为差异） */
