@@ -4904,6 +4904,9 @@ public class AntOrchard extends ModelTask {
      * XR farm.log 12-03 11:00 轮证明机会是厂商上报赚的——一步两步登录后连报 8 次、
      * 森林小车车登录后连报 20 次、智商乐消消登录后连报 2 次（见 spec-0.1899 §2）。
      * 故 nb 改走 {@link MiniGameVendorReporter#report}（db），按机会数折算提交次数。
+     * <p>0.1900：砸前重查（见方法内注释）——厂商授信异步到账，假设的 c += d 不可靠，
+     * 赚完重查 queryGameCenter、砸新鲜的 unsmashedGoldenEggs；新鲜为 0 本轮不砸，
+     * 重查失败回退假设值。
      *
      * @param orchardGoldenEggInfo orchardIndex 响应里的 goldenEggInfo（仅作 queryGameCenter
      *                             失败时的退化来源；正常走 queryGameCenter 的 goldenEggInfoVO）
@@ -4945,8 +4948,30 @@ public class AntOrchard extends ModelTask {
                     c += d;
                 }
             }
-            if (c > 0) {
-                smashedGoldenEgg(c);
+            // 0.1900：砸前重查——厂商授信异步到账（0.1899：15:58:14 砸时服务端说 0 个，
+            // 16:02 再查已到账 10 个；XR 间隔约 4 秒，mod 只隔 0.2 秒），假设的 c += d
+            // 不可靠。重查取新鲜的 unsmashedGoldenEggs 砸；新鲜为 0 本轮不砸（机会在
+            // 服务端还在，下轮 Da 会砸）；重查本身失败才回退到假设值 c（不加 sleep，
+            // 见 spec-0.1900 §2.1）。
+            int smashCount = c;
+            boolean requeryOk = false;
+            try {
+                String freshResp = AntOrchardRpcCall.queryGameCenter();
+                if (freshResp != null && freshResp.length() > 0) {
+                    JSONObject freshEgg = new JSONObject(freshResp).optJSONObject("goldenEggInfoVO");
+                    if (freshEgg != null) {
+                        smashCount = freshEgg.optInt("unsmashedGoldenEggs", c);
+                        requeryOk = true;
+                        Log.i(TAG, "金蛋砸前重查：新鲜 unsmashed=" + smashCount + "（假设 " + c + "）");
+                    }
+                }
+            } catch (Throwable t) {
+                Log.i(TAG, "金蛋砸前重查失败，回退假设值 " + c + ": " + t.getMessage());
+            }
+            if (requeryOk && smashCount <= 0) {
+                Log.i(TAG, "金蛋本轮不砸：重查新鲜 unsmashed=0（机会未到账或已无，下轮再试）");
+            } else if (smashCount > 0) {
+                smashedGoldenEgg(smashCount);
             }
             if (d <= 0 && java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) >= 4) {
                 Status.flagToday("AntOrchard::smashedGoldenEgg", UserIdMap.getCurrentUid());
@@ -4990,7 +5015,8 @@ public class AntOrchard extends ModelTask {
      * <p>handleGame 的落点（0.1899 修正）：XR nb 调 B.handleGame(gameUrl, newTodoDesc,
      * 'nongchangleyuan', maxRemaining, true)；hb [402] 按 desc 分流，但 gameInfoVOS 的
      * newTodoDesc 全是「通过1关/合成30次」型（167 个里 0 个匹配 duration 正则），故全走
-     * ib 悬浮球分支；而 XR farm.log 12-03 11:00 轮证明实际赚机会是厂商上报（db）：
+     * gb（厂商上报）分支——0.1899 之前注释误写「全走 ib 悬浮球分支」，0.1900 修正。
+     * XR farm.log 12-03 11:00 轮证明实际赚机会是厂商上报（db）：
      * 一步两步登录后连报 8 次、森林小车车登录后连报 20 次、智商乐消消登录后连报 2 次，
      * 提交数 = ceil(机会数 × 每机会动作数 / every)，与 newTodoDesc 的动作数对得上
      * （见 spec-0.1899 §2）。0.1898 只建会话是错的——真机 v2/v3 脚本证明会话本身
@@ -4999,6 +5025,9 @@ public class AntOrchard extends ModelTask {
      * 按赚到的机会数扣减 remaining；上报 0 次（不在表里/动作码不明/登录失败，如
      * aslk2018 的 4007）即返回原值、mb 继续下一个游戏，与 XR 遇登录失败跳过的行为一致。
      * gameId 直接取 gameInfoVOS[].gameId（等于 gameUrl 里的 appId）。
+     * <p>0.1900：① desc 匹配 XR hb [402] duration 正则时不调厂商上报，改走悬浮球
+     * （蛋语境 gameUrl 无悬浮球参数，与 XR 的 ib 同样返回 false，等于跳过）；
+     * ② TUYOO/YXMNYS 仅登录厂商直接跳过（登录成功也赚不到机会）。
      *
      * @return 扣减后的 remaining；跳过/失败返回原值
      */
@@ -5031,6 +5060,23 @@ public class AntOrchard extends ModelTask {
         }
         String title = game.optString("title", gameId);
         String desc = game.optString("newTodoDesc", "");
+        // 0.1900：XR hb [402] 分流——desc 匹配 duration 正则（测试/观战/做客/体验/玩 +
+        // 数字 + 秒/分钟）走悬浮球 ib，不走厂商上报。12-03 包 167 个 desc 里 0 个匹配，
+        // 故今日行为不变；匹配时走现成的 floatingBall（蛋语境 gameUrl 无
+        // channelTaskPassThrough/trafficDriverId，与 XR 的 ib 同样返回 false，不发 RPC），
+        // 记日志后跳过。
+        if (isDurationDesc(desc)) {
+            floatingBall(game.optString("gameUrl", ""), maxRemaining, title);
+            Log.i(TAG, "金蛋赚机会[" + title + "]跳过：时长型 desc，XR 走悬浮球（本语境无悬浮球参数）：" + desc);
+            return remaining;
+        }
+        // 0.1900：仅登录厂商（TUYOO/YXMNYS）登录成功也赚不到机会——report() 只登录
+        // 不提交却返回 n 次（三国冰河时代假「10/10」），蛋路径直接跳过。
+        if (MiniGameVendorReporter.isLoginOnlyVendor(gameId)) {
+            Log.i(TAG, "金蛋赚机会[" + title + "]跳过：仅登录厂商（"
+                    + MiniGameVendorReporter.vendorName(gameId) + "），登录不赚机会");
+            return remaining;
+        }
         // 解析 newTodoDesc：'<动作><N><单位>+<M>#egg#'，N=每得 1 次机会要做的游戏内动作数，
         // M=每完成一次给的机会数（如 '通过1关+1#egg#' N=1 M=1；'开20辆车+1#egg#' N=20 M=1）。
         int[] nm = parseEggDesc(desc);
@@ -5065,6 +5111,14 @@ public class AntOrchard extends ModelTask {
         }
         Log.i(TAG, "金蛋赚机会[" + title + "]+" + earned + "次（上报 " + done + "/" + times + " 次）");
         return remaining - earned;
+    }
+
+    /** XR hb [402] 的 duration 正则：desc 匹配则走悬浮球 ib，不走厂商上报。 */
+    private static final java.util.regex.Pattern DURATION_DESC_PATTERN =
+            java.util.regex.Pattern.compile("(测试|观战|做客|体验|玩)[\\S\\s]*\\d+\\s*(秒|s|分钟|min)");
+
+    private static boolean isDurationDesc(String desc) {
+        return desc != null && DURATION_DESC_PATTERN.matcher(desc).find();
     }
 
     /**

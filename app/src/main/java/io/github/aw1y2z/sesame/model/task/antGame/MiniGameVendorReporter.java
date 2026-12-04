@@ -346,6 +346,12 @@ public final class MiniGameVendorReporter {
         return vendor == null ? "" : vendor.name();
     }
 
+    /** 仅登录、无行为上报接口的 SDK 族（TUYOO/YXMNYS）：登录成功也赚不到机会，蛋路径跳过。 */
+    public static boolean isLoginOnlyVendor(String appId) {
+        Vendor vendor = SDK_VENDORS.get(MiniGameTaskTable.sdk(appId));
+        return vendor == Vendor.TUYOO || vendor == Vendor.YXMNYS;
+    }
+
     /** 从静态适配表 + 手工补充构建游戏适配信息；未支持返回 null。 */
     private static Meta metaOf(String appId) {
         MiniGameTaskTable.Game game = MiniGameTaskTable.get(appId);
@@ -535,8 +541,36 @@ public final class MiniGameVendorReporter {
      * 按任务标题+描述解析所有匹配的动作码（去重保序）。
      * 显式关键词与静态表标签可同时命中多个动作，全部返回，避免只报一项导致遗漏；
      * 只有都没有命中时才走默认项 → 动作语义兜底 → 单一动作兜底。
+     * <p>0.1900：只返回本游戏表内的动作码——跨游戏的码（未来快照/磁盘覆盖写坏
+     * alias 时可能出现）一律丢弃并记日志，宁可跳过不错报。
      */
     public static List<String> resolveActions(String appId, String text) {
+        List<String> codes = resolveActionsInner(appId, text);
+        List<String> own = new ArrayList<>();
+        for (String code : codes) {
+            if (isOwnAction(appId, code)) {
+                own.add(code);
+            } else {
+                Log.i("游戏任务 动作码[" + appId + "]丢弃外来码（不在本游戏表内）: " + code);
+            }
+        }
+        return own;
+    }
+
+    /** 动作码是否属于该游戏自己的表内动作（MiniGameTaskTable by appId）。 */
+    private static boolean isOwnAction(String appId, String code) {
+        if (code == null || code.isEmpty()) {
+            return false;
+        }
+        for (MiniGameTaskTable.Action action : MiniGameTaskTable.actions(appId)) {
+            if (code.equals(action.code)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<String> resolveActionsInner(String appId, String text) {
         List<String> codes = matchActions(appId, text);
         Meta meta = metaOf(appId);
         if (meta == null) {
@@ -912,7 +946,11 @@ public final class MiniGameVendorReporter {
                         extraDefault = action[1];
                     }
                 } else if (text.contains(action[0])) {
-                    return action[1];
+                    // 0.1900：alias 命中也须是本游戏表内的码，外来码跳过不返回。
+                    if (isOwnAction(appId, action[1])) {
+                        return action[1];
+                    }
+                    Log.i("游戏任务 动作码[" + appId + "]丢弃外来 alias 码: " + action[1]);
                 }
             }
         }
@@ -922,7 +960,7 @@ public final class MiniGameVendorReporter {
                 return action.code;
             }
         }
-        if (!extraDefault.isEmpty()) {
+        if (!extraDefault.isEmpty() && isOwnAction(appId, extraDefault)) {
             return extraDefault;
         }
         String byBehavior = matchByBehavior(appId, text);
