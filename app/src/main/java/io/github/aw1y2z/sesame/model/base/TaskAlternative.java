@@ -121,6 +121,28 @@ public final class TaskAlternative {
     }
 
     /**
+     * 0.1892：Ca 级失败 spaceCode 列表（XR Ca [67] 的 TaskRecord description，
+     * expand='xlightPlugin'，逗号分隔的 spaceCode 列表）。语义是「今天 lb 返回
+     * false / facade 217 / 无卡 / finish 失败过的 spaceCode」，按天存
+     * （Status.flagLogList，updateDay 按自然日清）。与 lb 级 verifiedToday
+     * 是两道独立的闸：清掉 lb 级标志后，Ca 级列表仍会拦住失败过的 spaceCode
+     * （用户 2026-12-04 08:11 指出的判断条件缺失项）。
+     * 注意 XR 的精确语义：description 只在 lb 返回 false 时才 push K
+     * （lb 返回 false 只有入口 early return 一种情况，即 hasToday 已记或
+     * spaceCode 为空）；本版按任务定义把「facade 217 / 无卡 / finish 失败」
+     * 也记进去（见审计 §2/§3 的语义区分说明），是为用户所述目标做的有意
+     * 偏离，已在审计与 spec 里标明。
+     */
+    public static boolean isXlightFailed(String spaceCode) {
+        return Status.hasFlagToday("TaskAlternative::xlightFailed::" + spaceCode);
+    }
+
+    /** 记下「该 spaceCode 今天已失败」，后续轮次不再调 facade。 */
+    public static void markXlightFailed(String spaceCode) {
+        Status.flagToday("TaskAlternative::xlightFailed::" + spaceCode);
+    }
+
+    /**
      * 兜底伪申报的默认场景码（庄园）。**其它模组必须传自己的**：农场 {@code ORCHARD}、森林 {@code ANTFOREST}…
      * 冒用别的模组的场景会被服务端判"场景不合法"。
      */
