@@ -1538,13 +1538,12 @@ public class AntOrchard extends ModelTask {
             // 0.1885：活动肥料（其他肥料）也计入本轮汇总。
             roundTasks++;
             String resp = AntOrchardRpcCall.adtaskTaskFinish(bizId, "{\"multiStageRewardCount\":\"1\"}");
+            // 0.1904 P0-4 / U-1：XR xa [69] 是 `if (resp) 记完成行`——有响应对象即
+            // 成功，不读 success/code。旧 checkSuccess 更严，错误码响应会被误判失败。
             if (resp == null || resp.isEmpty()) {
                 return;
             }
             JSONObject respJo = new JSONObject(resp);
-            if (!MessageUtil.checkSuccess(TAG, respJo)) {
-                return;
-            }
             int reward = 0;
             JSONObject extendInfo = respJo.optJSONObject("extendInfo");
             JSONObject rewardInfo = extendInfo == null ? null : extendInfo.optJSONObject("rewardInfo");
@@ -1791,15 +1790,18 @@ public class AntOrchard extends ModelTask {
      * Ga/Ha 专用 kb（0.1882 P2-4）：直调 finishTask，成功返回 "finishTask"，失败返回 null。
      * 不入 pendingVerifyTasks（Ga/Ha 任务不在主清单里，列表核对会误认完成）、
      * 失败不拉黑（XR 的 Ga/Ha 没有黑名单；下轮再试）。
+     * <p>0.1904 P0-4 / U-1：XR kb [63] 返 {@code !!resp}——requestString 有响应
+     * 对象即成功，错误码响应也是 truthy 对象（02:00 主应用抓包：1313 条 rpc
+     * 0 空响应；ob.F hook 录的是方法返回值）。旧 checkSuccess 更严，
+     * 错误码响应会被误判失败。无响应（null/空串）才失败。
      */
     private static String finishTaskGaHa(String sceneCode, String taskTitle, String taskId) {
         try {
-            JSONObject finishResponse = new JSONObject(AntOrchardRpcCall.finishTask(sceneCode, taskId));
-            if (MessageUtil.checkSuccess(TAG, finishResponse)) {
+            String resp = AntOrchardRpcCall.finishTask(sceneCode, taskId);
+            if (resp != null && !resp.isEmpty()) {
                 return "finishTask";
             }
-            Log.farm("肥料任务⏭️跳过[" + taskTitle + "]#finishTask失败(" + finishResponse.optString("code")
-                    + ")，下轮再试");
+            Log.farm("肥料任务⏭️跳过[" + taskTitle + "]#finishTask无响应，下轮再试");
         } catch (Throwable t) {
             Log.err(TAG, "finishTaskGaHa err:", t);
         }
@@ -4552,25 +4554,25 @@ public class AntOrchard extends ModelTask {
      */
     private static String finishTaskTwice(String sceneCode, String taskTitle, String taskId) {
         try {
-            JSONObject finishResponse = new JSONObject(AntOrchardRpcCall.finishTask(sceneCode, taskId));
-            // 首选接口对多数任务必然回错（400000040 不支持调用、400000001 任务未配置），属预期：
-            // 静默判定，交给列表核对；其它错误仍照常记录
-            String finishCode = finishResponse.optString("code", "").trim();
-            boolean expectedFail = MessageUtil.isUnsupportedRpc(finishResponse) || "400000001".equals(finishCode);
-            if (!expectedFail && MessageUtil.checkSuccess(TAG, finishResponse)) {
+            String resp = AntOrchardRpcCall.finishTask(sceneCode, taskId);
+            // 0.1904 P0-4 / U-1：XR kb [63] 返 `!!resp`（U 偏移 231–251：kb 假才停循环）——
+            // requestString 有响应对象即成功，错误码响应也是 truthy 对象（02:00 主应用抓包：
+            // 1313 条 rpc 0 空响应；ob.F hook 录的是方法返回值）。旧逻辑用 checkSuccess +
+            // 400000040/400000001“预期失败”门，比 XR 严：一次错误响应就判 kb 失败。
+            // 旧“预期失败”说法作废——400000040 不是 XR 的失败，是 mod 的误判
+            //（XR 的 kb 照样返真、继续走 triggerTbTask 领奖）。
+            // 失败只剩无响应一种：进 pendingVerify，交列表核对（0.1890 的机制不动）。
+            if (resp != null && !resp.isEmpty()) {
                 // 首选直接成功：打当日标记，后续轮次不再重复上报（本轮连发在循环内照常进行）
                 TaskAlternative.markVerifiedToday(taskId);
                 return "finishTask";
             }
             // 0.1868：finishTask 失败不再兜底 doFarmTask（假成功拆除）。
             // 0.1890：XR 的 kb 失败是静默的（U 偏移 588–591 直接 return false，无记录），
-            // 不直接拉黑。mod 原来非 400000040 失败直接拉黑，比 XR 严厉——一次偶发失败
-            // 就会拉黑一个 TRIGGER 任务（金豆夺宝就是这么被拉黑的）。改：所有 kb 失败
-            // 都进 pendingVerify，交 verifyPendingTasksByList 用任务列表核对（仍 TODO
-            // 的才计入自动拉黑）；黑名单本身保留，只是决策权交给列表，不由一次 RPC 失败定。
+            // 不直接拉黑。所有 kb 失败都进 pendingVerify，交 verifyPendingTasksByList 用任务列表核对
+            //（仍 TODO 的才计入自动拉黑）；黑名单本身保留，只是决策权交给列表，不由一次 RPC 失败定。
             pendingVerifyTasks.put(taskId, taskTitle);
-            Log.farm("肥料任务⏭️跳过[" + taskTitle + "]#finishTask失败(" + finishResponse.optString("code")
-                    + ")，结果以任务列表为准");
+            Log.farm("肥料任务⏭️跳过[" + taskTitle + "]#finishTask无响应，结果以任务列表为准");
         } catch (Throwable t) {
             Log.err(TAG, "finishTaskTwice err:", t);
         }
@@ -4710,7 +4712,10 @@ public class AntOrchard extends ModelTask {
             if (alreadyFinished) {
                 MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOrchardTaskList", title, triggerJo);
             }
-            if (MessageUtil.checkResultCode(TAG, triggerJo)) {
+            // 0.1904 P0-4 / U-1：XR U [61] 的 claim 判定是 `!!resp`（偏移 663–669：
+            // triggerTbTask 有响应即不返 false，继续记完成行）。旧 checkResultCode
+            // 更严，错误码响应会被当未领到。活体 14/14 triggerTbTask 全 success:true。
+            if (triggerResponse != null && !triggerResponse.isEmpty()) {
                 // XR U 式单行完成日志：完成[标题]+Xg（Fa/Ga 同款格式）。
                 Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "g");
                 roundManure += awardCount;
@@ -4982,7 +4987,8 @@ public class AntOrchard extends ModelTask {
 
             // 已完成则领取奖励
             if ("FINISHED".equals(status)) {
-                String result = AntOrchardRpcCall.receiveOrchardRights(activityId, "WISH");
+                // 0.1904 P0-4：wa [66] 的体只有 activityId + F()，无 activityType 字段。
+                String result = AntOrchardRpcCall.receiveOrchardRights(activityId);
                 JSONObject jo = new JSONObject(result);
                 if (MessageUtil.checkResultCode(TAG, jo)) {
                     int amount = jo.getInt("amount");

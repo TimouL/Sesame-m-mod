@@ -21,10 +21,17 @@ import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 
 public class AntOrchardRpcCall {
 
+    /* 0.1904 P0-4：VERSION 只留给无 XR 证据 / 另有 P0 归属的方法
+     *（mowGrassInfo、batchHireAnimal*、orchardSyncIndex、orchardSign、
+     * noticeGame、receiveOrchardVisitAward=P0-9、queryOptionalPlay=P0-8、
+     * doFarmTask 共用方法）；其余 F() 调用点已统一用 F_FIELDS
+     *（20261022.01 / commonapp）。 */
     private static final String VERSION = "20250812.01";
 
+    /* 0.1904 P0-4：ib [55] / Ja [15] 形——inHomepage "true" + F() 缺省
+     *（反汇编 + 02:00 活体包 00:26:46 逐字段证实）。 */
     public static String orchardIndex() {
-        return ApplicationHook.requestString("com.alipay.antfarm.orchardIndex", "[{\"inHomepage\":\"true\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardIndex", "[{\"inHomepage\":\"true\"," + F_FIELDS + "}]");
     }
 
     public static String mowGrassInfo() {
@@ -39,39 +46,50 @@ public class AntOrchardRpcCall {
         return ApplicationHook.requestString("com.alipay.antorchard.batchHireAnimal", "[{\"recommendGroupList\":[" + String.join(",", recommendGroupList) + "],\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"sceneType\":\"weed\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
     }
 
+    /* 0.1904 P0-4：ya [58]——'"from":"entry",' + F('FUGUO')。 */
     public static String extraInfoGet() {
-        return ApplicationHook.requestString("com.alipay.antorchard.extraInfoGet", "[{\"from\":\"entry\",\"requestType\":\"NORMAL\",\"sceneCode\":\"FUGUO\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
+        return ApplicationHook.requestString("com.alipay.antorchard.extraInfoGet", "[{\"from\":\"entry\",\"requestType\":\"NORMAL\",\"sceneCode\":\"FUGUO\",\"source\":\"ch_appcenter__chsub_commonapp\",\"version\":\"20261022.01\"}]");
     }
 
+    /* 0.1904 P0-4：ya [58]——bizCode/bizParam + F() 缺省。 */
     public static String extraInfoSet() {
-        return ApplicationHook.requestString("com.alipay.antorchard.extraInfoSet", "[{\"bizCode\":\"fertilizerPacket\",\"bizParam\":{\"action\":\"queryCollectFertilizerPacket\"},\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
+        return ApplicationHook.requestString("com.alipay.antorchard.extraInfoSet", "[{\"bizCode\":\"fertilizerPacket\",\"bizParam\":{\"action\":\"queryCollectFertilizerPacket\"}," + F_FIELDS + "}]");
     }
 
     /* 0.1901 P0-1：Ba [65] 查询报文——activityType 补为 XR 的 7 项（原 5 项缺
      * LIMITED_TIME_CHALLENGE 与 LOTTERY_PLUS）；treeLevel 参数由调用方传当前树等级
-     * （首轮 1，U-3）。source/version 不动，P0-4 再统一。 */
+     * （首轮 1，U-3）。
+     * 0.1904 P0-4：source/version 统一为 F() 缺省（反汇编 + 02:00 活体包
+     * 00:25:01 逐字段证实；字段序按活体包）。 */
     public static String querySubplotsActivity(String treeLevel) {
-        return ApplicationHook.requestString("com.alipay.antorchard.querySubplotsActivity", "[{\"activityType\":[\"WISH\",\"BATTLE\",\"HELP_FARMER\",\"DEFOLIATION\",\"CAMP_TAKEOVER\",\"LIMITED_TIME_CHALLENGE\",\"LOTTERY_PLUS\"],\"inHomepage\":false,\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\"," + "\"source" + "\":\"ch_appcenter__chsub_9patch\",\"treeLevel\":\"" + treeLevel + "\",\"version\":\"" + VERSION + "\"}]");
+        return ApplicationHook.requestString("com.alipay.antorchard.querySubplotsActivity", "[{\"activityType\":[\"WISH\",\"BATTLE\",\"HELP_FARMER\",\"DEFOLIATION\",\"CAMP_TAKEOVER\",\"LIMITED_TIME_CHALLENGE\",\"LOTTERY_PLUS\"],\"inHomepage\":false,\"treeLevel\":\"" + treeLevel + "\"," + F_FIELDS + "}]");
     }
 
     /* 0.1901 P0-1：Ba [65] DEFOLIATION 分支——activityId 写死 "antorchard_defoliation"，
      * 无 optionKey 字段，source "senlinluoye"（XR 的 F(undefined, "senlinluoye")；
-     * 这是该分支的逐调用值，不是全局 F 缺省的改动）。version 仍用 VERSION 常量，P0-4 再统一。 */
+     * 这是该分支的逐调用值，不是全局 F 缺省的改动）。
+     * 0.1904 P0-4：version 统一为 F() 的 20261022.01。 */
     public static String triggerSubplotsActivityDefoliation() {
-        return ApplicationHook.requestString("com.alipay.antorchard.triggerSubplotsActivity", "[{\"activityId\":\"antorchard_defoliation\",\"activityType\":\"DEFOLIATION\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"senlinluoye\",\"version\":\"" + VERSION + "\"}]");
+        return ApplicationHook.requestString("com.alipay.antorchard.triggerSubplotsActivity", "[{\"activityId\":\"antorchard_defoliation\",\"activityType\":\"DEFOLIATION\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"senlinluoye\",\"version\":\"20261022.01\"}]");
     }
 
+    /* 0.1904 P0-4：Ba [65] WISH 分支——activityId + activityType + optionKey
+     * + F() 缺省（XR 串里的换行+空格是源码换行，JSON 空白，不复现）。 */
     public static String triggerSubplotsActivity(String activityId, String activityType, String optionKey) {
-        return ApplicationHook.requestString("com.alipay.antorchard.triggerSubplotsActivity", "[{\"activityId\":\"" + activityId + "\",\"activityType\":\"" + activityType + "\",\"optionKey\":\"" + optionKey + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\"," + "\"source" + "\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
+        return ApplicationHook.requestString("com.alipay.antorchard.triggerSubplotsActivity", "[{\"activityId\":\"" + activityId + "\",\"activityType\":\"" + activityType + "\",\"optionKey\":\"" + optionKey + "\"," + F_FIELDS + "}]");
     }
 
-    public static String receiveOrchardRights(String activityId, String activityType) {
-        return ApplicationHook.requestString("com.alipay.antorchard.receiveOrchardRights", "[{\"activityId\":\"" + activityId + "\",\"activityType\":\"" + activityType + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
+    /* 0.1904 P0-4：wa [66]——体只有 activityId + F()，XR 无 activityType 字段
+     *（反汇编 L5857–5901；mod 旧体多此字段且 source/version 是页面值）。 */
+    public static String receiveOrchardRights(String activityId) {
+        return ApplicationHook.requestString("com.alipay.antorchard.receiveOrchardRights", "[{\"activityId\":\"" + activityId + "\"," + F_FIELDS + "}]");
     }
 
-    /* 七日礼包 */
+    /* 七日礼包
+     * 0.1904 P0-4：Ba LOTTERY_PLUS 分支——F(undefined, 'ch_appcenter__chsub_9patch')：
+     * source 保持 9patch，version 统一为 20261022.01。 */
     public static String drawLottery() {
-        return ApplicationHook.requestString("com.alipay.antorchard.drawLottery", "[{\"lotteryScene\":\"receiveLotteryPlus\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
+        return ApplicationHook.requestString("com.alipay.antorchard.drawLottery", "[{\"lotteryScene\":\"receiveLotteryPlus\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"20261022.01\"}]");
     }
 
     public static String orchardSyncIndex() {
@@ -82,11 +100,19 @@ public class AntOrchardRpcCall {
      * 施肥。{@code plantScene} 必须是当前已切换到的场景（{@code main}/{@code yeb}）：
      * 报文里声明成别的场景，服务端会回 P03「平行场景信息异常」，余额宝(摇钱树)场景就施肥失败。
      * <p>0.1888：照 XR ap [16]——单次时省略 {@code useBatchSpread} 字段（只批量时发 true）。
+     * <p>0.1904 P0-4：source/version 统一为 F() 缺省；补 G() 后缀（XR ap [16] /
+     * va 内联 + 02:00 活体包 00:26:48）：有真实 wua 时
+     * {@code "useWua":true,"wua":"<实值>"}，无 wua 时回落
+     * {@code "useWua":false,"wua":"null"}。字段序按活体包
+     *（F 字段、useWua、wua、plantScene、useBatchSpread）。
      */
     public static String orchardSpreadManure(String plantScene, Boolean useBatchSpread, String wua) {
         String scene = (plantScene == null || plantScene.isEmpty()) ? "main" : plantScene;
         String batchField = Boolean.TRUE.equals(useBatchSpread) ? ",\"useBatchSpread\":true" : "";
-        return ApplicationHook.requestString("com.alipay.antfarm.orchardSpreadManure", "[{\"plantScene\":\"" + scene + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\"" + batchField + ",\"version\":\"" + VERSION + "\",\"wua\":\"" + (wua != null ? wua : "") + "\"}]");
+        String gFields = (wua != null && !wua.isEmpty())
+                ? ",\"useWua\":true,\"wua\":\"" + wua + "\""
+                : ",\"useWua\":false,\"wua\":\"null\"";
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardSpreadManure", "[{" + F_FIELDS + gFields + ",\"plantScene\":\"" + scene + "\"" + batchField + "}]");
     }
 
     /**
@@ -127,8 +153,10 @@ public class AntOrchardRpcCall {
         }
     }
 
+    /* 0.1904 P0-4：Ja [15]——'"ignoreLimit":false,"taskType":"…",' + F(sceneCode)；
+     * 字段序按 Ja（ignoreLimit、taskType，再接 F 字段）。 */
     public static String receiveTaskAward(String sceneCode, String taskType) {
-        return ApplicationHook.requestString("com.alipay.antiep.receiveTaskAward", "[{\"ignoreLimit\":false,\"requestType\":\"NORMAL\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"ch_appcenter__chsub_9patch\",\"taskType\":\"" + taskType + "\",\"version\":\"" + VERSION + "\"}]");
+        return ApplicationHook.requestString("com.alipay.antiep.receiveTaskAward", "[{\"ignoreLimit\":false,\"taskType\":\"" + taskType + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"ch_appcenter__chsub_commonapp\",\"version\":\"20261022.01\"}]");
     }
 
     public static String orchardListTask() {
@@ -255,8 +283,10 @@ public class AntOrchardRpcCall {
         return ApplicationHook.requestString("com.alipay.antiep.achieveBeShareP2P", args);
     }
 
+    /* 0.1904 P0-4：W [81]——'"plantScene": "' + scene + '",' + F() 缺省
+     *（冒号后空格照 XR 原样；openPlantScene 的 NOT_PLANTED 分支属 P0-15，本版不加）。 */
     public static String switchPlantScene(String sceneName) {
-        return ApplicationHook.requestString("com.alipay.antorchard.switchPlantScene", "[{\"plantScene\":\"" + StringUtil.escapeJson(sceneName) + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ANTFARM_ORCHARD\"}]");
+        return ApplicationHook.requestString("com.alipay.antorchard.switchPlantScene", "[{\"plantScene\": \"" + StringUtil.escapeJson(sceneName) + "\"," + F_FIELDS + "}]");
     }
 
     public static String choosePrize(String orderId) {
