@@ -210,6 +210,13 @@ public class AntOrchard extends ModelTask {
             "TRIGGER", "ADD_HOME", "WIDGET", "PUSH_SUBSCRIBE", "WUFU_CENTER", "MULTI_STAGE"));
     private static final String ORCHARD_NORMAL_QUTOUTIAOXCX = "ORCHARD_NORMAL_QUTOUTIAOXCX";
     private static final String GOLDENBEAN_3000_TASK_ID = "goldenbean_receive3000bean";
+    /**
+     * 0.1894：ob side effect 完成型的 3 个金豆农场任务（见 finishOrchardTask 的豁免注释
+     * 与 spec-0.1894 §1.8/§2）。TODO 时静默跳过 U、不拉黑；FINISHED 时就地领奖。
+     */
+    private static final Set<String> GOLDENBEAN_SIDE_EFFECT_TASK_IDS = new HashSet<>(Arrays.asList(
+            "goldenbean_receive3000bean", "ORCHARD_NORMAL_JINDOUDUOBAO",
+            "ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU_NEW"));
     private static final String ORCHARD_NORMAL_TAB3 = "ORCHARD_NORMAL_TAB3";
     private static final String DENGHUO_ORDER_GROUP = "DENGHUO_ORDER";
     private static final Set<String> GOLDENBEAN_TASK_TYPES = new HashSet<>(Arrays.asList(
@@ -358,6 +365,13 @@ public class AntOrchard extends ModelTask {
                 orchardLazyIndexTask();
                 orchardIndexDeliveryTask();
                 orchardIndexFeedsTask();
+            }
+
+            // 0.1894：金豆 ob 驱动（XR pa [83] → ob [88]）：U 跑完农场清单后调
+            // goldenbean.sync 拉金豆清单、对清单任务调 tb（executeTbTask）并按 ub 领奖。
+            // 与主清单共用 orchardListTask 开关，无新增开关。
+            if (orchardListTask.getValue()) {
+                orchardGoldenbeanTasks();
             }
 
             // 执行施肥逻辑（XR oa/va：收获失败即停轮，不浇水；任务已跑完，不跳过任务）
@@ -3556,6 +3570,18 @@ public class AntOrchard extends ModelTask {
                     || task.optString("taskId").startsWith("ORCHARD_TEAM_SPREAD_PERSON_")) {
                 return false;
             }
+            // 0.1894：金豆 3 任务（去金豆夺宝攒3000豆 / 逛支付宝金豆夺宝 / 逛一逛芝麻金豆）
+            // 是 ob side effect 完成型——XR 的 U 通用分支四段对它们全堵死（handleTask 无
+            // token/sceneCode/taskType；V 不认 JINDOUDUOBAO/ZHIMAXINYONG_JINDOU_NEW；
+            // 悬浮球 URL 无 trafficDriverId/channelTaskPassThrough；xlight 无
+            // spaceCodeFeeds），失败是预期的；XR 全脚本无黑名单、永不拉黑，靠 ob 跑金豆
+            // 功能后服务端把任务标 FINISHED（见 spec-0.1894 §1.8/§2，side effect 假说待
+            // 上机验证）。TODO 时静默跳过，不调 finishOrchardTaskInner、不记 pending、
+            // 不拉黑、不计数；FINISHED 时 handleTaskList 的 FINISHED 路（绕过黑名单）
+            // 就地领奖。豁免按 taskId 列（完成机制是任务固有的，不是参数提取问题）。
+            if (GOLDENBEAN_SIDE_EFFECT_TASK_IDS.contains(task.optString("taskId"))) {
+                return false;
+            }
             // 0.1888：助农刮刮乐（GKQDRW_*，drawScene=ORCHARD_GOODS_DRAW）由抽抽乐专线
             // orchardChouChouLe() 的 qa [108] 路处理（querySupportAgriActivity + 抽奖），
             // 不走任务列表分发；静默跳过不记日志不计数、不拉黑——完成标准是
@@ -4051,6 +4077,177 @@ public class AntOrchard extends ModelTask {
         } catch (Throwable t) {
             Log.err(TAG, "executeTbTask err:", t);
             return false;
+        }
+    }
+
+    /**
+     * ub [89] 领奖路跳过的两个 taskId（挖矿 / 芝麻副本，另有领取路）：
+     * 领奖 RPC 不调，但仍记完成行、返回 true。
+     */
+    private static final Set<String> GOLDENBEAN_NO_CLAIM_TASK_IDS = new HashSet<>(Arrays.asList(
+            "GOLDEN_BEAN_TASK_WAKUANG", "GOLDEN_BEAN_TASK_ZHIMAFUBEN"));
+
+    /**
+     * 0.1894：金豆 ob 驱动入口（XR pa [83] → ob [88]）。
+     * 每轮 U 跑完农场清单后调：MASTER、ZHIMA 各跑一轮 ob（sync 金豆清单 → ub/tb）。
+     * <p><b>ZHIMA 也跑是明示偏差</b>：XR 的 pa 只在 `BaseHook.isRealName` 为真时加 ZHIMA；
+     * mod 无 isRealName 布尔（全库 grep 只有 `UserEntity.realName` 显示名字符串，无等价
+     * 布尔），所以两边都试——sync 是只读查询，ob 遇失败安静返回，无副作用风险。
+     * <p>挂接点见 run()（主清单 + Ga/Ha/Fa 之后、施肥之前），门是农场总开关
+     * orchardListTask，无新增开关。
+     */
+    private void orchardGoldenbeanTasks() {
+        try {
+            goldenbeanOb("MASTER", 10);
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardGoldenbeanTasks MASTER err:", t);
+        }
+        try {
+            goldenbeanOb("ZHIMA", 10);
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardGoldenbeanTasks ZHIMA err:", t);
+        }
+    }
+
+    /**
+     * ob [88]：金豆清单驱动（递归，最多 10 轮）。
+     * <p>XR 的 pa 传 index 响应作首参、递归时传 undefined（→ 重 sync）；mod 不调 index，
+     * 直接 sync（见 spec-0.1894 §2 抉择：sync 是 ob 的回落路径，任务清单与 index 的
+     * taskList 同源；pa 的 index+U(farmTaskList) 一段不做——主清单已覆盖同样任务）。
+     * 每轮：sync → ub(marketingPopupTask, false) → 遍历 taskList 调 ub → 任一 true
+     * 且轮次未尽则重 sync 再跑。
+     */
+    private void goldenbeanOb(String bizType, int rounds) {
+        try {
+            String resp = AntOrchardRpcCall.goldenbeanSync(bizType);
+            if (resp == null || resp.isEmpty()) {
+                return;
+            }
+            JSONObject jo = new JSONObject(resp);
+            if (!MessageUtil.checkSuccess(TAG, jo)) {
+                return;
+            }
+            int done = 0;
+            int beans = 0;
+            JSONObject popup = jo.optJSONObject("marketingPopupTask");
+            if (popup != null) {
+                // c=false：领奖 RPC 跳过（ub 行 289–295），仍记完成行。
+                if (goldenbeanUb(popup, bizType, false)) {
+                    done++;
+                    beans += popup.optInt("awardCount", 0);
+                }
+            }
+            JSONArray taskList = jo.optJSONArray("taskList");
+            boolean flag = false;
+            if (taskList != null) {
+                for (int i = 0; i < taskList.length(); i++) {
+                    JSONObject task = taskList.optJSONObject(i);
+                    if (task == null) {
+                        continue;
+                    }
+                    if (goldenbeanUb(task, bizType, true)) {
+                        flag = true;
+                        done++;
+                        beans += task.optInt("awardCount", 0);
+                    }
+                }
+            }
+            Log.farm("金豆📊ob[" + bizType + "]#sync 任务"
+                    + (taskList == null ? 0 : taskList.length()) + " 个#完成 " + done
+                    + " 项#得豆约 " + beans);
+            if (flag && rounds > 0) {
+                goldenbeanOb(bizType, rounds - 1);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "goldenbeanOb err:", t);
+        }
+    }
+
+    /**
+     * ub [89]：金豆单任务执行器。
+     * <p>MANURE_EXCHANGE（肥料兑换）直接返回 false——兑换是 pa 的另一段，本版不做。
+     * TODO：actionType 含 FORTUNE_DRAW → vb 后返回 false；否则 tb，tb 为 true → 领奖路。
+     * FINISHED 且 actionType 含 FORTUNE_DRAW → vb 后返回 false。其它返回 false。
+     * 领奖路：taskId 不在 {@link #GOLDENBEAN_NO_CLAIM_TASK_IDS} 且 claim 为真时调
+     * receiveTaskAwardUb，失败返回 false；记「完成[标题]+N豆」，返回 true。
+     * （mod 的 executeTbTask 只返回 boolean，无 XR 的返回值 1，`f===1` 分支不适用。）
+     */
+    private boolean goldenbeanUb(JSONObject task, String bizType, boolean claim) {
+        try {
+            String taskId = task.optString("taskId", "");
+            String sceneCode = task.optString("sceneCode", "");
+            JSONObject tdc = task.optJSONObject("taskDisplayConfig");
+            String title = tdc == null ? "" : tdc.optString("title", "");
+            int awardCount = task.optInt("awardCount", 0);
+            String actionType = task.optString("actionType", "");
+            String groupId = task.optString("groupId", "");
+            String taskStatus = task.optString("taskStatus", "");
+            if ("MANURE_EXCHANGE".equals(groupId)) {
+                return false;
+            }
+            if ("TODO".equals(taskStatus)) {
+                if (actionType.contains("FORTUNE_DRAW")) {
+                    goldenbeanVb(task, bizType);
+                    return false;
+                }
+                boolean f = executeTbTask(task, bizType);
+                if (!f) {
+                    return false;
+                }
+                // 领奖路
+                if (!GOLDENBEAN_NO_CLAIM_TASK_IDS.contains(taskId) && claim) {
+                    String resp = AntOrchardRpcCall.receiveTaskAwardUb(bizType, sceneCode, taskId);
+                    boolean ok = false;
+                    try {
+                        ok = resp != null && !resp.isEmpty() && MessageUtil.checkSuccess(TAG, new JSONObject(resp));
+                    } catch (Throwable ignored) {
+                    }
+                    if (!ok) {
+                        return false;
+                    }
+                }
+                Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "豆");
+                return true;
+            }
+            if ("FINISHED".equals(taskStatus) && actionType.contains("FORTUNE_DRAW")) {
+                goldenbeanVb(task, bizType);
+                return false;
+            }
+            return false;
+        } catch (Throwable t) {
+            Log.err(TAG, "goldenbeanUb err:", t);
+            return false;
+        }
+    }
+
+    /**
+     * vb [91]：财运签。
+     * <p>`!actionType.contains("FORTUNE_DRAW_BATCH") || taskStatus=="FINISHED"` 时调
+     * fortuneDraw；失败返回；记「财运签+<resp.beanDelta>豆」（beanDelta 是响应顶层字段）；
+     * 有 fortuneDrawBatchTask 则调 tb（结果丢弃）。XR 返回 undefined，mod 返回 void。
+     */
+    private void goldenbeanVb(JSONObject task, String bizType) {
+        try {
+            String actionType = task.optString("actionType", "");
+            String taskStatus = task.optString("taskStatus", "");
+            if (!actionType.contains("FORTUNE_DRAW_BATCH") || "FINISHED".equals(taskStatus)) {
+                String taskId = task.optString("taskId", "");
+                String resp = AntOrchardRpcCall.goldenbeanFortuneDraw(bizType, taskId);
+                if (resp == null || resp.isEmpty()) {
+                    return;
+                }
+                JSONObject jo = new JSONObject(resp);
+                if (!MessageUtil.checkSuccess(TAG, jo)) {
+                    return;
+                }
+                Log.farm("肥料任务🎖️财运签+" + jo.optInt("beanDelta", 0) + "豆");
+                JSONObject sub = jo.optJSONObject("fortuneDrawBatchTask");
+                if (sub != null) {
+                    executeTbTask(sub, bizType);
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "goldenbeanVb err:", t);
         }
     }
 

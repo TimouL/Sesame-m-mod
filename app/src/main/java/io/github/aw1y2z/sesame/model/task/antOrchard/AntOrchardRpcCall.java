@@ -357,6 +357,43 @@ public class AntOrchardRpcCall {
         return ApplicationHook.requestString("com.alipay.antieptask.finishTaskantorchard", requestData);
     }
 
+    /* ============ 金豆 tb 驱动 ob/ub/vb（XR AntOrchard.js [88][89][91]，0.1894） ============ */
+
+    /**
+     * ob [88] 的同步调用：com.alipay.goldenbean.sync。
+     * 体照 XR 原样：X(bizType, 'ch_appcenter__chsub_commonapp') + syncTypeList 6 项。
+     * 注意 version 是 X() 的 20260901.01，不是金豆模块的 20260803.01。
+     * syncTypeList 顺序照 XR：MARKETING_POPUP, TASK_LIST, FORTUNE_DRAW,
+     * GAME_CENTER_FOR_INDEX, DRAINAGE, SPROUT_INFO。
+     */
+    public static String goldenbeanSync(String bizType) {
+        String requestData = "[{\"bizType\":\"" + bizType + "\",\"source\":\"ch_appcenter__chsub_commonapp\",\"syncTypeList\":[\"MARKETING_POPUP\",\"TASK_LIST\",\"FORTUNE_DRAW\",\"GAME_CENTER_FOR_INDEX\",\"DRAINAGE\",\"SPROUT_INFO\"],\"version\":\"20260901.01\"}]";
+        return ApplicationHook.requestString("com.alipay.goldenbean.sync", requestData);
+    }
+
+    /**
+     * ub [89] 的领奖调用：com.alipay.antieptask.receiveTaskAwardantorchard。
+     * 体照 XR 原样：bizInfo.bizType + ignoreLimit + sceneCode + taskType + X(bizType)。
+     * X(bizType) 单参 → source 恒为 'babafarm'（MASTER/ZHIMA 都一样）。
+     * 与 {@link #receiveTaskAwardantorchard} 区分：那个是农场领奖体
+     * （awardCountForReceive + requestType RPC + source antorchard），不是 ub 的体；
+     * 也与 goldenbeansRpcCall.claimAwardOf 区分：那个 version 是 20260803.01，不对。
+     */
+    public static String receiveTaskAwardUb(String bizType, String sceneCode, String taskType) {
+        String requestData = "[{\"bizInfo\":{\"bizType\":\"" + bizType + "\"},\"ignoreLimit\":true,\"sceneCode\":\"" + sceneCode + "\",\"taskType\":\"" + taskType + "\",\"bizType\":\"" + bizType + "\",\"source\":\"babafarm\",\"version\":\"20260901.01\"}]";
+        return ApplicationHook.requestString("com.alipay.antieptask.receiveTaskAwardantorchard", requestData);
+    }
+
+    /**
+     * vb [91] 的财运签调用：com.alipay.goldenbean.fortuneDraw。
+     * 体照 XR 原样：X(bizType) + taskId；X 单参 → source 'babafarm'、version 20260901.01。
+     * 响应顶层字段 beanDelta（得豆数）、fortuneDrawBatchTask（批量子任务，走 tb）。
+     */
+    public static String goldenbeanFortuneDraw(String bizType, String taskId) {
+        String requestData = "[{\"bizType\":\"" + bizType + "\",\"source\":\"babafarm\",\"version\":\"20260901.01\",\"taskId\":\"" + taskId + "\"}]";
+        return ApplicationHook.requestString("com.alipay.goldenbean.fortuneDraw", requestData);
+    }
+
     /**
      * TAB3 prize.trigger（XR U [61] 行 261–306）：除 contentId=taskId 外全写死。
      */
