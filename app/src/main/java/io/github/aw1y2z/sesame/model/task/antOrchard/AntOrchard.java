@@ -222,6 +222,16 @@ public class AntOrchard extends ModelTask {
     private static final Set<String> GOLDENBEAN_SIDE_EFFECT_TASK_IDS = new HashSet<>(Arrays.asList(
             "goldenbean_receive3000bean"));
     /**
+     * 0.1897：Da 砸蛋 side effect 完成型的主清单任务（见 finishOrchardTask 的豁免注释
+     * 与 spec-0.1897 §1/§4）。TODO 时静默跳过 U、不拉黑；FINISHED 时 handleTaskList
+     * 的 FINISHED 路（不走 finishOrchardTask）就地领奖，豁免不挡领奖。
+     * 机制与攒3000豆（ob side effect）同款，只是驱动方是 Da 砸蛋链：
+     * 玩游戏赚机会（Da [73] mb/nb→handleGame）→砸蛋（Da smashedGoldenEgg）
+     * →任务翻 FINISHED（taskProgress 0/2→2/2）→就地领 +500g。
+     */
+    private static final Set<String> ORCHARD_EGG_SIDE_EFFECT_TASK_IDS = new HashSet<>(Arrays.asList(
+            "ORCHARD_NCLY_ZADAN2_500"));
+    /**
      * 0.1895：VISIT 任务直调 finishTask（kb 体）的 taskId 表。
      * 金豆夺宝 ORCHARD_NORMAL_JINDOUDUOBAO：XR 2026-12-03 10:51:50 直调 finishTask
      * 成功 +300g（当时 actionType=TRIGGER）；12-04 变 VISIT，U 的 kb 分支不再适用、
@@ -3624,6 +3634,22 @@ public class AntOrchard extends ModelTask {
             if (GOLDENBEAN_SIDE_EFFECT_TASK_IDS.contains(task.optString("taskId"))) {
                 return false;
             }
+            // 0.1897：砸蛋2次得500肥料（ORCHARD_NCLY_ZADAN2_500）是 Da 砸蛋 side effect
+            // 完成型——玩小游戏赚砸蛋机会（Da [73] mb/nb→handleGame）→砸蛋（Da
+            // smashedGoldenEgg）→任务翻 FINISHED（taskProgress 0/2→2/2）→就地领 +500g。
+            // XR 的 U 对它四段全败（见 spec-0.1897 §2：handleTask 无 URL；V→
+            // handleGame(undefined) 落到悬浮球亦 false；悬浮球无参数；xlight 无
+            // spaceCodeFeeds），XR farm.log 0 条完成、XR 自己 12-02/12-03 清单里也是
+            // TODO——XR 也不走 U 做它。0.1890 的无 targetUrl 拦截把它挡在 U 门外是对的
+            // （不进 handleTask、不拉黑），但「下轮再试」是误导——U 里没有任何一步能
+            // 改变它的状态，每轮 1 行跳过日志纯属噪音（12-04 一天 40 行）。改：按
+            // 0.1894 金豆 side effect 同款豁免——TODO 时静默跳过，不调
+            // finishOrchardTaskInner、不记 pending、不拉黑、不计数；FINISHED 时
+            // handleTaskList 的 FINISHED 路（绕过黑名单）就地领奖。注意：蛋链本身仍被
+            // 4007 挡住（见 spec-0.1897 §5），本豁免只修分发、不产蛋。
+            if (ORCHARD_EGG_SIDE_EFFECT_TASK_IDS.contains(task.optString("taskId"))) {
+                return false;
+            }
             // 0.1888：助农刮刮乐（GKQDRW_*，drawScene=ORCHARD_GOODS_DRAW）由抽抽乐专线
             // orchardChouChouLe() 的 qa [108] 路处理（querySupportAgriActivity + 抽奖），
             // 不走任务列表分发；静默跳过不记日志不计数、不拉黑——完成标准是
@@ -3774,11 +3800,12 @@ public class AntOrchard extends ModelTask {
             }
             String targetUrl = HandleTaskCall.extractTaskUrl(task);
             // 0.1890：无 targetUrl 的任务不要进 handleTask——handleTask 第一步就是
-            // 取 URL，没有 URL 的任务（合种/帮帮种多人施肥、砸蛋2次得500肥料、
-            // 天天分享得肥料）根本不是浏览任务，进 handleTask 是分发错误，四段
-            // 回落全失败后会被拉黑。跳过即定论（记入 noUrlSkippedTasks，不进
-            // pendingVerify、不拉黑），下轮清单里还在就再试。注：CHOUCHOULE_GAME
-            // 任务都有 targetUrl（SGBHSD 有 URL，只是无 sceneCode），不受此拦截影响。
+            // 取 URL，没有 URL 的任务（合种/帮帮种多人施肥、天天分享得肥料）根本不是
+            // 浏览任务，进 handleTask 是分发错误，四段回落全失败后会被拉黑。跳过即定论
+            // （记入 noUrlSkippedTasks，不进 pendingVerify、不拉黑），下轮清单里还在就
+            // 再试。注：CHOUCHOULE_GAME 任务都有 targetUrl（SGBHSD 有 URL，只是无
+            // sceneCode），不受此拦截影响；砸蛋2次得500肥料（ORCHARD_NCLY_ZADAN2_500）
+            // 0.1897 已在 finishOrchardTask 作 Da side effect 豁免，不到这里。
             if (targetUrl == null || targetUrl.isEmpty()) {
                 noUrlSkippedTasks.add(taskId);
                 Log.farm("肥料任务⏭️跳过[" + title + "]#无 targetUrl，不进 handleTask（非浏览任务），下轮再试");
@@ -4875,43 +4902,40 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
-     * 砸金蛋
+     * 砸金蛋（XR Da [73] 原样）。
+     * <p>0.1897：旧版逐个调 smashedGoldenEgg（注释称“RPC 方法不支持批量”）是错的——
+     * XR Da 一次调 batchSmashCount=c（c=unsmashedGoldenEggs），体是
+     * {@code "batchSmashCount": c + F()}（F() 默认 sceneCode ORCHARD、
+     * source ch_appcenter__chsub_commonapp、version 20261022.01，见 F [7] 行 192–248）；
+     * 旧体缺 batchSmashCount、"seneCode" 拼错（少个 c）、source 9patch、
+     * version 20250812.01，四处与 XR 不符。响应 batchSmashedList 逐项 manureCount
+     * 求和记一条「砸金蛋+Xg」（Da 行 193–280）。无蛋可砸时不调（调用方已守卫）。
+     * 注意：本版只对齐 RPC 体；蛋从哪来（Da mb 玩游戏赚机会）仍被 4007 挡住
+     * （见 spec-0.1897 §5），故今日仍无蛋可砸、本方法仍不触发。
      */
     private void smashedGoldenEgg(int unsmashedGoldenEggs) {
         try {
-            // 循环砸蛋，因为你的RPC方法不支持批量
-            for (int i = 0; i < unsmashedGoldenEggs; i++) {
-                String response = AntOrchardRpcCall.smashedGoldenEgg();
-                JSONObject jo = new JSONObject(response);
-
-                if (MessageUtil.checkResultCode(TAG, jo)) {
-
-                    JSONObject goldenEggInfoVO = jo.optJSONObject("goldenEggInfoVO");
-                    int unsmashedGoldenEggsNow = goldenEggInfoVO != null ? goldenEggInfoVO.optInt("unsmashedGoldenEggs") : 0;
-                    JSONArray batchSmashedList = jo.optJSONArray("batchSmashedList");
-                    if (batchSmashedList != null && batchSmashedList.length() > 0) {
-                        for (int j = 0; j < batchSmashedList.length(); j++) {
-                            JSONObject smashedItem = batchSmashedList.optJSONObject(j);
-                            if (smashedItem != null) {
-                                int manureCount = smashedItem.optInt("manureCount", 0);
-                                boolean jackpot = smashedItem.optBoolean("jackpot", false);
-                                String unsmashedGoldenEggsString = "";
-                                if (unsmashedGoldenEggsNow >= 0) {
-                                    unsmashedGoldenEggsString = "[剩蛋" + unsmashedGoldenEggsNow + "个]";
-                                }
-
-                                String jackpotMessage = jackpot ? "（触发大奖）" : "";
-                                Log.farm("砸出肥料🎖️" + manureCount + "g" + unsmashedGoldenEggsString + jackpotMessage + "");
-                            }
-                        }
+            if (unsmashedGoldenEggs <= 0) {
+                return;
+            }
+            String response = AntOrchardRpcCall.smashedGoldenEgg(unsmashedGoldenEggs);
+            JSONObject jo = new JSONObject(response);
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.farm("砸金蛋失败: " + jo.optString("resultDesc", "未知错误"));
+                return;
+            }
+            int total = 0;
+            JSONArray batchSmashedList = jo.optJSONArray("batchSmashedList");
+            if (batchSmashedList != null) {
+                for (int j = 0; j < batchSmashedList.length(); j++) {
+                    JSONObject smashedItem = batchSmashedList.optJSONObject(j);
+                    if (smashedItem != null) {
+                        total += smashedItem.optInt("manureCount", 0);
                     }
-
-                } else {
-                    Log.farm("砸金蛋失败: " + jo.optString("resultDesc", "未知错误"));
                 }
-
-                // 每次砸蛋后等待一下
-                TimeUtil.sleep(500);
+            }
+            if (total > 0) {
+                Log.farm("砸金蛋+" + total + "g");
             }
         } catch (Throwable t) {
             Log.err(TAG, "smashedGoldenEgg err:", t);

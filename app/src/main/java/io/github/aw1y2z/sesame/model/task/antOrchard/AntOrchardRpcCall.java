@@ -221,8 +221,16 @@ public class AntOrchardRpcCall {
         return ApplicationHook.requestString("com.alipay.gamecenteruprod.biz.rpc.v3.submitUserPlayDurationAction", "[{\"gameAppId\":\"" + gameAppId + "\",\"playTime\":32,\"source\":\"" + source + "\",\"statisticTag\":\"\"}]");
     }
 
-    public static String smashedGoldenEgg() {
-        return ApplicationHook.requestString("com.alipay.antorchard.smashedGoldenEgg", "[{\"requestType\":\"NORMAL\",\"seneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
+    /**
+     * 砸金蛋（XR Da [73] 原样：一次批量砸 batchSmashCount 个蛋）。
+     * <p>0.1897：旧体无 batchSmashCount、"seneCode" 拼错（少个 c）、source 9patch、
+     * version 20250812.01，四处与 XR Da [73] 行 153–184 + F [7] 默认体不符。
+     * 体照 XR 原样：{@code "batchSmashCount": c,"requestType":"NORMAL",
+     * "sceneCode":"ORCHARD","source":"ch_appcenter__chsub_commonapp",
+     * "version":"20261022.01"}。
+     */
+    public static String smashedGoldenEgg(int batchSmashCount) {
+        return ApplicationHook.requestString("com.alipay.antorchard.smashedGoldenEgg", "[{\"batchSmashCount\":" + batchSmashCount + ",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_commonapp\",\"version\":\"20261022.01\"}]");
     }
 
     /* 助力好友 */
