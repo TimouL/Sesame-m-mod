@@ -19,6 +19,7 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class FileUtil {
@@ -871,6 +872,22 @@ public class FileUtil {
         return ensureFileExists(errorLogFile);
     }
     
+    /** 日志文件名里的日期：<名>.<yyyy-MM-dd>.log（Log.getLogFileName 格式）。 */
+    private static final Pattern LOG_DATE_PATTERN = Pattern.compile("\\.(\\d{4}-\\d{2}-\\d{2})\\.log$");
+    /** 日志保留天数：0.1910 由“只留今天”改成 7 天。 */
+    private static final long LOG_RETENTION_DAYS = 7;
+
+    /**
+     * 0.1910：日志保留 7 天。旧实现只保留今天、删掉所有非今天文件，
+     * 而它在每个执行 tick 都调一次（ApplicationHook :684/:695），
+     * 所以 12-05 第一个 tick 就把 12-04 的日志全删了。
+     * 新规则（判定方式不变：仍按文件名里的 yyyy-MM-dd 日期，不读
+     * lastModified）：日期在今天起往前 7 天内（含 7 天当天）的保留，
+     * 8 天前的删掉；今天的文件仍按 100MB 阈值处理（≥100MB 照旧删，
+     * 防止单个文件无限长大）。文件名里没有合法日期的文件不删
+     * （无法判定年龄，宁可保留）。
+     * clearLog(String)（设置页按模块清理）不动。
+     */
     public static void clearLog() {
         File[] files = LOG_DIRECTORY_FILE.listFiles();
         if (files == null) {
@@ -880,11 +897,35 @@ public class FileUtil {
         if (sdf == null) {
             sdf = new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault());
         }
+        sdf.setLenient(false);
         String today = sdf.format(new Date());
+        long cutoffMillis;
+        try {
+            cutoffMillis = sdf.parse(today).getTime() - LOG_RETENTION_DAYS * 24L * 60L * 60L * 1000L;
+        } catch (Exception e) {
+            // 今天日期刚由同一 sdf 格式化出，解析理论上不会失败；失败时按
+            // 当前时间往前推 7 天兜底，不让清理整体失效。
+            cutoffMillis = System.currentTimeMillis() - LOG_RETENTION_DAYS * 24L * 60L * 60L * 1000L;
+        }
         for (File file : files) {
             String name = file.getName();
             if (name.endsWith(today + ".log")) {
                 if (file.length() < 104_857_600) {
+                    continue;
+                }
+            } else {
+                Matcher m = LOG_DATE_PATTERN.matcher(name);
+                if (!m.find()) {
+                    // 没有合法日期：无法判定年龄，保留。
+                    continue;
+                }
+                try {
+                    long fileTime = sdf.parse(m.group(1)).getTime();
+                    if (fileTime >= cutoffMillis) {
+                        continue;
+                    }
+                } catch (Exception e) {
+                    // 日期非法（如 2026-13-40）：无法判定年龄，保留。
                     continue;
                 }
             }
