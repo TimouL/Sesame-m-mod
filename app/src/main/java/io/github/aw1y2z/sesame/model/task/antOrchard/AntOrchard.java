@@ -4888,7 +4888,8 @@ public class AntOrchard extends ModelTask {
                 Log.err(TAG, "orchardGoldenbeanPa miner err:", t);
             }
             // 尾部：rb 乐园（XR：!hasToday('drawGameCenterAward_GOLDENBEAN') 才调；
-            // run() 返回 true（已无剩余可推进项）时落当日标记，见 spec-0.1919 §3）
+            // run() 返回 true（XR 落旗条件 remainingBoxes<=0 && hour>=4 成立且本轮无错，
+            // 见 spec-0.1920 §3）时落当日标记）
             try {
                 if (!Status.hasFlagToday("drawGameCenterAward_GOLDENBEAN")) {
                     if (GoldenBeansGameCenter.run(interval)) {

@@ -3,146 +3,99 @@ package io.github.aw1y2z.sesame.model.task.goldenbeans;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.util.HashSet;
-import java.util.Iterator;
+import java.util.Calendar;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
 
 import io.github.aw1y2z.sesame.model.task.antGame.GameTask;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
 
 /**
- * 金豆乐园奖励处理：有抽奖次数时优先抽奖，次数用尽后按游戏权益做上报。
+ * 金豆乐园奖励处理（0.1920 P0-13：按 XR rb/wb/xb [94][95][98] 重写）。
  * <p>
- * 每轮都重新拉取快照，只有服务端状态确实推进（抽奖次数变化或权益次数增加）才继续；
- * 若上报后状态没有变化，则记下当日跳过标记并结束，避免服务端不认账时反复请求。
+ * rb：queryGameList 取 gameCenterDrawRights → quotaPerTime 的 floor 除法算
+ * canDraw / remainingBoxes → remainingBoxes&gt;0 时 wb 玩游戏赚箱 → 批量抽
+ * （batchDrawCount=canDraw，下一轮次数取 resp.drawRightsTimes）→
+ * remainingBoxes&lt;=0 且 hour&gt;=4 时落当日标记。
+ * wb/xb：预算在游戏间串联，[96] min、[97] some 提前返回，任一 xb&lt;=0 全盘
+ * false 不调尾调，尾调 B.handleTask('2021004130619550', 剩余预算, 'goldenbean')。
+ * 厂商上报走 mod 已有 GameTask.reportSync 映射（0.1853/0.1899），4007 挡住时
+ * 如实返回失败、不伪造成功。
  */
 public final class GoldenBeansGameCenter {
 
-    /** 收敛轮次上限，防止服务端状态回环导致死循环 */
-    private static final int MAX_ROUND = 64;
+    /** XR rb 的抽奖循环没有护栏；mod 只留一道防死循环上限（服务端一直回 drawRightsTimes&gt;0 时停） */
+    private static final int MAX_DRAW_ROUNDS = 64;
+
+    /** wb [95] 尾调 B.handleTask 的 appId：农场泡泡龙（MiniGameTaskTable 有收录） */
+    private static final String WB_TAIL_APP_ID = "2021004130619550";
 
     private GoldenBeansGameCenter() {
     }
 
     /**
-     * @return 是否已无剩余可自动推进的乐园奖励
+     * 0.1920 P0-13：XR rb [94]。
+     *
+     * @return true 当且仅当 XR 的落旗条件成立（remainingBoxes&lt;=0 且 hour&gt;=4）
+     *         且本轮无错——调用方（pa 尾部）据此落当日标记（run 内也落一次，幂等）；
+     *         取列表失败 / 无 rights / quotaPerTime 缺失 / 抽奖失败 / 仍有剩余
+     *         宝箱时返回 false（XR 同形：这些情况都不落旗，下轮重跑）。
      */
     public static boolean run(int interval) {
         try {
-            Set<String> attempted = new HashSet<>();
-            Set<String> failed = new HashSet<>();
-            for (int round = 0; round < MAX_ROUND; round++) {
-                JSONObject snapshot = GoldenBeansSupport.parse(goldenbeansRpcCall.fetchGameList());
-                if (!GoldenBeansSupport.ok(snapshot)) {
-                    Log.goldenBeans("金豆乐园⚠️列表查询失败[" + GoldenBeansSupport.describe(snapshot) + "]");
-                    return false;
-                }
-                JSONObject drawRights = GoldenBeansSupport.findObject(snapshot, "gameCenterDrawRights");
-                int quotaCanUse = drawRights != null ? Math.max(drawRights.optInt("quotaCanUse", 0), 0) : 0;
-                int usedQuota = drawRights != null ? Math.max(drawRights.optInt("usedQuota", 0), 0) : 0;
-                int quotaLimit = drawRights != null ? Math.max(drawRights.optInt("quotaLimit", 0), 0) : 0;
-
-                // 有可用抽奖次数：优先抽奖
-                if (quotaCanUse > 0) {
-                    GoldenBeansSupport.pause(interval);
-                    JSONObject drawResponse = GoldenBeansSupport.parse(goldenbeansRpcCall.drawLottery());
-                    if (!GoldenBeansSupport.ok(drawResponse)) {
-                        Log.goldenBeans("金豆乐园⚠️抽奖失败[" + GoldenBeansSupport.describe(drawResponse) + "]");
-                        return false;
-                    }
-                    JSONObject after = GoldenBeansSupport.parse(goldenbeansRpcCall.fetchGameList());
-                    int afterQuota = quotaCanUse;
-                    int afterUsed = usedQuota;
-                    if (after != null) {
-                        JSONObject afterRights = GoldenBeansSupport.findObject(after, "gameCenterDrawRights");
-                        if (afterRights != null) {
-                            afterQuota = Math.max(afterRights.optInt("quotaCanUse", quotaCanUse), 0);
-                            afterUsed = Math.max(afterRights.optInt("usedQuota", usedQuota), 0);
-                        }
-                    }
-                    if (afterQuota >= quotaCanUse && afterUsed <= usedQuota) {
-                        Log.record("金豆乐园⚠️抽奖未确认#次数[" + usedQuota + "→" + afterUsed + "]");
-                        return false;
-                    }
-                    Log.goldenBeans("金豆乐园🎰抽奖[第" + afterUsed + "/" + quotaLimit + "次]"
-                            + GoldenBeansSupport.awardText(drawResponse));
-                    continue;
-                }
-
-                // 无抽奖次数：尝试游戏权益上报
-                int remainingDraws = Math.max(quotaLimit - usedQuota - quotaCanUse, 0);
-                Map<String, GameCandidate> candidates = collect(snapshot);
-                // 额度状态（可用/已用/上限）每轮恒定，候选明细属过程数据；不单独打，
-                // 真正抽中时下面的「金豆乐园🎰抽奖[第N次]#获得…」才是结果
-                GameCandidate candidate = null;
-                for (GameCandidate item : candidates.values()) {
-                    if (Status.hasFlagToday(skipFlag(item))) {
-                        continue;
-                    }
-                    if ((item.hasPendingReward() || remainingDraws > 0)
-                            && GameTask.matchAppId(item.appId) != null
-                            && !failed.contains(item.key())
-                            && !attempted.contains(item.key() + ":" + remainingDraws)) {
-                        candidate = item;
-                        break;
-                    }
-                }
-
-                if (candidate == null) {
-                    if (quotaLimit > 0 && usedQuota >= quotaLimit) {
-                        Log.i(GoldenBeansSupport.TAG, "金豆乐园🎰今日次数已用尽[" + usedQuota + "/" + quotaLimit + "]");
-                    } else {
-                        Log.i(GoldenBeansSupport.TAG, "金豆乐园🎰无可自动推进项#次数[" + usedQuota + "/" + quotaLimit + "]");
-                    }
-                    return true;
-                }
-
-                attempted.add(candidate.key() + ":" + remainingDraws);
-                GameTask gameTask = GameTask.matchAppId(candidate.appId);
-                if (gameTask == null) {
-                    continue;
-                }
-                int remaining = Math.max(candidate.remainingRewards(), remainingDraws);
-                Log.goldenBeans("金豆乐园🎮游玩[" + gameTask.getTitle() + "]#目标[" + remaining + "]");
-                GoldenBeansSupport.pause(interval);
-                // 金豆乐园场景必须使用专用上报渠道 "goldenbean"，
-                // 否则游戏服会接受上报（code=1）但支付宝侧权益不推进，表现为"砸蛋/游戏任务无效"
-                int successes = gameTask.reportSync("金豆乐园:" + gameTask.getTitle(), remaining,
-                        goldenbeansRpcCall.GAME_CHANNEL);
-                if (successes <= 0) {
-                    failed.add(candidate.key());
-                    Log.record("金豆乐园⚠️[" + gameTask.getTitle() + "]上报失败#本轮跳过该游戏");
-                    continue;
-                }
-
-                JSONObject after = GoldenBeansSupport.parse(goldenbeansRpcCall.fetchGameList());
-                if (after == null) {
-                    return false;
-                }
-                JSONObject afterRights = GoldenBeansSupport.findObject(after, "gameCenterDrawRights");
-                int afterQuota = afterRights != null
-                        ? Math.max(afterRights.optInt("quotaCanUse", quotaCanUse), 0) : quotaCanUse;
-                int afterUsed = afterRights != null
-                        ? Math.max(afterRights.optInt("usedQuota", usedQuota), 0) : usedQuota;
-                GameCandidate afterCandidate = collect(after).get(candidate.key());
-                boolean candidateProgressed = afterCandidate != null
-                        && afterCandidate.rightTimes > candidate.rightTimes;
-                boolean rightsProgressed = afterQuota > quotaCanUse || afterUsed > usedQuota;
-                if (candidateProgressed || rightsProgressed) {
-                    Log.goldenBeans("金豆乐园🎮[" + gameTask.getTitle() + "]权益["
-                            + candidate.rightTimes + "→"
-                            + (afterCandidate != null ? afterCandidate.rightTimes : candidate.rightTimes)
-                            + "]#抽奖次数[" + quotaCanUse + "→" + afterQuota + "]");
-                    continue;
-                }
-                Status.flagToday(skipFlag(candidate));
-                Log.record("金豆乐园⚠️[" + gameTask.getTitle() + "]状态未推进#今日不再尝试该游戏");
-                continue;
+            JSONObject snapshot = GoldenBeansSupport.parse(goldenbeansRpcCall.fetchGameList());
+            if (!GoldenBeansSupport.ok(snapshot)) {
+                Log.goldenBeans("金豆乐园⚠️列表查询失败[" + GoldenBeansSupport.describe(snapshot) + "]");
+                return false;
             }
-            Log.record("金豆乐园⚠️达到收敛轮次上限[" + MAX_ROUND + "]");
+            JSONObject rights = snapshot.optJSONObject("gameCenterDrawRights");
+            if (rights == null) {
+                Log.goldenBeans("金豆乐园⚠️列表无 gameCenterDrawRights#本轮不抽");
+                return false;
+            }
+            int quotaPerTime = Math.max(rights.optInt("quotaPerTime", 0), 0);
+            int quotaCanUse = Math.max(rights.optInt("quotaCanUse", 0), 0);
+            int usedQuota = Math.max(rights.optInt("usedQuota", 0), 0);
+            int quotaLimit = Math.max(rights.optInt("quotaLimit", 0), 0);
+            // 诊断行（mod 自加，供验证 quotaPerTime 真值与 floor 算数；XR 只有下一行）
+            Log.goldenBeans("金豆乐园🎰额度[每抽" + quotaPerTime + " quota#可用" + quotaCanUse
+                    + "#已用" + usedQuota + "#上限" + quotaLimit + "]");
+            if (quotaPerTime <= 0) {
+                // XR：quotaPerTime 缺失时 floor 除法得 NaN，全部比较为假、本轮静默不抽不玩不落旗；
+                // Java 整除 0 会抛异常，改记行返回（等价的不做）。
+                Log.goldenBeans("金豆乐园⚠️quotaPerTime 缺失/为0#按 XR 本轮不抽不玩");
+                return false;
+            }
+            int canDraw = quotaCanUse / quotaPerTime;
+            int remainingBoxes = quotaLimit / quotaPerTime - usedQuota / quotaPerTime - canDraw;
+            Log.goldenBeans("金豆乐园🎰可开" + canDraw + "个,剩游戏" + remainingBoxes + "个宝箱");
+            if (remainingBoxes > 0) {
+                if (playGamesForBoxes(snapshot, remainingBoxes, interval)) {
+                    canDraw += remainingBoxes;
+                }
+            }
+            int draws = 0;
+            while (canDraw > 0) {
+                if (draws >= MAX_DRAW_ROUNDS) {
+                    Log.record("金豆乐园⚠️达到抽奖轮次上限[" + MAX_DRAW_ROUNDS + "]#剩[" + canDraw + "]次未抽");
+                    return false;
+                }
+                draws++;
+                GoldenBeansSupport.pause(interval);
+                JSONObject drawResponse = GoldenBeansSupport.parse(goldenbeansRpcCall.drawLottery(canDraw));
+                if (!GoldenBeansSupport.ok(drawResponse)) {
+                    // XR：!f 时直接 return（不落旗）；mod 多记一行失败原因
+                    Log.goldenBeans("金豆乐园⚠️抽奖失败[" + GoldenBeansSupport.describe(drawResponse) + "]");
+                    return false;
+                }
+                canDraw = Math.max(drawResponse.optInt("drawRightsTimes", 0), 0);
+                Log.goldenBeans("金豆乐园🎰开宝箱[" + aggregateAwards(drawResponse.optJSONArray("gameCenterDrawAwardList")) + "]");
+            }
+            if (remainingBoxes <= 0 && Calendar.getInstance().get(Calendar.HOUR_OF_DAY) >= 4) {
+                Status.flagToday("drawGameCenterAward_GOLDENBEAN");
+                return true;
+            }
             return false;
         } catch (Throwable th) {
             Log.i(GoldenBeansSupport.TAG, "runGameCenterFlow err:");
@@ -151,83 +104,137 @@ public final class GoldenBeansGameCenter {
         }
     }
 
-    /** 上报后服务端未推进时的当日跳过标记，避免重复尝试同一个游戏权益 */
-    private static String skipFlag(GameCandidate candidate) {
-        return "goldenBeans::gameSkip::" + candidate.appId + ":" + candidate.taskId;
-    }
-
-    private static Map<String, GameCandidate> collect(JSONObject response) {
-        Map<String, GameCandidate> candidates = new LinkedHashMap<>();
-        scan(response, candidates);
-        return candidates;
-    }
-
-    private static void scan(Object source, Map<String, GameCandidate> candidates) {
-        if (source instanceof JSONObject) {
-            JSONObject obj = (JSONObject) source;
-            String appId = obj.optString("appId", "").trim();
-            JSONArray benefits = obj.optJSONArray("deliveryBenefitList");
-            if (!appId.isEmpty() && benefits != null) {
-                for (int i = 0; i < benefits.length(); i++) {
-                    JSONObject benefit = benefits.optJSONObject(i);
-                    if (benefit == null
-                            || !"IEP_REQUEST".equalsIgnoreCase(benefit.optString("benefitType", ""))) {
-                        continue;
-                    }
-                    String tracer = benefit.optString("iepTaskTracer", "");
-                    String taskId = benefit.optString("iepTaskId", "").trim();
-                    if (taskId.isEmpty()) {
-                        taskId = GoldenBeansSupport.tracerField(tracer, "taskType");
-                    }
-                    int rightTimesLimit = benefit.optInt("rightTimesLimit", 0);
-                    if (taskId.isEmpty() || rightTimesLimit <= 0) {
-                        continue;
-                    }
-                    String taskStatus = benefit.optString("taskStatus", "").trim();
-                    if (taskStatus.isEmpty()) {
-                        taskStatus = GoldenBeansSupport.tracerField(tracer, "taskStatus");
-                    }
-                    GameCandidate candidate = new GameCandidate();
-                    candidate.appId = appId;
-                    candidate.taskId = taskId;
-                    candidate.taskStatus = taskStatus;
-                    candidate.rightTimes = Math.max(benefit.optInt("rightTimes", 0), 0);
-                    candidate.rightTimesLimit = rightTimesLimit;
-                    if (!candidates.containsKey(candidate.key())) {
-                        candidates.put(candidate.key(), candidate);
-                    }
+    /**
+     * 0.1920 P0-13：wb [95]——按 gameThemeList/gameInfoList 顺序逐游戏调 xb，
+     * 预算在各游戏间串联；任一 xb 返回 &lt;=0 立即返回 false（不调尾调）；
+     * 否则尾调 B.handleTask('2021004130619550', 剩余预算, 'goldenbean')，
+     * mod 用 GameTask.matchAppId(农场泡泡龙).reportSync(..., 剩余预算, "goldenbean") 承接。
+     * XR 的 `B.handleGame 不是函数 → false` 在 mod 无等价物（GameTask 表编译进包，
+     * 无动态加载失败形态），见 spec-0.1920 §4。
+     */
+    private static boolean playGamesForBoxes(JSONObject snapshot, int budget, int interval) {
+        JSONArray themes = snapshot.optJSONArray("gameThemeList");
+        if (themes == null) {
+            themes = new JSONArray();
+        }
+        for (int i = 0; i < themes.length(); i++) {
+            JSONObject theme = themes.optJSONObject(i);
+            if (theme == null) {
+                continue;
+            }
+            JSONArray games = theme.optJSONArray("gameInfoList");
+            if (games == null) {
+                continue;
+            }
+            for (int j = 0; j < games.length(); j++) {
+                JSONObject game = games.optJSONObject(j);
+                if (game == null) {
+                    continue;
+                }
+                budget = playSingleGame(game, budget, interval);
+                if (budget <= 0) {
+                    Log.goldenBeans("金豆乐园🎮预算已用尽#不再玩游戏");
+                    return false;
                 }
             }
-            Iterator<String> keys = obj.keys();
-            while (keys.hasNext()) {
-                scan(obj.opt(keys.next()), candidates);
-            }
-        } else if (source instanceof JSONArray) {
-            JSONArray array = (JSONArray) source;
-            for (int i = 0; i < array.length(); i++) {
-                scan(array.opt(i), candidates);
-            }
         }
+        GameTask tailTask = GameTask.matchAppId(WB_TAIL_APP_ID);
+        if (tailTask == null) {
+            Log.goldenBeans("金豆乐园⚠️尾调游戏未收录[" + WB_TAIL_APP_ID + "]#不加预算");
+            return false;
+        }
+        Log.goldenBeans("金豆乐园🎮尾调[农场泡泡龙]#剩余预算[" + budget + "]");
+        GoldenBeansSupport.pause(interval);
+        int successes = tailTask.reportSync("金豆乐园:农场泡泡龙", budget, goldenbeansRpcCall.GAME_CHANNEL);
+        Log.goldenBeans("金豆乐园🎮尾调[农场泡泡龙]#上报[" + successes + "]次");
+        return successes > 0;
     }
 
-    /** 金豆乐园中可上报的游戏权益候选 */
-    private static final class GameCandidate {
-        private String appId = "";
-        private String taskId = "";
-        private String taskStatus = "";
-        private int rightTimes;
-        private int rightTimesLimit;
-
-        private String key() {
-            return appId + ":" + taskId;
+    /**
+     * 0.1920 P0-13：xb [98] + [96] + [97]。
+     * deliveryBenefitList 为空返回预算；[97] 任一 [96]&lt;=0 返回预算（不玩）；
+     * 否则 a = Math.max(...map([96]))（无 0 下限，见 spec-0.1920 §1.1），调
+     * B.handleGame(gameUrl, awardDesc, 'goldenbean', a, true)，mod 用同游戏
+     * appId 的 GameTask.reportSync(..., a, "goldenbean") 承接；成功返回 预算-a，
+     * 失败返回预算。
+     * [96] d(e) = min(预算, (rightTimesLimit||0)-(rightTimes||0))，字段无 s；
+     * 全部 deliveryBenefitList 项都参与映射（mod 旧代码只取 IEP_REQUEST 且
+     * rightTimesLimit&gt;0 的项）。
+     */
+    private static int playSingleGame(JSONObject game, int budget, int interval) {
+        JSONArray benefits = game.optJSONArray("deliveryBenefitList");
+        if (benefits == null) {
+            benefits = new JSONArray();
         }
-
-        private boolean hasPendingReward() {
-            return !"RECEIVED".equalsIgnoreCase(taskStatus) && rightTimes < rightTimesLimit;
+        if (benefits.length() == 0) {
+            return budget;
         }
-
-        private int remainingRewards() {
-            return Math.max(rightTimesLimit - rightTimes, 0);
+        // [96]/[97]：先算每项剩余，任一 <=0 即整游戏跳过（不调 handleGame）
+        int maxRemaining = 0;
+        boolean anyBenefit = false;
+        for (int i = 0; i < benefits.length(); i++) {
+            JSONObject benefit = benefits.optJSONObject(i);
+            if (benefit == null) {
+                continue;
+            }
+            anyBenefit = true;
+            int remaining = Math.min(budget,
+                    benefit.optInt("rightTimesLimit", 0) - benefit.optInt("rightTimes", 0));
+            if (remaining <= 0) {
+                return budget;
+            }
+            if (remaining > maxRemaining) {
+                maxRemaining = remaining;
+            }
         }
+        if (!anyBenefit) {
+            return budget;
+        }
+        int plays = maxRemaining;
+        String appId = game.optString("appId", "").trim();
+        GameTask gameTask = appId.isEmpty() ? null : GameTask.matchAppId(appId);
+        String title = gameTask != null ? gameTask.getTitle() : game.optString("awardDesc", appId);
+        if (gameTask == null) {
+            Log.goldenBeans("金豆乐园🎮[" + title + "]未收录#不玩#预算[" + budget + "]");
+            return budget;
+        }
+        Log.goldenBeans("金豆乐园🎮游玩[" + title + "]#预算[" + budget + "]#可玩[" + plays + "]");
+        GoldenBeansSupport.pause(interval);
+        int successes = gameTask.reportSync("金豆乐园:" + title, plays, goldenbeansRpcCall.GAME_CHANNEL);
+        if (successes > 0) {
+            Log.goldenBeans("金豆乐园🎮[" + title + "]上报成功[" + successes + "]次#预算[" + budget + "→" + (budget - plays) + "]");
+            return budget - plays;
+        }
+        Log.record("金豆乐园⚠️[" + title + "]上报失败#预算不变[" + budget + "]");
+        return budget;
+    }
+
+    /**
+     * 0.1920 P0-13：[92] 按 awardType 聚合 awardCount（GOLDEN_BEAN 记为“金豆”），
+     * [93] 每项拼成“名+数”，、`连接（与 XR 的 `开宝箱[...]` 行同形）。
+     */
+    private static String aggregateAwards(JSONArray awardList) {
+        Map<String, Integer> totals = new LinkedHashMap<>();
+        if (awardList != null) {
+            for (int i = 0; i < awardList.length(); i++) {
+                JSONObject item = awardList.optJSONObject(i);
+                if (item == null) {
+                    continue;
+                }
+                int count = item.optInt("awardCount", 0);
+                String key = "GOLDEN_BEAN".equals(item.optString("awardType", ""))
+                        ? "金豆" : item.optString("awardType", "");
+                Integer prev = totals.get(key);
+                totals.put(key, prev == null ? count : prev + count);
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Integer> e : totals.entrySet()) {
+            if (sb.length() > 0) {
+                sb.append("、");
+            }
+            sb.append(e.getKey()).append(e.getValue());
+        }
+        return sb.toString();
     }
 }

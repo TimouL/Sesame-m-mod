@@ -52,11 +52,19 @@ public class goldenbeansRpcCall {
     /** 金豆乐园的 bizType 与 sceneCode 相同 */
     public static final String GAME_BIZ_TYPE = "GOLDENBEAN";
     /**
+     * 0.1920 P0-13：金豆乐园 F('GOLDENBEAN') 的 source（XR F [7] 缺省
+     * b='ch_appcenter__chsub_commonapp'）。
+     */
+    private static final String GAME_F_SOURCE = "ch_appcenter__chsub_commonapp";
+    /**
+     * 0.1920 P0-13：金豆乐园 F('GOLDENBEAN') 的 version（XR F [7] 写死 20261022.01）。
+     */
+    private static final String GAME_F_VERSION = "20261022.01";
+    /**
      * 金豆乐园游戏上报渠道：该场景必须使用 {@code "goldenbean"} 作为 action_finish_channel。
      * <p>渠道不对会导致游戏服接受上报（code=1）但支付宝侧权益不推进。
      */
     public static final String GAME_CHANNEL = "goldenbean";
-    private static final String GAME_QUERY_VERSION = "10.8.20.8000";
 
     // ===== 任务与动作类型 =====
     /** 挖矿任务类型 */
@@ -280,22 +288,32 @@ public class goldenbeansRpcCall {
         JSONObject params = new JSONObject();
         params.put("bizType", GAME_BIZ_TYPE);
         params.put("commonDegradeFilterRequest", degrade);
-        params.put("requestType", "RPC");
+        // 0.1920 P0-13：XR rb [94] 的 query 体 = bizType + commonDegradeFilterRequest
+        // + F('GOLDENBEAN')（requestType NORMAL、sceneCode GOLDENBEAN、source
+        // ch_appcenter__chsub_commonapp、version 20261022.01）；旧体 RPC/babafarm/
+        // 10.8.20.8000 与 XR 不符（见 spec-0.1920 §1.6）。
+        params.put("requestType", "NORMAL");
         params.put("sceneCode", GAME_BIZ_TYPE);
-        params.put("source", FARM_SOURCE);
-        params.put("version", GAME_QUERY_VERSION);
+        params.put("source", GAME_F_SOURCE);
+        params.put("version", GAME_F_VERSION);
         return request("com.alipay.charitygamecenter.queryGameList", params);
     }
 
-    /** 金豆乐园抽奖 */
-    public static String drawLottery() throws Exception {
+    /**
+     * 金豆乐园抽奖。
+     * 0.1920 P0-13：XR rb [94] 的批量抽——batchDrawCount 就是 canDraw；
+     * 体 = '"batchDrawCount": N,"bizType":"GOLDENBEAN",' + F('GOLDENBEAN')
+     *（requestType NORMAL、sceneCode GOLDENBEAN、source
+     * ch_appcenter__chsub_commonapp、version 20261022.01）。
+     */
+    public static String drawLottery(int batchDrawCount) throws Exception {
         JSONObject params = new JSONObject();
-        params.put("batchDrawCount", 1);
+        params.put("batchDrawCount", batchDrawCount);
         params.put("bizType", GAME_BIZ_TYPE);
-        params.put("requestType", "RPC");
+        params.put("requestType", "NORMAL");
         params.put("sceneCode", GAME_BIZ_TYPE);
-        params.put("source", FARM_SOURCE);
-        params.put("version", VERSION);
+        params.put("source", GAME_F_SOURCE);
+        params.put("version", GAME_F_VERSION);
         return request("com.alipay.charitygamecenter.drawGameCenterAward", params);
     }
 
