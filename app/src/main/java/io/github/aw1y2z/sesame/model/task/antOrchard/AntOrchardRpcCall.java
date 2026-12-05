@@ -23,8 +23,7 @@ public class AntOrchardRpcCall {
 
     /* 0.1904 P0-4：VERSION 只留给无 XR 证据 / 另有 P0 归属的方法
      *（mowGrassInfo、batchHireAnimal*、orchardSyncIndex、orchardSign、
-     * noticeGame、receiveOrchardVisitAward=P0-9、queryOptionalPlay=P0-8、
-     * doFarmTask 共用方法）；其余 F() 调用点已统一用 F_FIELDS
+     * noticeGame、queryOptionalPlay=P0-8、doFarmTask 共用方法）；其余 F() 调用点已统一用 F_FIELDS
      *（20261022.01 / commonapp）。 */
     private static final String VERSION = "20250812.01";
 
@@ -432,12 +431,22 @@ public class AntOrchardRpcCall {
     }
 
     /**
-     * 领取回访奖励
+     * 0.1916 P0-9：回访奖励第 1 次调用（XR jb [64] off 23–39 字面量）。
+     * diversionSource tmall、source upgrade_tmall_exchange_task、version v2；
+     * 无 F()，不用 VERSION（20250812.01）。
      */
-    public static String receiveOrchardVisitAward() {
-        // 2026-09-22 抓包（logs/chk_orchard 14:20:10）：官方报文带 diversionSource=DEFAULT；
-        // 缺这个字段服务端回 102「参数异常」（模块 14:23 实测命中）
-        return ApplicationHook.requestString("com.alipay.antorchard.receiveOrchardVisitAward", "[{\"diversionSource\":\"DEFAULT\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]");
+    public static String receiveOrchardVisitAwardTmall() {
+        return ApplicationHook.requestString("com.alipay.antorchard.receiveOrchardVisitAward", "[{\"diversionSource\":\"tmall\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"upgrade_tmall_exchange_task\",\"version\":\"v2\"}]");
+    }
+
+    /**
+     * 0.1916 P0-9：回访奖励第 2 次调用（XR jb [64] off 61–97）。
+     * 体 = "diversionSource":"widget" + F('ORCHARD','widget_indiegift_android')
+     * 展开："requestType":"NORMAL","sceneCode":"ORCHARD",
+     * "source":"widget_indiegift_android","version":"20261022.01"。
+     */
+    public static String receiveOrchardVisitAwardWidget() {
+        return ApplicationHook.requestString("com.alipay.antorchard.receiveOrchardVisitAward", "[{\"diversionSource\":\"widget\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"widget_indiegift_android\",\"version\":\"20261022.01\"}]");
     }
 
 

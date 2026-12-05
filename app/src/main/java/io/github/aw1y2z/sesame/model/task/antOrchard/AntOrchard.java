@@ -1544,9 +1544,8 @@ public class AntOrchard extends ModelTask {
                 earnGoldenEggChancesAndSmash(jo.optJSONObject("goldenEggInfo"));
                 queryOptionalPlay();
             }
-            // 处理回访/浏览奖励：官方每次进农场都会调一次；
-            // 不再加"每日一次"标记——首调可能在奖励还没产生时就把当天标记掉，反而漏领
-            receiveOrchardVisitAward();
+            // 0.1916 P0-9：回访奖励不在这里调——XR 的 jb 只在 za（主清单）内调，
+            // 门控参数 signTaskInfo.currentSignItem 只能从清单响应取；见 orchardListTask()。
 
             // 0.1909：种子生命周期已移出 checkOrchardOpen，改到 run() 里任务清单跑完
             // 之后、施肥之前（XR oa [12] 的顺序；parity 审计 [12] 注 (b) 的顺序倒置已修）。
@@ -3758,6 +3757,12 @@ public class AntOrchard extends ModelTask {
                         Log.record(inTeam ? "当前为芭芭农场 team 模式（合种/帮帮种已开启）" : "当前为普通单人农场模式");
                     }
 
+                    // 0.1916 P0-9：jb [64]——回访奖励（za 里拉取成功后、任务循环前；
+                    // 门控读本遍响应的 signTaskInfo.currentSignItem，signed==true 或
+                    // 不存在时不执行；重拉每遍都调，见 za off 112 与 spec-0.1916 §1.6）。
+                    JSONObject signTaskInfo = jo.optJSONObject("signTaskInfo");
+                    receiveOrchardVisitAward(signTaskInfo == null ? null : signTaskInfo.optJSONObject("currentSignItem"));
+
                     // 处理签到任务（首遍后由 Status 当日标记挡住，见 spec-0.1914 §1.6）。
                     if (jo.has("signTaskInfo")) {
                         handleSignTask(jo.getJSONObject("signTaskInfo"));
@@ -5779,31 +5784,59 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
-     * 领取小组件回访/浏览奖励。
-     * <p>官方每次进入农场都会调，服务端返回
-     * {@code {"canCollect":false,"manureCount":0,"needManualReceive":false,"success":true}}——
-     * **没有 `orchardVisitAwardList` 结构**。原先按该字段解析，永远走"无奖励"分支并打误导性日志，
-     * 调用点也因此被注释掉，导致这块奖励一直没领过。现按真实字段解析。
+     * 回访奖励（XR jb [64]，0.1916 P0-9）。
+     * <p>门控：currentSignItem 不存在或 signed==true 时直接返回（jb off 0–18）；
+     * 否则调 receiveOrchardVisitAward 两次（tmall 体 + widget 体），合并两次
+     * 响应的 orchardVisitAwardList，逐项记「完成[awardDesc]+awardCount g」
+     * （jb off 130–204）。不查 success/resultCode，不碰轮次计数（jb 不碰）。
+     * 调用点：orchardListTask() 每遍拉取成功后、handleSignTask 之前
+     * （XR za [60] off 112，jb 在任务循环之前；重拉每遍都调）。
+     *
+     * @param currentSignItem 本遍 orchardListTask 响应的
+     *                        signTaskInfo.currentSignItem（可为 null）
      */
-    private void receiveOrchardVisitAward() {
+    private void receiveOrchardVisitAward(JSONObject currentSignItem) {
         try {
-            String response = AntOrchardRpcCall.receiveOrchardVisitAward();
-            JSONObject jo = new JSONObject(response);
-            if (!MessageUtil.checkSuccess(TAG, jo)) {
-                Log.farm("领取回访奖励失败: " + response);
+            if (currentSignItem == null || currentSignItem.optBoolean("signed", false)) {
                 return;
             }
-            int manureCount = jo.optInt("manureCount", 0);
-            boolean canCollect = jo.optBoolean("canCollect", false);
-            boolean needManualReceive = jo.optBoolean("needManualReceive", false);
-            if (manureCount > 0) {
-                Log.farm("回访奖励🎖️[领取肥料*" + manureCount + "]");
-            } else if (canCollect || needManualReceive) {
-                Log.i("回访奖励🎖️有待领奖励[canCollect=" + canCollect + "#需手动领取=" + needManualReceive + "]");
+            JSONArray awards = new JSONArray();
+            appendVisitAwards(awards, AntOrchardRpcCall.receiveOrchardVisitAwardTmall());
+            appendVisitAwards(awards, AntOrchardRpcCall.receiveOrchardVisitAwardWidget());
+            for (int i = 0; i < awards.length(); i++) {
+                JSONObject award = awards.optJSONObject(i);
+                if (award == null) {
+                    continue;
+                }
+                Log.farm("完成[" + award.optString("awardDesc") + "]+" + award.optInt("awardCount") + "g");
             }
-            // 无奖励时不打日志：官方每次进农场都会调一次，属正常空返回
         } catch (Throwable t) {
             Log.err(TAG, "receiveOrchardVisitAward err:", t);
+        }
+    }
+
+    /**
+     * jb [64] off 40–60 / 98–127：取响应 ?.orchardVisitAwardList ?? [] 并入
+     * 累计列表；响应为空、解析失败或字段缺失即跳过该路（XR 的 ?? [] 同形）。
+     * XR 里 requestString 直接返回对象、无解析步；mod 的字符串解析失败无 XR
+     * 对应物——跳过该路后继续走另一路（XR 里第一路返回 null 时第二路照常执行，
+     * 不是全函数返回）。
+     */
+    private void appendVisitAwards(JSONArray awards, String response) {
+        try {
+            if (response == null || response.isEmpty()) {
+                return;
+            }
+            JSONObject jo = new JSONObject(response);
+            JSONArray list = jo.optJSONArray("orchardVisitAwardList");
+            if (list == null) {
+                return;
+            }
+            for (int i = 0; i < list.length(); i++) {
+                awards.put(list.opt(i));
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "appendVisitAwards err:", t);
         }
     }
 
