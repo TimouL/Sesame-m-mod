@@ -119,6 +119,9 @@ public class AntOrchard extends ModelTask {
     /** 本轮是否已记过「已达次数上限」：主场景额度用完后每轮还会再查一次，只留一行 */
     private static boolean spreadLimitLoggedThisRun = false;
 
+    /** 本轮是否已记过树状态门跳过行（0.1907，与 spreadLimitLoggedThisRun 同形） */
+    private static boolean spreadTreeGateLoggedThisRun = false;
+
     /** 主账号肥料余额与单次消耗（本轮缓存）：两个场景同池，yeb 复用即可，不再多查一次 */
     private static int spreadHappyPoint = -1;
     private static int spreadWateringCost = -1;
@@ -3111,6 +3114,7 @@ public class AntOrchard extends ModelTask {
     private void orchardSpreadManure() {
         try {
             spreadLimitLoggedThisRun = false;
+            spreadTreeGateLoggedThisRun = false;
             spreadShortageLoggedThisRun = false;
             spreadHappyPoint = -1;
             spreadWateringCost = -1;
@@ -3400,6 +3404,15 @@ public class AntOrchard extends ModelTask {
         Log.record("农场施肥⏭️肥料不足[" + happyPoint + "/" + needCost + "g]");
     }
 
+    /** 树状态门只记一行/轮（0.1907，与 spreadLimitLoggedThisRun 同形）。 */
+    private static void logSpreadTreeGate(String line) {
+        if (spreadTreeGateLoggedThisRun) {
+            return;
+        }
+        spreadTreeGateLoggedThisRun = true;
+        Log.record("农场施肥⏭️" + line);
+    }
+
     /**
      * 检查是否可以施肥
      */
@@ -3415,6 +3428,21 @@ public class AntOrchard extends ModelTask {
         try {
             switch (scene) {
                 case main:
+                    // 0.1907：树状态门——没种树或树已成熟待收获时不施肥。快照来自本轮
+                    // checkOrchardOpen 的 handleTaobaoData（parseTaobaoDataSnapshot），
+                    // 只拦 main（yeb 仍走 handleEnableScenes 的 NOT_PLANTED 移除）。
+                    // treeReplantedThisRound 豁免 canExchange 腿：收获后刚种下时快照还是
+                    // 旧树的 canExchange=true，拦了会漏掉新树首轮施肥。
+                    // 门放在 orchardSyncIndex() 之前：无树轮直接省一次 RPC，也省掉 ap 的
+                    // H14 失败 + tb 的盲目浇水（12-05 无树轮 ap 全 H14、tb 照收 3899 次）。
+                    if (!treeHasSeed) {
+                        logSpreadTreeGate("无树跳过[main]#未种植");
+                        return false;
+                    }
+                    if (treeCanExchange && !treeReplantedThisRound) {
+                        logSpreadTreeGate("待收获跳过[main]#可兑换[" + treeSeedName + "]");
+                        return false;
+                    }
                     // 主场景施肥检查
                     JSONObject mainAccount = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
                     if (!MessageUtil.checkResultCode(TAG, mainAccount)) {
