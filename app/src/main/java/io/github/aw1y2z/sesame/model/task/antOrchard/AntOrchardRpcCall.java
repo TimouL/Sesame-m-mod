@@ -130,7 +130,8 @@ public class AntOrchardRpcCall {
     /**
      * 0.1888：XR Ra [102] 的 mtop 浇水（施肥 tb 接口，与 ap 的 orchardSpreadManure 并列）。
      * 参数照 Ra 原样：sceneCode FUGUO、asac 写死、from tmall_farm_shouye；
-     * waterTimes 为本次次数（传 itemId 时强制 20，本版不走道具兑换，只传 count）。
+     * waterTimes 为本次次数（无 itemId 时只传 count；有 itemId 走
+     * {@link #wateringMtopWithItem}，waterTimes 恒 20）。
      * 响应无抓包实证：调用方用 {@link #parseMtopData} 解包后自行判定；失败返回 null。
      */
     public static String wateringMtop(int waterTimes) {
@@ -147,6 +148,110 @@ public class AntOrchardRpcCall {
             headers.put("Referer", PLANT_TREE_REFERER);
             return MtopCaller.call(ApplicationHook.getClassLoader(),
                     "mtop.tmall.farm.orchard.plant.watering", data.toString(),
+                    headers.toString(), false, false, 15000);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 0.1912 P0-6：XR Ra [102] 有 itemId 形态——waterTimes 恒 20。
+     * 体照 Ra 原样：sceneCode FUGUO、asac 写死、from tmall_farm_shouye、
+     * extraParams '{"itemId":"&lt;id&gt;"}'。响应无抓包实证，调用方用
+     * {@link #parseMtopData} 解包后自行判定；失败返回 null。
+     */
+    public static String wateringMtopWithItem(String itemId) {
+        try {
+            JSONObject data = new JSONObject();
+            data.put("sceneCode", "FUGUO");
+            data.put("asac", "2A19C16IJIE4Y2W1JV7FR3");
+            data.put("from", "tmall_farm_shouye");
+            data.put("bizType", "");
+            data.put("bizToken", "");
+            data.put("extraParams", "{\"itemId\":\"" + itemId + "\"}");
+            data.put("waterTimes", 20);
+            JSONObject headers = new JSONObject();
+            headers.put("Referer", PLANT_TREE_REFERER);
+            return MtopCaller.call(ApplicationHook.getClassLoader(),
+                    "mtop.tmall.farm.orchard.plant.watering", data.toString(),
+                    headers.toString(), false, false, 15000);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 0.1912 P0-6：XR Qa [101] 第 1 步——查背包。
+     * extra.set，{sceneCode FUGUO, bizCode farmItem,
+     * bizParam '{"action":"queryBagInfo","resetTip":false}'}。
+     * Referer 取 wateringMtop 同款（Qa 的 Referer 反汇编无定义）。
+     * 响应取 itemList / shopItemList / shopStrategyCode，调用方用
+     * {@link #parseMtopData} 解包；失败返回 null。
+     */
+    public static String queryBagInfo() {
+        try {
+            JSONObject data = new JSONObject();
+            data.put("sceneCode", "FUGUO");
+            data.put("bizCode", "farmItem");
+            data.put("bizParam", "{\"action\":\"queryBagInfo\",\"resetTip\":false}");
+            JSONObject headers = new JSONObject();
+            headers.put("Referer", PLANT_TREE_REFERER);
+            return MtopCaller.call(ApplicationHook.getClassLoader(),
+                    "mtop.tmall.farm.orchard.extra.set", data.toString(),
+                    headers.toString(), false, false, 15000);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 0.1912 P0-6：XR Qa [101] 第 3 步——兑换 20 次道具。
+     * mtop.latour2.strategy.issue，{sceneCode FUGUO, strategyCode,
+     * channel lafite_babafarm_beibao, asac '', selectedBenefitCode,
+     * extraData '{"reason":"exchange_farm_item"}'}。
+     * strategyCode 取 queryBagInfo 响应顶层的 shopStrategyCode（不是找到的 item）。
+     * selectedBenefitCode 为 null 时不发该字段（XR 是 undefined，桥上等价于省略）。
+     * 响应取 data.outerInstanceId，调用方用 {@link #parseMtopData} 解包；失败返回 null。
+     */
+    public static String issueFarmItem(String strategyCode, String selectedBenefitCode) {
+        try {
+            JSONObject data = new JSONObject();
+            data.put("sceneCode", "FUGUO");
+            if (strategyCode != null) {
+                data.put("strategyCode", strategyCode);
+            }
+            data.put("channel", "lafite_babafarm_beibao");
+            data.put("asac", "");
+            if (selectedBenefitCode != null) {
+                data.put("selectedBenefitCode", selectedBenefitCode);
+            }
+            data.put("extraData", "{\"reason\":\"exchange_farm_item\"}");
+            JSONObject headers = new JSONObject();
+            headers.put("Referer", PLANT_TREE_REFERER);
+            return MtopCaller.call(ApplicationHook.getClassLoader(),
+                    "mtop.latour2.strategy.issue", data.toString(),
+                    headers.toString(), false, false, 15000);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 0.1912 P0-6：XR Qa [101] 第 4 步——按 id 查道具。
+     * extra.set，{sceneCode FUGUO, bizCode farmItem,
+     * bizParam '{"action":"queryItem","itemCode":"watering_times_20","itemId":"&lt;id&gt;"}'}。
+     * 调用方用 {@link #parseMtopData} 解包，data 为 null 即失败；失败返回 null。
+     */
+    public static String queryFarmItem(String itemId) {
+        try {
+            JSONObject data = new JSONObject();
+            data.put("sceneCode", "FUGUO");
+            data.put("bizCode", "farmItem");
+            data.put("bizParam", "{\"action\":\"queryItem\",\"itemCode\":\"watering_times_20\",\"itemId\":\"" + itemId + "\"}");
+            JSONObject headers = new JSONObject();
+            headers.put("Referer", PLANT_TREE_REFERER);
+            return MtopCaller.call(ApplicationHook.getClassLoader(),
+                    "mtop.tmall.farm.orchard.extra.set", data.toString(),
                     headers.toString(), false, false, 15000);
         } catch (Throwable t) {
             return null;

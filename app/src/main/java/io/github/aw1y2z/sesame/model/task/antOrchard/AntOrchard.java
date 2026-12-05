@@ -96,6 +96,14 @@ public class AntOrchard extends ModelTask {
     /** 本次施肥是否用一键5次批量（由 canSpreadManure 判定，doSpreadManure 消费） */
     private static boolean spreadUseBatchThisTime = false;
 
+    /** 0.1912 P0-6：本次施肥是否走 20 次道具批量（由 canSpreadManure 主场景按 Ua [20] 判定，doSpreadManure 消费；只走 tb 接口）。 */
+    private static boolean spreadCount20ThisTime = false;
+
+    /** 0.1912 P0-6：20 次道具是否不可用（XR va 统计表 A 里 b['tb'].item20Disabled）。
+     * 会话级内存，不进 TaskRecord，不每轮重置；20 次尝试无数据（Qa 失败或浇水响应无
+     * currentStage）时置 true，此后本会话不再试 20 批，改用普通批次。 */
+    private static boolean item20Disabled = false;
+
     /** 0.1888：本轮已停用的施肥接口（XR Wa 只停当前接口，Va 立即切另一接口继续）。 */
     /** ap 接口（orchardSpreadManure RPC）本轮是否已停用（低增益/业务拒绝）。 */
     private static boolean spreadDisabledAp = false;
@@ -343,9 +351,9 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(orchardSpreadManureSceneList = new SelectModelField("orchardSpreadManureSceneList", "农场施肥 | 场景列表", new LinkedHashSet<>(), AlipayPlantScene::getList)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("只对勾选且服务端已下发的场景施肥"));
-        modelFields.addField(orchardSpreadManureCount = new IntegerModelField("orchardSpreadManureCount", "农场施肥 | 每日次数", 3, 1, 200)
+        modelFields.addField(orchardSpreadManureCount = new IntegerModelField("orchardSpreadManureCount", "农场施肥 | 每日次数", 3, 1, MAIN_SPREAD_BURST_LIMIT)
                 .setDependsOn("orchardSpreadManure")
-                .setDescription("按轮计：开一键施肥5次时精确施肥到该值，设为200则突破到204；未开启时全程单次施肥到该值"));
+                .setDescription("按轮计：开一键施肥5次时精确施肥到该值，设为200则突破到204；未开启时全程单次施肥到该值。设为201–204时，剩最后1次且肥料够20次的量会走20次道具施肥（XR Qa兑换watering_times_20，一次浇20次）；背包无道具或兑换失败时自动改回普通施肥"));
         modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "500", true));
         modelFields.addField(activityFertilizer1000 = new BooleanModelField("activityFertilizer1000", "1000", true));
         modelFields.addField(activityFertilizerExpand = new BooleanModelField("activityFertilizerExpand", "丰收扩展", true));
@@ -3239,6 +3247,91 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
+     * 0.1912 P0-6：XR Ua [20] 的 isWateringCount20（ha = ba > 200；ba 对应本 mod 的
+     * 每日次数配置 orchardSpreadManureCount，见 spec-0.1912 §6：ba 来源 U-31 未完全证实，
+     * 但该配置是 mod 施肥目标的唯一来源）。
+     */
+    private boolean isWateringCount20() {
+        Integer limit = orchardSpreadManureCount.getValue();
+        return limit != null && limit > MAIN_SPREAD_DAILY_LIMIT;
+    }
+
+    /**
+     * 0.1912 P0-6：XR Qa [101]——兑换 watering_times_20 道具，返回可用 itemId，无则 null。
+     * <p>① queryBagInfo；② itemList 找 itemCode=='watering_times_20'（[99]），有 id 则
+     * 跳过兑换直查；无则 shopItemList 再找（[100]），有则 latour2 issue
+     * （strategyCode 取背包响应顶层 shopStrategyCode）取 data.outerInstanceId；
+     * ③ queryItem(itemId)，响应 data 为 null 即失败。任一步失败返回 null，
+     * 调用方按 XR 置 item20Disabled 并改用普通批次（不拉黑、不记当日标记）。
+     */
+    private String exchangeWateringTimes20() {
+        try {
+            JSONObject bag = AntOrchardRpcCall.parseMtopData(AntOrchardRpcCall.queryBagInfo());
+            if (bag == null) {
+                Log.farm("农场施肥💩20次道具[背包查询无响应]");
+                return null;
+            }
+            String itemId = findWateringItemId(bag.optJSONArray("itemList"));
+            if (itemId == null) {
+                JSONObject shopItem = findWateringItem(bag.optJSONArray("shopItemList"));
+                if (shopItem == null) {
+                    Log.farm("农场施肥💩20次道具[背包无watering_times_20]");
+                    return null;
+                }
+                JSONObject benefitInfo = shopItem.optJSONObject("benefitInfo");
+                String benefitCode = benefitInfo == null ? null : benefitInfo.optString("code", null);
+                JSONObject issueData = AntOrchardRpcCall.parseMtopData(
+                        AntOrchardRpcCall.issueFarmItem(bag.optString("shopStrategyCode", null), benefitCode));
+                if (issueData == null) {
+                    Log.farm("农场施肥💩20次道具[兑换无响应]");
+                    return null;
+                }
+                itemId = issueData.optString("outerInstanceId", null);
+                if (itemId == null || itemId.isEmpty()) {
+                    Log.farm("农场施肥💩20次道具[兑换未返回outerInstanceId]");
+                    return null;
+                }
+                Log.farm("农场施肥💩20次道具[兑换成功#itemId=" + itemId + "]");
+            } else {
+                Log.farm("农场施肥💩20次道具[背包已有#itemId=" + itemId + "]");
+            }
+            JSONObject itemData = AntOrchardRpcCall.parseMtopData(AntOrchardRpcCall.queryFarmItem(itemId));
+            if (itemData == null) {
+                Log.farm("农场施肥💩20次道具[查道具无响应#itemId=" + itemId + "]");
+                return null;
+            }
+            return itemId;
+        } catch (Throwable t) {
+            Log.err(TAG, "exchangeWateringTimes20 err:", t);
+            return null;
+        }
+    }
+
+    /** 在 JSONArray 里找 itemCode=='watering_times_20' 的项，返回其 id（无 id 视同未找到）。 */
+    private static String findWateringItemId(JSONArray items) {
+        JSONObject item = findWateringItem(items);
+        if (item == null) {
+            return null;
+        }
+        String id = item.optString("id", null);
+        return (id == null || id.isEmpty()) ? null : id;
+    }
+
+    /** 在 JSONArray 里找 itemCode=='watering_times_20' 的项（XR [99]/[100] 谓词）。 */
+    private static JSONObject findWateringItem(JSONArray items) {
+        if (items == null) {
+            return null;
+        }
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item != null && "watering_times_20".equals(item.optString("itemCode"))) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    /**
      * 执行施肥操作（0.1888：照 XR Va [29] 接口切换）。
      * 选定接口优先，接口级失败则试另一接口（各一次）；P03/P14 是场景级拒绝，不换接口。
      * 低增益只停当前接口（本轮），下一轮迭代 Va 重选另一接口继续——不再记当日标记。
@@ -3260,6 +3353,14 @@ public class AntOrchard extends ModelTask {
         return false;
     }
 
+    /** 0.1912 P0-6：XR va 原文行——20 次道具不可用，改用普通批次（同时置会话级
+     * item20Disabled 并清本次 20 标志；调用方换另一接口以普通次数再试）。 */
+    private static void markItem20Disabled() {
+        item20Disabled = true;
+        spreadCount20ThisTime = false;
+        Log.farm("农场施肥💩20次道具不可用，改用普通批次");
+    }
+
     /**
      * 单接口施肥一次。返回 SPREAD_OK / SPREAD_INTERFACE_FAILED / SPREAD_SCENE_DEAD。
      * <p>日志照 XR 格式：芭芭农场💩&lt;A|T&gt;施肥&lt;n&gt;次[&lt;级&gt;级&lt;百分比&gt;%-&lt;totalValue&gt;]剩&lt;剩余&gt;次/&lt;肥料&gt;g
@@ -3269,25 +3370,52 @@ public class AntOrchard extends ModelTask {
         try {
             String sceneName = scene.name();
             boolean batch = spreadUseBatchThisTime;
-            int count = batch ? BATCH_SPREAD_SIZE : 1;
+            int count = spreadCount20ThisTime ? 20 : (batch ? BATCH_SPREAD_SIZE : 1);
+            if (count == 20 && !"tb".equals(iface)) {
+                // 防御：20 次只走 tb（XR 只有 tb 的 batchSizes 含 20）；ap 收到 20 标志是状态残留，退回单次。
+                count = 1;
+            }
             int newTotalValue = -1;
             int happyPoint = -1;
             if ("tb".equals(iface)) {
-                // tb 接口（XR Ra [102] mtop watering）：响应无抓包实证，防御解析。
-                // 无响应/解析失败/明确失败 → 本轮停用 tb（调用方换 ap）。
-                String mtopResp = AntOrchardRpcCall.wateringMtop(count);
+                // 0.1912 P0-6：20 次时先走 Qa 兑换道具（XR [18] → Qa [101] → Ra [102]），
+                // 再用 wateringMtopWithItem(itemId) 一次浇 20 次；Qa 失败或响应无数据时
+                // 按 XR va 置 item20Disabled、改用普通批次（返回 INTERFACE_FAILED 换 ap 单次）。
+                String mtopResp;
+                if (count == 20) {
+                    String itemId = exchangeWateringTimes20();
+                    if (itemId == null) {
+                        markItem20Disabled();
+                        spreadDisabledTb = true;
+                        return SPREAD_INTERFACE_FAILED;
+                    }
+                    mtopResp = AntOrchardRpcCall.wateringMtopWithItem(itemId);
+                } else {
+                    // tb 接口（XR Ra [102] mtop watering）：响应无抓包实证，防御解析。
+                    // 无响应/解析失败/明确失败 → 本轮停用 tb（调用方换 ap）。
+                    mtopResp = AntOrchardRpcCall.wateringMtop(count);
+                }
                 if (mtopResp == null || mtopResp.isEmpty()) {
+                    if (count == 20) {
+                        markItem20Disabled();
+                    }
                     spreadDisabledTb = true;
                     Log.record("农场施肥⏭️[tb]无响应，本轮停用该接口");
                     return SPREAD_INTERFACE_FAILED;
                 }
                 JSONObject data = AntOrchardRpcCall.parseMtopData(mtopResp);
                 if (data == null) {
+                    if (count == 20) {
+                        markItem20Disabled();
+                    }
                     spreadDisabledTb = true;
                     Log.record("农场施肥⏭️[tb]响应解析失败，本轮停用该接口");
                     return SPREAD_INTERFACE_FAILED;
                 }
                 if (data.has("success") && !data.optBoolean("success", true)) {
+                    if (count == 20) {
+                        markItem20Disabled();
+                    }
                     spreadDisabledTb = true;
                     Log.record("农场施肥⏭️[tb]被拒，本轮停用该接口");
                     return SPREAD_INTERFACE_FAILED;
@@ -3301,6 +3429,11 @@ public class AntOrchard extends ModelTask {
                 if (tbStage != null) {
                     spreadLastStageLevel = tbStage.optInt("stageLevel", spreadLastStageLevel);
                     spreadLastStagePercent = tbStage.optInt("currentLevelProgressPercentage", spreadLastStagePercent);
+                } else if (count == 20) {
+                    // XR va：20 次调用无 currentStage 即道具不可用，改用普通批次。
+                    markItem20Disabled();
+                    spreadDisabledTb = true;
+                    return SPREAD_INTERFACE_FAILED;
                 }
             } else {
                 String wua = getWua();
@@ -3465,6 +3598,8 @@ public class AntOrchard extends ModelTask {
     private boolean canSpreadManure(PlantScene scene) {
         // 0.1888：不再查 spreadManureLimit 当日标记（死刑标记已删；停用只限本轮、只停接口，
         // 见 spreadDisabledAp/spreadDisabledTb，Va 下一轮重选）。
+        // 0.1912 P0-6：每轮决策先清 20 批标志，只由主场景的 Ua 判定重新置起，避免残留进 yeb 决策。
+        spreadCount20ThisTime = false;
 
         int limit = targetSpreadTimes();
         if (limit <= 0) {
@@ -3534,6 +3669,19 @@ public class AntOrchard extends ModelTask {
                     if (spreadDisabledAp && spreadDisabledTb) {
                         return false;
                     }
+                    // 0.1912 P0-6：XR Ua [20] / Xa [33] 20 分支——剩最后 1 次（leftTimes==1）且
+                    // 每日次数>200（isWateringCount20）且道具可用且肥料够 20 次时，走 tb + Qa
+                    // 道具兑换一次浇 20 次；只在主场景（XR 的 va 也是主场景）。
+                    // 顺序在 5 批判定之后、接口选定之前：Ua 先于 5 批分支（Xa [33]）。
+                    boolean count20 = leftTimes == 1 && isWateringCount20() && !item20Disabled
+                            && !spreadDisabledTb && happyPoint >= wateringCost * 20;
+                    if (count20) {
+                        spreadInterfaceThisTime = "tb"; // 只有 tb 的 batchSizes 含 20（Ua 第 4 条件）
+                        spreadUseBatchThisTime = false;
+                        spreadCount20ThisTime = true;
+                        return true;
+                    }
+                    spreadCount20ThisTime = false;
                     spreadInterfaceThisTime = spreadDisabledAp ? "tb" : "ap";
                     spreadUseBatchThisTime = batch;
                     return true;
