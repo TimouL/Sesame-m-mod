@@ -99,16 +99,37 @@ public class AntOrchard extends ModelTask {
     /** 0.1912 P0-6：本次施肥是否走 20 次道具批量（由 canSpreadManure 主场景按 Ua [20] 判定，doSpreadManure 消费；只走 tb 接口）。 */
     private static boolean spreadCount20ThisTime = false;
 
-    /** 0.1912 P0-6：20 次道具是否不可用（XR va 统计表 A 里 b['tb'].item20Disabled）。
-     * 会话级内存，不进 TaskRecord，不每轮重置；20 次尝试无数据（Qa 失败或浇水响应无
-     * currentStage）时置 true，此后本会话不再试 20 批，改用普通批次。 */
-    private static boolean item20Disabled = false;
+    /** 0.1917 P0-10：XR va 模块变量 A 的单接口统计项（Va [29] / Wa [30]）。会话级内存，收获时清空（resetSpreadStats）；不进 TaskRecord（XR 的写盘分支是死代码，见 spec-0.1917 §1.8）。 */
+    private static final class SpreadIfaceStats {
+        int sampleCount;
+        int totalProgress;
+        int totalManure;
+        boolean disabled;
+        /** tb 的 20 次道具不可用（XR A['tb'].item20Disabled；0.1912 的 item20Disabled 字段搬进这里）。 */
+        boolean item20Disabled;
+        /** 近期单次增益环形缓冲，上限 5（XR Wa 的 Ma；均值即 Va 的 [26] 分数）。 */
+        final ArrayDeque<Double> recentProgress = new ArrayDeque<>();
+    }
 
-    /** 0.1888：本轮已停用的施肥接口（XR Wa 只停当前接口，Va 立即切另一接口继续）。 */
-    /** ap 接口（orchardSpreadManure RPC）本轮是否已停用（低增益/业务拒绝）。 */
-    private static boolean spreadDisabledAp = false;
-    /** tb 接口（mtop watering）本轮是否已停用（低增益/无响应/解析失败）。 */
-    private static boolean spreadDisabledTb = false;
+    private static final HashMap<String, SpreadIfaceStats> spreadStats = new HashMap<>();
+    /** 0.1917 P0-10：XR Va 的 _choice 状态机（Va [29] off 97–304）。会话级内存，收获时不清（XR 只清 A 不清 _choice）。 */
+    private static String spreadChoiceId = null;
+    private static int spreadChoiceHold = 0;
+    private static int spreadChoiceChallenge = 0;
+    /** 0.1917 P0-10：XR _eval_ 常量（Ka/La/Ma/Na/Oa/Pa/L）。 */
+    private static final int SPREAD_SAMPLE_BUDGET_MAX = 2; // Ka
+    private static final int SPREAD_LOW_GAIN = 1; // La
+    private static final int SPREAD_RECENT_MAX = 5; // Ma
+    private static final double SPREAD_CHALLENGE_ADVANTAGE = 0.1; // Na
+    private static final int SPREAD_CHALLENGE_WINS = 3; // Oa
+    private static final int SPREAD_HOLD_MIN = 3; // Pa
+    private static final int SPREAD_COUNT_20 = 20; // L
+    /** 0.1917 P0-10：XR Sa 的接口顺序与 batchSizes——ap [1,5]、tb [1,5,20]（_eval_ off 673–756）。 */
+    private static final String[] SPREAD_IFACE_ORDER = {"ap", "tb"};
+    /** 0.1917 P0-10：本轮已因两接口均 transport 失败而停用的场景（XR va 的 return 的 mod 等价物；每轮清，不是当日标记）。 */
+    private static final HashSet<String> spreadStoppedScenesThisRun = new HashSet<>();
+    /** 0.1917 P0-10：本轮是否已记过「施肥接口均低回报」（XR va 的空表日志，每轮一行）。 */
+    private static boolean spreadAllDisabledLoggedThisRun = false;
     /** 本次施肥用的接口（canSpreadManure 判定，doSpreadManure 消费）："ap" 或 "tb"。 */
     private static String spreadInterfaceThisTime = "ap";
     /** 本轮已施肥次数（XR 日志“剩 N 次”与轮末复核用）。 */
@@ -2709,6 +2730,9 @@ public class AntOrchard extends ModelTask {
                 return false;
             }
             Log.farm("农场收获✅[" + displayName + "]");
+            // 0.1917 P0-10：XR va 收获分支 / oa 入口可兑换分支的 A={}——统计表清空，
+            // 低增益停用与 item20Disabled 一并清零，下轮重采样；_choice 不清（XR 只清 A）。
+            resetSpreadStats();
             return true;
         } catch (Throwable t) {
             Log.err(TAG, "harvestTree err:", t);
@@ -3109,9 +3133,10 @@ public class AntOrchard extends ModelTask {
             spreadShortageLoggedThisRun = false;
             spreadHappyPoint = -1;
             spreadWateringCost = -1;
-            // 0.1888：每轮重置接口停用标记与已用计数（停用只限本轮，不跨天）。
-            spreadDisabledAp = false;
-            spreadDisabledTb = false;
+            // 0.1917 P0-10：停用只在统计表里（会话级，收获时清空），不再每轮重置；
+            // 本轮场景停用集与空表日志标志每轮清。
+            spreadStoppedScenesThisRun.clear();
+            spreadAllDisabledLoggedThisRun = false;
             spreadInterfaceThisTime = "ap";
             spreadUsedThisRound = 0;
             // 轮次上限兜底：每轮最多施肥一次，按「上限/批量步长 + 余量」估算并留足两场景的量
@@ -3193,6 +3218,187 @@ public class AntOrchard extends ModelTask {
         return limit != null && limit > MAIN_SPREAD_DAILY_LIMIT;
     }
 
+    private static SpreadIfaceStats spreadStatsFor(String iface) {
+        SpreadIfaceStats st = spreadStats.get(iface);
+        if (st == null) {
+            st = new SpreadIfaceStats();
+            spreadStats.put(iface, st);
+        }
+        return st;
+    }
+
+    /** 未停用的接口数（XR va 的 l.length，即过滤后表长，供 budget 计算）。 */
+    private static int enabledSpreadCount() {
+        int n = 0;
+        for (String id : SPREAD_IFACE_ORDER) {
+            if (!spreadStatsFor(id).disabled) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** XR [26]：recentProgress 均值，空记 0。 */
+    private static double spreadMeanScore(String iface) {
+        SpreadIfaceStats st = spreadStatsFor(iface);
+        if (st.recentProgress.isEmpty()) {
+            return 0;
+        }
+        double sum = 0;
+        for (double v : st.recentProgress) {
+            sum += v;
+        }
+        return sum / st.recentProgress.size();
+    }
+
+    /**
+     * 0.1917 P0-10：XR Ua [20]（left==1 && isWateringCount20 &&
+     * allowItem20!==false && batchSizes 含 20 && happyPoint >= wateringCost*20）。
+     * allowItem20 = !stats.item20Disabled（Va 的 [22] / Xa 的快照构造同形）。
+     * ap 的 batchSizes 无 20，恒假——只有 tb 能命中。
+     */
+    private static boolean spreadUaEligible(String iface, int leftTimes, boolean count20,
+            int happyPoint, int wateringCost) {
+        if (leftTimes != 1 || !count20) {
+            return false;
+        }
+        if (spreadStatsFor(iface).item20Disabled) {
+            return false;
+        }
+        if (!"tb".equals(iface)) {
+            return false; // batchSizes 含 20 的只有 tb（Sa，_eval_ off 733–740）
+        }
+        return happyPoint >= wateringCost * SPREAD_COUNT_20;
+    }
+
+    /**
+     * 0.1917 P0-10：XR Va [29] 接口选择器（Sa 顺序 ap、tb）。
+     * ① 过滤 disabled；② 快照非空时优先找满足 Ua 的接口；③ budget>0 时优先
+     * sampleCount<budget，否则 sampleCount==0；④ budget==0 时按近期平均增益
+     * 最高选（ties 留首个，[27] 严格大于才换）；⑤ _choice 挑战状态机：
+     * 新最优立即切换并清零；挑战者需连续 3 次以超 10% 优势击败现任（或现任
+     * hold<3、或现任分数<=0）才切换。无可用接口返回 null（调用方记 XR 的
+     * “施肥接口均低回报，今日停止施肥！”）。
+     */
+    private static String selectSpreadInterface(int leftTimes, boolean count20,
+            int happyPoint, int wateringCost, int budget) {
+        ArrayList<String> enabled = new ArrayList<>();
+        for (String id : SPREAD_IFACE_ORDER) {
+            if (!spreadStatsFor(id).disabled) {
+                enabled.add(id);
+            }
+        }
+        if (enabled.isEmpty()) {
+            return null;
+        }
+        for (String id : enabled) {
+            if (spreadUaEligible(id, leftTimes, count20, happyPoint, wateringCost)) {
+                return id;
+            }
+        }
+        if (budget > 0) {
+            for (String id : enabled) {
+                if (spreadStatsFor(id).sampleCount < budget) {
+                    return id;
+                }
+            }
+            for (String id : enabled) {
+                if (spreadStatsFor(id).sampleCount == 0) {
+                    return id;
+                }
+            }
+        }
+        String best = enabled.get(0);
+        for (String id : enabled) {
+            if (spreadMeanScore(id) > spreadMeanScore(best)) {
+                best = id;
+            }
+        }
+        if (spreadChoiceId == null) {
+            spreadChoiceId = best;
+            spreadChoiceHold = 0;
+            spreadChoiceChallenge = 0;
+        }
+        if (!enabled.contains(spreadChoiceId)) {
+            spreadChoiceId = best;
+            spreadChoiceHold = 0;
+            spreadChoiceChallenge = 0;
+            return best;
+        }
+        if (best.equals(spreadChoiceId)) {
+            spreadChoiceChallenge = 0;
+            return spreadChoiceId;
+        }
+        double current = spreadMeanScore(spreadChoiceId);
+        double challenger = spreadMeanScore(best);
+        if (spreadChoiceHold < SPREAD_HOLD_MIN || current <= 0
+                || challenger < current * (1 + SPREAD_CHALLENGE_ADVANTAGE)) {
+            spreadChoiceChallenge = 0;
+            return spreadChoiceId;
+        }
+        spreadChoiceChallenge++;
+        if (spreadChoiceChallenge >= SPREAD_CHALLENGE_WINS) {
+            spreadChoiceId = best;
+            spreadChoiceHold = 0;
+            spreadChoiceChallenge = 0;
+            return best;
+        }
+        return spreadChoiceId;
+    }
+
+    /**
+     * 0.1917 P0-10：XR Wa [30] 统计更新（只由主场景成功施肥调，yeb 不进统计）。
+     * sampleCount++；增量/count<=1 → 该接口 disabled=true（会话级内存，不写
+     * TaskRecord——XR 的写盘分支是死代码，见 spec-0.1917 §1.8）；否则推入
+     * recentProgress（上限 5，超了 shift），totalProgress/totalManure 累加，
+     * 是当前 _choice 则 hold++。delta<0 时调用方不调（XR va：h<0 不调 Wa）。
+     * 日志：XR 的 '单次肥料增益≤1，今日停用该接口' 在 XR 里永不打印（死分支），
+     * mod 沿用既有观测行（去“本轮”二字，停用已是会话级），不是 XR 原文。
+     */
+    private static void recordSpreadSample(String iface, int delta, int count) {
+        SpreadIfaceStats st = spreadStatsFor(iface);
+        st.sampleCount++;
+        if (count <= 0 || (double) delta / count <= SPREAD_LOW_GAIN) {
+            st.disabled = true;
+            Log.record("农场施肥⏭️单次肥料增益≤1，停用" + iface + "接口");
+            return;
+        }
+        st.recentProgress.addLast((double) delta / count);
+        while (st.recentProgress.size() > SPREAD_RECENT_MAX) {
+            st.recentProgress.removeFirst();
+        }
+        st.totalProgress += delta;
+        st.totalManure += count;
+        if (iface.equals(spreadChoiceId)) {
+            spreadChoiceHold++;
+        }
+    }
+
+    /**
+     * 0.1917 P0-10：XR Xa [33] 批量判定。
+     * probe 真 → 1；Ua 真 → 20；否则 (left>5||left==1) 且该接口 batchSizes
+     * 含 5 且 happyPoint>=cost*5 → 5，否则 1。batchSizes：ap/tb 都有 5。
+     */
+    private static int decideSpreadCount(String iface, boolean probe, int leftTimes,
+            boolean count20, int happyPoint, int wateringCost) {
+        if (probe) {
+            return 1;
+        }
+        if (spreadUaEligible(iface, leftTimes, count20, happyPoint, wateringCost)) {
+            return SPREAD_COUNT_20;
+        }
+        if ((leftTimes > BATCH_SPREAD_SIZE || leftTimes == 1)
+                && happyPoint >= wateringCost * BATCH_SPREAD_SIZE) {
+            return BATCH_SPREAD_SIZE;
+        }
+        return 1;
+    }
+
+    /** XR va 的 A={}：清空接口统计（含 disabled 与 item20Disabled）；_choice 保持。 */
+    private static void resetSpreadStats() {
+        spreadStats.clear();
+    }
+
     /**
      * 0.1912 P0-6：XR Qa [101]——兑换 watering_times_20 道具，返回可用 itemId，无则 null。
      * <p>① queryBagInfo；② itemList 找 itemCode=='watering_times_20'（[99]），有 id 则
@@ -3269,9 +3475,10 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
-     * 执行施肥操作（0.1888：照 XR Va [29] 接口切换）。
-     * 选定接口优先，接口级失败则试另一接口（各一次）；P03/P14 是场景级拒绝，不换接口。
-     * 低增益只停当前接口（本轮），下一轮迭代 Va 重选另一接口继续——不再记当日标记。
+     * 执行施肥操作（0.1917 P0-10：照 XR Va [29] 接口切换——选定接口优先，接口级
+     * transport 失败则试另一接口（各一次）；两接口都失败时该场景本轮不再试
+     * （XR va 的 execute 无数据即返回）；P03/P14 是场景级拒绝，不换接口。
+     * 低增益停用只由 Wa 在 trySpreadWithInterface 里置（会话级），这里不置。
      */
     private boolean doSpreadManure(PlantScene scene) {
         String first = spreadInterfaceThisTime;
@@ -3283,19 +3490,34 @@ public class AntOrchard extends ModelTask {
         if (r == SPREAD_SCENE_DEAD) {
             return false;
         }
-        // 接口级失败：换另一接口再试一次
-        if (("ap".equals(second) && !spreadDisabledAp) || ("tb".equals(second) && !spreadDisabledTb)) {
-            return trySpreadWithInterface(scene, second) == SPREAD_OK;
+        // 接口级 transport 失败：换另一接口再试一次（0.1888 的重试结构保留；是否可试读统计表）。
+        if (!spreadStatsFor(second).disabled) {
+            int r2 = trySpreadWithInterface(scene, second);
+            if (r2 == SPREAD_OK) {
+                return true;
+            }
+            if (r2 == SPREAD_SCENE_DEAD) {
+                return false;
+            }
         }
+        // 两接口都 transport 失败（或另一接口已低增益停用、无可换）：XR va 在 execute
+        // 无数据时直接返回——mod 等价物是该场景本轮不再试，避免无停用标志下的重试风暴。
+        spreadStoppedScenesThisRun.add(scene.name());
+        Log.record("农场施肥⏭️[" + scene.name() + "]接口均无响应，本轮不再试该场景");
         return false;
     }
 
-    /** 0.1912 P0-6：XR va 原文行——20 次道具不可用，改用普通批次（同时置会话级
+    /** 0.1912 P0-6：XR va 原文行——20 次道具不可用，改用普通批次（同时置统计表 tb 项的
      * item20Disabled 并清本次 20 标志；调用方换另一接口以普通次数再试）。 */
     private static void markItem20Disabled() {
-        item20Disabled = true;
+        spreadStatsFor("tb").item20Disabled = true;
         spreadCount20ThisTime = false;
         Log.farm("农场施肥💩20次道具不可用，改用普通批次");
+    }
+
+    /** 0.1917 P0-10：20 次道具是否不可用（XR A['tb'].item20Disabled；会话级内存，不进 TaskRecord，不每轮重置，收获时随统计表清空）。 */
+    private static boolean isItem20Disabled() {
+        return spreadStatsFor("tb").item20Disabled;
     }
 
     /**
@@ -3323,7 +3545,6 @@ public class AntOrchard extends ModelTask {
                     String itemId = exchangeWateringTimes20();
                     if (itemId == null) {
                         markItem20Disabled();
-                        spreadDisabledTb = true;
                         return SPREAD_INTERFACE_FAILED;
                     }
                     mtopResp = AntOrchardRpcCall.wateringMtopWithItem(itemId);
@@ -3336,8 +3557,7 @@ public class AntOrchard extends ModelTask {
                     if (count == 20) {
                         markItem20Disabled();
                     }
-                    spreadDisabledTb = true;
-                    Log.record("农场施肥⏭️[tb]无响应，本轮停用该接口");
+                    Log.record("农场施肥⏭️[tb]无响应");
                     return SPREAD_INTERFACE_FAILED;
                 }
                 JSONObject data = AntOrchardRpcCall.parseMtopData(mtopResp);
@@ -3345,16 +3565,14 @@ public class AntOrchard extends ModelTask {
                     if (count == 20) {
                         markItem20Disabled();
                     }
-                    spreadDisabledTb = true;
-                    Log.record("农场施肥⏭️[tb]响应解析失败，本轮停用该接口");
+                    Log.record("农场施肥⏭️[tb]响应解析失败");
                     return SPREAD_INTERFACE_FAILED;
                 }
                 if (data.has("success") && !data.optBoolean("success", true)) {
                     if (count == 20) {
                         markItem20Disabled();
                     }
-                    spreadDisabledTb = true;
-                    Log.record("农场施肥⏭️[tb]被拒，本轮停用该接口");
+                    Log.record("农场施肥⏭️[tb]被拒");
                     return SPREAD_INTERFACE_FAILED;
                 }
                 // totalValue / 阶段信息若在响应里，取来做低增益判定与日志；没有则跳过（不猜）。
@@ -3369,7 +3587,6 @@ public class AntOrchard extends ModelTask {
                 } else if (count == 20) {
                     // XR va：20 次调用无 currentStage 即道具不可用，改用普通批次。
                     markItem20Disabled();
-                    spreadDisabledTb = true;
                     return SPREAD_INTERFACE_FAILED;
                 }
             } else {
@@ -3383,8 +3600,7 @@ public class AntOrchard extends ModelTask {
                     return SPREAD_SCENE_DEAD;
                 }
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
-                    spreadDisabledAp = true;
-                    Log.record("农场施肥⏭️[ap]调用失败，本轮停用该接口");
+                    Log.record("农场施肥⏭️[ap]调用失败");
                     return SPREAD_INTERFACE_FAILED;
                 }
                 JSONObject taobaoData = new JSONObject(jo.getString("taobaoData"));
@@ -3400,17 +3616,12 @@ public class AntOrchard extends ModelTask {
                 }
             }
 
-            // 低增益判定（XR Wa [30]：增量/count <= 1 即停当前接口，本轮）：只在读到 totalValue 时判。
-            // delta 为负＝跨场景或基线过期，不作判据（判了会把没被限制的场景也停掉）。
+            // 0.1917 P0-10：XR Wa [30]——只在读到 totalValue 且 delta>=0 时更新统计
+            // （h<0 时 XR 不调 Wa）；主场景才进统计，yeb 不进（XR 的 Ia 不走 Va/Wa/Xa）。
             if (newTotalValue >= 0) {
                 int delta = newTotalValue - fertilizerProgress;
-                if (delta >= 0 && delta <= count) {
-                    if ("tb".equals(iface)) {
-                        spreadDisabledTb = true;
-                    } else {
-                        spreadDisabledAp = true;
-                    }
-                    Log.record("农场施肥⏭️单次肥料增益≤1，停用" + iface + "接口（本轮）");
+                if (delta >= 0 && scene == PlantScene.main) {
+                    recordSpreadSample(iface, delta, count);
                 }
                 fertilizerProgress = newTotalValue;
                 // 0.1884：同步快照的 totalValue（ua 读的就是施肥后更新的 totalValue，XR va 行 642）。
@@ -3533,10 +3744,14 @@ public class AntOrchard extends ModelTask {
      * 检查是否可以施肥
      */
     private boolean canSpreadManure(PlantScene scene) {
-        // 0.1888：不再查 spreadManureLimit 当日标记（死刑标记已删；停用只限本轮、只停接口，
-        // 见 spreadDisabledAp/spreadDisabledTb，Va 下一轮重选）。
+        // 0.1888：不再查 spreadManureLimit 当日标记（死刑标记已删；停用只在统计表里，
+        // 见 spreadStats，Va 下一轮重选；收获时清空）。
         // 0.1912 P0-6：每轮决策先清 20 批标志，只由主场景的 Ua 判定重新置起，避免残留进 yeb 决策。
         spreadCount20ThisTime = false;
+        // 0.1917 P0-10：该场景本轮两接口已均 transport 失败（XR va 的 return），不再试。
+        if (spreadStoppedScenesThisRun.contains(scene.name())) {
+            return false;
+        }
 
         int limit = targetSpreadTimes();
         if (limit <= 0) {
@@ -3575,25 +3790,11 @@ public class AntOrchard extends ModelTask {
                     int leftTimes = accountInfo.getInt("wateringLeftTimes");
                     int usedTimes = MAIN_SPREAD_DAILY_LIMIT - leftTimes;
 
-                    // 剩余次数为 5 的整数倍时才批量，余数先单次补足，总数精确且不会越过；
-                    // 配到 200 时对齐目标取漏洞上限 204，计数序列 4,9,…,199,204 恰在 199 处 +5 突破
-                    // 0.1888：批量改为自动（不再读 useBatchSpread 开关；该开关已废弃，仅兼容旧配置）。
-                    boolean batch = shouldBatchSpread(limit, usedTimes);
-                    // 一键5次时服务端一次要消耗 5 倍肥料，余额判据必须按批量算，否则会发出注定失败的请求
-                    int needCost = batch ? wateringCost * BATCH_SPREAD_SIZE : wateringCost;
-                    if (happyPoint < needCost) {
-                        if (batch) {
-                            // 肥料不足 5 倍：退回单次（若还能施单次）
-                            batch = false;
-                            needCost = wateringCost;
-                            if (happyPoint < needCost) {
-                                logSpreadShortage(happyPoint, needCost);
-                                return false;
-                            }
-                        } else {
-                            logSpreadShortage(happyPoint, needCost);
-                            return false;
-                        }
+                    // 0.1917 P0-10：XR va [32] 入口门控——肥料不够单次、或已用>=目标时停
+                    // （va off 8–25，门控在 Va 之前）。目标取配置上限 204 的 burst 目标（§4 偏差）。
+                    if (happyPoint < wateringCost) {
+                        logSpreadShortage(happyPoint, wateringCost);
+                        return false;
                     }
                     if (usedTimes >= limit) {
                         if (!spreadLimitLoggedThisRun) {
@@ -3602,25 +3803,32 @@ public class AntOrchard extends ModelTask {
                         }
                         return false;
                     }
-                    // 0.1888：Va [29] 接口选择——ap 优先，ap 本轮停用切 tb；两接口都停用则本轮不再施肥。
-                    if (spreadDisabledAp && spreadDisabledTb) {
+                    // 0.1917 P0-10：Va [29] 选接口 → probe → Xa [33] 定批量。
+                    // budget 用名义目标 min(配置,200)（XR 的 arg0 = min(ba,200)），不用 204。
+                    int nominalTarget = Math.min(limit, MAIN_SPREAD_DAILY_LIMIT);
+                    int nEnabled = enabledSpreadCount();
+                    int budget = nEnabled == 0 ? 0 : Math.min(SPREAD_SAMPLE_BUDGET_MAX,
+                            Math.max(0, nominalTarget - usedTimes) / nEnabled);
+                    String iface = selectSpreadInterface(leftTimes, isWateringCount20(),
+                            happyPoint, wateringCost, budget);
+                    if (iface == null) {
+                        // XR va：过滤后空表记 “施肥接口均低回报，今日停止施肥！”；mod 的循环
+                        // 每轮都会调 canSpreadManure，每轮只记一行。
+                        if (!spreadAllDisabledLoggedThisRun) {
+                            spreadAllDisabledLoggedThisRun = true;
+                            Log.farm("施肥接口均低回报，今日停止施肥！");
+                        }
                         return false;
                     }
-                    // 0.1912 P0-6：XR Ua [20] / Xa [33] 20 分支——剩最后 1 次（leftTimes==1）且
-                    // 每日次数>200（isWateringCount20）且道具可用且肥料够 20 次时，走 tb + Qa
-                    // 道具兑换一次浇 20 次；只在主场景（XR 的 va 也是主场景）。
-                    // 顺序在 5 批判定之后、接口选定之前：Ua 先于 5 批分支（Xa [33]）。
-                    boolean count20 = leftTimes == 1 && isWateringCount20() && !item20Disabled
-                            && !spreadDisabledTb && happyPoint >= wateringCost * 20;
-                    if (count20) {
-                        spreadInterfaceThisTime = "tb"; // 只有 tb 的 batchSizes 含 20（Ua 第 4 条件）
-                        spreadUseBatchThisTime = false;
-                        spreadCount20ThisTime = true;
-                        return true;
-                    }
-                    spreadCount20ThisTime = false;
-                    spreadInterfaceThisTime = spreadDisabledAp ? "tb" : "ap";
-                    spreadUseBatchThisTime = batch;
+                    // XR Xa 的 probe：Ua 命中时必假；否则采样预算未用完时真。
+                    boolean probe = !spreadUaEligible(iface, leftTimes, isWateringCount20(), happyPoint, wateringCost)
+                            && spreadStatsFor(iface).sampleCount < budget;
+                    int count = decideSpreadCount(iface, probe, leftTimes, isWateringCount20(), happyPoint, wateringCost);
+                    // Xa 的 20/5 分支自带肥料判据（够 20 倍 / 够 5 倍才返回该数）；count==1 时
+                    // 只需单次余额，入口门控已验过（happyPoint >= wateringCost）。
+                    spreadInterfaceThisTime = iface;
+                    spreadUseBatchThisTime = count == BATCH_SPREAD_SIZE;
+                    spreadCount20ThisTime = count == SPREAD_COUNT_20;
                     return true;
 
                 case yeb:
@@ -3663,11 +3871,12 @@ public class AntOrchard extends ModelTask {
                     if (currentProgress >= limit) {
                         return false;
                     }
-                    // 0.1888：Va [29] 接口选择——ap 优先，ap 本轮停用切 tb；两接口都停用则本轮不再施肥。
-                    if (spreadDisabledAp && spreadDisabledTb) {
+                    // 0.1917 P0-10：yeb 不走 Va/Wa/Xa（XR 的 Ia 直调单次 RPC）；接口选择只读
+                    // 统计表的 disabled 做 ap 优先回落，批量仍用 shouldBatchSpread（不动）。
+                    if (spreadStatsFor("ap").disabled && spreadStatsFor("tb").disabled) {
                         return false;
                     }
-                    spreadInterfaceThisTime = spreadDisabledAp ? "tb" : "ap";
+                    spreadInterfaceThisTime = spreadStatsFor("ap").disabled ? "tb" : "ap";
                     spreadUseBatchThisTime = batchY;
                     return true;
 
