@@ -264,6 +264,8 @@ public class AntOrchard extends ModelTask {
      * 只是当日路由提示，直调是 XR 自身方法、参数是任务实值。
      * 芝麻金豆 ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU_NEW：同页同型（金豆 render 页、
      * VISIT、300g），无 XR 直接证据，按金豆夺宝类推。
+     * 0.1911：服务端 12-05 起下发无 _NEW 形式 ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU
+     * （12-04 还是 _NEW；12-05 清单 38 项里无任何 _NEW），两形式并列。
      * 点淘 ANTFARM_ORCHARD_NORMAL_DIANTAO_CH：handleTask/queryCallAppSchema 两条路
      * 均已证实走不通（URL 无 sceneCode；queryCallAppSchema(ANTFARM_ORCHARD_TASK_V2)
      * success=false、无 token，2026-12-04 只读查询证实）；finishTask 是 XR 的
@@ -283,6 +285,7 @@ public class AntOrchard extends ModelTask {
      */
     private static final Set<String> KB_VISIT_FINISH_TASK_IDS = new HashSet<>(Arrays.asList(
             "ORCHARD_NORMAL_JINDOUDUOBAO", "ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU_NEW",
+            "ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU",
             "ANTFARM_ORCHARD_NORMAL_DIANTAO_CH", "104322"));
     private static final String ORCHARD_NORMAL_TAB3 = "ORCHARD_NORMAL_TAB3";
     private static final String DENGHUO_ORDER_GROUP = "DENGHUO_ORDER";
@@ -3992,6 +3995,13 @@ public class AntOrchard extends ModelTask {
                     || KB_VISIT_FINISH_TASK_IDS.contains(taskId))
                     && !GOLDENBEAN_3000_TASK_ID.equals(taskId);
             if (kbEntry) {
+                // 0.1911：KB 表命中的任务打一行 taskId + 任务顶层 sceneCode（farm 日志），
+                // 验证 KB 路径是否走通；复核 00:26 的空 sceneCode 之用（那行打的是
+                // browse.sceneCode，不是任务顶层 sceneCode）。
+                if (KB_VISIT_FINISH_TASK_IDS.contains(taskId)) {
+                    Log.farm("肥料任务🧾KB直调[" + title + "]#taskId=" + taskId
+                            + "#sceneCode=" + sceneCode + "#actionType=" + actionType);
+                }
                 int remain = m;
                 boolean allOk = true;
                 while (remain > 0) {
@@ -4067,7 +4077,9 @@ public class AntOrchard extends ModelTask {
                 pendingVerifyTasks.put(taskId, title);
                 return true;
             }
-            Log.farm("肥料任务🔗handleTask[" + title + "]#sceneCode=" + browse.sceneCode
+            Log.farm("肥料任务🔗handleTask[" + title + "]#taskId=" + taskId
+                    + "#taskSceneCode=" + sceneCode
+                    + "#sceneCode=" + browse.sceneCode
                     + "#淘宝生活=" + (browse.taobaoLife ? "是" : "否")
                     + "#失败（" + browse.reason + "）");
             // 2. V：悬浮球 1 次 + 游戏上报（V [62]）。
