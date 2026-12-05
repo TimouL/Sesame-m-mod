@@ -4744,8 +4744,16 @@ public class AntOrchard extends ModelTask {
      * 且非时长类、有 targetUrl、非 MULTI_STAGE）→ V（type 按 bizType 置
      * zmxy_jdrwlb/goldenbean，title 拼 desc），结果丢弃、返回 false；
      * 否则 finishTaskantorchardTb 循环剩余次数，全部成功才返回 true。
+     * <p>0.1921 P0-14：返回值三态（XR 的字面值，ub/sb 按 `===` 分发）——
+     * {@link #TB_FALSE} = XR 的 false；{@link #TB_ADTASK} = XR 的数字 1
+     * （spmExtend adtask 成功，ub 遇此值直接返回 true、不调领奖 RPC）；
+     * {@link #TB_TRUE} = XR 的 true。
      */
-    private boolean executeTbTask(JSONObject task, String bizType) {
+    private static final int TB_FALSE = 0;
+    private static final int TB_ADTASK = 1;
+    private static final int TB_TRUE = 2;
+
+    private int executeTbTask(JSONObject task, String bizType) {
         try {
             String taskId = task.optString("taskId", "");
             String sceneCode = task.optString("sceneCode", "");
@@ -4775,7 +4783,7 @@ public class AntOrchard extends ModelTask {
                 }
                 if (ok) {
                     Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "豆");
-                    return true;
+                    return TB_ADTASK;
                 }
             }
 
@@ -4783,7 +4791,7 @@ public class AntOrchard extends ModelTask {
             if (targetUrl != null && !targetUrl.isEmpty()) {
                 HandleTaskCall.Result browse = HandleTaskCall.completeBrowseTask(task);
                 if (browse.success) {
-                    return !"ZHIMA".equals(bizType);
+                    return "ZHIMA".equals(bizType) ? TB_FALSE : TB_TRUE;
                 }
             }
 
@@ -4804,7 +4812,7 @@ public class AntOrchard extends ModelTask {
                 vTdc.put("title", vTdc.optString("title", "") + vTdc.optString("desc", ""));
                 floatingBall(targetUrl, 1, title);
                 reportGameByType(vTdc, targetUrl, title);
-                return false;
+                return TB_FALSE;
             }
 
             // finishTaskantorchardTb 循环剩余次数（tb 行 425–518）：一次失败即停，
@@ -4822,10 +4830,10 @@ public class AntOrchard extends ModelTask {
                 }
                 remain--;
             }
-            return remain <= 0;
+            return remain <= 0 ? TB_TRUE : TB_FALSE;
         } catch (Throwable t) {
             Log.err(TAG, "executeTbTask err:", t);
-            return false;
+            return TB_FALSE;
         }
     }
 
@@ -4881,9 +4889,12 @@ public class AntOrchard extends ModelTask {
                     return; // XR：敬请期待 → 整个 pa 返回
                 }
             }
-            // 尾部：pb 矿工（XR safeRun(pb)；内部实现不动，P0-13/P0-14 范围）
+            // 尾部：pb 矿工（XR safeRun(pb)；0.1921 P0-14：取回 chanceExtraTasks 后调 sb）
             try {
-                GoldenBeansMiner.run(interval);
+                JSONArray minerExtra = GoldenBeansMiner.run(interval);
+                if (minerExtra != null) {
+                    goldenbeanSb(minerExtra, 3, interval);
+                }
             } catch (Throwable t) {
                 Log.err(TAG, "orchardGoldenbeanPa miner err:", t);
             }
@@ -5149,11 +5160,17 @@ public class AntOrchard extends ModelTask {
     /**
      * ub [89]：金豆单任务执行器。
      * <p>MANURE_EXCHANGE（肥料兑换）直接返回 false——兑换是 pa 的另一段，本版不做。
-     * TODO：actionType 含 FORTUNE_DRAW → vb 后返回 false；否则 tb，tb 为 true → 领奖路。
-     * FINISHED 且 actionType 含 FORTUNE_DRAW → vb 后返回 false。其它返回 false。
-     * 领奖路：taskId 不在 {@link #GOLDENBEAN_NO_CLAIM_TASK_IDS} 且 claim 为真时调
+     * TODO：actionType 含 FORTUNE_DRAW → vb 后返回 false；否则 tb，
+     * tb===true → 领奖路，tb!==true → 返回 (tb===1)（0.1921 P0-14：adtask
+     * 成功返回数字 1 时 ub 直接返回 true，不调领奖 RPC）。
+     * FINISHED：actionType 含 FORTUNE_DRAW → vb 后返回 false；否则走领奖路
+     * （0.1921 P0-14：ub 行 187–235，FINISHED 非财运签落到领奖路；0.1920
+     * 以前 FINISHED 一律返回 false 是缺口）。
+     * 其它 taskStatus 返回 false。领奖路：taskId 不在
+     * {@link #GOLDENBEAN_NO_CLAIM_TASK_IDS} 且 claim 为真时调
      * receiveTaskAwardUb，失败返回 false；记「完成[标题]+N豆」，返回 true。
-     * （mod 的 executeTbTask 只返回 boolean，无 XR 的返回值 1，`f===1` 分支不适用。）
+     * （ob 的 taskList 调 ub 取 claim 缺省 true——XR ub 的 claim 缺省即 true，
+     * 0.1919 spec 误记为 false，本版订正，见 spec-0.1921 §1.5。）
      */
     private boolean goldenbeanUb(JSONObject task, String bizType, boolean claim) {
         try {
@@ -5173,30 +5190,33 @@ public class AntOrchard extends ModelTask {
                     goldenbeanVb(task, bizType);
                     return false;
                 }
-                boolean f = executeTbTask(task, bizType);
-                if (!f) {
+                int f = executeTbTask(task, bizType);
+                if (f != TB_TRUE) {
+                    return f == TB_ADTASK;
+                }
+                // 领奖路（f===true）
+            } else if ("FINISHED".equals(taskStatus)) {
+                if (actionType.contains("FORTUNE_DRAW")) {
+                    goldenbeanVb(task, bizType);
                     return false;
                 }
-                // 领奖路
-                if (!GOLDENBEAN_NO_CLAIM_TASK_IDS.contains(taskId) && claim) {
-                    String resp = AntOrchardRpcCall.receiveTaskAwardUb(bizType, sceneCode, taskId);
-                    boolean ok = false;
-                    try {
-                        ok = resp != null && !resp.isEmpty() && MessageUtil.checkSuccess(TAG, new JSONObject(resp));
-                    } catch (Throwable ignored) {
-                    }
-                    if (!ok) {
-                        return false;
-                    }
-                }
-                Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "豆");
-                return true;
-            }
-            if ("FINISHED".equals(taskStatus) && actionType.contains("FORTUNE_DRAW")) {
-                goldenbeanVb(task, bizType);
+                // 领奖路（FINISHED 非财运签）
+            } else {
                 return false;
             }
-            return false;
+            if (!GOLDENBEAN_NO_CLAIM_TASK_IDS.contains(taskId) && claim) {
+                String resp = AntOrchardRpcCall.receiveTaskAwardUb(bizType, sceneCode, taskId);
+                boolean ok = false;
+                try {
+                    ok = resp != null && !resp.isEmpty() && MessageUtil.checkSuccess(TAG, new JSONObject(resp));
+                } catch (Throwable ignored) {
+                }
+                if (!ok) {
+                    return false;
+                }
+            }
+            Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "豆");
+            return true;
         } catch (Throwable t) {
             Log.err(TAG, "goldenbeanUb err:", t);
             return false;
@@ -5208,6 +5228,8 @@ public class AntOrchard extends ModelTask {
      * <p>`!actionType.contains("FORTUNE_DRAW_BATCH") || taskStatus=="FINISHED"` 时调
      * fortuneDraw；失败返回；记「财运签+<resp.beanDelta>豆」（beanDelta 是响应顶层字段）；
      * 有 fortuneDrawBatchTask 则调 tb（结果丢弃）。XR 返回 undefined，mod 返回 void。
+     * <p>0.1921 P0-14：条件为假时 fortuneDraw 未执行，`a` 仍是原任务——对原任务
+     * 调 tb（结果丢弃）；0.1920 以前条件为假时什么都不做，是缺口。
      */
     private void goldenbeanVb(JSONObject task, String bizType) {
         try {
@@ -5228,9 +5250,62 @@ public class AntOrchard extends ModelTask {
                 if (sub != null) {
                     executeTbTask(sub, bizType);
                 }
+            } else {
+                // XR vb [91]：fortuneDraw 未执行时 a 仍是原任务 → 对原任务调 tb（结果丢弃）。
+                executeTbTask(task, bizType);
             }
         } catch (Throwable t) {
             Log.err(TAG, "goldenbeanVb err:", t);
+        }
+    }
+
+    /**
+     * sb [87]：金猫矿工任务（chanceExtraTasks 驱动）。
+     * <p>列表非空：逐项 `tb(item, 'MASTER')`；`tb===true`（严格三态，
+     * adtask 的数字 1 不算）时记「完成[&lt;bizInfo.desc&gt;]+&lt;awardCount&gt;次」
+     * 并置标志；标志真则 `Status.flagToday("金猫矿工任务")`（XR
+     * TaskRecord.save('金猫矿工任务') 的 mod 对应项），`counter&gt;0` 时
+     * 递归 pb（即 `GoldenBeansMiner.run` 再跑一轮 + 本函数再跑一次）。
+     * 列表为空：仅当 `!hasFlagToday("金猫矿工任务") && counter===3` 时
+     * 递归 pb（0.1921 勘误：parity 写 `counter!==3` 是把字节码的跳过条件
+     * 当成执行条件读反了；`===3` 才是可终止的读法，见 spec-0.1921 §1.2）。
+     * counter 缺省 3（XR pb 缺省值；pa 尾部调 sb 时传 3）。
+     * <p>`Miner.run` 返回 null 表示 pb 未到 sb 调用点（index 失败/未启用/
+     * 缺 minerInfo），此时不调 sb（XR 的 `!enabled` 直接 return 同形）。
+     */
+    private void goldenbeanSb(JSONArray chanceExtraTasks, int counter, int interval) {
+        try {
+            if (chanceExtraTasks != null && chanceExtraTasks.length() > 0) {
+                boolean flag = false;
+                for (int i = 0; i < chanceExtraTasks.length(); i++) {
+                    JSONObject item = chanceExtraTasks.optJSONObject(i);
+                    if (item == null) {
+                        continue;
+                    }
+                    if (executeTbTask(item, "MASTER") == TB_TRUE) {
+                        JSONObject bizInfo = item.optJSONObject("bizInfo");
+                        String desc = bizInfo == null ? "" : bizInfo.optString("desc", "");
+                        Log.farm("肥料任务🎖️完成[" + desc + "]+" + item.optInt("awardCount", 0) + "次");
+                        flag = true;
+                    }
+                }
+                if (flag) {
+                    Status.flagToday("金猫矿工任务");
+                    if (counter > 0) {
+                        JSONArray extra = GoldenBeansMiner.run(interval);
+                        if (extra != null) {
+                            goldenbeanSb(extra, counter - 1, interval);
+                        }
+                    }
+                }
+            } else if (!Status.hasFlagToday("金猫矿工任务") && counter == 3) {
+                JSONArray extra = GoldenBeansMiner.run(interval);
+                if (extra != null) {
+                    goldenbeanSb(extra, counter - 1, interval);
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "goldenbeanSb err:", t);
         }
     }
 
