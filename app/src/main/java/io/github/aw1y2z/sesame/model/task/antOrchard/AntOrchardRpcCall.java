@@ -520,19 +520,25 @@ public class AntOrchardRpcCall {
     }
 
     /**
-     * 农场抽抽乐-抽奖
+     * 0.1918 P0-11：XR Ab [112] 的 drawSync——体 = Z(sceneCode) + activityId。
+     * Z 片段（Z [107]）：extend.appMode normal + requestType RPC +
+     * sceneCode（调用方传入的 group sceneCode，含 ORCHARD_GOODS_DRAW 的可能）+
+     * source antorchard；无 context 字段。旧体写死的 ANTORCHARD_DRAW_TIMES 与
+     * context.appMode INT 一并去掉。source 参数随之去掉（Z 里写死 antorchard）。
      */
-    public static String drawantorchard(String activityId, String sceneCode, String source, String userId) {
-        String args = "[{\"activityId\":\"" + activityId + "\",\"requestType\":\"RPC\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"" + source + "\",\"userId\":\"" + userId + "\"}]";
-        return ApplicationHook.requestString("com.alipay.antiepdrawprod.drawantorchard", args);
+    public static String drawSyncantorchard(String activityId, String sceneCode) {
+        String args = "[{\"extend\":{\"appMode\":\"normal\"},\"requestType\":\"RPC\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"antorchard\",\"activityId\": \"" + activityId + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antiepdrawprod.drawSyncantorchard", args);
     }
 
     /**
-     * 农场抽抽乐-同步抽奖次数
+     * 0.1918 P0-11：XR Ab [112] 的批量抽奖。
+     * 体 = Z(sceneCode) + ,"times":N + ,"userId":"<uid>"；不带 activityId。
+     * 每批 N = min(10, blance)，由调用方算好传进来。
      */
-    public static String drawSyncantorchard(String activityId, String source) {
-        String args = "[{\"activityId\":\"" + activityId + "\",\"context\":{\"appMode\":\"INT\"},\"requestType\":\"RPC\",\"sceneCode\":\"ANTORCHARD_DRAW_TIMES\",\"source\":\"" + source + "\"}]";
-        return ApplicationHook.requestString("com.alipay.antiepdrawprod.drawSyncantorchard", args);
+    public static String batchDrawantorchard(String sceneCode, int times, String userId) {
+        String args = "[{\"extend\":{\"appMode\":\"normal\"},\"requestType\":\"RPC\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"antorchard\",\"times\":" + times + ",\"userId\":\"" + userId + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antiepdrawprod.batchDrawantorchard", args);
     }
 
     /**

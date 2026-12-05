@@ -1484,42 +1484,127 @@ public class AntOrchard extends ModelTask {
         }
     }
 
+    /** 0.1918 P0-11：XR Ab [112] 的奖品显示名表（循环外只建一次）。只有
+     * ANTIEP_OUTER_RIGHTS 有非空映射（'肥料'）；其余三项为 null，走 prizeName。
+     * HashMap 允许 null 值，与 XR 的 `b[f] || prizeName` 同形。 */
+    private static final java.util.Map<String, String> DRAW_PRIZE_NAMES = new java.util.HashMap<>();
+    static {
+        DRAW_PRIZE_NAMES.put("ANTIEP_OUTER_RIGHTS", "肥料");
+        DRAW_PRIZE_NAMES.put("ANTIEP_PROP", null);
+        DRAW_PRIZE_NAMES.put("RIGHTS_IS_POND", null);
+        DRAW_PRIZE_NAMES.put("PROMOKERNEL", null);
+    }
+
+    /** 0.1918 P0-11：XR Ab 的 `b[f] || prizeName`——显示键。 */
+    private static String drawPrizeKey(String prizeType, String prizeName) {
+        String mapped = prizeType == null ? null : DRAW_PRIZE_NAMES.get(prizeType);
+        return mapped != null ? mapped : prizeName;
+    }
+
+    /** 0.1918 P0-11：XR Ab 的 `Number(decideAwardCount)`。decideAwardCount
+     * 可能是数字或数字字符串（类型未抓包证实，见 spec §6）；非数值记 0，不写 NaN。 */
+    private static long drawAwardCount(JSONObject prizeVO) {
+        try {
+            Object v = prizeVO.opt("decideAwardCount");
+            if (v instanceof Number) {
+                return ((Number) v).longValue();
+            }
+            if (v instanceof String) {
+                return Long.parseLong(((String) v).trim());
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    /** 0.1918 P0-11：XR Ab 的 `drawAsset.blance || 0`。drawAsset 缺失按 0。 */
+    private static int drawBlance(JSONObject jo) {
+        JSONObject drawAsset = jo == null ? null : jo.optJSONObject("drawAsset");
+        return drawAsset == null ? 0 : drawAsset.optInt("blance", 0);
+    }
+
     /**
-     * XR qa [108] 的 Ab 段：抽奖本体（0.1903 P0-3 起只做抽奖；清单处理已移到
-     * orchardSecondListTasks，由 orchardChouChouLeGroup 在非 GOODS_DRAW 组调用）。
+     * XR qa [108] 的 Ab 段：抽奖本体（0.1918 P0-11 按 Ab [112] 重写）。
+     * drawSync（Z(sceneCode)+activityId）取 blance → 每批 min(10, blance)
+     * 调 batchDrawantorchard 直至 blance 为 0，响应失败即停 → 每批聚合
+     * drawResultList（[111] 的 key_star_value 汇总）并记抽奖行 →
+     * ANTIEP_PROP / PROMOKERNEL 类奖品发抽中通知。
+     * 不再单抽、不再为取 drawAsset 重调 enterDrawActivity、不再每抽 sleep。
      */
     private void orchardChouChouLeScene(String activityId, String drawScenename, String sceneCode) {
         try {
-            // 同步抽奖次数
-            AntOrchardRpcCall.drawSyncantorchard(activityId, "taskaward");
-
-            // 抽奖
-            final int MAX_DRAW_LOOP = 30;
-            JSONObject jo = new JSONObject(AntOrchardRpcCall.enterDrawActivityantorchard(activityId, sceneCode, "antorchard"));
-            if (!MessageUtil.checkSuccess(TAG, jo)) {
+            // ① drawSync：XR 只判响应 falsy；mod 判空串/解析失败（不用 checkSuccess，见 spec §3）
+            String syncRes = AntOrchardRpcCall.drawSyncantorchard(activityId, sceneCode);
+            if (syncRes == null || syncRes.isEmpty()) {
+                Log.farm("农场抽抽乐🎰️[" + drawScenename + "]同步抽奖次数失败");
                 return;
             }
-            JSONObject drawAsset = jo.optJSONObject("drawAsset");
-            if (drawAsset == null) {
+            JSONObject syncJo;
+            try {
+                syncJo = new JSONObject(syncRes);
+            } catch (Throwable ignored) {
+                Log.farm("农场抽抽乐🎰️[" + drawScenename + "]同步抽奖次数失败");
                 return;
             }
-            int blance = drawAsset.optInt("blance", 0);
-            int drawLoop = 0;
-            while (blance > 0 && ++drawLoop <= MAX_DRAW_LOOP) {
-                jo = new JSONObject(AntOrchardRpcCall.drawantorchard(activityId, sceneCode, "antorchard", userId));
-                if (MessageUtil.checkSuccess(TAG, jo)) {
-                    drawAsset = jo.optJSONObject("drawAsset");
-                    if (drawAsset == null) {
-                        break;
-                    }
-                    blance = drawAsset.optInt("blance", 0);
-                    JSONObject prizeVO = jo.optJSONObject("prizeVO");
-                    String prizeName = prizeVO != null ? prizeVO.optString("prizeName", "未知") : "未知";
-                    Log.farm("农场抽抽乐🎰️[" + drawScenename + "]抽奖:" + prizeName);
-                    TimeUtil.sleep(2000);
-                } else {
-                    break;
+            // ② times = min(10, blance||0)
+            int times = Math.min(10, drawBlance(syncJo));
+            if (times <= 0) {
+                Log.farm("农场抽抽乐🎰️[" + drawScenename + "]本轮无抽奖机会");
+                return;
+            }
+            // ③ 批量抽奖循环（XR 的 while(times>0)；30 批是 mod 安全上限，见 spec §4）
+            int batches = 0;
+            while (times > 0 && batches < 30) {
+                batches++;
+                String batchRes = AntOrchardRpcCall.batchDrawantorchard(sceneCode, times, userId);
+                if (batchRes == null || batchRes.isEmpty()) {
+                    return; // XR：batchDraw 响应 falsy 即停
                 }
+                JSONObject batchJo;
+                try {
+                    batchJo = new JSONObject(batchRes);
+                } catch (Throwable ignored) {
+                    return; // 解析失败即停（XR：响应 falsy 即停的等价处理）
+                }
+                JSONArray drawResultList = batchJo.optJSONArray("drawResultList");
+                if (drawResultList == null) {
+                    return; // 无结果列表即停（XR：for_of undefined 会抛；mod 停循环保本轮，见 spec §4）
+                }
+                // ③a 逐项聚合（每批新建聚合表；LinkedHashMap 保首次出现顺序，与 JS Object.entries 同形）
+                java.util.Map<String, Long> agg = new java.util.LinkedHashMap<>();
+                for (int i = 0; i < drawResultList.length(); i++) {
+                    JSONObject item = drawResultList.optJSONObject(i);
+                    if (item == null) {
+                        continue;
+                    }
+                    JSONObject prizeVO = item.optJSONObject("prizeVO");
+                    if (prizeVO == null) {
+                        continue; // XR：prizeVO 缺失会抛；mod 跳过该项保本轮，见 spec §4
+                    }
+                    String prizeType = prizeVO.optString("prizeType", "");
+                    String prizeName = prizeVO.optString("prizeName", "未知");
+                    String key = drawPrizeKey(prizeType, prizeName);
+                    long prev = agg.containsKey(key) ? agg.get(key) : 0;
+                    agg.put(key, prev + drawAwardCount(prizeVO));
+                    // ③b 抽中通知（XR：每中一次调一次；文本用显示键 g）
+                    if ("ANTIEP_PROP".equals(prizeType) || "PROMOKERNEL".equals(prizeType)) {
+                        NotificationUtil.notifyReward("农场抽抽乐🎰️抽中了[" + key + "]", "");
+                    }
+                }
+                // ③c 汇总行（[111]：key_star_value，顿号 join）+ 本批日志
+                StringBuilder summary = new StringBuilder();
+                for (java.util.Map.Entry<String, Long> e : agg.entrySet()) {
+                    if (summary.length() > 0) {
+                        summary.append("、");
+                    }
+                    summary.append(e.getKey()).append("_star_").append(e.getValue());
+                }
+                Log.farm("农场抽抽乐🎰️[" + drawScenename + "]抽奖" + times + "次[" + summary + "]");
+                // ④ 从本批 batchDraw 响应重算 times
+                times = Math.min(10, drawBlance(batchJo));
+            }
+            if (batches >= 30 && times > 0) {
+                Log.farm("农场抽抽乐🎰️[" + drawScenename + "]抽奖已达30批上限，剩余机会下轮再抽");
             }
         } catch (Throwable t) {
             Log.err(TAG, "orchardChouChouLeScene err:", t);
