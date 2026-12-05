@@ -543,9 +543,10 @@ public class AntOrchard extends ModelTask {
             }
 
             // 0.1902 P0-2：Ca [67] taskInfo 分支——广告清单里的任务型广告当场做掉
-            // （XR ra 顺序里 Ca 在 xlight 拿卡之前；mod 的 Ca 任务分支不经过
-            // xlightFertilizer / xlightFertilizer1000 的 verifiedToday 入口守卫，
-            // 与主清单同一 orchardListTask 开关，无新增开关）。
+            // （XR ra 顺序里 Ca 在 xlight 拿卡之前；mod 的 Ca 任务分支与
+            // xlightFertilizer / xlightFertilizer1000 各自独立，0.1924 已拿掉
+            // 它俩的方法级 verifiedToday 入口守卫；与主清单同一 orchardListTask
+            // 开关，无新增开关）。
             if (orchardListTask.getValue()) {
                 executeXlightTaskInfoTasks();
             }
@@ -626,23 +627,14 @@ public class AntOrchard extends ModelTask {
      * 日志：每轮只打一条汇总（500g×N，1000g×M，共 Xg），中间过程不逐会话打。
      */
     private void xlightFertilizer() {
-        // 0.1889：任务级“今天已做完”守卫（XR lb [70] 的 TaskRecord.hasToday，
-        // key 是裸 spaceCode——Ca 调 lb(K, "", K)，K 即 spaceCodeFeeds）。
-        // 开关是用户总闸（run() 里已判断），这道是轮次级：今天已做完一批，
-        // 后面轮次整段跳过，连 refinedOperation/facade 都不调。
-        // 0.1888 的广告位内部守卫（"xlight::"+spaceCode）保持不动，是第二道防线。
-        if (TaskAlternative.verifiedToday(XLIGHT_SPACE_CODE_70000)) {
-            Log.farm("活动肥料⏭️500g 今天已做完，不再尝试");
-            return;
-        }
+        // 0.1924：拿掉 0.1889 的方法级 verifiedToday 守卫。XR 的 lb hasToday
+        // 是按广告位（spaceCodeFeeds）记的，70000 家族一天约 50 次；方法级
+        // 标记跑一次就当今天做完，粒度错了（12-05 分身：00:35 跑 1 次拿
+        // 1000g，之后 60 多轮全被“今天已做完”堵死）。每轮都跑，单广告位
+        // 的去重由 xlightProcessAd 里的 "xlight::"+spaceCode 守卫负责。
         final int[] count500 = {0};
         final int[] count1000 = {0};
         String stopReason = null;
-        // 0.1890：是否真正尝试过（调过 xlightProcessAd）。0.1889 的无条件 mark 把
-        // 「方法跑过」等同于「任务做完」——脏轮次里 refinedOperation 抛异常、
-        // xlightProcessAd 一次都没调，末尾的 mark 照常堵死了当天。只在真正
-        // 尝试过（拿到广告清单并调过 facade）才 mark；空跑不 mark，下轮可重试。
-        boolean attempted = false;
         // 0.1892：广告计数（修完要能说清一轮里 facade 调了几次、每条广告
         // 什么结果、为什么停）。adsTried = 调过 xlightProcessAd 的条数；
         // adsFailed = 返回 -1/-2 的条数。放 try 外，汇总日志在 try 外也要用。
@@ -706,7 +698,6 @@ public class AntOrchard extends ModelTask {
                     Log.farm("活动肥料⏭️500g " + spaceCode + " Ca 级失败列表已记，今天跳过");
                     continue;
                 }
-                attempted = true;
                 adsTried++;
                 int grams = xlightProcessAd(spaceCode, pageUrl, handler70000);
                 if (grams == -1) {
@@ -728,7 +719,6 @@ public class AntOrchard extends ModelTask {
             if (!any70000Ad) {
                 // 0.1892 D1：兜底同样先查 Ca 级失败列表。
                 if (!TaskAlternative.isXlightFailed(XLIGHT_SPACE_CODE_70000)) {
-                    attempted = true;
                     adsTried++;
                     int grams = xlightProcessAd(XLIGHT_SPACE_CODE_70000, null, handler70000);
                     if (grams == -1) {
@@ -758,15 +748,9 @@ public class AntOrchard extends ModelTask {
         } else if (stopReason != null) {
             Log.farm("活动肥料⏭️本轮未领到肥料（" + stopReason + "）");
         }
-        // 0.1890：按 XR lb 语义，循环结束记下——但只在真正尝试过（attempted）
-        // 时才记。0.1889 的无条件 mark 是错的：XR 的 lb 是拿到一张真实广告
-        // 之后才调的，mark 的是「这张广告已处理」；mod 的方法级 mark 若在
-        // refinedOperation 抛异常、一次 facade 都没调时也记，就会把脏轮次的
-        // 空跑当成「今天已做完」，堵死当天真正的尝试（12-04 00:00 脏轮次）。
-        // 217“已做完还反复要广告”的拒绝仍由这道 mark 根治（真正尝试过才记）。
-        if (attempted) {
-            TaskAlternative.markVerifiedToday(XLIGHT_SPACE_CODE_70000);
-        }
+        // 0.1924：末尾不再 markVerifiedToday（见方法头注释）。单广告位的
+        // verified 由 xlightProcessAd 内部记（"xlight::"+spaceCode），粒度
+        // 与 XR lb 一致；Ca 级失败列表仍由 isXlightFailed / markXlightFailed 管。
     }
 
     /** 单广告的卡片处理：对一次 facade 返回做 finish。返回领到的克数；-1 无匹配卡，-2 finish 失败（均停本家族）。 */
@@ -1119,16 +1103,10 @@ public class AntOrchard extends ModelTask {
      * 日志：每轮只打一条汇总（1000g×N，共 Xg），中间过程不逐会话打。
      */
     private void xlightFertilizer1000() {
-        // 0.1889：任务级“今天已做完”守卫，同 xlightFertilizer（XR lb [70]，
-        // key 是裸 spaceCode SFLBQFDC_FEEDS_20250221144710）。开关不动。
-        if (TaskAlternative.verifiedToday(XLIGHT_SPACE_CODE_SFLBQFDC)) {
-            Log.farm("活动肥料1000⏭️1000g 今天已做完，不再尝试");
-            return;
-        }
+        // 0.1924：拿掉 0.1889 的方法级 verifiedToday 守卫，同 xlightFertilizer
+        // （粒度错：方法级标记跑一次就当今天做完；XR lb 是按广告位记）。
         final int[] count1000 = {0};
         String stopReason = null;
-        // 0.1890：同 xlightFertilizer，只在真正尝试过（调过 xlightProcessAd）才 mark。
-        boolean attempted = false;
         // 0.1892：同 xlightFertilizer，广告计数（放 try 外，汇总日志在 try 外也要用）。
         int adsTried = 0;
         int adsFailed = 0;
@@ -1161,7 +1139,6 @@ public class AntOrchard extends ModelTask {
                     Log.farm("活动肥料1000⏭️1000g " + spaceCode + " Ca 级失败列表已记，今天跳过");
                     continue;
                 }
-                attempted = true;
                 adsTried++;
                 int grams = xlightProcessAd(spaceCode, pageUrl, handler1000);
                 if (grams == -1) {
@@ -1181,7 +1158,6 @@ public class AntOrchard extends ModelTask {
             if (!anySflbqfdcAd) {
                 // 0.1892 D1：兜底同样先查 Ca 级失败列表。
                 if (!TaskAlternative.isXlightFailed(XLIGHT_SPACE_CODE_SFLBQFDC)) {
-                    attempted = true;
                     adsTried++;
                     int grams = xlightProcessAd(XLIGHT_SPACE_CODE_SFLBQFDC, null, handler1000);
                     if (grams == -1) {
@@ -1210,10 +1186,7 @@ public class AntOrchard extends ModelTask {
         } else if (stopReason != null) {
             Log.farm("活动肥料1000⏭️本轮未领到肥料（" + stopReason + "）");
         }
-        // 0.1890：同 xlightFertilizer，只在真正尝试过（attempted）才 mark。
-        if (attempted) {
-            TaskAlternative.markVerifiedToday(XLIGHT_SPACE_CODE_SFLBQFDC);
-        }
+        // 0.1924：末尾不再 markVerifiedToday，同 xlightFertilizer。
     }
 
     /**
