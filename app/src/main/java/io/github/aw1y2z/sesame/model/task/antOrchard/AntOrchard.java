@@ -323,8 +323,14 @@ public class AntOrchard extends ModelTask {
      */
     private static final Set<String> KB_VISIT_FINISH_TASK_IDS = new HashSet<>(Arrays.asList(
             "ORCHARD_NORMAL_JINDOUDUOBAO", "ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU_NEW",
-            "ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU",
-            "ANTFARM_ORCHARD_NORMAL_DIANTAO_CH", "104322"));
+            "ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU"));
+    /**
+     * 0.1923：点淘与 104322 已移出本表（2026-12-05 18:13 调查确认、用户 18:14 批准）——
+     * 它俩的直调 finishTask 全是虚假完成：104322 当日 30 次「完成+0g」、点淘 35 次
+     * 「完成+100g」，服务端从未认过、任务至今仍 TODO；104322 在 XR 全文 0 命中、
+     * kb 准入一条都不满足。移出后它俩走正常 D 分支（四段回落），失败进 pendingVerify
+     * 由列表核对。金豆夺宝/芝麻金豆不动（有 XR 抓包证明，见上）。
+     */
     private static final String ORCHARD_NORMAL_TAB3 = "ORCHARD_NORMAL_TAB3";
     private static final String DENGHUO_ORDER_GROUP = "DENGHUO_ORDER";
     private static final Set<String> GOLDENBEAN_TASK_TYPES = new HashSet<>(Arrays.asList(
@@ -4434,11 +4440,7 @@ public class AntOrchard extends ModelTask {
                 || noUrlSkippedTasks.contains(taskId)
                 || TaskAlternative.verifiedToday(taskId)
                 || roundBlacklisted > blacklistedBefore
-                || AntOrchardTaskList.getValue().contains(title)
-                // 0.1895：直调 finishTask 的 3 个 VISIT 任务（KB_VISIT_FINISH_TASK_IDS）
-                // 失败不进核对拉黑——kb 分支内已从 pendingVerify 移除，这里也不再补加，
-                // 否则一次 finishTask 失败仍会被 verifyDetailed 拉黑；下轮再试。
-                || KB_VISIT_FINISH_TASK_IDS.contains(taskId);
+                || AntOrchardTaskList.getValue().contains(title);
         if (!resolved) {
             Log.farm("肥料任务⏭️跳过[" + title + "]#本轮未进入待核对，交任务列表核对");
             pendingVerifyTasks.put(taskId, title);
@@ -4455,9 +4457,10 @@ public class AntOrchard extends ModelTask {
      *       groupId == DENGHUO_ORDER，且 taskId ∉ ea（金豆 3000）→ kb（finishTaskTwice）
      *       循环 m 次，一次失败即停；全部成功才算分支成功。ea 是 kb 的<b>排除条件</b>不是分支——
      *       报告初版与任务指令里的“B 金豆 3000→kb”都是错的（U 行 207–222：taskId ∈ ea → 跳过 kb）。
-     *       0.1895：taskId ∈ KB_VISIT_FINISH_TASK_IDS（金豆夺宝/芝麻金豆/点淘）也进 kb——
+     *       0.1895：taskId ∈ KB_VISIT_FINISH_TASK_IDS（金豆夺宝/芝麻金豆）也进 kb——
      *       金豆夺宝有 XR 抓包证明服务端接受直调 finishTask（2026-12-03 10:51:50，+300g），
-     *       另两个按同型类推；这 3 个任务失败不进 pendingVerify、不拉黑（见 kb 分支内注释）。</li>
+     *       芝麻金豆按同型类推。0.1923：点淘与 104322 已移出本表；KB 任务不再豁免
+     *       pendingVerify，失败由列表核对（仍 TODO 则自动拉黑），见 spec-0.1923 §1.4。</li>
      *   <li>C：taskId == ORCHARD_NORMAL_TAB3 → prize.trigger。</li>
      *   <li>D：通用分支（taskDisplayConfig 非空）：handleTask → V（悬浮球 1 次 + 游戏上报）
      *       → 悬浮球（m 次）→ xlight 兜底 lb。lb 的结果按 XR 被丢弃——即使 xlight 做成了，
@@ -4481,8 +4484,9 @@ public class AntOrchard extends ModelTask {
             int m = remainingTimes(task);
 
             // A1/A2/A3/f：kb 循环（U 行 128–258）。ea 是排除条件，不是分支。
-            // 0.1895：KB_VISIT_FINISH_TASK_IDS（金豆夺宝/芝麻金豆/点淘）也进 kb——
-            // 金豆夺宝有 XR 抓包证明服务端接受直调 finishTask，另两个按同型类推。
+            // 0.1895：KB_VISIT_FINISH_TASK_IDS（金豆夺宝/芝麻金豆）也进 kb——
+            // 金豆夺宝有 XR 抓包证明服务端接受直调 finishTask，芝麻金豆同型类推。
+            // 0.1923：点淘与 104322 已移出本表；KB 任务不再豁免 pendingVerify。
             boolean kbEntry = (TRIGGER_ACTION_TYPES.contains(actionType)
                     || ORCHARD_NORMAL_QUTOUTIAOXCX.equals(taskId)
                     || DURATION_PATTERN.matcher(taskId).find()
@@ -4514,15 +4518,9 @@ public class AntOrchard extends ModelTask {
                 // XR：k = (m <= 0)。循环跑满（或 m 本来就 ≤0）→ 分支成功；中途失败 → 返回 false，
                 // 任务已在 pendingVerify 里（0.1890：kb 失败不直接拉黑，照 XR 的静默失败），
                 // 由列表核对定论。
-                // 0.1895：直调 finishTask 的 3 个 VISIT 任务不进核对拉黑（XR 无黑名单、
-                // 每轮重拉）。成功/失败都从 pendingVerify 移除（finishTaskTwice 失败时
-                // 也 put 过）：成功由调用方内联领奖（或下轮 FINISHED 路）定论，失败下轮再试。
-                if (KB_VISIT_FINISH_TASK_IDS.contains(taskId)) {
-                    pendingVerifyTasks.remove(taskId);
-                    if (!allOk) {
-                        Log.farm("肥料任务⏭️跳过[" + title + "]#finishTask 失败，下轮再试（不拉黑）");
-                    }
-                }
+                // 0.1923：取消 0.1895 的 KB 豁免——KB 任务（现只剩金豆夺宝/芝麻金豆）失败后
+                // 也留在 pendingVerify 里，由列表核对定论（仍 TODO 则自动拉黑；黑名单机制本身
+                // 不动，见 spec-0.1923 §1.4）。成功时同样留在待核对里，列表确认翻转后计 confirmed。
                 return allOk;
             }
 
@@ -5474,15 +5472,20 @@ public class AntOrchard extends ModelTask {
      */
     private static String finishTaskTwice(String sceneCode, String taskTitle, String taskId) {
         try {
-            String resp = AntOrchardRpcCall.finishTask(sceneCode, taskId);
-            // 0.1904 P0-4 / U-1：XR kb [63] 返 `!!resp`（U 偏移 231–251：kb 假才停循环）——
-            // requestString 有响应对象即成功，错误码响应也是 truthy 对象（02:00 主应用抓包：
-            // 1313 条 rpc 0 空响应；ob.F hook 录的是方法返回值）。旧逻辑用 checkSuccess +
-            // 400000040/400000001“预期失败”门，比 XR 严：一次错误响应就判 kb 失败。
-            // 旧“预期失败”说法作废——400000040 不是 XR 的失败，是 mod 的误判
-            //（XR 的 kb 照样返真、继续走 triggerTbTask 领奖）。
-            // 失败只剩无响应一种：进 pendingVerify，交列表核对（0.1890 的机制不动）。
-            if (resp != null && !resp.isEmpty()) {
+            JSONObject finishResponse = new JSONObject(AntOrchardRpcCall.finishTask(sceneCode, taskId));
+            // 首选接口对多数任务必然回错（400000040 不支持调用、400000001 任务未配置），属预期：
+            // 静默判定，交给列表核对；其它错误仍照常记录
+            String finishCode = finishResponse.optString("code", "").trim();
+            boolean expectedFail = MessageUtil.isUnsupportedRpc(finishResponse) || "400000001".equals(finishCode);
+            // 0.1923：恢复 0.1904 之前的判定（resultCode/success 检查，报错体判失败）。
+            // 0.1904（U-1）改成的 `!!resp`（有响应即成功）已撤回，reconciling 见 spec-0.1923 §1.3：
+            // XR kb [63] 的 `!!resp` 判的是 XR 自己的 rpc 包装返回值（ob.F hook 录的方法返回值，
+            // 出错时抛/返空，不会把报错体当对象返回）；mod 的 RPC 桥原样返回报错体字符串，
+            // `!!resp` 在这一层会把 400000001/400000040 报错体也算成功——12-05 当日 104322 的
+            // 30 次「完成+0g」就是这么来的（服务端从未认过，任务至今仍 TODO）。0.1904 的
+            // “验证”（06:51 失败、06:58 同任务完成 +100g/+0g）也要重读：06:58 那些“完成”行
+            // 本身就是虚假完成，不是“报错体也算成功”的证明。
+            if (!expectedFail && MessageUtil.checkSuccess(TAG, finishResponse)) {
                 // 首选直接成功：打当日标记，后续轮次不再重复上报（本轮连发在循环内照常进行）
                 TaskAlternative.markVerifiedToday(taskId);
                 return "finishTask";
@@ -5492,7 +5495,8 @@ public class AntOrchard extends ModelTask {
             // 不直接拉黑。所有 kb 失败都进 pendingVerify，交 verifyPendingTasksByList 用任务列表核对
             //（仍 TODO 的才计入自动拉黑）；黑名单本身保留，只是决策权交给列表，不由一次 RPC 失败定。
             pendingVerifyTasks.put(taskId, taskTitle);
-            Log.farm("肥料任务⏭️跳过[" + taskTitle + "]#finishTask无响应，结果以任务列表为准");
+            Log.farm("肥料任务⏭️跳过[" + taskTitle + "]#finishTask失败(" + finishResponse.optString("code")
+                    + ")，结果以任务列表为准");
         } catch (Throwable t) {
             Log.err(TAG, "finishTaskTwice err:", t);
         }
@@ -5642,10 +5646,11 @@ public class AntOrchard extends ModelTask {
             if (alreadyFinished) {
                 MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOrchardTaskList", title, triggerJo);
             }
-            // 0.1904 P0-4 / U-1：XR U [61] 的 claim 判定是 `!!resp`（偏移 663–669：
-            // triggerTbTask 有响应即不返 false，继续记完成行）。旧 checkResultCode
-            // 更严，错误码响应会被当未领到。活体 14/14 triggerTbTask 全 success:true。
-            if (triggerResponse != null && !triggerResponse.isEmpty()) {
+            // 0.1923：恢复 checkResultCode 判定（0.1904 的 `!!resp` 已撤回，reconciling 见
+            // finishTaskTwice 的注释与 spec-0.1923 §1.3）——报错体判未领到，不记完成行、
+            // 不计肥料，由 pendingVerify 列表核对定论；alreadyFinished=true 时下方的
+            // confirmReceivedOrBlackList 收口照旧。
+            if (MessageUtil.checkResultCode(TAG, triggerJo)) {
                 // XR U 式单行完成日志：完成[标题]+Xg（Fa/Ga 同款格式）。
                 Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "g");
                 roundManure += awardCount;
