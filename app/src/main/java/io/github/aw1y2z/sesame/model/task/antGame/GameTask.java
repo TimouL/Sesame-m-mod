@@ -39,7 +39,9 @@ public enum GameTask {
     /** 上次登录成功的时刻：窗口内复用 Token，避免同一游戏每轮/每次上报都重新登录 */
     private volatile long cachedTokenAt;
     /** v3 上报的 uid（简单体登录响应 data.user_id）与服务端时间偏移（响应顶层 timestamp 秒
-     * 转毫秒 − 本地 now；0.1885：简单体登录响应无 server_time，取顶层 timestamp，见 login()） */
+     * 转毫秒 − 本地 now；0.1885：简单体登录响应无 server_time，取顶层 timestamp，见 login()）。
+     * 0.1925：aslk2018 上报已改回简单体，uid 与该偏移上报侧都不再用；login() 里的计算
+     * 留着不动（无害）。 */
     private volatile String cachedUid;
     private volatile long cachedServerTimeOffset;
     // 0.1871①：VERSION_APP 常量已删。v3 信封的 versionApp 只取表词条的 clientVersion
@@ -100,7 +102,8 @@ public enum GameTask {
      * 0.1868 14:47 与 2026-12-02 19:01 脚本测试两次成功）。响应按
      * {@code {code, data:{user_id, token}}} 解析，成功判据为 {@code code==1} 且
      * {@code data.token} 非空。服务端时间偏移取响应顶层 {@code timestamp}（unix 秒，
-     * 2026-12-03 20:21 实测与日志时间一致），供 v3 上报的 {@code t} 用；取不到时按 0。
+     * 2026-12-03 20:21 实测与日志时间一致）；0.1925：上报已改回简单体，该偏移上报侧
+     * 不再用，登录侧计算留着不动（无害）。
      */
     private String login() {
         try {
@@ -319,16 +322,12 @@ public enum GameTask {
             // 同 login()：当前宿主没有 H5HttpUtils，标记必然为空，直接用空串（header 值不变）
             String mark = "";
             String useChannel = channelOverride != null && !channelOverride.isEmpty() ? channelOverride : channel;
-            // 0.1885：上报只走 v3 信封（XR GameTask.js fn147/fn148 原样：t = now + serverTimeOffset；
-            // 头 qy-appid / qy-rid / qy-uid，不带 authorization，token 在体内；成功判据含 "ok":1）。
-            // 登录仍是简单体（见 login()），两者格式不同是适配器本身的属性，不是表字段。
-            long reportTs = System.currentTimeMillis() + cachedServerTimeOffset;
-            // 0.1874：生产一律传 HotConfig.defaults()（编译默认值），不读热配置文件。
-            String body = MiniGameVendorReporter.gamesapi2SubmitBody(appId,
-                    MiniGameVendorReporter.versionAppOf(appId),
-                    cachedUid == null ? "" : cachedUid,
-                    cachedToken == null ? "" : cachedToken,
-                    reportTs, action, useChannel, HotConfig.defaults());
+            // 0.1925：上报改回简单体（用户 2026-12-06 00:15 明确让改）。0.1885 的 v3 信封
+            // 被厂商报 4007；简单体在 2026-12-05 三路脚本验证里回 code=1 且服务端记账。
+            // 体见 MiniGameVendorReporter.gamesapi2SubmitBody（简单体）；头删 qy-*，加
+            // authorization: token（小写键名），token 不在体内；成功判据为响应 JSON code==1。
+            // 登录仍是简单体（见 login()）。
+            String body = MiniGameVendorReporter.gamesapi2SubmitBody(appId, action, useChannel);
 
             // 建立HTTP连接
             URL url = new URL("https://gamesapi2.aslk2018.com/v2/zfb/taskReport");
@@ -338,9 +337,7 @@ public enum GameTask {
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setDoOutput(true);
-            conn.setRequestProperty("qy-appid", appId);
-            conn.setRequestProperty("qy-rid", UUID.randomUUID().toString());
-            conn.setRequestProperty("qy-uid", cachedUid == null ? "" : cachedUid);
+            conn.setRequestProperty("authorization", cachedToken == null ? "" : cachedToken);
             conn.setRequestProperty("alipayMiniMark", mark);
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("User-Agent", getDynamicUA());
@@ -368,9 +365,13 @@ public enum GameTask {
                 conn.disconnect();
             }
 
-            // 解析响应：v3 协议成功判据为含 "ok":1。
+            // 解析响应：简单体成功判据为响应 JSON code==1。
             String respText = responseText.toString();
-            boolean submitOk = respText.contains("\"ok\":1");
+            boolean submitOk = false;
+            try {
+                submitOk = new JSONObject(respText).optInt("code", -1) == 1;
+            } catch (Throwable ignored) {
+            }
             if (submitOk) {
                 if (current % this.requestsPerEgg == 0) {
                     Log.i("游戏进度📈"+ gameType +"[" + current + "/" + total + "](达成" + (current/this.requestsPerEgg) + "个)");

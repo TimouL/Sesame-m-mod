@@ -128,7 +128,8 @@ public final class MiniGameVendorReporter {
      *         fn145（extractor，无签名普通体）；上报 fn146（buildData，登录响应取
      *         uid/token/serverTimeOffset）+ fn147（buildHeader，v3 签名信封体）+
      *         fn148（extractor，请求头 qy-uid）。mod 登录用已实证的简单体（不照抄
-     *         fn145 的富设备信息体，0.1870 试过被拒），上报用 fn147 的 v3 信封。</li>
+     *         fn145 的富设备信息体，0.1870 试过被拒），上报 0.1885 曾照 fn147 用 v3 信封、
+     *         被厂商报 4007，0.1925 改回简单体（体见 gamesapi2SubmitBody，头 authorization）。</li>
      *     <li>qufang（QUFANG）：登录 fn126（buildHeader）+ fn127（buildData）+
      *         fn128（extractor），v3；上报 fn129（buildData）+ fn130（buildHeader）+
      *         fn131（extractor），v3。mod 的 loginQufang/submitQufang 已是 v3 实现，行为不变。</li>
@@ -659,7 +660,8 @@ public final class MiniGameVendorReporter {
         String token = "";
         String accountId = "";
         String accessToken = "";
-        /** v3 信封的服务端时间偏移（server_time - 本地 now，XR fn146/fn147 口径）。 */
+        /** 服务端时间偏移（server_time - 本地 now，XR fn146/fn147 口径）。
+         * 0.1925：aslk2018 上报已改回简单体，不再用该偏移；登录侧计算留着不动（无害）。 */
         long serverTimeOffset = 0;
         Object data;
         final Map<String, String> extra = new HashMap<>();
@@ -682,7 +684,7 @@ public final class MiniGameVendorReporter {
      * 需要 authCode 的厂商在各自 loginXxx 里现取一个新码（一次性，不复用、不缓存）。
      * <p>0.1885：厂商适配器——每个厂商的 login/submit 各自是独立的 builder 实现
      * （见本文件顶部「厂商适配器注册表」注释与 spec-0.1885 §1.2，builder 函数编号引自
-     * GameTask.js）；登录与上报的格式可以不同（如 aslk2018 登录简单体、上报 v3），
+     * GameTask.js）；登录与上报的格式可以不同（如 aslk2018 登录与上报都是简单体），
      * 差异写在各厂商的 loginXxx/submitXxx 里，不再用一个 {@code format} 参数统管。
      */
     private static Session login(Vendor vendor, Meta meta, String appId, String action,
@@ -1340,8 +1342,8 @@ public final class MiniGameVendorReporter {
      * "Gid field is required" 拒（0.1870），故登录不照抄 fn145，用已实证的简单体。
      * 成功判据为响应 {@code code==1} 且 {@code data.token} 非空；会话存 token 与
      * gid/v（上报用），userId 取 {@code data.user_id}，服务端时间偏移取响应顶层
-     * {@code timestamp}（unix 秒，2026-12-03 20:21 实测与日志时间一致），供 v3 上报的
-     * {@code t} 用；取不到时按 0。
+     * {@code timestamp}（unix 秒，2026-12-03 20:21 实测与日志时间一致）；0.1925：
+     * 上报已改回简单体，该偏移上报侧不再用，登录侧计算留着不动（无害）。
      */
     private static Session loginGamesapi2(Meta meta, String appId, String action,
                                         Map<String, String> headers) {
@@ -1380,8 +1382,8 @@ public final class MiniGameVendorReporter {
             Session session = new Session();
             session.token = token;
             session.userId = data == null ? "" : data.optString("user_id", "");
-            // 服务端时间偏移（v3 上报 t = now + offset 用）：简单体登录响应顶层 timestamp
-            // 是 unix 秒；取不到时按 0（本地时钟与服务端基本同步）。
+            // 服务端时间偏移（0.1925：aslk2018 上报已改回简单体，不再用；登录侧计算留着）：
+            // 简单体登录响应顶层 timestamp 是 unix 秒；取不到时按 0（本地时钟与服务端基本同步）。
             long serverTime = loginJson.optLong("timestamp", 0) * 1000L;
             session.serverTimeOffset = serverTime > 0
                     ? serverTime - System.currentTimeMillis() : 0;
@@ -1400,29 +1402,29 @@ public final class MiniGameVendorReporter {
 
     /**
      * gamesapi2（aslk2018）提交。
-     * <p>0.1885：上报只走 v3 信封——aslk2018 适配器上报 builder fn146（登录响应取
-     * uid/token/serverTimeOffset）+ fn147（v3 签名信封体）+ fn148（请求头 qy-uid）。
-     * 头 qy-appid / qy-rid / qy-uid，不带 authorization（token 在体内）；成功判据为
-     * 响应含 {@code "ok":1}。简单体上报回 code=1 也不记账（0.1884 三轮实证），已废弃。
+     * <p>0.1925：上报改回简单体（用户 2026-12-06 00:15 明确让改）。0.1885 的 v3 信封
+     * 被厂商报 4007；简单体在 2026-12-05 三路脚本验证里回 code=1 且服务端记账。
+     * 体见 gamesapi2SubmitBody（简单体）；头删 qy-appid / qy-rid / qy-uid，加
+     * {@code authorization: <登录回的 token>}（小写键名，验证脚本同形），token 不在体内；
+     * 成功判据为响应 JSON {@code code==1}。
      */
     private static boolean submitGamesapi2(Session session, Meta meta, String appId, String action,
                                            Map<String, String> headers) {
         try {
-            // 0.1871①：versionApp 只取表词条的 clientVersion（无则为空 = 体里不发该字段，
-            // 签名输入按 HotConfig 默认处理，见 gamesapi2SubmitBody）；这里不再补 "4.4.5" 默认值，
-            // 也不再从会话取（0.1885 登录是简单体，会话里不存 versionApp）。
-            String versionApp = versionAppOf(appId);
-            long reportTs = System.currentTimeMillis() + session.serverTimeOffset;
             Map<String, String> reportHeaders = new LinkedHashMap<>(headers);
             reportHeaders.put("content-type", "application/json; charset=utf-8");
-            reportHeaders.put("qy-appid", appId);
-            reportHeaders.put("qy-rid", UUID.randomUUID().toString());
-            reportHeaders.put("qy-uid", session.userId);
+            reportHeaders.put("authorization", session.token);
             String resp = post(tableUrl(appId, "submit", 0,
                         "https://gamesapi2.aslk2018.com/v2/zfb/taskReport"),
-                    gamesapi2SubmitBody(appId, versionApp, session.userId, session.token,
-                            reportTs, action, meta.channel, HotConfig.defaults()), reportHeaders);
-            if (resp != null && resp.contains("\"ok\":1")) {
+                    gamesapi2SubmitBody(appId, action, meta.channel), reportHeaders);
+            boolean ok = false;
+            if (resp != null) {
+                try {
+                    ok = new JSONObject(resp).optInt("code", -1) == 1;
+                } catch (Throwable ignored) {
+                }
+            }
+            if (ok) {
                 Log.record("游戏任务 厂商上报[" + meta.name + "]成功");
                 return true;
             }
@@ -1443,9 +1445,9 @@ public final class MiniGameVendorReporter {
      * 组装请求体走与生产同一套 gamesapi2LoginBody / gamesapi2SubmitBody（只差
      * hot 参数），测的就是生产代码；channel 固定用农场挪了个箭那轮的
      * "P2E_GAME_TRAN_CHANNEL"，与 17:32 生产登录一致。
-     * <p>0.1885：登录只走简单体（成功判据 code==1 + data.token），上报只走 v3 信封
-     * （头 qy-uid、成功判据含 "ok":1），与生产路由一致。热配置的 login.* / submit.*
-     * 改写只对 v3 上报体生效（简单登录体里不用这些参数）。
+     * <p>0.1925：登录只走简单体（成功判据 code==1 + data.token），上报改回简单体
+     * （头 authorization、成功判据 code==1），与生产路由一致。热配置的 login.* /
+     * submit.* 改写自此对 aslk2018 上报体不再生效（简单体里不用这些参数）。
      * <p>发包不走生产用的 post()/request()（那两个会把完整请求体与响应记进日志，
      * 含授权码与令牌），而走 postForTest（只记 URL 与结果）。返回给调试页显示的
      * 结果只写成败与厂商报错，不写授权码、uid、token 等敏感值。登录成功只记
@@ -1485,7 +1487,6 @@ public final class MiniGameVendorReporter {
             JSONObject loginJson = new JSONObject(loginResp == null ? "" : loginResp);
             JSONObject data = loginJson.optJSONObject("data");
             String token = data == null ? "" : data.optString("token");
-            String uid = data == null ? "" : data.optString("user_id", "");
             boolean loginOk = loginJson.optInt("code") == 1 && !token.isEmpty();
             if (!loginOk) {
                 String msg = loginJson.optString("msg", "");
@@ -1493,9 +1494,6 @@ public final class MiniGameVendorReporter {
                 Log.i("测试厂商登录 appId=" + testAppId + " " + r);
                 return r;
             }
-            long serverTime = loginJson.optLong("timestamp", 0) * 1000L;
-            long serverTimeOffset = serverTime > 0
-                    ? serverTime - System.currentTimeMillis() : 0;
             Log.i("测试厂商登录 appId=" + testAppId + " 登录成功：已收到 uid/token（简单体登录）");
             StringBuilder result = new StringBuilder("登录成功：已收到 uid/token（简单体登录）");
             if ("login_submit".equals(testAction)) {
@@ -1504,26 +1502,23 @@ public final class MiniGameVendorReporter {
                     result.append("\n上报跳过：取不到动作码");
                     return result.toString();
                 }
-                long reportTs = System.currentTimeMillis() + serverTimeOffset;
                 Map<String, String> reportHeaders = new LinkedHashMap<>(baseHeaders(meta, testAppId));
                 reportHeaders.put("content-type", "application/json; charset=utf-8");
-                reportHeaders.put("qy-appid", testAppId);
-                reportHeaders.put("qy-rid", UUID.randomUUID().toString());
-                reportHeaders.put("qy-uid", uid);
+                reportHeaders.put("authorization", token);
                 String submitResp = postForTest(tableUrl(testAppId, "submit", 0,
                                 "https://gamesapi2.aslk2018.com/v2/zfb/taskReport"),
-                        gamesapi2SubmitBody(testAppId, versionApp, uid, token,
-                                reportTs, action, channel, hot), reportHeaders);
-                boolean submitOk = submitResp != null && submitResp.contains("\"ok\":1");
+                        gamesapi2SubmitBody(testAppId, action, channel), reportHeaders);
+                boolean submitOk = false;
                 String submitMsg = "";
                 try {
                     JSONObject sj = new JSONObject(submitResp == null ? "" : submitResp);
+                    submitOk = sj.optInt("code", -1) == 1;
                     submitMsg = sj.optString("msg", "");
                 } catch (Throwable ignored) {
                 }
                 if (submitOk) {
-                    result.append("\n上报成功（动作 ").append(action).append("，v3 信封）");
-                    Log.i("测试厂商登录 appId=" + testAppId + " 上报成功（动作 " + action + "，v3 信封）");
+                    result.append("\n上报成功（动作 ").append(action).append("，简单体）");
+                    Log.i("测试厂商登录 appId=" + testAppId + " 上报成功（动作 " + action + "，简单体）");
                 } else {
                     String fail = submitMsg.isEmpty()
                             ? "上报失败：厂商未返回成功标记" : "上报失败：" + submitMsg;
@@ -3860,59 +3855,34 @@ public final class MiniGameVendorReporter {
     }
 
     /**
-     * gamesapi2 行为上报体：只造 v3 信封。
-     * <p>0.1885：上报只走 v3 信封（XR fn147，逐项核对过 disassembly 行 7678–7741）。
-     * signature = "v3_" + SHA1("qyqf-cocos" + "3" + appid + versionApp + uid + token
-     * + t + message)，message 串化复用 qufangMessage()（与 XR 的 Ba 同形）。
-     * 0.1871①：versionApp 为空时体里不发该字段；签名输入读体自身的 versionApp
-     * （XR fn147 偏移 137-143：get_field 'versionApp' 后直接 add），词条无
-     * clientVersion 时该值为 undefined，JS 字符串拼接得字面量 "undefined"，
-     * 故签名输入用 "undefined"（见 spec-0.1871 §1；若上机提交被拒，先试 ""）。
-     * 0.1872：顶层加 gid（取表词条，见 gidOf；无则不发），与 appid 并列——XR
-     * fn158 上报体里 gid 与 appId 并列。签名输入不动：签名只覆盖 message，
-     * gid 不在 actionMessage 里，不在签名公式里。
-     * 0.1873：热配置可覆盖上报的两个参数（见 HotConfig）。
-     * 0.1874 范围更正：热配置不再由本体内部现读——hot 是显式参数。生产调用方
-     * 一律传 HotConfig.defaults()（编译默认值，文件对生产零影响）；只有功能
-     * 调试页的测试按钮传 HotConfig.load() 的结果。hot 为 null 时按编译默认。
-     * 体自身的 versionApp 字段仍按编译默认（只取表值），不在热配置 schema 里。
-     * 无文件或值非法时按编译默认；有改写时记一行运行日志（只写参数名与值）。
-     * <p>简单体上报已废弃：0.1884 三轮实证，简单体上报回 code=1 但厂商不记账，
-     * 任务永不翻转。本方法不再造简单体。
+     * gamesapi2 行为上报体：只造简单体。
+     * <p>0.1925：上报改回简单体（用户 2026-12-06 00:15 明确让改）。0.1885 照 XR fn147
+     * 造的 v3 信封被厂商报 4007；改之前简单体是通的，2026-12-05 三路脚本验证
+     *（verify-sljyd-101 / verify-ncdcm-101 / verify-ncscc-101）证实简单体上报回
+     * code=1 且服务端记账。体 {@code {v, version, reqId, gid, action_code,
+     * action_finish_channel}}，token 不在体内、放请求头 authorization（见
+     * submitGamesapi2）。{@code v} 取表参数 {@code v}、无则用游戏 version（与登录体
+     * gamesapi2LoginBody 同规则）；{@code reqId} 为 {@code <毫秒>_<100-999三位随机>}
+     *（验证脚本的形；登录体仍是 1-350，不动）。{@code gid} 取表词条。
+     * <p>0.1885 的 v3 信封（signature = "v3_" + SHA1(...)，message 串化复用
+     * qufangMessage）已删；qufangMessage / sha1 本身是 qufang 共用的，不删。
+     * 热配置的 submit.* 覆盖自此对 aslk2018 上报不再生效（HotConfig schema 不动）。
      */
-    public static String gamesapi2SubmitBody(String appId, String versionApp, String uid,
-                                             String token, long t, String action, String channel,
-                                             HotConfig.Effective hot) {
+    public static String gamesapi2SubmitBody(String appId, String action, String channel) {
         try {
-            if (hot == null) {
-                hot = HotConfig.defaults();
+            String gid = gidOf(appId);
+            String v = MiniGameTaskTable.param(appId, "v");
+            if (v.isEmpty()) {
+                v = MiniGameTaskTable.version(appId);
             }
-            JSONObject actionMessage = new JSONObject();
-            actionMessage.put("action_code", action);
-            actionMessage.put("action_finish_channel", channel);
-            actionMessage.put("action_finish_time", t);
-            String versionAppForSign = (versionApp == null || versionApp.isEmpty())
-                    ? hot.submitVersionAppForSign : versionApp;
-            String signature = "v3_" + sha1("qyqf-cocos" + "3" + appId + versionAppForSign
-                    + uid + token + t + qufangMessage(actionMessage));
-            JSONObject report = new JSONObject();
-            report.put("version", 3);
-            if (versionApp != null && !versionApp.isEmpty()) {
-                report.put("versionApp", versionApp);
-            }
-            report.put("platformType", "alipay");
-            report.put("appid", appId);
-            // 0.1886：上报体不带 gid。XR GameTask.js fn147（aslk2018 上报 buildHeader）
-            // 造的体只有 version/versionApp/platformType/appid/uid/token/t/message/
-            // signature 九个字段，没有 gid。0.1872 按 fn158/fn134/fn160 加 gid 是错的——
-            // 那些函数是别的厂商的体。gid 只在登录体里（gamesapi2LoginBody），上报体不发。
-            report.put("uid", uid);
-            report.put("token", token);
-            report.put("t", t);
-            report.put("message", actionMessage);
-            report.put("signature", signature);
-            logHotOverrides(hot, "submit.");
-            return report.toString();
+            JSONObject body = new JSONObject();
+            body.put("v", v);
+            body.put("version", MiniGameTaskTable.version(appId));
+            body.put("reqId", System.currentTimeMillis() + "_" + (RANDOM.nextInt(900) + 100));
+            body.put("gid", gid);
+            body.put("action_code", action);
+            body.put("action_finish_channel", channel);
+            return body.toString();
         } catch (Throwable ignored) {
         }
         return "{}";
@@ -4156,12 +4126,40 @@ public final class MiniGameVendorReporter {
         return request("POST", url, body, headers);
     }
 
+    /**
+     * 0.1925：记日志用的请求头——authorization 的值涂掉（只记键名、值写 ***），
+     * token 绝不进日志。其余头原样记。键名大小写不敏感匹配。
+     */
+    private static String maskedHeaders(Map<String, String> headers) {
+        if (headers == null) {
+            return "null";
+        }
+        StringBuilder sb = new StringBuilder("{");
+        boolean first = true;
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (!first) {
+                sb.append(", ");
+            }
+            first = false;
+            sb.append(entry.getKey()).append("=");
+            if (entry.getKey() != null && "authorization".equalsIgnoreCase(entry.getKey())) {
+                sb.append("***");
+            } else {
+                sb.append(entry.getValue());
+            }
+        }
+        sb.append("}");
+        return sb.toString();
+    }
+
     private static String request(String method, String url, String body,
                                   Map<String, String> headers) throws Exception {
         // 完整提交数据（链接 + 请求头 + 请求体）与完整响应（状态码 + 响应体）写入 debug，
-        // 便于逐条核对
+        // 便于逐条核对。注意：请求头里的 authorization 已涂掉（见 maskedHeaders），
+        // token 不进日志；请求体仍原样记（登录体的授权码因此一直在日志里，是 0.1885
+        // 之前就有的行为，所有厂商共用，另案处理，不在本版动）。
         Log.i("厂商请求 " + method + " " + url
-                + "\n请求头: " + headers
+                + "\n请求头: " + maskedHeaders(headers)
                 + "\n参数: " + body);
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setRequestMethod(method);

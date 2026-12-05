@@ -320,7 +320,8 @@ public class GameCenterMiniGameReporter {
      * 上报入口：循环上报进度。
      * <p>0.1885：厂商适配器（见 MiniGameVendorReporter 顶部注册表与 spec-0.1885 §1）：
      * 各厂商的 reportXxx 各自实现自己的登录/上报体，不再传 {@code format}。
-     * aslk2018（ASLK_GAME）登录只走简单体、上报只走 v3 信封（见 reportGamesapi2）。
+     * aslk2018（ASLK_GAME）登录与上报都只走简单体（见 reportGamesapi2；0.1925 改回，
+     * 0.1885 的 v3 信封被厂商报 4007）。
      *
      * @return 成功上报的次数
      */
@@ -453,11 +454,10 @@ public class GameCenterMiniGameReporter {
 
     /**
      * ASLK_GAME（gamesapi2）上报。
-     * <p>0.1885：登录只走简单体（成功判据为响应 {@code code==1} 且 {@code data.token} 非空）；
-     * 上报只走 v3 信封（头带 {@code qy-uid}，token 在体内，成功判据为响应含 {@code "ok":1}）。
-     * 简单体上报已废弃（0.1884 三轮实证：回 code=1 但不记账）。
-     * 服务端时间偏移取简单体登录响应顶层 {@code timestamp}（unix 秒，2026-12-03 20:21
-     * 实测与日志时间一致），供 v3 上报的 {@code t} 用；取不到时按 0。
+     * <p>0.1925：登录只走简单体（成功判据为响应 {@code code==1} 且 {@code data.token} 非空）；
+     * 上报改回简单体（头带 {@code authorization: token}，token 不在体内，成功判据为
+     * 响应 JSON {@code code==1}）。0.1885 的 v3 信封被厂商报 4007；简单体在 2026-12-05
+     * 三路脚本验证里回 code=1 且服务端记账。
      */
     private static int reportGamesapi2(Spec spec, int times) {
         String code = authCode(spec.appId);
@@ -476,33 +476,24 @@ public class GameCenterMiniGameReporter {
         String loginResp = http("https://gamesapi2.aslk2018.com/v2/game/login", headers,
                 MiniGameVendorReporter.gamesapi2LoginBody(spec.appId, versionApp, code,
                         channelOf(spec), HotConfig.defaults()), "POST");
-        String uid = valueByPath(loginResp, "data", "user_id");
         String token = valueByPath(loginResp, "data", "token");
         boolean loginOk = "1".equals(valueByPath(loginResp, "code")) && !token.isEmpty();
         if (!loginOk) {
             Log.i("游戏中心🎮[" + spec.title + "]登录失败：" + trim(loginResp));
             return 0;
         }
-        long serverTime = 0;
-        try {
-            serverTime = Long.parseLong(valueByPath(loginResp, "timestamp")) * 1000L;
-        } catch (NumberFormatException ignored) {
-        }
-        long serverTimeOffset = serverTime > 0
-                ? serverTime - System.currentTimeMillis() : 0;
 
-        headers.put("qy-uid", uid);
+        headers.remove("qy-appid");
+        headers.remove("qy-rid");
+        headers.put("authorization", token);
         headers.put("referer", referer(spec.appId, spec.version));
         int done = 0;
         for (int i = 0; i < times; i++) {
-            // 每轮上报都换一个 qy-rid（XR fn144 每次调用都取新 UUID）
-            headers.put("qy-rid", UUID.randomUUID().toString());
-            long reportTs = System.currentTimeMillis() + serverTimeOffset;
-            String body = MiniGameVendorReporter.gamesapi2SubmitBody(spec.appId, versionApp, uid,
-                    token, reportTs, spec.action, channelOf(spec), HotConfig.defaults());
+            String body = MiniGameVendorReporter.gamesapi2SubmitBody(spec.appId,
+                    spec.action, channelOf(spec));
             String resp = http("https://gamesapi2.aslk2018.com/v2/zfb/taskReport", headers, body, "POST");
-            // v3 成功判据为含 "ok":1。
-            boolean once = resp != null && resp.contains("\"ok\":1");
+            // 简单体成功判据为响应 JSON code==1。
+            boolean once = resp != null && "1".equals(valueByPath(resp, "code"));
             if (once) {
                 done++;
                 progress(spec, done, times);
