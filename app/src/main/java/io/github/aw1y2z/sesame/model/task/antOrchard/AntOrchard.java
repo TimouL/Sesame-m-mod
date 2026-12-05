@@ -3795,62 +3795,55 @@ public class AntOrchard extends ModelTask {
 
     /**
      * 农场任务列表处理
+     * <p>0.1914 P0-7：照 XR za [60]——每遍全量重跑；本遍无任何任务成功（!b）
+     * 且遍数 &lt;4 才重拉，最多 5 遍/4 次重拉。XR 是递归 za(a+1)，mod 用等价的
+     * depth 循环（省栈，语义相同）。旧 0.1868⑥“无条件重拉 1 次、只补新 taskId”
+     * 整段删除：全量重跑是它的超集（新 taskId 在重拉遍的全表里自然会被处理，
+     * 已做过的由既有守卫跳过）。
      */
     private void orchardListTask() {
         try {
-            String result = AntOrchardRpcCall.orchardListTask();
-            JSONObject jo = new JSONObject(result);
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                return;
-            }
-
-            boolean inTeam = jo.optBoolean("inTeam", false);
-            Log.record(inTeam ? "当前为芭芭农场 team 模式（合种/帮帮种已开启）" : "当前为普通单人农场模式");
-
-            // 处理签到任务
-            if (jo.has("signTaskInfo")) {
-                handleSignTask(jo.getJSONObject("signTaskInfo"));
-            }
-
-            // 处理任务列表（TODO 分发 + FINISHED 就地领奖，见 handleTaskList；
-            // 0.1887：照 XR U [61] 每做完一个就地领奖，不再先报完再统一 triggerTbTask 扫尾）。
-            JSONArray taskArray = jo.getJSONArray("taskList");
-            handleTaskList(taskArray);
-
-            // 0.1868⑥：清单在轮内会轮转（31→33→35），每轮重拉一次，只处理
-            // 第一遍清单里没有的新任务（刮刮乐只在重拉的清单里出现）。
-            // 已处理过的不重复跑（黑名单/当日标记去重）；拉取失败不阻断本轮。
-            try {
-                Set<String> firstIds = new HashSet<>();
-                for (int i = 0; i < taskArray.length(); i++) {
-                    JSONObject t = taskArray.optJSONObject(i);
-                    if (t != null) {
-                        firstIds.add(t.optString("taskId", ""));
-                    }
+            for (int depth = 0; depth < 5; depth++) {
+                int passNo = depth + 1;
+                boolean passSuccess = false;
+                int taskCount = 0;
+                JSONObject jo = null;
+                try {
+                    String result = AntOrchardRpcCall.orchardListTask();
+                    jo = new JSONObject(result);
+                } catch (Throwable t) {
+                    Log.err(TAG, "orchardListTask err:", t);
                 }
-                String result2 = AntOrchardRpcCall.orchardListTask();
-                JSONObject jo2 = new JSONObject(result2);
-                if (MessageUtil.checkResultCode(TAG, jo2)) {
-                    JSONArray taskArray2 = jo2.optJSONArray("taskList");
-                    if (taskArray2 != null) {
-                        JSONArray newTasks = new JSONArray();
-                        for (int i = 0; i < taskArray2.length(); i++) {
-                            JSONObject t = taskArray2.optJSONObject(i);
-                            if (t == null) {
-                                continue;
-                            }
-                            String tid = t.optString("taskId", "");
-                            if (!tid.isEmpty() && !firstIds.contains(tid)) {
-                                newTasks.put(t);
-                            }
-                        }
-                        if (newTasks.length() > 0) {
-                            handleTaskList(newTasks);
-                        }
+                if (jo != null && MessageUtil.checkResultCode(TAG, jo)) {
+                    if (depth == 0) {
+                        boolean inTeam = jo.optBoolean("inTeam", false);
+                        Log.record(inTeam ? "当前为芭芭农场 team 模式（合种/帮帮种已开启）" : "当前为普通单人农场模式");
                     }
+
+                    // 处理签到任务（首遍后由 Status 当日标记挡住，见 spec-0.1914 §1.6）。
+                    if (jo.has("signTaskInfo")) {
+                        handleSignTask(jo.getJSONObject("signTaskInfo"));
+                    }
+
+                    // 处理任务列表（TODO 分发 + FINISHED 就地领奖，见 handleTaskList；
+                    // 0.1887：照 XR U [61] 每做完一个就地领奖，不再先报完再统一 triggerTbTask 扫尾）。
+                    JSONArray taskArray = jo.optJSONArray("taskList");
+                    if (taskArray != null) {
+                        taskCount = taskArray.length();
+                        passSuccess = handleTaskList(taskArray);
+                    }
+                } else {
+                    // 拉取失败 / 响应无 taskList：XR 里 c=null → taskList=[] →
+                    // b=false → 照样重拉（spec-0.1914 §1.3/§1.5），不是直接结束。
+                    Log.farm("农场清单第" + passNo + "遍#拉取失败");
                 }
-            } catch (Throwable t) {
-                Log.err(TAG, "orchardListTask re-pull err:", t);
+                Log.farm("农场清单第" + passNo + "遍#任务" + taskCount
+                        + "#成功" + (passSuccess ? "有" : "无")
+                        + (passSuccess ? "#停"
+                                : (depth < 4 ? "#重拉" : "#已到上限停")));
+                if (passSuccess || depth >= 4) {
+                    break;
+                }
             }
 
             // 0.1869③：本轮新上报成功的游戏任务移入待核对，下轮清单再定。
@@ -3906,9 +3899,15 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
-     * 处理任务列表
+     * 处理一遍任务列表。
+     *
+     * @return 0.1914 P0-7：本遍有无 XR-U-真成功（任一任务领奖成功，或列表核对确认
+     * 有任务翻 FINISHED）——照 XR za [60] 的 b，供 orchardListTask 决定停/重拉。
+     * 分发成功但任务未翻 FINISHED 不算成功（XR 的 U 在该情形返回 false）。
      */
-    private void handleTaskList(JSONArray taskArray) {
+    private boolean handleTaskList(JSONArray taskArray) {
+        boolean anySuccess = false;
+        claimOkThisPass = false;
         try {
             for (int i = 0; i < taskArray.length(); i++) {
                 JSONObject jo = taskArray.getJSONObject(i);
@@ -3966,10 +3965,16 @@ public class AntOrchard extends ModelTask {
             // 本日已完成的不再重复上报：静默（每轮恒定的状态，模块汇总行已交代本轮跑过）。
             // 首轮做成时的「肥料任务🧾完成[…]第N次」由 finishTaskTwice 打，那才是结果，照常保留。
             // 核对本轮已触发的结果（响应不可信，以任务列表为准）
-            verifyPendingTasksByList();
+            if (verifyPendingTasksByList()) {
+                anySuccess = true;
+            }
         } catch (Throwable t) {
             Log.err(TAG, "handleTaskList err:", t);
         }
+        if (claimOkThisPass) {
+            anySuccess = true;
+        }
+        return anySuccess;
     }
 
     /**
@@ -4770,6 +4775,16 @@ public class AntOrchard extends ModelTask {
     private static int roundDraws = 0;
 
     /**
+     * 0.1914 P0-7：本遍 handleTaskList 内有无领奖成功（XR za [60] 的 b 在 mod
+     * 里的等价信号：U 返回 true ⟺ 分支成功且任务 FINISHED 且领奖成功；mod 里
+     * 领奖成功即 claimTaskAwardInline 返回 true）。每遍 handleTaskList 入口清零，
+     * claimTaskAwardInline 成功时置真；写入方只有 claimTaskAwardInline，
+     * 其调用方（finishOrchardTask / handleTaskList FINISHED 路）都在
+     * handleTaskList 内，故一遍内有效。
+     */
+    private boolean claimOkThisPass = false;
+
+    /**
      * 0.1890：本轮因「无 targetUrl」跳过的任务（taskId 集合，run() 开头清零）。
      * 这类任务不是浏览任务，不进 handleTask；跳过即「已定论」（不进 pendingVerify、
      * 不拉黑），下轮清单里还在就再试——照 XR 的做法（XR 无黑名单，每轮都试）。
@@ -4842,8 +4857,13 @@ public class AntOrchard extends ModelTask {
      * 0.1878：上一轮上报成功的游戏任务下轮仍 TODO 时不拉黑（照 XR 的做法：XR 无黑名单，
      * 每轮都报），只记一行，下轮由正常流程继续上报重试；翻转了才记成功。
      * 0.1869④：核对结果计入本轮汇总（成功/拉黑）。
+     *
+     * @return 0.1914 P0-7：本遍有无核对确认（任一任务确认已翻 FINISHED）——
+     * 照 XR za [60] 的 b 的一部分：XR 里同一翻转会在下一遍被 U 的 FINISHED 路
+     * 领奖并返回 true；mod 的 verify 在同一遍末尾已经确认，效果等价，计入成功。
      */
-    private static void verifyPendingTasksByList() {
+    private static boolean verifyPendingTasksByList() {
+        boolean confirmedAny = false;
         // ① 上一轮推迟的游戏上报任务：用本轮刚拉的清单核对。只在有推迟任务时才拉清单；
         // 拉取失败（null）时不核对、不清，留到下轮再核对，避免丢任务。
         if (!pendingGameVerifyTasks.isEmpty()) {
@@ -4864,6 +4884,7 @@ public class AntOrchard extends ModelTask {
                     } else {
                         TaskAlternative.markVerifiedToday(key);
                         roundSuccess++;
+                        confirmedAny = true;
                     }
                     pendingGameVerifyTasks.remove(key);
                 }
@@ -4895,6 +4916,10 @@ public class AntOrchard extends ModelTask {
                 });
         roundSuccess += outcome.confirmed;
         roundBlacklisted += outcome.blacklisted;
+        if (outcome.confirmed > 0) {
+            confirmedAny = true;
+        }
+        return confirmedAny;
     }
 
     /** 拉一次任务列表，返回仍为 TODO 的 taskId 集合；拉取失败返回 null。 */
@@ -4974,6 +4999,9 @@ public class AntOrchard extends ModelTask {
                 Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "g");
                 roundManure += awardCount;
                 roundSuccess++;
+                // 0.1914 P0-7：领奖成功即本遍 XR-U-真成功（za [60] 的 b），
+                // 供 handleTaskList 决定停/重拉。
+                claimOkThisPass = true;
                 // 已领到：打当日标记，后续轮次不再逐个核对
                 Status.flagToday("orchard::tbAward::" + taskId, userId);
                 return true;

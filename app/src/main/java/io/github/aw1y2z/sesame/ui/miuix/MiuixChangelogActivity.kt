@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1914" to listOf(
+        "农场任务清单改成按 XR 的做法重拉：以前不管成没成都只补拉一次新任务，现在每遍全量重跑、只有一遍里一个任务都没做成时才重拉，最多重拉 4 次；做成了就停，不再多拉。另含 0.1913 的全部内容，装 0.1914 即可"
+    ),
     "0.1913" to listOf(
         "修了农场“玩冰河时代”任务总报“无 sceneCode”：那个任务的链接里本来就没有场景码，旧代码一取不到就直接放弃；现在按 XR 的做法先走淘宝生活的上报路再定，失败也有真实原因、不再误报。另含 0.1912 的全部内容，装 0.1913 即可"
     ),
