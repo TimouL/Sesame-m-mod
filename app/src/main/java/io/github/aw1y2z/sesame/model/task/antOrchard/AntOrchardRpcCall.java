@@ -585,6 +585,37 @@ public class AntOrchardRpcCall {
     }
 
     /**
+     * 0.1919 P0-12：XR pa [83] 的 goldenbean.index——体 = X(bizType, source) +
+     * darwinSceneList 5 项；X 的 version 是 20260901.01（不是金豆模块的 20260803.01）。
+     * source 由调用方按 pa 定：ZHIMA 固定 'lianjin'，MASTER 从
+     * ['ch_appcenter__chsub_commonapp','babafarm'] 随机取。
+     * XR 用 requestStringAll；mod 只有 requestString 桥（见 spec-0.1919 §4）。
+     */
+    public static String goldenbeanIndexPa(String bizType, String source) {
+        String requestData = "[{\"bizType\":\"" + bizType + "\",\"source\":\"" + source + "\",\"version\":\"20260901.01\",\"darwinSceneList\":[\"indexLayoutTwo\",\"indexLoadingOptimization\",\"indexPreRequestCacheAB\",\"taskFlowHandGuideInf\",\"barrageExperiment\"]}]";
+        return ApplicationHook.requestString("com.alipay.goldenbean.index", requestData);
+    }
+
+    /**
+     * 0.1919 P0-12：XR pa [83] 的 goldenbean.sign——体 = X(bizType) +
+     * signKey；X 单参 → source 恒 'babafarm'（MASTER/ZHIMA 一样），version 20260901.01。
+     */
+    public static String goldenbeanSignPa(String bizType, String signKey) {
+        String requestData = "[{\"bizType\":\"" + bizType + "\",\"source\":\"babafarm\",\"version\":\"20260901.01\",\"signKey\":\"" + signKey + "\"}]";
+        return ApplicationHook.requestString("com.alipay.goldenbean.sign", requestData);
+    }
+
+    /**
+     * 0.1919 P0-12：XR pa [83] 的 goldenbean.manureExchange——体 = X(bizType) +
+     * exchangeBeanAmount；X 单参 → source 恒 'babafarm'，version 20260901.01。
+     * 只由 pa 的 MASTER 轮调用（ZHIMA 轮不调，见 spec-0.1919 §4）。
+     */
+    public static String goldenbeanManureExchangePa(String bizType, int exchangeBeanAmount) {
+        String requestData = "[{\"bizType\":\"" + bizType + "\",\"source\":\"babafarm\",\"version\":\"20260901.01\",\"exchangeBeanAmount\":" + exchangeBeanAmount + "}]";
+        return ApplicationHook.requestString("com.alipay.goldenbean.manureExchange", requestData);
+    }
+
+    /**
      * ub [89] 的领奖调用：com.alipay.antieptask.receiveTaskAwardantorchard。
      * 体照 XR 原样：bizInfo.bizType + ignoreLimit + sceneCode + taskType + X(bizType)。
      * X(bizType) 单参 → source 恒为 'babafarm'（MASTER/ZHIMA 都一样）。

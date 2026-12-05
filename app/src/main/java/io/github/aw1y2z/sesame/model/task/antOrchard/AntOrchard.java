@@ -23,6 +23,9 @@ import io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameTaskTable;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.aw1y2z.sesame.model.task.callapp.HandleTaskCall;
+import io.github.aw1y2z.sesame.model.task.goldenbeans.GoldenBeansGameCenter;
+import io.github.aw1y2z.sesame.model.task.goldenbeans.GoldenBeansMiner;
+import io.github.aw1y2z.sesame.model.task.goldenbeans.GoldenBeansSupport;
 import io.github.aw1y2z.sesame.model.task.xlight.XlightRpcCall;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
@@ -86,6 +89,7 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField assistFriend;
     private SelectModelField assistFriendList;
     private BooleanModelField orchardChouChouLe;
+    private BooleanModelField orchardGoldenbean;
     private BooleanModelField AutoOrchardChouChouLeTaskList;
     private SelectModelField OrchardChouChouLeTaskList;
     private static int fertilizerProgress = 0;
@@ -416,6 +420,15 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(assistFriend = new BooleanModelField("assistFriend", "分享助力 | 开启", false));
         modelFields.addField(assistFriendList = new SelectModelField("assistFriendList", "分享助力 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("assistFriend"));
         modelFields.addField(orchardChouChouLe = new BooleanModelField("orchardChouChouLe", "抽抽乐(阿肥寻宝记)", false));
+        // 0.1919 P0-12：XR na [11] 的 50013 对应项——农场内金豆总入口 pa 的总开关。
+        // 开时每轮按 XR 顺序跑 index→签到→兑换→farmTaskList U→ob，尾部接矿工与乐园；
+        // 关则整个 pa 不跑（金豆 ob/miner/乐园也都不从农场触发）。默认开（与 0.1918
+        // 的行为一致：之前 orchardGoldenbeanTasks 在 orchardListTask 门下无条件跑）。
+        // 兑换另受金豆模块「自动肥料换豆」开关控制（见 orchardGoldenbeanExchange）；
+        // 芝麻粒兑换不走这里（0.1850 的 reserve 下限在 exchangeSesame 里）。
+        modelFields.addField(orchardGoldenbean = new BooleanModelField("orchardGoldenbean", "金豆夺宝 | 开启", true)
+                .setDependsOn("orchardListTask")
+                .setDescription("对应 XR 开关 50013：农场内金豆总入口（主页/签到/肥料换豆/金豆任务/矿工/乐园）。默认开。"));
         modelFields.addField(AutoOrchardChouChouLeTaskList = new BooleanModelField("AutoOrchardChouChouLeTaskList", "抽抽乐任务 | 自动黑名单", true).setDependsOn("orchardChouChouLe"));
         modelFields.addField(OrchardChouChouLeTaskList = new SelectModelField("OrchardChouChouLeTaskList", "抽抽乐任务 | 黑名单列表", new LinkedHashSet<>(), AlipayOrchardChouChouLeTaskList::getList).setDependsOn("AutoOrchardChouChouLeTaskList"));
         return modelFields;
@@ -481,11 +494,10 @@ public class AntOrchard extends ModelTask {
                 orchardIndexFeedsTask();
             }
 
-            // 0.1894：金豆 ob 驱动（XR pa [83] → ob [88]）：U 跑完农场清单后调
-            // goldenbean.sync 拉金豆清单、对清单任务调 tb（executeTbTask）并按 ub 领奖。
-            // 与主清单共用 orchardListTask 开关，无新增开关。
+            // 0.1919 P0-12：XR pa [83]——农场内金豆总入口（na 的 oa→pa 顺序）。
+            // 0.1894 的 orchardGoldenbeanTasks（只 sync 的 ob 双调）由 orchardGoldenbeanPa 取代。
             if (orchardListTask.getValue()) {
-                orchardGoldenbeanTasks();
+                orchardGoldenbeanPa();
             }
 
             // 0.1909：种子生命周期（XR oa [12]：ra 全部任务跑完之后、va 施肥之前）。
@@ -4833,34 +4845,267 @@ public class AntOrchard extends ModelTask {
      * <p>挂接点见 run()（主清单 + Ga/Ha/Fa 之后、施肥之前），门是农场总开关
      * orchardListTask，无新增开关。
      */
-    private void orchardGoldenbeanTasks() {
+    /** 0.1919 P0-12：pa 当日肥料换豆累计（请求的 exchangeBeanAmount 之和，与 XR
+     * TaskRecord.save(expand, state+f) 同形；与 GoldenBeansExchange 的 FLAG（记到账
+     * beanDelta）是两个不同的累计口径，互不混用）。 */
+    private static final String FLAG_PA_MANURE_EXCHANGE_TODAY = "orchardGoldenbean::manureExchangeToday";
+
+    /** 0.1919 P0-12：XR pa [83] 的农场内金豆总入口（na [11] 顺序 oa→pa）。总门控：新开关
+     * orchardGoldenbean（XR 50013 对应项）+ 当日未记「未开通金豆夺宝」。
+     * bizType 循环 MASTER → ZHIMA（XR 只在 isRealName 时加 ZHIMA；mod 无等价布尔，
+     * 两轮都跑，见 spec-0.1919 §4）。每轮：index → 签到 → 兑换 → farmTaskList 调 U
+     * → ob(index 响应)。循环结束：safeRun(pb) 矿工 +
+     * 未记 drawGameCenterAward_GOLDENBEAN 时 rb() 乐园。
+     * 敬请期待时整个 pa 返回（含尾部 pb/rb 也不跑），与 XR off 268–274 同形。
+     */
+    private void orchardGoldenbeanPa() {
         try {
-            goldenbeanOb("MASTER", 10);
+            if (orchardGoldenbean == null || !Boolean.TRUE.equals(orchardGoldenbean.getValue())) {
+                return;
+            }
+            if (Status.hasFlagToday("未开通金豆夺宝")) {
+                Log.farm("金豆📊未开通金豆夺宝#今日不再尝试");
+                return;
+            }
+            int interval = executeInterval.getValue() != null ? executeInterval.getValue() : 500;
+            String[] bizTypes = {"MASTER", "ZHIMA"};
+            for (String bizType : bizTypes) {
+                boolean notOpened;
+                try {
+                    notOpened = orchardGoldenbeanPaBiz(bizType);
+                } catch (Throwable t) {
+                    Log.err(TAG, "orchardGoldenbeanPa " + bizType + " err:", t);
+                    continue;
+                }
+                if (notOpened) {
+                    return; // XR：敬请期待 → 整个 pa 返回
+                }
+            }
+            // 尾部：pb 矿工（XR safeRun(pb)；内部实现不动，P0-13/P0-14 范围）
+            try {
+                GoldenBeansMiner.run(interval);
+            } catch (Throwable t) {
+                Log.err(TAG, "orchardGoldenbeanPa miner err:", t);
+            }
+            // 尾部：rb 乐园（XR：!hasToday('drawGameCenterAward_GOLDENBEAN') 才调；
+            // run() 返回 true（已无剩余可推进项）时落当日标记，见 spec-0.1919 §3）
+            try {
+                if (!Status.hasFlagToday("drawGameCenterAward_GOLDENBEAN")) {
+                    if (GoldenBeansGameCenter.run(interval)) {
+                        Status.flagToday("drawGameCenterAward_GOLDENBEAN");
+                    }
+                }
+            } catch (Throwable t) {
+                Log.err(TAG, "orchardGoldenbeanPa gameCenter err:", t);
+            }
         } catch (Throwable t) {
-            Log.err(TAG, "orchardGoldenbeanTasks MASTER err:", t);
-        }
-        try {
-            goldenbeanOb("ZHIMA", 10);
-        } catch (Throwable t) {
-            Log.err(TAG, "orchardGoldenbeanTasks ZHIMA err:", t);
+            Log.err(TAG, "orchardGoldenbeanPa err:", t);
         }
     }
 
     /**
-     * ob [88]：金豆清单驱动（递归，最多 10 轮）。
-     * <p>XR 的 pa 传 index 响应作首参、递归时传 undefined（→ 重 sync）；mod 不调 index，
-     * 直接 sync（见 spec-0.1894 §2 抉择：sync 是 ob 的回落路径，任务清单与 index 的
-     * taskList 同源；pa 的 index+U(farmTaskList) 一段不做——主清单已覆盖同样任务）。
-     * 每轮：sync → ub(marketingPopupTask, false) → 遍历 taskList 调 ub → 任一 true
-     * 且轮次未尽则重 sync 再跑。
+     * 0.1919 P0-12：XR pa [83] 的单 bizType 轮。返回 true 当且仅当 index 判未开通
+     * （!success 且 memo 含「敬请期待」），调用方据此整个 pa 返回。
+     * 顺序：① index → ② 签到 → ③ 兑换 → ④ farmTaskList 调 U → ⑤ ob(index 响应)。
      */
-    private void goldenbeanOb(String bizType, int rounds) {
+    private boolean orchardGoldenbeanPaBiz(String bizType) {
+        // ① index：source 按 pa 定（ZHIMA 固定 lianjin；MASTER 两候选随机取）
+        String indexRes = AntOrchardRpcCall.goldenbeanIndexPa(bizType, orchardGoldenbeanPaSource(bizType));
+        if (indexRes == null || indexRes.isEmpty()) {
+            Log.farm("金豆📊[" + bizType + "]主页查询失败#本轮跳过");
+            return false;
+        }
+        JSONObject indexJo;
         try {
-            String resp = AntOrchardRpcCall.goldenbeanSync(bizType);
-            if (resp == null || resp.isEmpty()) {
-                return;
+            indexJo = new JSONObject(indexRes);
+        } catch (Throwable ignored) {
+            Log.farm("金豆📊[" + bizType + "]主页解析失败#本轮跳过");
+            return false;
+        }
+        // XR：!success 且 memo 含「敬请期待」→ 记行 + TaskRecord.save + 整个 pa 返回
+        if (!indexJo.optBoolean("success", false)) {
+            String memo = indexJo.optString("memo", "");
+            if (memo.contains("敬请期待")) {
+                Log.farm("金豆📊未开通金豆夺宝！");
+                Status.flagToday("未开通金豆夺宝");
+                return true;
             }
-            JSONObject jo = new JSONObject(resp);
+            Log.farm("金豆📊[" + bizType + "]主页查询失败[" + memo + "]#本轮跳过");
+            return false;
+        }
+        // ② 签到：signInfo 存在且 !todaySigned 时调 goldenbean.sign（X 单参 + signKey）
+        try {
+            JSONObject signInfo = indexJo.optJSONObject("signInfo");
+            if (signInfo != null && !signInfo.optBoolean("todaySigned", false)) {
+                String signKey = signInfo.optString("currentSignKey", "");
+                if (signKey.isEmpty()) {
+                    Log.farm("金豆📅[" + bizType + "]签到⚠️缺少 currentSignKey#跳过");
+                } else {
+                    String signRes = AntOrchardRpcCall.goldenbeanSignPa(bizType, signKey);
+                    JSONObject signJo = signRes == null || signRes.isEmpty() ? null : new JSONObject(signRes);
+                    JSONObject signTaskInfo = signJo == null ? null : signJo.optJSONObject("signTaskInfo");
+                    if (signTaskInfo != null && signTaskInfo.optBoolean("signed", false)) {
+                        String award = "CASH".equals(signTaskInfo.optString("awardType", ""))
+                                ? signTaskInfo.optInt("cashAmount", 0) + "元"
+                                : signTaskInfo.optInt("awardCount", 0) + "豆";
+                        Log.farm("金豆📅[" + bizType + "]签到+" + award);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardGoldenbeanPa sign " + bizType + " err:", t);
+        }
+        // ③ 兑换（MASTER 走 XR 公式；ZHIMA 不走这里，见 spec-0.1919 §4）
+        try {
+            orchardGoldenbeanExchange(indexJo, bizType);
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardGoldenbeanPa exchange " + bizType + " err:", t);
+        }
+        // ④ farmTaskList 逐个调 U（mod 的 U = handleTaskList；见 spec-0.1919 §3）。
+        // 先滤掉缺 taskStatus 的项（handleTaskList 用 getString 读它，一项缺失会抛断
+        // 整列；XR 的 U 在缺失时是 undefined 比较、不会断列，过滤是等价保护）。
+        try {
+            JSONArray farmTaskList = indexJo.optJSONArray("farmTaskList");
+            JSONArray usable = new JSONArray();
+            if (farmTaskList != null) {
+                for (int i = 0; i < farmTaskList.length(); i++) {
+                    JSONObject task = farmTaskList.optJSONObject(i);
+                    if (task != null && task.has("taskStatus")) {
+                        usable.put(task);
+                    }
+                }
+            }
+            if (usable.length() > 0) {
+                Log.farm("金豆📊[" + bizType + "]农场任务" + usable.length() + "个");
+                handleTaskList(usable);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardGoldenbeanPa farmTaskList " + bizType + " err:", t);
+        }
+        // ⑤ ob(index 响应，bizType)：首调不发 sync（见 goldenbeanOb）
+        try {
+            goldenbeanOb(indexJo, bizType, 10);
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardGoldenbeanPa ob " + bizType + " err:", t);
+        }
+        return false;
+    }
+
+    /** 0.1919 P0-12：XR pa [83] 的 index source。ZHIMA 固定 'lianjin'；MASTER 从
+     * ['ch_appcenter__chsub_commonapp','babafarm'] 随机取（XR：Math.floor(Math.random()*len)）。 */
+    private static String orchardGoldenbeanPaSource(String bizType) {
+        if ("ZHIMA".equals(bizType)) {
+            return "lianjin";
+        }
+        return Math.random() < 0.5 ? "ch_appcenter__chsub_commonapp" : "babafarm";
+    }
+
+    /**
+     * 0.1919 P0-12：XR pa [83] 的兑换段（MASTER 轮）。
+     * f = min(remainQuota, currentManure, k − 当日已兑)，k 取金豆模块的
+     * goldenBeansManureExchangeLimit（XR getInt(50014) 的 mod 对应项，0=不限，见
+     * spec-0.1919 §4）；f < minExchangeAmount 跳过；否则调 goldenbean.manureExchange
+     * （X 单参 + f），成功记「肥料兑换+{beanDelta}金豆[剩{remainManure}肥料]」并
+     * 累计请求的 f。
+     * ZHIMA 轮不调：XR 的 ZHIMA 是 k=currentManure 全量芝麻粒、无 reserve，
+     * 与 0.1850 用户定的 reserve 下限冲突，芝麻粒兑换只走独立金豆模块的 exchangeSesame。
+     * 另：兑换只在金豆模块「自动肥料换豆」开时才发请求（用户已有的显式 opt-in；
+     * 关时只记算出的可兑量、不发请求，见 spec-0.1919 §4）；三重资格门与
+     * effectiveExchangeManure 因子是 GoldenBeansExchange 的改写，pa 不用（XR 没有）。
+     */
+    private void orchardGoldenbeanExchange(JSONObject indexJo, String bizType) {
+        if (!"MASTER".equals(bizType)) {
+            return;
+        }
+        JSONObject info = indexJo.optJSONObject("manureExchangeInfo");
+        if (info == null) {
+            return;
+        }
+        int currentManure = info.optInt("currentManure", 0);
+        int remainQuota = info.optInt("remainQuota", 0);
+        int minExchangeAmount = info.optInt("minExchangeAmount", 0);
+        int limit = orchardGoldenbeanLimit();
+        int exchangedToday = Status.getIntFlagToday(FLAG_PA_MANURE_EXCHANGE_TODAY);
+        int k = limit > 0 ? Math.max(limit - exchangedToday, 0) : Integer.MAX_VALUE;
+        int f = Math.min(remainQuota, Math.min(currentManure, k));
+        if (f < minExchangeAmount) {
+            Log.farm("金豆🌱肥料换豆⏸️可兑[" + f + "]低于最低[" + minExchangeAmount + "]#本轮不换");
+            return;
+        }
+        if (!orchardGoldenbeanAutoExchange()) {
+            Log.farm("金豆🌱肥料换豆⏸️未开启自动肥料换豆#可兑[" + f + "]#不发请求");
+            return;
+        }
+        String resp = AntOrchardRpcCall.goldenbeanManureExchangePa(bizType, f);
+        if (resp == null || resp.isEmpty()) {
+            return;
+        }
+        JSONObject jo;
+        try {
+            jo = new JSONObject(resp);
+        } catch (Throwable ignored) {
+            return;
+        }
+        if (!GoldenBeansSupport.ok(jo)) {
+            Log.farm("金豆🌱肥料换豆⚠️失败[" + GoldenBeansSupport.describe(jo) + "]");
+            return;
+        }
+        Log.farm("金豆🌱肥料兑换+" + jo.optInt("beanDelta", 0) + "金豆[剩"
+                + jo.optInt("remainManure", 0) + "肥料]");
+        Status.setIntFlagToday(FLAG_PA_MANURE_EXCHANGE_TODAY, exchangedToday + f);
+    }
+
+    /** 0.1919 P0-12：读金豆模块的 goldenBeansManureExchangeLimit（XR getInt(50014)
+     * 的 mod 对应项）。ConfigV2 跨模块读数有先例（AntOrchard.initAntOrchardTaskListMap
+     * 读本模块字段同形）；读不到按 0（不限）处理。 */
+    private static int orchardGoldenbeanLimit() {
+        try {
+            ModelFields fields = ConfigV2.INSTANCE.getModelFieldsMap().get("goldenbeans");
+            if (fields == null) {
+                return 0;
+            }
+            IntegerModelField field = (IntegerModelField) fields.get("goldenBeansManureExchangeLimit");
+            if (field == null || field.getValue() == null) {
+                return 0;
+            }
+            return Math.max(field.getValue(), 0);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    /** 0.1919 P0-12：读金豆模块的 goldenBeansAutoManureExchange（用户已有的自动换豆
+     * opt-in）。读不到按关处理。 */
+    private static boolean orchardGoldenbeanAutoExchange() {
+        try {
+            ModelFields fields = ConfigV2.INSTANCE.getModelFieldsMap().get("goldenbeans");
+            if (fields == null) {
+                return false;
+            }
+            BooleanModelField field = (BooleanModelField) fields.get("goldenBeansAutoManureExchange");
+            return field != null && Boolean.TRUE.equals(field.getValue());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * ob [88]：金豆清单驱动（递归，最多 10 轮）。0.1919 P0-12：首参改传 index 响应——
+     * pa 首调传 index 响应时直接用它里的 marketingPopupTask 与 taskList，不发 sync；
+     * 递归时传 null，走 sync（XR ob 的 `if (!a) sync` 同形）。其余逻辑不动：
+     * popup 的 ub 传 false、taskList 的 ub 传 true（与 XR ob 的缺省 false 有一处
+     * 偏差，见 spec-0.1919 §4）、任一 true 且轮次未尽则重 sync 再跑。
+     */
+    private void goldenbeanOb(JSONObject firstJo, String bizType, int rounds) {
+        try {
+            JSONObject jo = firstJo;
+            if (jo == null) {
+                String resp = AntOrchardRpcCall.goldenbeanSync(bizType);
+                if (resp == null || resp.isEmpty()) {
+                    return;
+                }
+                jo = new JSONObject(resp);
+            }
             if (!MessageUtil.checkSuccess(TAG, jo)) {
                 return;
             }
@@ -4893,7 +5138,7 @@ public class AntOrchard extends ModelTask {
                     + (taskList == null ? 0 : taskList.length()) + " 个#完成 " + done
                     + " 项#得豆约 " + beans);
             if (flag && rounds > 0) {
-                goldenbeanOb(bizType, rounds - 1);
+                goldenbeanOb(null, bizType, rounds - 1);
             }
         } catch (Throwable t) {
             Log.err(TAG, "goldenbeanOb err:", t);
