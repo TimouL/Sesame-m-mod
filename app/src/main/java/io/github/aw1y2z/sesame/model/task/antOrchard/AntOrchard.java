@@ -68,8 +68,8 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField activityFertilizer1000;
     private BooleanModelField activityFertilizerExpand;
 
-    private BooleanModelField orchardPlantNew;
-    private BooleanModelField orchardHarvest;
+    // 0.1909：单开关 orchardAutoPlant 替代 orchardHarvest + orchardPlantNew（已删）。
+    private BooleanModelField orchardAutoPlant;
     private BooleanModelField orchardAutoChangeSeed;
     private ChoiceModelField orchardTeamMode;
     private SelectModelField orchardTeamInviteList;
@@ -213,8 +213,8 @@ public class AntOrchard extends ModelTask {
     private static boolean treeHasSeed = false;
     /** 0.1908：真有树 = seedStage 里 seedName 非空。没种树时服务端照样返回空 seedStage {}，
      * treeHasSeed（seedStage != null 即 true）会误判为 true，是 0.1907 门失效的根因，
-     * 所以施肥门改查本字段；treeHasSeed 本身不动（runSeedLifecycle :2639 与自动换种
-     * 守卫 :2818 还读它，重定义会连带改生命周期行为）。 */
+     * 所以施肥门与生命周期改查本字段；treeHasSeed 本身不动（自动换种
+     * 守卫还读它，重定义会连带改换种行为；runSeedLifecycle 0.1909 起改查本字段）。 */
     private static boolean treeSeedPlanted = false;
     /** 队伍状态（G5 db，见 computeTeamPresence）： */
     private static boolean teamInTeam = false;
@@ -346,12 +346,16 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "500", true));
         modelFields.addField(activityFertilizer1000 = new BooleanModelField("activityFertilizer1000", "1000", true));
         modelFields.addField(activityFertilizerExpand = new BooleanModelField("activityFertilizerExpand", "丰收扩展", true));
-        // 0.1884 种子生命周期 + 自动合种（照 XR AntOrchard.js；收获/种下开关是 mod 的安全设计，
-        // XR 本身没有这两个开关——树熟了就收、收完就种，只受总开关控制）。
-        modelFields.addField(orchardHarvest = new BooleanModelField("orchardHarvest", "收获 | 开启", false)
-                .setDescription("树到可兑换时自动收获（sa）。默认关，首轮只记日志不自动收。兑换是否真的发货未证实（全量抓包 0 条 exchange 记录）。"));
-        modelFields.addField(orchardPlantNew = new BooleanModelField("orchardPlantNew", "种下 | 开启", false)
-                .setDescription("收完后种新种子（Ya）；树为空时也种。默认关，等看过一轮再定。"));
+        // 0.1909 单开关“自动种树”替代 orchardHarvest + orchardPlantNew（0.1908 删）。
+        // 开时每轮按顺序：有树可收获 → 先收（sa）再种（Ya）；没树 → 直接种（Ya）；
+        // 有树未熟 → 不种，走现有施肥流程。默认关。
+        // 与 XR 的两处差异（不是“照 XR 的”）：
+        // ① “没树就种”XR 里不存在——oa 里 seedStage 为空只记“未种果树！”直接返回；
+        // ② “一个开关”也是 mod 的设计——XR 里没有种下/收获总开关，收获只认服务端
+        // canExchange，ia/50019 只选 Ya 走新路还是老路。
+        // 兑换只是服务端状态流转（清树、允许种新树），不是真商品订单（U-12，用户观察）。
+        modelFields.addField(orchardAutoPlant = new BooleanModelField("orchardAutoPlant", "自动种树 | 开启", false)
+                .setDescription("树熟了自动收获再种新树；没树时自动种下。默认关。兑换只清树、不发货。"));
         modelFields.addField(orchardAutoChangeSeed = new BooleanModelField("orchardAutoChangeSeed", "自动换种 | 开启", false)
                 .setDescription("对应 XR 开关 50019：先种 30 档到 12 级 30% 时自动换种成 20 档（代码比描述低一档，按代码实现，档位以实测为准）；也控制种下走新路还是老路。"));
         modelFields.addField(orchardTeamMode = new ChoiceModelField("orchardTeamMode", "自动合种 | 模式", TEAM_MODE_OFF, TEAM_MODE_NAMES)
@@ -400,8 +404,8 @@ public class AntOrchard extends ModelTask {
     public void run() {
         try {
             userId = UserIdMap.getCurrentUid();
-            // 0.1884：本轮生命周期标志清零（必须在 checkOrchardOpen 之前——生命周期步骤在
-            // checkOrchardOpen 内跑，resetRoundCounters 在它之后，会把标志清掉）。
+            // 0.1884：本轮生命周期标志清零（run() 开头；0.1909 起生命周期在 run() 里
+            // 任务之后跑，resetRoundCounters 只清轮次计数、不碰这些标志，顺序隐患已消除）。
             harvestFailedThisRound = false;
             changeSeedLowDoneThisRound = false;
             changeSeedHighDoneThisRound = false;
@@ -451,6 +455,11 @@ public class AntOrchard extends ModelTask {
             if (orchardListTask.getValue()) {
                 orchardGoldenbeanTasks();
             }
+
+            // 0.1909：种子生命周期（XR oa [12]：ra 全部任务跑完之后、va 施肥之前）。
+            // 0.1908 之前它在 checkOrchardOpen 内、任务清单之前跑，是顺序倒置
+            // （parity 审计 [12] 注 (b)）。
+            runSeedLifecycle();
 
             // 执行施肥逻辑（XR oa/va：收获失败即停轮，不浇水；任务已跑完，不跳过任务）
             if (orchardSpreadManure.getValue()) {
@@ -1528,12 +1537,8 @@ public class AntOrchard extends ModelTask {
             // 不再加"每日一次"标记——首调可能在奖励还没产生时就把当天标记掉，反而漏领
             receiveOrchardVisitAward();
 
-            // 0.1884 种子生命周期 + 自动合种（XR oa [12] 的顺序：ra 的 xa/金蛋/回访跑完之后，
-            // 再进 canExchange 分支；仍在 checkOrchardOpen 内、handleTaobaoData 之后）。
-            // 收获失败只置 harvestFailedThisRound（run 里跳过施肥），不返回 false——
-            // XR 的 oa 里任务（ra）已在收获检查之前跑完，失败不能倒扣任务。
-            runSeedLifecycle();
-
+            // 0.1909：种子生命周期已移出 checkOrchardOpen，改到 run() 里任务清单跑完
+            // 之后、施肥之前（XR oa [12] 的顺序；parity 审计 [12] 注 (b) 的顺序倒置已修）。
             return true;
         } catch (Throwable t) {
             Log.err(TAG, "orchardIndex err:", t);
@@ -2631,8 +2636,14 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
-     * 0.1884 种子生命周期（XR oa [12] 的 canExchange 分支；va [32] 的浇后复查由施肥循环负责）。
+     * 0.1909 种子生命周期（XR oa [12] 的 canExchange 分支；va [32] 的浇后复查由施肥循环负责）。
+     * 位置：run() 里任务清单跑完之后、施肥之前（0.1908 之前在 checkOrchardOpen 内、任务之前，
+     * 是顺序倒置，parity 审计 [12] 注 (b)）。
      * 顺序：组队（ta/db）→ 收获（sa）→ 种下（Ya）/ 自动换种（ua）。
+     * 单开关 orchardAutoPlant（默认关）：开时可收获 → 先收再种，没树 → 直接种，
+     * 有树未熟 → 不种、走施肥；关时不收不种（0.1908 行为保持）。
+     * “有没有树”用 treeSeedPlanted（seedName 非空），不用 treeHasSeed
+     * （0.1907 已证实：没树时服务端照样返回空 seedStage {}，treeHasSeed 恒 true）。
      * 收获失败 → 置 harvestFailedThisRound 并立即返回（不种、不换种、不浇水；但组队已在收获
      * 之前跑完——它读的是同一份 orchardIndex，与 sa 结果无关）。
      */
@@ -2643,37 +2654,59 @@ public class AntOrchard extends ModelTask {
             if (harvestFailedThisRound) {
                 return;
             }
-            // 树为空：XR 的 oa 记「未种果树！」；mod 有种下开关时尝试种。
-            if (!treeHasSeed) {
+            // 0.1909：单开关“自动种树”。关时不收不种（0.1908 行为保持），只记一行。
+            if (orchardAutoPlant == null || !orchardAutoPlant.getValue()) {
+                if (!treeSeedPlanted) {
+                    Log.farm("农场🌳未种果树");
+                } else if (treeCanExchange) {
+                    Log.farm("农场收获⏭️可兑换[" + treeSeedName + "]#自动种树未开，仅记录");
+                } else {
+                    checkAutoChangeSeed();
+                }
+                return;
+            }
+            // 开关开：没树 → 直接种下（Ya）。
+            // 与 XR 的差异（mod 自加扩展）：XR oa 里 seedStage 为空只记“未种果树！”
+            // 直接返回，不调 Ya、不调 sa、不施肥；没树就种是 mod 的扩展。
+            if (!treeSeedPlanted) {
                 Log.farm("农场🌳未种果树");
-                if (orchardPlantNew != null && orchardPlantNew.getValue()) {
-                    plantNewSeed();
+                if (plantNewSeed()) {
+                    refreshSeedSnapshotAfterPlant();
                 }
                 return;
             }
             if (treeCanExchange) {
-                // 收获分支：XR 的真分支不调 ua。
-                if (orchardHarvest == null || !orchardHarvest.getValue()) {
-                    Log.farm("农场收获⏭️可兑换[" + treeSeedName + "]#收获开关未开，仅记录");
-                    return;
-                }
+                // 可收获 → sa 收获 + Ya 种下原子执行；收获失败停轮（XR oa：sa 失败即返回）。
                 if (!harvestTree()) {
                     harvestFailedThisRound = true;
                     Log.farm("农场收获⏭️本轮停轮#收获失败");
                     return;
                 }
-                // 收完立即种（XR sa 成功后直接调 Ya）。
-                if (orchardPlantNew != null && orchardPlantNew.getValue()) {
-                    plantNewSeed();
-                } else {
-                    Log.farm("农场种下⏭️已收获#种下开关未开，仅记录");
+                // 兑换已清树，快照先标无树/不可兑换；种下成功后重拉快照拿新树状态。
+                treeSeedPlanted = false;
+                treeCanExchange = false;
+                if (plantNewSeed()) {
+                    refreshSeedSnapshotAfterPlant();
                 }
                 return;
             }
-            // 未到可兑换：自动换种检查（XR oa 的 !canExchange 分支）。
+            // 有树未熟：自动换种检查（XR oa 的 !canExchange 分支 ta+ua）。
             checkAutoChangeSeed();
         } catch (Throwable t) {
             Log.err(TAG, "runSeedLifecycle err:", t);
+        }
+    }
+
+    /**
+     * 0.1909：种下成功后重拉 orchardIndex 刷新快照——否则快照还是旧树状态，
+     * 施肥门（canSpreadManure 查 treeSeedPlanted）会把新树当无树拦掉。
+     * 重拉失败时乐观置位（种下 RPC 已成功，树一定在），seedName 保持旧值、
+     * 只影响日志里的树名显示，不影响门控。
+     */
+    private void refreshSeedSnapshotAfterPlant() {
+        if (!refreshOrchardIndexSnapshot()) {
+            treeSeedPlanted = true;
+            treeCanExchange = false;
         }
     }
 
@@ -2903,16 +2936,18 @@ public class AntOrchard extends ModelTask {
         try {
             // 可兑换检查：用本次施肥响应的 canExchange（新鲜值）。
             if (lastSpreadCanExchange) {
-                if (orchardHarvest == null || !orchardHarvest.getValue()) {
-                    Log.farm("农场收获⏭️可兑换[" + treeSeedName + "]#收获开关未开，仅记录");
+                // 0.1909：单开关“自动种树”——XR va：树一熟立即 sa（收+种），失败停轮。
+                if (orchardAutoPlant == null || !orchardAutoPlant.getValue()) {
+                    Log.farm("农场收获⏭️可兑换[" + treeSeedName + "]#自动种树未开，仅记录");
                 } else if (!harvestTree()) {
                     harvestFailedThisRound = true;
                     Log.farm("农场收获⏭️本轮停轮#收获失败");
                     return false;
-                } else if (orchardPlantNew != null && orchardPlantNew.getValue()) {
-                    plantNewSeed();
                 } else {
-                    Log.farm("农场种下⏭️已收获#种下开关未开，仅记录");
+                    // sa 成功后无条件 Ya（XR [35]）；种下失败只记日志（plantNewSeed 内已记），
+                    // 不停轮——XR 的 sa 在 Ya 后仍返回 true。快照不重拉：下一轮门控走
+                    // treeReplantedThisRound 豁免（重拉会动 treeTotalValue，干扰循环内进度）。
+                    plantNewSeed();
                 }
                 return true;
             }
