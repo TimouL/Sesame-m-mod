@@ -442,12 +442,23 @@ public class AntOrchardRpcCall {
 
 
     public static String queryOptionalPlay() {
-        String args1 = "[{\"bizType\":\"ANTORCHARD\",\"commonDegradeFilterRequest\":{\"appMode\":\"normal\",\"deviceLevel\":\"high\",\"initialized\":true,\"platform\":\"Android\",\"unityDeviceLevel\":\"high\"},\"playTypeList\":[\"TASK_TRIGGER\",\"TOP_UP_COUPON\"],\"recentAppRecordList\":[],\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"source\":\"H5\",\"version\":\"" + VERSION + "\"}]";
+        // 0.1915 P0-8：照 XR Ea [78] off 56–71 字面量。requestType RPC、
+        // source goldenbean_closed_page、version 12.12.1；commonDegradeFilterRequest
+        // 含 h5Version 20260721.01、无 platform；无 recentAppRecordList；不带 F()。
+        String args1 = "[{\"requestType\":\"RPC\",\"sceneCode\":\"ORCHARD\",\"source\":\"goldenbean_closed_page\",\"bizType\":\"ANTORCHARD\",\"version\":\"12.12.1\",\"commonDegradeFilterRequest\":{\"h5Version\":\"20260721.01\",\"unityDeviceLevel\":\"high\",\"appMode\":\"normal\",\"deviceLevel\":\"high\",\"initialized\":true},\"playTypeList\":[\"TASK_TRIGGER\",\"TOP_UP_COUPON\"]}]";
         return ApplicationHook.requestString("com.alipay.charitygamecenter.queryOptionalPlay", args1);
     }
 
-    public static String receiveTaskAwardantorchard(int awardCountForReceive, String sceneCode, String taskType) {
-        String args1 = "[{\"awardCountForReceive\":" + awardCountForReceive + ",\"ignoreLimit\":true,\"requestType\":\"RPC\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"antorchard\",\"taskType\":\"" + taskType + "\"}]";
+    /**
+     * 0.1915 P0-8：乐园领奖（XR Ea [78] off 259–322）。体 = ignoreLimit:true +
+     * requestType RPC + source ch_appcenter__chsub_9patch + 任务对象全部字段原样展开
+     * （JSON.stringify(d).slice(1,-1)，含 bizInfo 嵌套对象）；无 awardCountForReceive。
+     * 旧 receiveTaskAwardantorchard(int, String, String) 只有乐园在用，随本版删掉。
+     */
+    public static String receiveOptionalPlayAward(JSONObject task) {
+        String json = task == null ? "{}" : task.toString();
+        String inner = json.length() >= 2 ? json.substring(1, json.length() - 1) : "";
+        String args1 = "[{\"ignoreLimit\":true,\"requestType\":\"RPC\",\"source\":\"ch_appcenter__chsub_9patch\"," + inner + "}]";
         return ApplicationHook.requestString("com.alipay.antieptask.receiveTaskAwardantorchard", args1);
     }
 

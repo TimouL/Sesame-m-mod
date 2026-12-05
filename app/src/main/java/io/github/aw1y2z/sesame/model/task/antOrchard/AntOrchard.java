@@ -1855,199 +1855,174 @@ public class AntOrchard extends ModelTask {
     }
 
     //乐园限定活动
+    /** 乐园当日锁存键（XR Ea 的 TaskRecord 'queryOptionalPlay'，见 spec-0.1915 §1.2）。 */
+    private static final String FLAG_QUERY_OPTIONAL_PLAY = "orchard::queryOptionalPlay";
+
+    /**
+     * 0.1915 P0-8：照 XR Ea [78]——整轮门控 hasToday + endTime 锁存；每轮最多 4 遍
+     * （arg 3→0），有进展且 arg>0 才递归，无 sleep；TODO 先走 V（悬浮球 1 次 +
+     * 游戏上报），V 真立即领奖、V 假直接跳过（无 finishTask 回落）；FINISHED
+     * 直接领奖（全任务对象展开体）；其余状态跳过。
+     */
     private void queryOptionalPlay() {
         try {
-            // 每个任务的每个阶段（taskType#rightsTimes）每轮最多动作一次：
-            // 同一阶段重复动作会白跑，但阶段推进（领取后 rightsTimes 递增）要允许再做，故去重键带序号与轮次
-            Set<String> attempted = new HashSet<>();
-            int round = 0;
-            while (round++ < MAX_OPTIONAL_PLAY_ROUNDS) {
-                JSONObject jo = new JSONObject(AntOrchardRpcCall.queryOptionalPlay());
-                if (!MessageUtil.checkSuccess(TAG, jo)) {
+            for (int arg = 3; ; arg--) {
+                if (Status.hasFlagToday(FLAG_QUERY_OPTIONAL_PLAY)) {
                     return;
                 }
-                if (!jo.has("taskTriggerPlayInfo")) {
-                    return;
-                }
-                JSONObject taskTriggerPlayInfo = jo.optJSONObject("taskTriggerPlayInfo");
-                if (taskTriggerPlayInfo == null || !taskTriggerPlayInfo.has("taskList")) {
-                    return;
-                }
-                JSONArray taskList = taskTriggerPlayInfo.getJSONArray("taskList");
-                // 本轮是否还有新的动作，没有就收工
-                boolean progressed = false;
-
-                for (int j = 0; j < taskList.length(); j++) {
-                    JSONObject task = taskList.getJSONObject(j);
-                    String taskType = task.optString("taskType");
-                    String taskStatus = task.optString("taskStatus");
-                    String sceneCode = task.optString("sceneCode");
-                    String groupId = task.optString("groupId");
-                    int alreadyReceiveAwardCount = task.optInt("alreadyReceiveAwardCount");
-                    int awardCount = task.optInt("awardCount");
-                    int awardCountForReceive = awardCount - alreadyReceiveAwardCount;
-                    int rightsTimesLimit = task.optInt("rightsTimesLimit");
-                    int rightsTimes = task.optInt("rightsTimes");
-                    JSONObject bizInfo = task.optJSONObject("bizInfo");
-                    if (bizInfo == null) {
-                        continue;
-                    }
-                    String title = bizInfo.optString("title");
-                    // 去重键带轮次与阶段序号：同一轮内同阶段只动作一次（防重复请求），
-                    // 但下一轮可再试——服务端状态推进有延迟，跨轮仍可能落到新阶段
-                    String attemptKey = taskType + "#" + rightsTimes + "@" + round;
-
-                    // 已完成待领：领奖。已领满（awardCountForReceive<=0）不再重复请求。
-                    // 领奖必须放在黑名单检查之前：黑名单只表示"不再尝试完成"，不应阻止领取已完成任务的奖励。
-                    // 原顺序（黑名单在前）会让"每日砸金蛋10次"这类已完成(FINISHED)但被拉黑的任务永远领不到奖。
-                    if (TaskStatus.FINISHED.name().equals(taskStatus)) {
-                        if (awardCountForReceive > 0 && attempted.add(attemptKey + "-award")) {
-                            progressed = true;
-                            JSONObject joReceived = new JSONObject(AntOrchardRpcCall.receiveTaskAwardantorchard(
-                                    awardCountForReceive, sceneCode, taskType));
-                            if (MessageUtil.checkSuccess(TAG, joReceived)) {
-                                int incAwardCount = joReceived.optInt("incAwardCount");
-                                JSONObject taskConfigResultVO = joReceived.optJSONObject("taskConfigResultVO");
-                                String awardType = taskConfigResultVO == null
-                                        ? "能量" : taskConfigResultVO.optString("awardType", "能量");
-                                Log.farm("农场乐园🎖️领取[" + title + "]奖励[" + awardType + "*" + incAwardCount + "]");
-                            } else {
-                                // 领奖收口：先按任务列表复核"已领到"，未确认才交自动拉黑
-                                TaskAward.confirmReceivedOrBlackList("农场乐园🎖️",
-                                        k -> probeOrchardOptionalPlayStatus(sceneCode, taskType), taskType, title,
-                                        () -> MessageUtil.checkResultCodeAndMarkTaskBlackList(
-                                                "AntOrchardTaskList", title, joReceived),
-                                        msg -> Log.farm(msg));
-                            }
-                        }
-                        continue;
-                    }
-
-                    // 黑名单任务跳过（只拦截待完成任务的申报；领奖已在上面处理，不受黑名单影响）
-                    if (AntOrchardTaskList.getValue().contains(title)) {
-                        continue;
-                    }
-                    // 底线：交易/支付/充值类一律不申报、一次即永久拉黑，绝不伪造
-                    if (TaskAlternative.isTransactionTask(taskType)
-                            || TaskAlternative.isTransactionTask(groupId)
-                            || TaskAlternative.isTransactionTask(sceneCode)) {
-                        MessageUtil.MarkTaskBlackListPermanent("AntOrchard", "AntOrchardTaskList",
-                                "农场乐园限定任务", title, taskType, groupId);
-                        Log.farm("农场乐园⏭️交易/履约类[" + title + "]#不申报，已永久拉黑");
-                        continue;
-                    }
-
-                    // 待完成 / 多阶段未满：上报完成
-                    if (TaskStatus.TODO.name().equals(taskStatus) || rightsTimes < rightsTimesLimit) {
-                        if (!attempted.add(attemptKey)) {
-                            continue;
-                        }
-                        String label = rightsTimesLimit > 1
-                                ? title + "(" + (rightsTimes + 1) + "/" + rightsTimesLimit + ")" : title;
-                        // key 必须带档位：多次任务每推进一档都是新的尝试，不带档位会让第一档落下的
-                        // 当日标记把后续档位全挡下、任务停在第一档。单次任务保持原 key，语义不变。
-                        String policyKey = "orchard::optionalplay::" + sceneCode + "/" + taskType
-                                + (rightsTimesLimit > 1 ? "#" + rightsTimes : "");
-                        // 0.1882 P0-4：照 XR Ea [78]，TODO 先走 V（悬浮球 1 次 + 游戏上报），
-                        // 失败再落到 finishTaskantorchard 后备；400000040 时不再伪申报——
-                        // Site 的 bizKey 传 null（TaskAttemptPolicy：null 表示不代该调用点伪申报），
-                        // UNSUPPORTED 在 handle 里直接变 UNABLE。Ea 里没有 doFarmTask 这一步。
-                        String playTargetUrl = bizInfo != null ? bizInfo.optString("targetUrl", "") : "";
-                        if (playTargetUrl.isEmpty()) {
-                            playTargetUrl = task.optString("targetUrl", "");
-                        }
-                        final String playUrl = playTargetUrl;
-                        TaskAttemptPolicy.Site playSite = new TaskAttemptPolicy.Site(
-                                "AntOrchardTaskList", "农场乐园限定任务",
-                                null, sceneCode, TaskAlternative.DEFAULT_VERSION, null,
-                                (k) -> probeOrchardOptionalPlayStatus(sceneCode, taskType),
-                                (k) -> probeOrchardOptionalPlayExhausted(sceneCode, taskType))
-                                .withScene("ORCHARD").withSource("ANTFARM_ORCHARD");
-                        if (rightsTimesLimit > 1 && rightsTimes + 1 < rightsTimesLimit) {
-                            // 多档里程碑的中间档（这次做完还有余量）：列表要打满才变完成，
-                            // 列表复核会把它误判"未完成"，进而挡住后续档位
-                            playSite = playSite.withTrustResponse();
-                        }
-                        Outcome outcome = TaskAttemptPolicy.handle(
-                                policyKey, label, null,
-                                () -> attemptOptionalPlayTask(sceneCode, taskType, label, playUrl), Log::farm,
-                                playSite);
-                        // 被当日标记挡下（已试过）不算推进，否则每轮都白转一遍
-                        if (outcome != Outcome.TRIED_TODAY && outcome != Outcome.SKIPPED) {
-                            progressed = true;
-                        }
-                    }
-                }
-
-                // 一整轮里既无可领也无可做：可重复任务已打满次数，收工
-                if (!progressed) {
+                boolean progressed = queryOptionalPlayPass(arg);
+                if (!progressed || arg <= 0) {
                     break;
                 }
-                // 服务端状态推进有延迟，留出落态时间再重拉
-                TimeUtil.sleep(1500);
             }
         } catch (Throwable th) {
             Log.err(TAG, "queryOptionalPlay err:", th);
         }
     }
 
-    /**
-     * 乐园限定任务单轮最大重拉次数：正常由「本轮无任何可执行/可领取动作」提前收工，
-     * 此上限只防服务端恒回 TODO 时死循环。
-     */
-    private static final int MAX_OPTIONAL_PLAY_ROUNDS = 12;
-
-    /**
-     * 乐园 TODO（Ea [78] + 0.1882 P0-4）：先走 V——悬浮球 1 次 + 游戏上报（type 置
-     * nongchangleyuan，照 Ea 行 222–239），成功 → TRIGGERED（列表探针核对）；
-     * V 做不了（无 targetUrl / 不是游戏任务）或上报失败 → 落到 finishTaskantorchard 后备。
-     * 400000040 时不再伪申报：调用点 Site 的 bizKey 已传 null，UNSUPPORTED 在
-     * TaskAttemptPolicy.handle 里直接变 UNABLE（不调 doFarmTask）。
-     */
-    private Outcome attemptOptionalPlayTask(String sceneCode, String taskType, String label, String targetUrl) {
-        if (targetUrl != null && !targetUrl.isEmpty()) {
-            if (floatingBall(targetUrl, 1, label)) {
-                Log.farm("农场乐园🎈悬浮球[" + label + "]#完成，结果以任务列表为准");
-                return Outcome.TRIGGERED;
-            }
-            JSONObject vTdc = new JSONObject();
-            try {
-                vTdc.put("type", "nongchangleyuan");
-            } catch (Throwable ignored) {
-            }
-            MiniGameReporter.Result gr = reportGameByType(vTdc, targetUrl, label);
-            if (gr != null && gr.ok) {
-                Log.farm("农场乐园🎮上报[" + label + "]#厂商进度已上报 " + gr.done + "/" + gr.need + "，结果以任务列表为准");
-                return Outcome.TRIGGERED;
-            }
-            // gr == null（不是游戏任务/不在表里）或上报失败：落到 finishTaskantorchard 后备。
+    /** Ea [78] 的一遍：查询 → endTime 检查 → 逐项分发；返回本遍有无领奖进展。 */
+    private boolean queryOptionalPlayPass(int arg) {
+        JSONObject jo;
+        try {
+            jo = new JSONObject(AntOrchardRpcCall.queryOptionalPlay());
+        } catch (Throwable t) {
+            return false;
         }
-        return attemptFinishOptionalPlayTask(sceneCode, taskType, label);
+        if (!MessageUtil.checkSuccess(TAG, jo)) {
+            return false;
+        }
+        JSONObject playInfo = jo.optJSONObject("taskTriggerPlayInfo");
+        if (playInfo == null) {
+            return false;
+        }
+        // Ea off 91–147：endTime < now 则 save 后返回。缺失（-1）时照常继续
+        // （undefined < now 为假）；endTime == 0 时 0 < now 为真，锁存返回（与 XR 同形）。
+        long endTime = playInfo.optLong("endTime", -1);
+        if (endTime != -1 && endTime < System.currentTimeMillis()) {
+            Status.flagToday(FLAG_QUERY_OPTIONAL_PLAY, userId);
+            Log.farm("农场乐园#活动已结束（endTime 已过），今日不再查询");
+            return false;
+        }
+        JSONArray taskList = playInfo.optJSONArray("taskList");
+        if (taskList == null) {
+            return false;
+        }
+        // 首遍打一行查询摘要（endTime 单位核对用，见 spec-0.1915 §6；只在 arg==3 时打）。
+        if (arg == 3) {
+            Log.farm("农场乐园#查询成功，任务" + taskList.length() + "个，endTime=" + endTime);
+        }
+        boolean progressed = false;
+        for (int j = 0; j < taskList.length(); j++) {
+            JSONObject task = taskList.optJSONObject(j);
+            if (task == null) {
+                continue;
+            }
+            JSONObject bizInfo = task.optJSONObject("bizInfo");
+            if (bizInfo == null) {
+                continue;
+            }
+            String title = bizInfo.optString("title");
+            String taskStatus = task.optString("taskStatus");
+            // FINISHED：直接领奖（领奖在黑名单检查之前——黑名单只拦“尝试完成”，不拦领奖）。
+            if (TaskStatus.FINISHED.name().equals(taskStatus)) {
+                if (claimOptionalPlayAward(task)) {
+                    progressed = true;
+                }
+                continue;
+            }
+            if (!TaskStatus.TODO.name().equals(taskStatus)) {
+                continue;
+            }
+            // 黑名单任务跳过（只拦截待完成任务的尝试；黑名单机制本身不动）。
+            if (AntOrchardTaskList.getValue().contains(title)) {
+                continue;
+            }
+            // 交易/支付/充值类一律不做（mod 安全底线；XR Ea 内无此检查，有意保留）。
+            String taskType = task.optString("taskType");
+            String sceneCode = task.optString("sceneCode");
+            String groupId = task.optString("groupId");
+            if (TaskAlternative.isTransactionTask(taskType)
+                    || TaskAlternative.isTransactionTask(groupId)
+                    || TaskAlternative.isTransactionTask(sceneCode)) {
+                MessageUtil.MarkTaskBlackListPermanent("AntOrchard", "AntOrchardTaskList",
+                        "农场乐园限定任务", title, taskType, groupId);
+                Log.farm("农场乐园⏭️交易/履约类[" + title + "]#不申报，已永久拉黑");
+                continue;
+            }
+            // TODO：先走 V；V 真 → 同遍立即领奖（Ea off 222–259）；V 假 → 直接跳过本项，
+            // 无 finishTask 回落（Ea off 240–243）。
+            if (tryOptionalPlayVendor(task, bizInfo, title)) {
+                if (claimOptionalPlayAward(task)) {
+                    progressed = true;
+                }
+            }
+        }
+        Log.farm("农场乐园第" + (4 - arg) + "遍#任务" + taskList.length()
+                + "#进展" + (progressed ? "有" : "无"));
+        return progressed;
     }
 
-    /** 乐园限定任务完成上报：{@code com.alipay.antieptask.finishTaskantorchard}。 */
-    private Outcome attemptFinishOptionalPlayTask(String sceneCode, String taskType, String label) {
+    /**
+     * Ea [78] off 259–451 领奖段：全任务对象展开体；响应 truthy（非空可解析）
+     * 即记进展；日志克数取任务对象自身的 awardCount（不是响应 incAwardCount）。
+     * 响应非空但 checkSuccess 失败时不记假成功行，只记异常行，仍算进展
+     * （XR 只看响应 truthy；下遍重查列表定论，见 spec-0.1915 §4）。
+     */
+    private boolean claimOptionalPlayAward(JSONObject task) {
+        JSONObject bizInfo = task.optJSONObject("bizInfo");
+        String title = bizInfo == null ? "" : bizInfo.optString("title");
+        String desc = bizInfo == null ? "" : bizInfo.optString("desc");
+        int awardCount = task.optInt("awardCount");
         try {
-            JSONObject jo = new JSONObject(AntOrchardRpcCall.finishTaskantorchard(taskType, sceneCode));
-            MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOrchardTaskList", label, jo);
-            TimeUtil.sleep(500);
-            if (MessageUtil.checkSuccess(TAG, jo)) {
-                Log.farm("农场乐园🧾️完成[" + label + "]");
-                return Outcome.DONE;
+            String resp = AntOrchardRpcCall.receiveOptionalPlayAward(task);
+            if (resp == null || resp.isEmpty()) {
+                return false;
             }
-            if (MessageUtil.isRetryable(jo) || MessageUtil.isServerBusy(jo)) {
-                return Outcome.RETRY;
+            JSONObject joReceived = new JSONObject(resp);
+            if (!MessageUtil.checkSuccess(TAG, joReceived)) {
+                Log.farm("农场乐园[" + title + "]领奖响应异常，下遍重查");
+                return true;
             }
-            // 400000040 不支持 rpc 调用 → UNSUPPORTED。0.1882 起调用点 Site 的 bizKey 为 null，
-            // TaskAttemptPolicy 不再代为 doFarmTask 伪申报（Ea 里没有这一步），直接变 UNABLE。
-            if (TaskAlternative.hit(jo, sceneCode)) {
-                return Outcome.UNSUPPORTED;
+            if (awardCount > 0) {
+                Log.farm("农场乐园[" + title + "]+" + awardCount + "g");
+            } else {
+                Log.farm("农场乐园[" + title + "-" + desc + "]");
             }
-            return Outcome.UNABLE;
+            return true;
         } catch (Throwable t) {
-            Log.err(TAG, "attemptFinishOptionalPlayTask err:", t);
+            Log.err(TAG, "claimOptionalPlayAward err:", t);
+            return false;
         }
-        return Outcome.RETRY;
+    }
+
+    /**
+     * Ea 的 V [62]（type 置 nongchangleyuan，照 Ea off 222–239）：悬浮球 1 次，
+     * 再游戏上报。任一真即真；都假即假——假时调用方直接跳过本项，不再回落。
+     * （旧 attemptOptionalPlayTask 的 finishTask 后备随本版删掉。）
+     */
+    private boolean tryOptionalPlayVendor(JSONObject task, JSONObject bizInfo, String title) {
+        String targetUrl = bizInfo.optString("targetUrl", "");
+        if (targetUrl.isEmpty()) {
+            targetUrl = task.optString("targetUrl", "");
+        }
+        if (targetUrl.isEmpty()) {
+            return false;
+        }
+        if (floatingBall(targetUrl, 1, title)) {
+            Log.farm("农场乐园🎈悬浮球[" + title + "]#完成，结果以任务列表为准");
+            return true;
+        }
+        JSONObject vTdc = new JSONObject();
+        try {
+            vTdc.put("type", "nongchangleyuan");
+        } catch (Throwable ignored) {
+        }
+        MiniGameReporter.Result gr = reportGameByType(vTdc, targetUrl, title);
+        if (gr != null && gr.ok) {
+            Log.farm("农场乐园🎮上报[" + title + "]#厂商进度已上报 " + gr.done + "/" + gr.need + "，结果以任务列表为准");
+            return true;
+        }
+        return false;
     }
 
     /** 丰收礼包探针：重拉 {@code orchardIndex}，读 {@code spreadManureActivity.spreadManureStage.status}。 */
@@ -2247,43 +2222,6 @@ public class AntOrchard extends ModelTask {
             Log.err(TAG, "claimSecondListTask err:", t);
         }
         return false;
-    }
-
-    /** 打满判据：重拉乐园限定任务列表，读该任务的已做次数是否达上限。 */
-    private boolean probeOrchardOptionalPlayExhausted(String sceneCode, String taskType) {
-        try {
-            JSONObject jo = new JSONObject(AntOrchardRpcCall.queryOptionalPlay());
-            if (!MessageUtil.checkSuccess(TAG, jo) || !jo.has("taskTriggerPlayInfo")) {
-                return false;
-            }
-            JSONObject playInfo = jo.optJSONObject("taskTriggerPlayInfo");
-            JSONArray taskList = playInfo == null ? null : playInfo.optJSONArray("taskList");
-            for (int i = 0; taskList != null && i < taskList.length(); i++) {
-                JSONObject task = taskList.optJSONObject(i);
-                if (task == null || !taskType.equals(task.optString("taskType"))
-                        || !sceneCode.equals(task.optString("sceneCode"))) {
-                    continue;
-                }
-                int limit = task.optInt("rightsTimesLimit", 0);
-                return limit > 0 && task.optInt("rightsTimes", 0) >= limit;
-            }
-        } catch (Throwable t) {
-            Log.err(TAG, "probeOrchardOptionalPlayExhausted err:", t);
-        }
-        return false;
-    }
-
-    /** 列表状态探针：重拉乐园限定任务列表，按 sceneCode+taskType 匹配该任务当前状态。 */
-    private TaskAttemptPolicy.ProbeResult probeOrchardOptionalPlayStatus(String sceneCode, String taskType) {
-        // 任务数组嵌在 taskTriggerPlayInfo 内层
-        return TaskAttemptPolicy.probeByNestedList(TAG, AntOrchardRpcCall::queryOptionalPlay,
-                jo -> MessageUtil.checkSuccess(TAG, jo),
-                jo -> {
-                    JSONObject playInfo = jo.optJSONObject("taskTriggerPlayInfo");
-                    return playInfo == null ? null : playInfo.optJSONArray("taskList");
-                },
-                task -> taskType.equals(task.optString("taskType")) && sceneCode.equals(task.optString("sceneCode"))
-                        ? task.optString("taskStatus") : null);
     }
 
     public static void initAntOrchardTaskListMap(boolean AutoAntOrchardTaskList, boolean orchardListTask, boolean orchardChouChouLe, boolean AutoOrchardChouChouLeTaskList) {
