@@ -283,9 +283,11 @@ public class AntOrchardRpcCall {
      * [1]：requestStringAll('com.alipay.antiep.achieveBeShareP2P',
      * '"requestType":"RPC","sceneCode":"ANTFARM_ORCHARD_SHARE_P2P","shareId":"<code>",
      * "source":"ANTFARM_ORCHARD","systemType":"android","version":"0.1.2407011521.59"',
-     * executeIntervalInt*2)。第三参未传：U-13 未证实（值与语义都不明），mod 的
-     * requestString 重载是 (tryCount, retryInterval) 两参、无单 interval 参可对，
-     * 按现有 mod 用法走 2 参调用（见 spec-0.1905 §6）。
+     * executeIntervalInt*2)。第三参未传：值已证实（executeIntervalInt=2000，
+     * 02:00 拉数 pacing 分析，见 spec-0.1906 §1），语义仍未证实（延迟/超时/重试
+     * 间隔三者之一）；mod 的 requestString 重载是 (tryCount, retryInterval) 两参、
+     * 无单 interval 参可对，按现有 mod 用法走 2 参调用；项间 4000ms pacing 由
+     * P2P_ITEM_SLEEP_MS 复现（同 spec-0.1906 §1）。
      * [5]：shareP2P 体就是 F('ANTFARM_ORCHARD_SHARE_P2P')（NORMAL + 该 sceneCode +
      * commonapp + 20261022.01），无业务字段、无第三参。 */
     public static String p2pShareCode(String userId, String existingShareId) {

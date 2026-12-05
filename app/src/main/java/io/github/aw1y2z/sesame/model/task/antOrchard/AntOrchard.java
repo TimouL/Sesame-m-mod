@@ -185,10 +185,10 @@ public class AntOrchard extends ModelTask {
     private static final String P2P_CODE_UPLOADED_FLAG = "orchardAssist:" + P2P_ASSIST_KEY + ":助力码已上传";
     /** D 缺省 maxFailures = 3（FAIL/单项异常各耗 1，IGNORE 与 SUCCESS 不耗）。 */
     private static final int P2P_MAX_FAILURES = 3;
-    /** D 的 RATE_LIMIT 睡眠本是 executeIntervalInt（U-13 未证实）；5000ms 是 mod 现有助力节流值、暂作代用。 */
-    private static final long P2P_RATE_LIMIT_SLEEP_MS = 5000;
-    /** 好友间节流 5000ms（mod 沿用旧值；XR 适配器无 itemSleep，见 orchardAssistFriend 注释）。 */
-    private static final long P2P_ITEM_SLEEP_MS = 5000;
+    /** D 的 RATE_LIMIT 睡眠是 executeIntervalInt；02:00 拉数证实 executeIntervalInt=2000（见 spec-0.1906 §1）。 */
+    private static final long P2P_RATE_LIMIT_SLEEP_MS = 2000;
+    /** 好友间节流 4000ms（02:00 拉数：XR 16 次助力调用、11 次间隔 4114–4142ms，即 4000ms pacing + 约 130ms 请求耗时；D 本身无 itemSleep，该间隔来自 invoke 第三参 2×executeIntervalInt，mod 以项间 sleep 复现）。 */
+    private static final long P2P_ITEM_SLEEP_MS = 4000;
 
     /** 本轮是否已因收获失败停轮（XR oa/va：sa 失败即停轮，不浇水；任务已跑完，不跳过任务）。 */
     private static boolean harvestFailedThisRound = false;
@@ -4924,7 +4924,7 @@ public class AntOrchard extends ModelTask {
      * 当日已传（hasToday(key+':助力码已上传')）则返 false；否则 fetchCode 取码，
      * 无码返 false；有码则 XR POST 到 HttpSettings.ADD_ASSIST_CODE + key + '/' + userId
      * 并记当日标记。mod 无 XR 服务端、POST 无法移植（见 spec-0.1905 §4③）：取到码后
-     * 只记日志并打当日标记，返回 true；无码返回 false。
+     * 只记一行不带码值的日志并打当日标记，返回 true；无码返回 false。
      */
     private boolean uploadOrchardAssistCode() {
         try {
@@ -4935,7 +4935,8 @@ public class AntOrchard extends ModelTask {
             if (shareId == null) {
                 return false;
             }
-            Log.farm("芭芭农场🌳助力码已取回[" + shareId + "]");
+            // 0.1906 补遗：码值不进日志（shareId 含 userId，日志不记标识符）。
+            Log.farm("芭芭农场🌳助力码已取回");
             Status.flagToday(P2P_CODE_UPLOADED_FLAG, userId);
             return true;
         } catch (Throwable t) {
@@ -4954,8 +4955,9 @@ public class AntOrchard extends ModelTask {
      * 为框架完整保留）；⑤ RATE_LIMIT 睡 P2P_RATE_LIMIT_SLEEP_MS 后继续；
      * ⑥ IGNORE 不耗预算、FAIL 耗 1 预算（maxFailures=3，耗尽停轮）；⑦ 单项异常
      * （含无响应/解析失败）记栈、耗 1 预算，abortOnItemError=true 故立即断轮。
-     * XR 无对应物的 mod 保留：逐好友当日标记（静态列表需自过滤）、好友间 5s 节流
-     * （XR 适配器无 itemSleep；D 的 itemSleep 检查只在非末项且预算未耗尽时跑，本实现同形）。
+     * XR 无对应物的 mod 保留：逐好友当日标记（静态列表需自过滤）、好友间 4s 节流
+     * （XR 适配器无 itemSleep；D 的 itemSleep 检查只在非末项且预算未耗尽时跑，本实现同形；
+     * 4s 取 02:00 拉数实测 pacing，见 spec-0.1906 §1）。
      */
     private void orchardAssistFriend() {
         if (Status.hasFlagToday(P2P_DONE_FLAG)) {
