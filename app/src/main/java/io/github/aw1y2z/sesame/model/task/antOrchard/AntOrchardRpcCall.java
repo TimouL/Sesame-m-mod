@@ -411,23 +411,37 @@ public class AntOrchardRpcCall {
     }
 
     /* 0.1904 P0-4：W [81]——'"plantScene": "' + scene + '",' + F() 缺省
-     *（冒号后空格照 XR 原样；openPlantScene 的 NOT_PLANTED 分支属 P0-15，本版不加）。 */
+     *（冒号后空格照 XR 原样）。0.1922 P0-15：NOT_PLANTED 分支见下 openPlantScene。 */
     public static String switchPlantScene(String sceneName) {
         return ApplicationHook.requestString("com.alipay.antorchard.switchPlantScene", "[{\"plantScene\": \"" + StringUtil.escapeJson(sceneName) + "\"," + F_FIELDS + "}]");
+    }
+
+    /* 0.1922 P0-15：W [81] 的 NOT_PLANTED 分支——开场景（体与 switchPlantScene 同形）。 */
+    public static String openPlantScene(String sceneName) {
+        return ApplicationHook.requestString("com.alipay.antorchard.openPlantScene", "[{\"plantScene\": \"" + StringUtil.escapeJson(sceneName) + "\"," + F_FIELDS + "}]");
+    }
+
+    /* 0.1922 P0-15：XR Ia [80] 余额宝单次施肥——'' + F() + t(G)
+     * + ',"useBatchSpread":false,"plantScene":"yeb"'。与 orchardSpreadManure()
+     * 的区别：useBatchSpread:false 显式发（ap [16] 单次省略该字段，Ia 显式发
+     * false），只走 ap、不走 Va/Wa/Xa。 */
+    public static String orchardSpreadManureYeb(String wua) {
+        String gFields = (wua != null && !wua.isEmpty())
+                ? ",\"useWua\":true,\"wua\":\"" + wua + "\""
+                : ",\"useWua\":false,\"wua\":\"null\"";
+        return ApplicationHook.requestString("com.alipay.antfarm.orchardSpreadManure",
+                "[{" + F_FIELDS + gFields + ",\"useBatchSpread\":false,\"plantScene\":\"yeb\"}]");
     }
 
     public static String choosePrize(String orderId) {
         return ApplicationHook.requestString("com.alipay.antfarmlite.choosePrize", "[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ORCHARD\",\"sendOrderId\":\"" + orderId + "\",\"source\":\"ANTFARM_ORCHARD\"}]");
     }
 
-    public static String yebPlantSceneRevenuePage() {
-        // gamecenteruprod 系列接口不吃 sceneCode（那是 antorchard 系列的参数），传 ORCHARD 会被服务端
-        // 判为 error 3000「系统出错」；同系列的 queryPointBallList 用极简参数即可
-        return ApplicationHook.requestString("com.alipay.gamecenteruprod.biz.rpc.v3.yebPlantSceneRevenuePage", "[{}]");
-    }
-
+    /* 0.1922 P0-15：XR Ia [80] trigger 体（偏移 310–330）：
+     * extInfo{awardMethod:"YEB", tryTrigger:"true"} + type:"modify"。
+     * 旧体 type:"trigger" 无 extInfo（与 XR 不符）；Ia 直接触发，不查 revenuePage。 */
     public static String triggerYebMoneyTree() {
-        return ApplicationHook.requestString("com.alipay.yebbffweb.needle.yebHome.moneyTree.trigger", "[{\"sceneType\":\"default\",\"type\":\"trigger\"}]");
+        return ApplicationHook.requestString("com.alipay.yebbffweb.needle.yebHome.moneyTree.trigger", "[{\"extInfo\":{\"awardMethod\":\"YEB\",\"tryTrigger\":\"true\"},\"sceneType\":\"default\",\"type\":\"modify\"}]");
     }
 
     /**

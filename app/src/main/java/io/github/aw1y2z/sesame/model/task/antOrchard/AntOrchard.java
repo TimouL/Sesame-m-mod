@@ -90,6 +90,7 @@ public class AntOrchard extends ModelTask {
     private SelectModelField assistFriendList;
     private BooleanModelField orchardChouChouLe;
     private BooleanModelField orchardGoldenbean;
+    private BooleanModelField orchardYebTree;
     private BooleanModelField AutoOrchardChouChouLeTaskList;
     private SelectModelField OrchardChouChouLeTaskList;
     private static int fertilizerProgress = 0;
@@ -155,7 +156,8 @@ public class AntOrchard extends ModelTask {
     /** 本轮是否已记过树状态门跳过行（0.1907，与 spreadLimitLoggedThisRun 同形） */
     private static boolean spreadTreeGateLoggedThisRun = false;
 
-    /** 主账号肥料余额与单次消耗（本轮缓存）：两个场景同池，yeb 复用即可，不再多查一次 */
+    /** 主账号肥料余额与单次消耗（本轮缓存，主场景施肥用；0.1922 起 yeb 不再走
+     * 主施肥循环，改由 Ia 直调，见 runYebTree） */
     private static int spreadHappyPoint = -1;
     private static int spreadWateringCost = -1;
 
@@ -235,6 +237,9 @@ public class AntOrchard extends ModelTask {
     private static boolean teamJsonWrittenThisRound = false;
     /** 本轮是否已重新种下（Ya 成功后）：新种子的档位/进度未知，ua 本轮不再触发（防旧数据误判）。 */
     private static boolean treeReplantedThisRound = false;
+    /** 本轮 orchardIndex 响应原文（checkOrchardOpen 存；Ia [80] 读它取 currentPlantScene
+     * + yebSceneActivityInfo.yebSceneStatus——XR ra 把 oa 的响应 a 传给 Ia）。 */
+    private static JSONObject orchardIndexRespThisRound = null;
 
     /** 本轮 orchardIndex 的果树快照（handleTaobaoData 解析，见 parseTaobaoDataSnapshot）。 */
     private static boolean treeCanExchange = false;
@@ -429,6 +434,12 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(orchardGoldenbean = new BooleanModelField("orchardGoldenbean", "金豆夺宝 | 开启", true)
                 .setDependsOn("orchardListTask")
                 .setDescription("对应 XR 开关 50013：农场内金豆总入口（主页/签到/肥料换豆/金豆任务/矿工/乐园）。默认开。"));
+        // 0.1922 P0-15：XR aa = baseHook.getBoolean(50004)（余额宝种树）。
+        // 开时跑 Ia 全流程（切 yeb → totalSpreadChance 单次施肥 → 切回 main →
+        // 有未领收益直接 trigger）；关时只在已是 yeb 场景时切回 main，其余不做。
+        // 默认开（此前 yeb 施肥走场景列表、无独立开关；XR 50004 的缺省值未证实）。
+        modelFields.addField(orchardYebTree = new BooleanModelField("orchardYebTree", "余额宝种树 | 开启", true)
+                .setDescription("对应 XR 开关 50004：余额宝（金钱树）施肥 + 收益领取。07:00 后、每天只跑一次。"));
         modelFields.addField(AutoOrchardChouChouLeTaskList = new BooleanModelField("AutoOrchardChouChouLeTaskList", "抽抽乐任务 | 自动黑名单", true).setDependsOn("orchardChouChouLe"));
         modelFields.addField(OrchardChouChouLeTaskList = new SelectModelField("OrchardChouChouLeTaskList", "抽抽乐任务 | 黑名单列表", new LinkedHashSet<>(), AlipayOrchardChouChouLeTaskList::getList).setDependsOn("AutoOrchardChouChouLeTaskList"));
         return modelFields;
@@ -456,6 +467,7 @@ public class AntOrchard extends ModelTask {
             changeSeedHighDoneThisRound = false;
             teamJsonWrittenThisRound = false;
             treeReplantedThisRound = false;
+            orchardIndexRespThisRound = null;
             // 0.1905 P0-5：XR na [11]——runAssist 在 oa（checkOrchardOpen）之前跑，
             // 与农场是否开通无关。
             if (assistFriend.getValue()) {
@@ -555,6 +567,10 @@ public class AntOrchard extends ModelTask {
             if (orchardListTask.getValue()) {
                 querySubplotsActivity();
             }
+
+            // 0.1922 P0-15：XR Ia [80] 余额宝（ra 顺序最末；不跟 orchardListTask
+            // 开关，XR Ia 也无任务清单门控；内部有小时/当日/50004 三联门控）。
+            runYebTree();
 
             // 0.1869④：本轮汇总（只在农场任务开关开着时写，任务轮才有汇总意义）
             if (orchardListTask.getValue()) {
@@ -1638,6 +1654,8 @@ public class AntOrchard extends ModelTask {
                 Log.record("请先开启芭芭农场！");
                 return false;
             }
+            // 0.1922 P0-15：Ia [80] 读本轮响应取 currentPlantScene + yebSceneStatus。
+            orchardIndexRespThisRound = jo;
 
             // 处理七日礼包
             if (jo.has("lotteryPlusInfo")) {
@@ -2515,12 +2533,13 @@ public class AntOrchard extends ModelTask {
                 }
 
                 // 余额宝场景处理
+                // 0.1922 P0-15：只留 NOT_PLANTED 剔除；revenueNotReceived 不再
+                // 在这里提前触发——XR Ia [80] 在施肥循环之后直接 trigger 一次，
+                // 旧的提前触发会与 Ia 同轮重复触发。queryYebRevenueDetail 已删。
                 if ("yeb".equals(scene)) {
                     JSONObject yebInfo = jo.getJSONObject("yebSceneActivityInfo");
                     if ("NOT_PLANTED".equals(yebInfo.getString("yebSceneStatus"))) {
                         enableSceneList.remove(scene);
-                    } else if (yebInfo.optBoolean("revenueNotReceived")) {
-                        queryYebRevenueDetail();
                     }
                 }
             }
@@ -3243,7 +3262,12 @@ public class AntOrchard extends ModelTask {
                 boolean hasSpread = false;
                 boolean anySceneQualified = false;
                 // 遍历可用场景进行施肥
+                // 0.1922 P0-15：XR va [32] 只浇主场景，yeb 只走 Ia [80] 独立循环；
+                // yeb 再进本循环会与 Ia 同轮双重施肥（配置次数 + totalSpreadChance）。
                 for (PlantScene scene : PlantScene.getEntries()) {
+                    if (scene == PlantScene.yeb) {
+                        continue;
+                    }
                     if (enableSceneList.contains(scene.name()) && orchardSpreadManureSceneList.contains(scene.name()) && targetSpreadTimes() > 0) {
                         anySceneQualified = true;
                         // 切换场景
@@ -3843,7 +3867,8 @@ public class AntOrchard extends ModelTask {
     private boolean canSpreadManure(PlantScene scene) {
         // 0.1888：不再查 spreadManureLimit 当日标记（死刑标记已删；停用只在统计表里，
         // 见 spreadStats，Va 下一轮重选；收获时清空）。
-        // 0.1912 P0-6：每轮决策先清 20 批标志，只由主场景的 Ua 判定重新置起，避免残留进 yeb 决策。
+        // 0.1912 P0-6：每轮决策先清 20 批标志，只由主场景的 Ua 判定重新置起。
+        // 0.1922：yeb 不再走本函数（只走 Ia 直调），本行只防主场景内残留。
         spreadCount20ThisTime = false;
         // 0.1917 P0-10：该场景本轮两接口已均 transport 失败（XR va 的 return），不再试。
         if (spreadStoppedScenesThisRun.contains(scene.name())) {
@@ -3928,55 +3953,8 @@ public class AntOrchard extends ModelTask {
                     spreadCount20ThisTime = count == SPREAD_COUNT_20;
                     return true;
 
-                case yeb:
-                    // 余额宝场景施肥检查
-                    JSONObject yebProgress = new JSONObject(AntOrchardRpcCall.orchardIndex());
-                    if (!MessageUtil.checkResultCode(TAG, yebProgress) || !yebProgress.has("yebScenePlantInfo")) {
-                        return false;
-                    }
-                    JSONObject progressInfo = yebProgress.getJSONObject("yebScenePlantInfo").getJSONObject("plantProgressInfo");
-                    int currentProgress = progressInfo.getInt("spreadProgress");
-
-                    // 与主场景同一套对齐规则；余额宝同样适用 199+5 漏洞
-                    // 0.1888：批量改为自动（不再读 useBatchSpread 开关）。
-                    boolean batchY = shouldBatchSpread(limit, currentProgress);
-                    // 只有批量需要 5 倍余额，才额外查一次主账号；单次直接用 main 场景已缓存的余额
-                    if (batchY) {
-                        JSONObject yebMain = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
-                        if (!MessageUtil.checkResultCode(TAG, yebMain)) {
-                            // 同步校验失败拿不到余额：保守退回单次，避免发出注定失败的 5 倍批量
-                            batchY = false;
-                        } else {
-                            JSONObject yai = yebMain.getJSONObject("farmMainAccountInfo");
-                            spreadHappyPoint = Integer.parseInt(yai.getString("happyPoint"));
-                            spreadWateringCost = yai.getInt("wateringCost");
-                            if (spreadHappyPoint < spreadWateringCost * BATCH_SPREAD_SIZE) {
-                                // 肥料不足 5 倍：退回单次
-                                batchY = false;
-                            }
-                        }
-                    }
-                    // 肥料与主账号同池：单次也用同一余额判据，否则会发出注定被拒的请求（余额未知时不拦）
-                    if (spreadHappyPoint >= 0 && spreadWateringCost >= 0) {
-                        int needCostY = batchY ? spreadWateringCost * BATCH_SPREAD_SIZE : spreadWateringCost;
-                        if (spreadHappyPoint < needCostY) {
-                            logSpreadShortage(spreadHappyPoint, needCostY);
-                            return false;
-                        }
-                    }
-                    // 修正原 `limit < dailyLimit`：允许推进到漏洞上限 204（dailyLimit 名义 200），避免 yeb 完全不施肥
-                    if (currentProgress >= limit) {
-                        return false;
-                    }
-                    // 0.1917 P0-10：yeb 不走 Va/Wa/Xa（XR 的 Ia 直调单次 RPC）；接口选择只读
-                    // 统计表的 disabled 做 ap 优先回落，批量仍用 shouldBatchSpread（不动）。
-                    if (spreadStatsFor("ap").disabled && spreadStatsFor("tb").disabled) {
-                        return false;
-                    }
-                    spreadInterfaceThisTime = spreadStatsFor("ap").disabled ? "tb" : "ap";
-                    spreadUseBatchThisTime = batchY;
-                    return true;
-
+                // 0.1922 P0-15：case yeb 已删——XR va [32] 只浇主场景，yeb 施肥
+                // 只走 Ia [80]（runYebTree，直调单次 RPC）；主循环也不再进 yeb。
                 default:
                     return false;
             }
@@ -3997,6 +3975,121 @@ public class AntOrchard extends ModelTask {
         } catch (Throwable t) {
             Log.err(TAG, "switchPlantScene err:", t);
             return false;
+        }
+    }
+
+    /**
+     * 0.1922 P0-15：XR W [81] 场景切换整函数（反汇编行 7342–7375）。
+     * <p>W(scene, status='')：status == 'NOT_PLANTED' 调 openPlantScene，
+     * 否则调 switchPlantScene；体 = "plantScene": "&lt;scene&gt;", + F() 缺省。
+     * XR 不读返回值（恒返回 undefined）；本方法返回布尔仅供排障，
+     * Ia 调用方一律忽略（与 XR 的 drop 语义一致）。
+     */
+    private boolean switchPlantSceneXr(String scene, String status) {
+        try {
+            String result;
+            if ("NOT_PLANTED".equals(status)) {
+                result = AntOrchardRpcCall.openPlantScene(scene);
+            } else {
+                result = AntOrchardRpcCall.switchPlantScene(scene);
+            }
+            return MessageUtil.checkResultCode(TAG, new JSONObject(result));
+        } catch (Throwable t) {
+            Log.err(TAG, "switchPlantSceneXr err:", t);
+            return false;
+        }
+    }
+
+    /**
+     * 0.1922 P0-15：XR Ia [80] 余额宝（金钱树）整函数（反汇编行 7127–7341；
+     * 参数来源见 spec-0.1922 §5）。
+     * <p>入口门控：小时 &gt;= 7（ca = new Date().getHours()，_eval_ 行 10822–10824；
+     * mod 在调用时取当前小时，XR 是加载时取值，见 spec §6 U-10b）且当日未记
+     * yebTreeTalk 才继续；isRealName mod 无等价布尔，不设此门（与 P0-12
+     * ZHIMA 同类明示偏差，见 spec §4）。aa = getBoolean(50004)（余额宝种树）。
+     * <p>aa 假：当前已是 yeb 才 W('main') 切回，否则不做、不置标志。aa 真：
+     * 当前非 yeb → W('yeb', yebSceneStatus)；重拉 orchardIndex，失败 →
+     * W('main') 并返回（不置标志）；循环 totalSpreadChance 次直调单次施肥
+     * （不走 Va/Wa/Xa，useBatchSpread:false 显式发，失败即停循环）；
+     * 循环结束 W('main')；revenueNotReceived 为真则直接 trigger 领收益
+     * （不查 revenuePage）；末尾置当日 yebTreeTalk 标志
+     * （XR 末尾 expand='yebTreeTalk' 的 mod 等价物）。
+     */
+    private void runYebTree() {
+        try {
+            if (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) < 7) {
+                return;
+            }
+            if (Status.hasFlagToday("yebTreeTalk")) {
+                return;
+            }
+            boolean yebEnabled = orchardYebTree.getValue() != null && orchardYebTree.getValue();
+            JSONObject indexResp = orchardIndexRespThisRound;
+            String currentScene = indexResp != null ? indexResp.optString("currentPlantScene", "") : "";
+            if (!yebEnabled) {
+                // XR aa 假分支（偏移 452–470）：已是 yeb 才切回 main，否则不做；不置标志。
+                if ("yeb".equals(currentScene)) {
+                    switchPlantSceneXr("main", "");
+                }
+                return;
+            }
+            if (indexResp == null) {
+                return;
+            }
+            String yebStatus = "";
+            JSONObject yebActivity = indexResp.optJSONObject("yebSceneActivityInfo");
+            if (yebActivity != null) {
+                yebStatus = yebActivity.optString("yebSceneStatus", "");
+            }
+            if (!"yeb".equals(currentScene)) {
+                switchPlantSceneXr("yeb", yebStatus);
+            }
+            JSONObject jo;
+            try {
+                jo = new JSONObject(AntOrchardRpcCall.orchardIndex());
+            } catch (Throwable t) {
+                switchPlantSceneXr("main", "");
+                return;
+            }
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                switchPlantSceneXr("main", "");
+                return;
+            }
+            // totalSpreadChance：yebScenePlantInfo.plantProgressInfo.totalSpreadChance，
+            // 缺失按 0（02:00 活体包 16:26:46：scene=yeb 时该字段=3；scene=main 时
+            // yebScenePlantInfo 缺失）。revenueNotReceived 同样读 yebScenePlantInfo
+            // （不是 yebSceneActivityInfo 的同名字段）。
+            JSONObject yebPlant = jo.optJSONObject("yebScenePlantInfo");
+            int totalSpreadChance = 0;
+            boolean revenueNotReceived = false;
+            if (yebPlant != null) {
+                JSONObject progress = yebPlant.optJSONObject("plantProgressInfo");
+                if (progress != null) {
+                    totalSpreadChance = progress.optInt("totalSpreadChance", 0);
+                }
+                revenueNotReceived = yebPlant.optBoolean("revenueNotReceived", false);
+            }
+            for (int i = 0; i < totalSpreadChance; i++) {
+                String resp = AntOrchardRpcCall.orchardSpreadManureYeb(getWua());
+                boolean ok = false;
+                try {
+                    ok = resp != null && !resp.isEmpty()
+                            && MessageUtil.checkResultCode(TAG, new JSONObject(resp));
+                } catch (Throwable ignored) {
+                    ok = false;
+                }
+                if (!ok) {
+                    break;
+                }
+                Log.farm("余额宝施肥" + (i + 1) + "次");
+            }
+            switchPlantSceneXr("main", "");
+            if (revenueNotReceived) {
+                triggerYebMoneyTreeOnce();
+            }
+            Status.flagToday("yebTreeTalk", userId);
+        } catch (Throwable t) {
+            Log.err(TAG, "runYebTree err:", t);
         }
     }
 
@@ -6042,40 +6135,11 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
-     * 查询余额宝收益
-     */
-    private void queryYebRevenueDetail() {
-        try {
-            String result = AntOrchardRpcCall.yebPlantSceneRevenuePage();
-            JSONObject jo = new JSONObject(result);
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                // 服务端常回 error 3000「系统出错，正在排查」⇒ 详情列表拿不到。
-                // 但调用点的判据 yebSceneActivityInfo.revenueNotReceived=true 本身就是"有未领收益"的证据，
-                // 故不再直接放弃，改为直接触发摇钱树（没收益时服务端会拒绝，不会误领）。
-                Log.record("摇钱树收益详情未获取，改走直接触发：" + (result.length() > 200 ? result.substring(0, 200) : result));
-                triggerYebMoneyTreeOnce();
-                return;
-            }
-
-            JSONArray revenueList = jo.optJSONArray("yebRevenueDetailList");
-            if (revenueList == null) {
-                Log.record("摇钱树收益详情结构异常：" + (result.length() > 200 ? result.substring(0, 200) : result));
-                triggerYebMoneyTreeOnce();
-                return;
-            }
-            for (int i = 0; i < revenueList.length(); i++) {
-                JSONObject revenue = revenueList.getJSONObject(i);
-                if ("I".equals(revenue.optString("orderStatus"))) {
-                    triggerYebMoneyTreeOnce();
-                }
-            }
-        } catch (Throwable t) {
-            Log.err(TAG, "queryYebRevenueDetail err:", t);
-        }
-    }
-
-    /**
-     * 触发摇钱树领奖：无论成败都留痕（原实现失败时静默，导致"到底是没收益还是接口不通"无法判断）。
+     * 0.1922 P0-15：触发摇钱树领奖（XR Ia [80] 直接触发，不查 revenuePage）。
+     * 无论成败都留痕（原实现失败时静默，导致"到底是没收益还是接口不通"无法判断）。
+     * <p>金额取 XR 的 result.awardInfo.awardList[0].amountStr，记
+     * 「余额宝+{amountStr}元」；amountStr 缺失时退回旧 totalAmount，再缺失
+     * 记通用行（XR 会原样记 `余额宝+undefined元`，mod 不复现该字面）。
      */
     private void triggerYebMoneyTreeOnce() {
         try {
@@ -6090,9 +6154,22 @@ public class AntOrchard extends ModelTask {
                 return;
             }
             // 只记"已受理"：金额是触发响应当次返回的值，不作为"已到账收益"上报
+            String amount = "";
             JSONObject awardInfo = result != null ? result.optJSONObject("awardInfo") : null;
-            String amount = awardInfo != null ? awardInfo.optString("totalAmount", "") : "";
-            Log.farm("💰领取奖励[摇钱树]");
+            if (awardInfo != null) {
+                JSONArray awardList = awardInfo.optJSONArray("awardList");
+                if (awardList != null && awardList.length() > 0 && awardList.optJSONObject(0) != null) {
+                    amount = awardList.optJSONObject(0).optString("amountStr", "");
+                }
+                if (amount.isEmpty()) {
+                    amount = awardInfo.optString("totalAmount", "");
+                }
+            }
+            if (!amount.isEmpty()) {
+                Log.farm("余额宝+" + amount + "元");
+            } else {
+                Log.farm("💰领取奖励[摇钱树]");
+            }
         } catch (Throwable t) {
             Log.err(TAG, "triggerYebMoneyTree err:", t);
         }
