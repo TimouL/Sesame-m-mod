@@ -56,7 +56,7 @@ public class HandleTaskCall {
     public static final class Result {
         /** notify/taobaoLife 回告成功 */
         public boolean success;
-        /** 失败原因（无 targetUrl / 无 sceneCode / 无 token / notify 失败等） */
+        /** 失败原因（无 targetUrl / 淘宝生活缺参数 / 无 token / notify 失败等） */
         public String reason;
         /** 本次用的 sceneCode（只从 URL 取，0.1868③删掉字段兜底） */
         public String sceneCode;
@@ -448,14 +448,20 @@ public class HandleTaskCall {
      * token 为空调 queryCallAppSchema("ORCHARD") 兜底——XR 全文 0 次出现这两步，
      * 兜底会编造出 XR 从不发出的 taobaoLifeFinish('FUGUO','SYSTEM_SWITCH',token) 调用
      *（去淘宝农场得肥料 58298 就是这么被编造的；XR 在两轮里都把它留在 TODO）。
+     * 0.1913：补上 sceneCode 必查（照 helper [0] off 197–205，三者缺一即失败、
+     * 不发请求）。之前只查 token/taskType，因为调用方保证 sceneCode 非空
+     *（completeBrowseTask 在空时已提前返回）；本版空 sceneCode 也按 XR [1]
+     * 路由进 helper，这里必须补查，否则会对 URL 有 token+taskType 但无 sceneCode
+     * 的任务发出 XR 从不发的 taobaoLifeFinish 调用。
      */
     private static Result tryTaobaoLife(String targetUrl, String sceneCode, Result r) {
         r.taobaoLife = true;
         String token = tokenFromUrl(targetUrl);
         String taskType = taskTypeFromUrl(targetUrl);
-        if (token == null || token.isEmpty() || taskType == null || taskType.isEmpty()) {
+        if (token == null || token.isEmpty() || taskType == null || taskType.isEmpty()
+                || sceneCode == null || sceneCode.isEmpty()) {
             r.success = false;
-            r.reason = "淘宝生活缺 token/taskType";
+            r.reason = "淘宝生活缺 " + missingTaobaoLifeParts(token, taskType, sceneCode);
             return r;
         }
         String resp = taobaoLifeFinish(sceneCode, taskType, token);
@@ -466,13 +472,40 @@ public class HandleTaskCall {
         return r;
     }
 
+    /** 0.1913：tryTaobaoLife 失败原因按实际缺失项拼（SGBHSD → token/taskType/sceneCode）。 */
+    private static String missingTaobaoLifeParts(String token, String taskType, String sceneCode) {
+        StringBuilder missing = new StringBuilder();
+        if (token == null || token.isEmpty()) {
+            missing.append("token");
+        }
+        if (taskType == null || taskType.isEmpty()) {
+            if (missing.length() > 0) {
+                missing.append("/");
+            }
+            missing.append("taskType");
+        }
+        if (sceneCode == null || sceneCode.isEmpty()) {
+            if (missing.length() > 0) {
+                missing.append("/");
+            }
+            missing.append("sceneCode");
+        }
+        return missing.toString();
+    }
+
     /**
      * 对一个农场任务跑 XR 的 handleTask 链。
      * targetUrl 取法：顶层 targetUrl 为空时读 taskDisplayConfig.targetUrl（0.1863 实证）。
      * sceneCode 取法：只从 URL 取（iepTaskSceneCode→sceneCode→third_scene_code，
      * 外层没有就递归解析嵌套 url，0.1868③）；URL 里找不到时不再回落到任务 sceneCode 字段
-     *（字段值 ANTFARM_ORCHARD_TASK_V2 会误进淘宝生活路，0.1868③删掉该兜底），直接返回失败，
-     * 调用方记 🔗 行（带原因）后走原有流程。
+     *（字段值 ANTFARM_ORCHARD_TASK_V2 是任务自己的场景码，但 XR 从不读任务字段，
+     * 0.1868③删掉该兜底；0.1913 维持——字段兜底会对 URL 有 token+taskType 但无
+     * sceneCode 的任务发出 XR 从不发的 taobaoLifeFinish 调用）。
+     * 0.1913：URL 里无 sceneCode 时不再提前返回「无 sceneCode」，改按 XR [1]
+     *（AlipayThirdJumpTask.js fn [1] off 68–89）走淘宝 helper [0] 再定：
+     * helper 的 token/sceneCode/taskType 全从 URL 取、缺一即失败、不发请求
+     *（见 tryTaobaoLife）。SGBHSD 的 URL 三者全无，故仍失败，但失败原因是
+     * XR 流内的真实原因，不再是 mod 自造的提前返回。
      * 淘宝生活清单内 → taobaoLifeFinish（token/taskType 全从 URL 取，缺一即失败，不发请求，
      * 0.1890 删掉 0.1868 的两步自创兜底）；清单外 → queryCallAppSchema(sceneCode) 取 token
      * → notifyAlipayTaskFinish。query 三路失败（无响应/无 token/notify 失败）时按 XR [1]
@@ -496,9 +529,10 @@ public class HandleTaskCall {
             String sceneCode = sceneCodeFromUrl(targetUrl);
             r.sceneCode = sceneCode == null ? "" : sceneCode;
             if (sceneCode == null || sceneCode.isEmpty()) {
-                r.success = false;
-                r.reason = "无 sceneCode";
-                return r;
+                // 0.1913：按 XR [1]（AlipayThirdJumpTask.js fn [1] off 68–89），URL 里无
+                // sceneCode 时不直接失败，改走淘宝 helper [0] 再定；helper 三者缺一即
+                // 失败、不发请求（见 tryTaobaoLife）。
+                return tryTaobaoLife(targetUrl, sceneCode, r);
             }
             if (isTaobaoLifeScene(sceneCode)) {
                 return tryTaobaoLife(targetUrl, sceneCode, r);
