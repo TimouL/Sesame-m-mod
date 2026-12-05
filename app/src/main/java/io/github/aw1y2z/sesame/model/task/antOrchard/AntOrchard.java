@@ -211,6 +211,11 @@ public class AntOrchard extends ModelTask {
     private static int treeTotalValue = 0;
     private static int treeSeedValueNum = -1;
     private static boolean treeHasSeed = false;
+    /** 0.1908：真有树 = seedStage 里 seedName 非空。没种树时服务端照样返回空 seedStage {}，
+     * treeHasSeed（seedStage != null 即 true）会误判为 true，是 0.1907 门失效的根因，
+     * 所以施肥门改查本字段；treeHasSeed 本身不动（runSeedLifecycle :2639 与自动换种
+     * 守卫 :2818 还读它，重定义会连带改生命周期行为）。 */
+    private static boolean treeSeedPlanted = false;
     /** 队伍状态（G5 db，见 computeTeamPresence）： */
     private static boolean teamInTeam = false;
     /** D 门（XR db 的 isLeader 字段，实为「本人在不在这棵树上」）：teamMembers 非数组时恒真。 */
@@ -2483,6 +2488,7 @@ public class AntOrchard extends ModelTask {
         treeTotalValue = 0;
         treeSeedValueNum = -1;
         treeHasSeed = false;
+        treeSeedPlanted = false;
         teamInTeam = false;
         teamD = true;
         teamMemberCount = 0;
@@ -2505,6 +2511,8 @@ public class AntOrchard extends ModelTask {
                 if (seedStage != null) {
                     treeHasSeed = true;
                     treeSeedName = seedStage.optString("seedName", "");
+                    // 0.1908：空 seedStage {} 时 seedName 为空 → 未种植（见 treeSeedPlanted 注释）。
+                    treeSeedPlanted = !treeSeedName.isEmpty();
                     treeSeedSubTitle = seedStage.optString("seedSubTitle", "");
                     treeStageLevel = seedStage.optInt("stageLevel", 0);
                     if (seedStage.has("totalValue")) {
@@ -3428,17 +3436,18 @@ public class AntOrchard extends ModelTask {
         try {
             switch (scene) {
                 case main:
-                    // 0.1907：树状态门——没种树或树已成熟待收获时不施肥。快照来自本轮
-                    // checkOrchardOpen 的 handleTaobaoData（parseTaobaoDataSnapshot），
-                    // 只拦 main（yeb 仍走 handleEnableScenes 的 NOT_PLANTED 移除）。
-                    // treeReplantedThisRound 豁免 canExchange 腿：收获后刚种下时快照还是
-                    // 旧树的 canExchange=true，拦了会漏掉新树首轮施肥。
-                    // 门放在 orchardSyncIndex() 之前：无树轮直接省一次 RPC，也省掉 ap 的
-                    // H14 失败 + tb 的盲目浇水（12-05 无树轮 ap 全 H14、tb 照收 3899 次）。
-                    if (!treeHasSeed) {
+                    // 0.1908：树状态门改查 treeSeedPlanted（seedName 非空才算有树）。
+                    // 0.1907 查 treeHasSeed（seedStage != null 即 true），但没种树时
+                    // 服务端照样返回空 seedStage {}，门一次都没拦住（0.1907 验证轮仍浇
+                    // 400 次 tb）。treeHasSeed 定义不动（runSeedLifecycle 与自动换种
+                    // 守卫还读它）。
+                    if (!treeSeedPlanted) {
                         logSpreadTreeGate("无树跳过[main]#未种植");
                         return false;
                     }
+                    // canExchange 腿：treeReplantedThisRound 豁免——收获后刚种下时快照还是
+                    // 旧树的 canExchange=true，拦了会漏掉新树首轮施肥。门在 orchardSyncIndex()
+                    // 之前：无树轮直接省一次 RPC，也省掉 ap 的 H14 失败 + tb 的盲目浇水。
                     if (treeCanExchange && !treeReplantedThisRound) {
                         logSpreadTreeGate("待收获跳过[main]#可兑换[" + treeSeedName + "]");
                         return false;
