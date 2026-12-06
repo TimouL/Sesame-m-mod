@@ -3364,7 +3364,7 @@ public class AntOrchard extends ModelTask {
      * 0.1912 P0-6：XR Qa [101]——兑换 watering_times_20 道具，返回可用 itemId，无则 null。
      * <p>① queryBagInfo；② itemList 找 itemCode=='watering_times_20'（[99]），有 id 则
      * 跳过兑换直查；无则 shopItemList 再找（[100]），有则 latour2 issue
-     * （strategyCode 取背包响应顶层 shopStrategyCode）取 data.outerInstanceId；
+     * （strategyCode 取背包响应顶层 shopStrategyCode）取内层 data.outerInstanceId；
      * ③ queryItem(itemId)，响应 data 为 null 即失败。任一步失败返回 null，
      * 调用方按 XR 置 item20Disabled 并改用普通批次（不拉黑、不记当日标记）。
      */
@@ -3390,7 +3390,26 @@ public class AntOrchard extends ModelTask {
                     Log.farm("农场施肥💩20次道具[兑换无响应]");
                     return null;
                 }
-                itemId = issueData.optString("outerInstanceId", null);
+                // 0.1928：issue 响应是双层结构，parseMtopData 只解一层得到
+                // {attributes, data, success}，outerInstanceId 在内层 data 里
+                // （2026-12-06 RPC 桥实测：内层字段含 outerInstanceId）。
+                // XR 的 Qa 能拿到是因为它的 Y 桥已解一层，Qa 再取一次 .data。
+                JSONObject issueInner = issueData.optJSONObject("data");
+                if (issueInner == null) {
+                    Object innerRaw = issueData.opt("data");
+                    if (innerRaw instanceof String) {
+                        try {
+                            issueInner = new JSONObject((String) innerRaw);
+                        } catch (Throwable ignored) {
+                            issueInner = null;
+                        }
+                    }
+                }
+                if (issueInner == null) {
+                    Log.farm("农场施肥💩20次道具[兑换响应无内层data]");
+                    return null;
+                }
+                itemId = issueInner.optString("outerInstanceId", null);
                 if (itemId == null || itemId.isEmpty()) {
                     Log.farm("农场施肥💩20次道具[兑换未返回outerInstanceId]");
                     return null;
