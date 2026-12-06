@@ -971,7 +971,11 @@ public class AntOrchard extends ModelTask {
     /**
      * 0.1888：处理单个 xlight 广告位（XR lb [64] 形状）：hasToday 守卫 + facade
      * 未返回卡时最多 3 次重试，成败都记 verified（今天不再碰这个广告位）。
-     * 返回领到的克数（0 = 今天已做过）；-1 无匹配卡、-2 finish 失败（均停本家族）。
+     * 返回领到的克数（0 = 今天已做过或无卡）；-1 无匹配卡、-2 finish 失败
+     * （调用方计失败、继续下一条广告）。
+     * <p>0.1927：Ca 级失败列表只按 XR 的 lb-false 语义记——入口 verifiedToday
+     * 时才 markXlightFailed；handler -1/-2 与 facade 已尝试但 0 克不再记
+     * （同一广告位一天只调一次 facade 已由 finally 的 markVerifiedToday 保证）。
      */
     private int xlightProcessAd(String spaceCode, String pageUrl, XlightAdHandler handler) {
         String marker = "xlight::" + spaceCode;
@@ -981,7 +985,6 @@ public class AntOrchard extends ModelTask {
             return 0;
         }
         int grams = 0;
-        boolean attemptedFacade = false;
         try {
             for (int attempt = 0; attempt < XLIGHT_FALLBACK_MAX_TRIES; attempt++) {
                 String resp;
@@ -991,7 +994,6 @@ public class AntOrchard extends ModelTask {
                     Log.err(TAG, "活动肥料 facade err:", t);
                     break;
                 }
-                attemptedFacade = true;
                 if (resp == null || resp.isEmpty()) {
                     // 0.1892：XR lb 的重试只针对「facade 返回 false」——空响应
                     // 也是 facade 失败，最多重试 3 次（0.1888 的立即 break 是错的）。
@@ -1013,8 +1015,10 @@ public class AntOrchard extends ModelTask {
                 }
                 int g = handler.finish(result);
                 if (g < 0) {
-                    // -1/-2：facade 217 / 无匹配卡 / finish 失败 → 记 Ca 级失败。
-                    TaskAlternative.markXlightFailed(spaceCode);
+                    // 0.1927：XR 的 lb 返回 true 不代表 facade 成功，只代表“已处理过”；
+                    // Ca 只在 lb 返回 false 时才把 K 推进 description。handler -1/-2
+                    // （无匹配卡 / finish 失败）不再记 Ca 级失败——同一广告位一天
+                    // 只调一次 facade 已由 finally 的 markVerifiedToday 保证。
                     return g;
                 }
                 grams = g;
@@ -1025,10 +1029,6 @@ public class AntOrchard extends ModelTask {
         } finally {
             // lb：循环结束后无论成败都记 verified，今天不再碰这个广告位。
             TaskAlternative.markVerifiedToday(marker);
-        }
-        // facade 调过但没拿到卡（无卡/空响应耗尽重试）→ 记 Ca 级失败。
-        if (attemptedFacade && grams <= 0) {
-            TaskAlternative.markXlightFailed(spaceCode);
         }
         return grams;
     }

@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1927" to listOf(
+        "农场活动肥料按 XR 的做法改了：以前只试 70000 和 SFLBQFDC 两个家族的广告，现在清单里所有广告都试一次；失败记录只按 XR 的规矩记，不再多记；每轮“成功几条”只算真正领到肥料的，不再把 0 克算成功。另含 0.1926 的全部内容，装 0.1927 即可"
+    ),
     "0.1925" to listOf(
         "农场小游戏上报改回简单格式：以前按 v3 签名信封上报、厂商一直报 4007，挪了个箭、农场大聪明这些游戏一直做不完；现在改回原来能用的简单格式。另含 0.1924 的全部内容，装 0.1925 即可"
     ),
