@@ -6089,11 +6089,23 @@ public class AntOrchard extends ModelTask {
             int unsmashed = egg.optInt("unsmashedGoldenEggs");
             int c = unsmashed;
             int d = limit - smashed - c;
+            boolean allEarned = false;
             if (d > 0 && gc != null) {
-                boolean allEarned = earnGoldenEggChances(gc, d);
+                allEarned = earnGoldenEggChances(gc, d);
                 if (allEarned) {
                     c += d;
                 }
+            }
+            // 0.1929：恢复老路——0.1848 的写死农场上车车 hammer（0.1898 删调用，0.1925 只修了
+            // 格式没恢复）。遍历（XR Da/mb/nb）先跑；没赚满时用老路补足剩余 d 个机会：
+            // GameTask.Orchard_ncscc.report("农场", d)，每机会 3 次上报（requestsPerEgg=2+1 保险）。
+            // 2026-12-06 22:33–22:35 RPC 桥实测：taskInfoList 为空仍记账，3 次→+1、46 次→+17，
+            // 全 code=1。report() 是异步新线程（1–3 秒间隔），本轮重查时可能未到账，
+            // 补上的机会下轮 Da 再砸——与 0.1848 的“本轮 hammer、下轮砸”一致。
+            // mb 兜底不移植（2026-12-06 18:27 定：老路管用就只恢复老路）。
+            if (d > 0 && !allEarned) {
+                Log.i(TAG, "金蛋老路补足：遍历未赚满，hammer 上车车补 " + d + " 个机会");
+                GameTask.Orchard_ncscc.report("农场", d);
             }
             // 0.1900：砸前重查——厂商授信异步到账（0.1899：15:58:14 砸时服务端说 0 个，
             // 16:02 再查已到账 10 个；XR 间隔约 4 秒，mod 只隔 0.2 秒），假设的 c += d
