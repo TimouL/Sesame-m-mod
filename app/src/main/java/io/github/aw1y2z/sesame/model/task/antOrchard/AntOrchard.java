@@ -776,7 +776,12 @@ public class AntOrchard extends ModelTask {
                     if (jumpUrl.isEmpty()) {
                         continue;
                     }
-                    String spaceCode = HandleTaskCall.urlParam(jumpUrl, "spaceCodeFeeds");
+                    // 0.1930：jumpUrl 是双层编码，spaceCodeFeeds 藏在 percent-encoded 的 url= 参数值里，
+                    // 普通 urlParam 按顶层 & 切分永远取不到（返回 null → 广告被丢，三轮 0 收集）。
+                    // 改 urlParamDeep（钻 url/targetUrl/query 嵌套，最多 3 层；外层有 key 时行为不变）。
+                    // 实测：真实 SFLBQFDC jumpUrl 上普通 urlParam → null，urlParamDeep →
+                    // 'SFLBQFDC_FEEDS_20250221144710'。
+                    String spaceCode = HandleTaskCall.urlParamDeep(jumpUrl, "spaceCodeFeeds");
                     if (spaceCode == null || spaceCode.isEmpty() || !seen.add(spaceCode)) {
                         continue;
                     }
