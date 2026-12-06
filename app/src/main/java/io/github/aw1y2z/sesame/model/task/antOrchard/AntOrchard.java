@@ -165,21 +165,10 @@ public class AntOrchard extends ModelTask {
     private static boolean spreadShortageLoggedThisRun = false;
     private static final ArrayList<String> enableSceneList = new ArrayList<>();
 
-    /** 活动肥料（500 任务）：70000 家族（2026-12-01 11:18 分身轮次抓包实证）。 */
+    /** 活动肥料 finish 参数（70000 家族）：2026-12-01 11:18 分身轮次抓包实证。
+     * 0.1927 起只作 finish 参数映射、不再作广告过滤（D4；见 xlightFertilizerUnified）。 */
     private static final String XLIGHT_SCENE_CODE_70000 = "BABA_FARM_TASK";
     private static final String XLIGHT_TASK_TYPE_70000 = "70000";
-    private static final String XLIGHT_SPACE_CODE_70000 = "BABA_FARM_TASK_task_70000";
-    /** 500g 卡：rewardId 19300002，rewardNumber 500。 */
-    private static final int XLIGHT_REWARD_ID_500 = 19300002;
-    /** 1000g 卡：rewardId 87400006，rewardNumber 1000。 */
-    private static final int XLIGHT_REWARD_ID_1000 = 87400006;
-    /** 活动肥料（1000 任务）：SFLBQFDC 家族（2026-12-02 00:33 主应用轮次抓包实证）。 */
-    private static final String XLIGHT_SPACE_CODE_SFLBQFDC = "SFLBQFDC_FEEDS_20250221144710";
-    /** SFLBQFDC 的 finish 参数：iepTaskSceneCode 为空，iepTaskType 即 spaceCode 本身。 */
-    private static final String XLIGHT_SCENE_CODE_SFLBQFDC = "";
-    private static final String XLIGHT_TASK_TYPE_SFLBQFDC = XLIGHT_SPACE_CODE_SFLBQFDC;
-    /** SFLBQFDC 每会话 1 张卡（1000g，rewardId 19300002，与 500g 卡同 id，靠 rewardNumber 区分）。 */
-    private static final int XLIGHT_REWARD_NUMBER_1000 = 1000;
     /** 0.1888：XR Ca [67] 的 refinedOperation actionId 清单（xlight 主路，每 id 最多 2 次迭代）。 */
     private static final String[] XLIGHT_REFINED_ACTION_IDS = {
             "RECEIVE_SPREAD_MANURE_ACTIVITY_AWARD", "BABAFARM_WATER_BTN_UPGRADE", "ENTERORCHARD"};
@@ -544,21 +533,18 @@ public class AntOrchard extends ModelTask {
 
             // 0.1902 P0-2：Ca [67] taskInfo 分支——广告清单里的任务型广告当场做掉
             // （XR ra 顺序里 Ca 在 xlight 拿卡之前；mod 的 Ca 任务分支与
-            // xlightFertilizer / xlightFertilizer1000 各自独立，0.1924 已拿掉
-            // 它俩的方法级 verifiedToday 入口守卫；与主清单同一 orchardListTask
-            // 开关，无新增开关）。
+            // xlightFertilizerUnified 各自独立，0.1927 起两方法合并为统一执行器；
+            // 与主清单同一 orchardListTask 开关，无新增开关）。
             if (orchardListTask.getValue()) {
                 executeXlightTaskInfoTasks();
             }
 
-            // 活动肥料（500 任务）：xlight 拿肥料，每会话三张卡全 finish
-            if (activityFertilizer.getValue()) {
-                xlightFertilizer();
-            }
-
-            // 活动肥料（1000 任务）：SFLBQFDC 家族，每会话一张 1000g 卡
-            if (activityFertilizer1000.getValue()) {
-                xlightFertilizer1000();
+            // 活动肥料（500/1000 任务）：0.1927 起统一 Ca 形执行器——refinedOperation
+            // 返回的所有无 taskInfo 广告各试一次，按面额 finish 回来的卡；XR 的 Ca
+            // 是单一执行器、无按家族分的开关，mod 的 500/1000 两个开关现为联合门控
+            //（任一开即跑、都关才跳过）。
+            if (activityFertilizer.getValue() || activityFertilizer1000.getValue()) {
+                xlightFertilizerUnified();
             }
 
             // 丰收扩展：interaction.create(BABA_FARM_EXPAND_FEEDS) → finish，每次 1000g，每天 5 次
@@ -611,136 +597,115 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
-     * 活动肥料（500 任务）：xlight facade + interaction.finish，纯 RPC，无 UI。
-     * 每会话 3 张卡（500g×2 + 1000g×1）全 finish；1000g 遇 600 频控不停止，
-     * 循环只在 facade 不再返回 playingBizId/出错、或 500g 的 finish 开始失败时停。
-     * 日志：每轮只打一条汇总（500g×N，1000g×M，共 Xg），中间过程不逐会话、逐卡打。
+     * 活动肥料（500/1000 任务）：统一 Ca 形执行器，xlight facade + interaction.finish，纯 RPC，无 UI。
+     * <p>0.1927（D4，去家族过滤）：XR 的 Ca [67] 对 refinedOperation 返回的每条无 taskInfo
+     * 广告都取 spaceCodeFeeds 调 lb，spaceCode 无关；mod 原来的两方法只认 70000 / SFLBQFDC
+     * 两个家族、其余全部跳过，且清单外直调家族 spaceCode 兜底（mod 自加，XR 的 Ca 只遍历
+     * 清单里的广告）。本方法一次拉清单（3 actionId × 2 迭代 = 6 次 refinedOperation，
+     * 与 XR 一轮 6 次一致），对所有无 taskInfo 广告各试一次，按面额 finish 回来的卡。
+     * <p>finish 参数只映射、不决定试不试：70000 家族用实证过的 (BABA_FARM_TASK, "70000")；
+     * 其余用 XR lb(K, "", K) 的形状（sceneCode 空、taskType 即 spaceCode 本身），
+     * SFLBQFDC 的实证值正是这一形状。
+     * <p>计数口径（0.1927 变化 3）：成功只计 grams &gt; 0 的广告；grams == 0（已做过或无卡）
+     * 既不算成功也不算失败。
+     * 日志：每轮只打一条汇总（本轮广告 N 条，成功 S 条，失败 F 条）+ 有克数时一条得奖行，
+     * 中间过程不逐会话打。
      */
-    /**
-     * 活动肥料（500/1000 任务）：70000 家族，xlight facade + interaction.finish，纯 RPC，无 UI。
-     * 每会话 3 张卡（500g×2 + 1000g×1，同一 playingBizId）；500g 必须 finish 成功，
-     * 1000g 顺带（失败不记、不停）。
-     * <p>0.1888：主路改 XR Ca [67] + lb [64]——refinedOperation 拉服务端广告清单 →
-     * 逐个广告位 facade（jumpUrl 作 pageUrl）+ finish；每广告位 hasToday 守卫、
-     * facade 失败最多 3 次，成败都记 verified；清单里没取到 70000 广告时才直调
-     * 一次 facade 兜底。不再 100 次循环直调 facade。
-     * 日志：每轮只打一条汇总（500g×N，1000g×M，共 Xg），中间过程不逐会话打。
-     */
-    private void xlightFertilizer() {
-        // 0.1924：拿掉 0.1889 的方法级 verifiedToday 守卫。XR 的 lb hasToday
-        // 是按广告位（spaceCodeFeeds）记的，70000 家族一天约 50 次；方法级
-        // 标记跑一次就当今天做完，粒度错了（12-05 分身：00:35 跑 1 次拿
-        // 1000g，之后 60 多轮全被“今天已做完”堵死）。每轮都跑，单广告位
-        // 的去重由 xlightProcessAd 里的 "xlight::"+spaceCode 守卫负责。
-        final int[] count500 = {0};
-        final int[] count1000 = {0};
+    private void xlightFertilizerUnified() {
+        // 0.1927：500/1000 两方法合并。单广告位去重由 xlightProcessAd 里的
+        // "xlight::"+spaceCode 守卫负责（XR lb 的 hasToday）；Ca 级失败列表
+        // 由 isXlightFailed / markXlightFailed 管（XR Ca 的 description）。
+        final LinkedHashMap<Integer, Integer> denomCount = new LinkedHashMap<>();
         String stopReason = null;
         // 0.1892：广告计数（修完要能说清一轮里 facade 调了几次、每条广告
         // 什么结果、为什么停）。adsTried = 调过 xlightProcessAd 的条数；
-        // adsFailed = 返回 -1/-2 的条数。放 try 外，汇总日志在 try 外也要用。
+        // adsFailed = 返回 -1/-2 的条数；adsSucceeded = 真正 finish 到卡
+        // （grams > 0）的条数。放 try 外，汇总日志在 try 外也要用。
         int adsTried = 0;
+        int adsSucceeded = 0;
         int adsFailed = 0;
         try {
             List<String[]> ads = new ArrayList<>();
             for (String actionId : XLIGHT_REFINED_ACTION_IDS) {
                 ads.addAll(xlightAdsViaRefinedOperation(actionId));
             }
-            XlightAdHandler handler70000 = result -> {
-                List<JSONObject> cards500 = new ArrayList<>();
-                List<JSONObject> cards1000 = new ArrayList<>();
-                for (JSONObject card : result.cards) {
-                    int rewardId = card.optInt("rewardId", 0);
-                    int rewardNumber = card.optInt("rewardNumber", 0);
-                    if (rewardId == XLIGHT_REWARD_ID_500 && rewardNumber == 500) {
-                        cards500.add(card);
-                    } else if (rewardId == XLIGHT_REWARD_ID_1000 && rewardNumber == 1000) {
-                        cards1000.add(card);
-                    }
-                }
-                if (cards500.isEmpty()) {
-                    // 0.1892：先 finish 同一响应里的 1000g 卡再返回 -1（不丢卡；
-                    // XR 的桥内部 finish 全部卡片，不因缺 500g 而丢 1000g）。
-                    // count1000 照计，totalGrams 按计数器算，不受 -1 返回值影响。
-                    for (JSONObject card : cards1000) {
-                        if (finishXlightCard(card, result.playingBizId, XLIGHT_SCENE_CODE_70000, XLIGHT_TASK_TYPE_70000, false)) {
-                            count1000[0]++;
-                        }
-                    }
-                    return -1; // 本轮无 500g 卡
-                }
-                int grams = 0;
-                for (JSONObject card : cards500) {
-                    if (!finishXlightCard(card, result.playingBizId, XLIGHT_SCENE_CODE_70000, XLIGHT_TASK_TYPE_70000, true)) {
-                        return -2; // 500g finish 失败，停本家族
-                    }
-                    count500[0]++;
-                    grams += 500;
-                }
-                for (JSONObject card : cards1000) {
-                    if (finishXlightCard(card, result.playingBizId, XLIGHT_SCENE_CODE_70000, XLIGHT_TASK_TYPE_70000, false)) {
-                        count1000[0]++;
-                        grams += 1000;
-                    }
-                }
-                return grams;
-            };
-            boolean any70000Ad = false;
+            Set<String> tried = new HashSet<>();
             for (String[] ad : ads) {
                 String spaceCode = ad[0];
                 String pageUrl = ad[1];
-                if (spaceCode == null || !spaceCode.contains("70000")) {
+                if (spaceCode == null || spaceCode.isEmpty() || !tried.add(spaceCode)) {
                     continue;
                 }
-                any70000Ad = true;
                 // 0.1892 D1：Ca 级失败列表（XR Ca 的 !f.includes(K)）——
                 // 今天已失败过的 spaceCode 整段跳过，连 facade 都不调。
                 if (TaskAlternative.isXlightFailed(spaceCode)) {
-                    Log.farm("活动肥料⏭️500g " + spaceCode + " Ca 级失败列表已记，今天跳过");
+                    Log.farm("活动肥料⏭️" + spaceCode + " Ca 级失败列表已记，今天跳过");
                     continue;
                 }
+                // 0.1927：finish 参数按广告映射。70000 家族用实证过的
+                // (BABA_FARM_TASK, "70000")；其余用 XR lb(K, "", K) 的形状。
+                final String finishSceneCode = spaceCode.contains("70000")
+                        ? XLIGHT_SCENE_CODE_70000 : "";
+                final String finishTaskType = spaceCode.contains("70000")
+                        ? XLIGHT_TASK_TYPE_70000 : spaceCode;
+                XlightAdHandler handler = result -> {
+                    int grams = 0;
+                    for (JSONObject card : result.cards) {
+                        int rewardNumber = card.optInt("rewardNumber", 0);
+                        if (rewardNumber <= 0) {
+                            continue; // 非肥料卡不 finish
+                        }
+                        if (!finishXlightCard(card, result.playingBizId, finishSceneCode, finishTaskType, true)) {
+                            return -2; // finish 失败，停本条广告
+                        }
+                        grams += rewardNumber;
+                        denomCount.merge(rewardNumber, 1, Integer::sum);
+                    }
+                    return grams == 0 ? -1 : grams; // 一张都没 finish 到 → -1
+                };
                 adsTried++;
-                int grams = xlightProcessAd(spaceCode, pageUrl, handler70000);
-                if (grams == -1) {
-                    stopReason = "本轮无 500g 卡";
+                int grams = xlightProcessAd(spaceCode, pageUrl, handler);
+                if (grams > 0) {
+                    adsSucceeded++;
+                } else if (grams == -1) {
+                    stopReason = "本轮无匹配卡";
                     adsFailed++;
                     // 0.1892 D2：XR 的 Ca 是单条广告失败只记 description 并
                     // continue 下一条（只有整轮迭代什么都没成功才停）；旧的
                     // break 会丢掉后面有卡的广告。
                     continue;
-                }
-                if (grams == -2) {
-                    stopReason = "500g finish 失败";
+                } else if (grams == -2) {
+                    stopReason = "finish 失败";
                     adsFailed++;
                     continue;
                 }
+                // grams == 0：今天已做过或无卡，不算成功也不算失败（0.1927）。
                 TimeUtil.sleep(1000);
             }
-            // 兜底：清单里没取到 70000 广告时，直调一次 facade（旧路，同样守卫）
-            if (!any70000Ad) {
-                // 0.1892 D1：兜底同样先查 Ca 级失败列表。
-                if (!TaskAlternative.isXlightFailed(XLIGHT_SPACE_CODE_70000)) {
-                    adsTried++;
-                    int grams = xlightProcessAd(XLIGHT_SPACE_CODE_70000, null, handler70000);
-                    if (grams == -1) {
-                        stopReason = "本轮无 500g 卡";
-                        adsFailed++;
-                    } else if (grams == -2) {
-                        stopReason = "500g finish 失败";
-                        adsFailed++;
-                    }
-                } else {
-                    Log.farm("活动肥料⏭️500g " + XLIGHT_SPACE_CODE_70000 + " Ca 级失败列表已记，今天跳过");
-                }
-            }
+            // 0.1927：删清单外直调家族 spaceCode 的 fallback（mod 自加；
+            // XR 的 Ca 只遍历清单里的广告，且它产出克数无实证）。
         } catch (Throwable t) {
-            Log.err(TAG, "xlightFertilizer err:", t);
+            Log.err(TAG, "xlightFertilizerUnified err:", t);
         }
-        int totalGrams = count500[0] * 500 + count1000[0] * 1000;
-        // 0.1892：汇总里写清本轮广告条数与成败（facade 调用次数 = adsTried，
-        // 每条广告的结果见上方逐条日志；停的原因见 stopReason）。
-        Log.farm("活动肥料📊500g 本轮广告 " + adsTried + " 条，成功 " + (adsTried - adsFailed) + " 条，失败 " + adsFailed + " 条");
+        int totalGrams = 0;
+        for (Map.Entry<Integer, Integer> e : denomCount.entrySet()) {
+            totalGrams += e.getKey() * e.getValue();
+        }
+        // 0.1927：汇总里“成功”只计真正 finish 到卡的（grams > 0）；
+        // early-return 0 不算成功（02:32 轮 0 克报“成功 1 条”是错的）。
+        Log.farm("活动肥料📊本轮广告 " + adsTried + " 条，成功 " + adsSucceeded + " 条，失败 " + adsFailed + " 条");
         if (totalGrams > 0) {
-            Log.farm("活动肥料🎖️500g ×" + count500[0] + "，1000g ×" + count1000[0] + "，共 " + totalGrams + "g");
+            StringBuilder sb = new StringBuilder("活动肥料🎖️");
+            boolean first = true;
+            for (Map.Entry<Integer, Integer> e : denomCount.entrySet()) {
+                if (!first) {
+                    sb.append("，");
+                }
+                first = false;
+                sb.append(e.getKey()).append("g ×").append(e.getValue());
+            }
+            sb.append("，共 ").append(totalGrams).append("g");
+            Log.farm(sb.toString());
             // 0.1885：活动肥料按方法调用计 1 个任务（不按卡数计），肥料进本轮汇总。
             roundManure += totalGrams;
             roundTasks++;
@@ -748,9 +713,9 @@ public class AntOrchard extends ModelTask {
         } else if (stopReason != null) {
             Log.farm("活动肥料⏭️本轮未领到肥料（" + stopReason + "）");
         }
-        // 0.1924：末尾不再 markVerifiedToday（见方法头注释）。单广告位的
-        // verified 由 xlightProcessAd 内部记（"xlight::"+spaceCode），粒度
-        // 与 XR lb 一致；Ca 级失败列表仍由 isXlightFailed / markXlightFailed 管。
+        // 0.1924：末尾不再 markVerifiedToday。单广告位的 verified 由
+        // xlightProcessAd 内部记（"xlight::"+spaceCode），粒度与 XR lb 一致；
+        // Ca 级失败列表仍由 isXlightFailed / markXlightFailed 管。
     }
 
     /** 单广告的卡片处理：对一次 facade 返回做 finish。返回领到的克数；-1 无匹配卡，-2 finish 失败（均停本家族）。 */
@@ -957,8 +922,7 @@ public class AntOrchard extends ModelTask {
      * 失败：从 pendingVerifyTasks / gameReportedThisRound 里摘掉——这些任务从不
      * 在主清单出现，verifyDetailed 会把“不在列表”当成已完成而误确认；失败在 XR
      * 里就是什么也不做（不拉黑、不待核对），下轮清单里还在就再试。
-     * <p>不经过 xlightFertilizer / xlightFertilizer1000 的 70000/SFLBQFDC
-     * verifiedToday 入口守卫——XR 的 Ca 没有整方法守卫，任务分支每轮都跑。
+     * <p>不经过 xlightFertilizerUnified 的入口守卫——XR 的 Ca 没有整方法守卫，任务分支每轮都跑。
      */
     private void executeXlightTaskInfoTasks() {
         try {
@@ -1084,109 +1048,6 @@ public class AntOrchard extends ModelTask {
             }
             return false;
         }
-    }
-
-    /**
-     * 活动肥料（1000 任务）：SFLBQFDC 家族，xlight facade + interaction.finish，纯 RPC，无 UI。
-     * 每会话 1 张卡（1000g，rewardId 19300002 与 500g 卡同 id，靠 rewardNumber 区分）；
-     * finish 成功即计 1 次。循环只在 facade 不再返回 playingBizId/卡片、卡片不是 1000g、
-     * 或 finish 失败时停。
-     * 日志：每轮只打一条汇总（1000g×N，共 Xg），中间过程不逐会话打。
-     */
-    /**
-     * 活动肥料（1000 任务）：SFLBQFDC 家族，xlight facade + interaction.finish，纯 RPC，无 UI。
-     * 每会话 1 张卡（1000g，rewardId 19300002 与 500g 卡同 id，靠 rewardNumber 区分）；
-     * finish 成功即计 1 次。
-     * <p>0.1888：同 xlightFertilizer，主路改 refinedOperation → facade，每广告位
-     * hasToday 守卫 + facade 失败最多 3 次；清单里没取到 SFLBQFDC 广告时才直调
-     * 一次 facade 兜底。不再 60 次循环直调 facade。
-     * 日志：每轮只打一条汇总（1000g×N，共 Xg），中间过程不逐会话打。
-     */
-    private void xlightFertilizer1000() {
-        // 0.1924：拿掉 0.1889 的方法级 verifiedToday 守卫，同 xlightFertilizer
-        // （粒度错：方法级标记跑一次就当今天做完；XR lb 是按广告位记）。
-        final int[] count1000 = {0};
-        String stopReason = null;
-        // 0.1892：同 xlightFertilizer，广告计数（放 try 外，汇总日志在 try 外也要用）。
-        int adsTried = 0;
-        int adsFailed = 0;
-        try {
-            List<String[]> ads = new ArrayList<>();
-            for (String actionId : XLIGHT_REFINED_ACTION_IDS) {
-                ads.addAll(xlightAdsViaRefinedOperation(actionId));
-            }
-            XlightAdHandler handler1000 = result -> {
-                JSONObject card = result.cards.get(0);
-                if (card.optInt("rewardNumber", 0) != XLIGHT_REWARD_NUMBER_1000) {
-                    return -1; // 卡片不是 1000g，停本家族
-                }
-                if (!finishXlightCard(card, result.playingBizId, XLIGHT_SCENE_CODE_SFLBQFDC, XLIGHT_TASK_TYPE_SFLBQFDC, true)) {
-                    return -2; // 1000g finish 失败，停本家族
-                }
-                count1000[0]++;
-                return 1000;
-            };
-            boolean anySflbqfdcAd = false;
-            for (String[] ad : ads) {
-                String spaceCode = ad[0];
-                String pageUrl = ad[1];
-                if (spaceCode == null || !spaceCode.startsWith("SFLBQFDC")) {
-                    continue;
-                }
-                anySflbqfdcAd = true;
-                // 0.1892 D1：Ca 级失败列表（XR Ca 的 !f.includes(K)）。
-                if (TaskAlternative.isXlightFailed(spaceCode)) {
-                    Log.farm("活动肥料1000⏭️1000g " + spaceCode + " Ca 级失败列表已记，今天跳过");
-                    continue;
-                }
-                adsTried++;
-                int grams = xlightProcessAd(spaceCode, pageUrl, handler1000);
-                if (grams == -1) {
-                    stopReason = "卡片不是 1000g";
-                    adsFailed++;
-                    // 0.1892 D2：同 xlightFertilizer，单条失败 continue 下一条。
-                    continue;
-                }
-                if (grams == -2) {
-                    stopReason = "1000g finish 失败";
-                    adsFailed++;
-                    continue;
-                }
-                TimeUtil.sleep(1000);
-            }
-            // 兜底：清单里没取到 SFLBQFDC 广告时，直调一次 facade（旧路，同样守卫）
-            if (!anySflbqfdcAd) {
-                // 0.1892 D1：兜底同样先查 Ca 级失败列表。
-                if (!TaskAlternative.isXlightFailed(XLIGHT_SPACE_CODE_SFLBQFDC)) {
-                    adsTried++;
-                    int grams = xlightProcessAd(XLIGHT_SPACE_CODE_SFLBQFDC, null, handler1000);
-                    if (grams == -1) {
-                        stopReason = "卡片不是 1000g";
-                        adsFailed++;
-                    } else if (grams == -2) {
-                        stopReason = "1000g finish 失败";
-                        adsFailed++;
-                    }
-                } else {
-                    Log.farm("活动肥料1000⏭️1000g " + XLIGHT_SPACE_CODE_SFLBQFDC + " Ca 级失败列表已记，今天跳过");
-                }
-            }
-        } catch (Throwable t) {
-            Log.err(TAG, "xlightFertilizer1000 err:", t);
-        }
-        int totalGrams = count1000[0] * 1000;
-        // 0.1892：汇总里写清本轮广告条数与成败（同 xlightFertilizer）。
-        Log.farm("活动肥料📊1000g 本轮广告 " + adsTried + " 条，成功 " + (adsTried - adsFailed) + " 条，失败 " + adsFailed + " 条");
-        if (totalGrams > 0) {
-            Log.farm("活动肥料🎖️1000g ×" + count1000[0] + "，共 " + totalGrams + "g");
-            // 0.1885：同 xlightFertilizer，按方法调用计 1 个任务。
-            roundManure += totalGrams;
-            roundTasks++;
-            roundSuccess++;
-        } else if (stopReason != null) {
-            Log.farm("活动肥料1000⏭️本轮未领到肥料（" + stopReason + "）");
-        }
-        // 0.1924：末尾不再 markVerifiedToday，同 xlightFertilizer。
     }
 
     /**
