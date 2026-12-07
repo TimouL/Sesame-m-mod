@@ -1401,7 +1401,7 @@ public class AntOrchard extends ModelTask {
      * XR qa [108] 的 Ab 段：抽奖本体（0.1918 P0-11 按 Ab [112] 重写）。
      * drawSync（Z(sceneCode)+activityId）取 blance → 每批 min(10, blance)
      * 调 batchDrawantorchard 直至 blance 为 0，响应失败即停 → 每批聚合
-     * drawResultList（[111] 的 key_star_value 汇总）并记抽奖行 →
+     * drawResultList（XR 实显 `key*value` 汇总）并记抽奖行 →
      * ANTIEP_PROP / PROMOKERNEL 类奖品发抽中通知。
      * 不再单抽、不再为取 drawAsset 重调 enterDrawActivity、不再每抽 sleep。
      */
@@ -1468,13 +1468,13 @@ public class AntOrchard extends ModelTask {
                         NotificationUtil.notifyReward("农场抽抽乐🎰️抽中了[" + key + "]", "");
                     }
                 }
-                // ③c 汇总行（[111]：key_star_value，顿号 join）+ 本批日志
+                // ③c 汇总行（XR 实显 `key*value`，顿号 join）+ 本批日志
                 StringBuilder summary = new StringBuilder();
                 for (java.util.Map.Entry<String, Long> e : agg.entrySet()) {
                     if (summary.length() > 0) {
                         summary.append("、");
                     }
-                    summary.append(e.getKey()).append("_star_").append(e.getValue());
+                    summary.append(e.getKey()).append("*").append(e.getValue());
                 }
                 Log.farm("农场抽抽乐🎰️[" + drawScenename + "]抽奖" + times + "次[" + summary + "]");
                 // ④ 从本批 batchDraw 响应重算 times
