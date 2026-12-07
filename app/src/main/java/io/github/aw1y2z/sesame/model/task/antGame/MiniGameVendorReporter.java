@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -83,7 +84,9 @@ import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
  *
  * <p>已实现协议的 SDK 族：haligame、dianwanshidai、cpchxapi、yyxxgame、nebula737、hnycgames、
  * dianli100、d3games、flysheeep、tomato、aslk2018、raiyantway、flourish、devourad、microfun、qufang、
- * qmhd87、lumosfun、mmhygame、trueplay、igame58、soulgame、qxygame；
+ * qmhd87、lumosfun、mmhygame、trueplay、igame58、soulgame、qxygame、aidalan、beautifulgarden、
+ * cdwaterbear、jingyou、landintheair、manyoukeji2024、modyoo、moxigame、moyangmoyang、
+ * nhyhtaobao、oneMoxigame、server8haligame、tgpax、ultralisk、yigomob、yoqu、zuiqiangyingyu；
  * 族内差异参数（{@code bgid / gcid / oid / appKey}）从 {@link MiniGameTaskTable} 取；
  * d3games 其余游戏的密钥虽有静态表但算法只验证过森林环游记，暂不启用；
  * qmhd87 请求体按 GameTask.js 使用 eData 整包加密，请求头按 {@code Sa/W} 补 accept/lang/plat。
@@ -137,15 +140,20 @@ public final class MiniGameVendorReporter {
      * <p>其余已实现厂商（GameTask.js 适配器 key → mod Vendor → login/submit builder 编号）：
      * <ul>
      *     <li>tomato → TOMATO：登录 119/120/121/122，上报 123/124/125</li>
-     *     <li>jingyou →（21 款表，见 GameCenterMiniGameReporter）：登录 138/139/140，上报 141/142/143</li>
+     *     <li>jingyou → JINGYOU：登录 [150] init 体 + [151] 取 device_id + [152] 登录体 +
+     *         [153] 严格判定 + [154] 会话组装，上报 [155] 体 + [156] Bearer 头 + [157] code===0。
+     *         旧注释写的 138/139/140、141/142/143 是 cpool 下标不是打印号，且漏了 init 的
+     *         cpool 136/137（→ [150]/[151]）；函数号以 map_fclosure.py 对 .bin 算映射为准。</li>
      *     <li>soulgame → SOULGAME：登录 150/149/151，上报 152/153</li>
      *     <li>h5i13yx →（21 款表）：登录 154/155/156，上报 157/158</li>
      *     <li>nebula737 → NEBULA：登录 161/162，上报 163/164</li>
      *     <li>igame58 / aaIgame58 → IGAME58：登录 166/165/167（aaIgame58：172/173/174），上报 168/169/170（aaIgame58：175/176/177）</li>
      *     <li>microfun → MICROFUN：登录 178/179，上报 180/181/182</li>
      *     <li>qxygame → QXYGAME：登录 184，上报 186</li>
-     *     <li>cdwaterbear →（未实现，CPCHX 族内）：登录 187/188，上报 189/190</li>
-     *     <li>ultralisk →（21 款表）：登录 191/192，上报 193/194/195</li>
+     *     <li>cdwaterbear → CDWATERBEAR：登录 [199]/[200]，上报 [201]/[202]（上报无 extractor，
+     *         useRawBody=true，收到非空响应即成功）</li>
+     *     <li>ultralisk → ULTRALISK：登录 [203]/[204]，上报 [205]/[206]/[207]（上报头 [206] 为
+     *         表单 content-type、体仍为 JSON 文本；成功判定 code===1）</li>
      *     <li>lumosfun → LUMOSFUN：登录 198/199，上报 200/201</li>
      *     <li>raiyantway → RAYIANTWAY：登录 204/205，上报 206/207/208</li>
      *     <li>dianwanshidai → DIANWANSHIDAI：登录 [218]/[219]，上报 [220]/[221]，请求头 [217]</li>
@@ -164,6 +172,35 @@ public final class MiniGameVendorReporter {
      *     <li>flysheeep → FLYSHEEP：登录 247/248，上报 249/250</li>
      *     <li>wanzhushipin → XWZ：登录 execute 394，上报 execute 395</li>
      *     <li>qmhd87 → QMHD87：登录 381/383/382/384/380，上报 385/387/386/388</li>
+     *     <li>aidalan → AIDALAN：登录 execute [112]，上报 execute [113]
+     *         （签名 ra [30]、上报体 U [31]、上报 sa [33]；注册表 cpool 90/91）</li>
+     *     <li>beautifulgarden → BEAUTIFULGARDEN：登录 [236]/[237]，上报 [238]/[239]</li>
+     *     <li>landintheair → LANDINTHEAIR：登录 [232]/[233]，上报 [234]/[235]（登录 GET，
+     *         取标识 errCode===0 → data.openId；上报体 actionChannel；成功判定 data.code==="10000"）</li>
+     *     <li>manyoukeji2024 → MANYOUKEJI2024：登录 buildData/extractor [372]/[373]、
+     *         [374]/[375]，上报 buildHeader/buildData/extractor [376]/[377]/[378]，
+     *         签名器 createSign [370]，请求头 [371]（注册表 cpool 367–375）</li>
+     *     <li>modyoo（动物叠高高）：{@code game/user/login} POST 换 {@code openId + token} →
+     *         {@code game/user/report} POST 上报，头 {@code kz-platform: ALIPAY_MINI_GAME} 与
+     *         {@code kz-token}，成功判定为响应体非空</li>
+     *     <li>moxigame → MOXIGAME：登录 [259]/[260]，上报 [261]/[262]；
+     *         登录体含自增 reqIdx 与 targetServer='onlineB'</li>
+     *     <li>moyangmoyang（森林改造计划）：无服务端登录，直接带支付宝用户 id →
+     *         {@code alipay/reportData.php} POST 上报，成功判定为响应体非空</li>
+     *     <li>nhyhtaobao（女孩与海）：{@code /login} GET 换 {@code openid} →
+     *         {@code gameactionsubmit.php} GET 上报，无动作码，上报体只有
+     *         {@code alipay_user_id + action_finish_channel}，成功判定为响应体非空</li>
+     *     <li>oneMoxigame → ONEMOXIGAME：登录 [240]/[241]/[242]/[243]，
+     *         上报 [244]/[245]；两步登录，第二步 URL 不在表里（见适配器注释）</li>
+     *     <li>server8haligame → SERVER8HALIGAME：登录 [287]/[288]，上报 [289]/[290]</li>
+     *     <li>tgpax → TGPAX：登录 [227]/[228]，上报 [229]/[230]/[231]（登录体 appid/code/version，
+     *         取标识 status==="ok" → token；上报头 Authorization: &lt;token&gt;，成功判定 status==="ok"）</li>
+     *     <li>yigomob → YIGOMOB：请求头 [299]，登录 [300]/[301]，上报 [302]/[303]</li>
+     *     <li>yoqu → YOQU：厂商级请求头 [273]；登录 [274]/[275]/[276]/[277]/[278]，
+     *         上报 [279]/[280]/[281]；两步登录，第二步 useContext 复用第一步 openid；
+     *         第二步 URL 不在表里（见适配器注释）</li>
+     *     <li>zuiqiangyingyu → ZUIQIANGYINGYU：登录 [251]/[252]，上报 [253]/[254]；
+     *         登录、上报均为 GET</li>
      * </ul>
      * <p>无 GameTask.js 适配器的 mod 厂商（disassembly 全文无定义，不编造编号）：
      * bkxgame（仅放行，不实现协议）、tuyoo（只有游戏自身 biLog，无平台上报）、
@@ -173,7 +210,9 @@ public final class MiniGameVendorReporter {
         HALIGAME, DIANWANSHIDAI, YYXX, NEBULA, CPCHX, HNYC, DIANLI100, D3GAMES, TOMATO, GAMESAPI2,
         RAYIANTWAY, FLOURISH, DEVOURAD, MICROFUN, QUFANG, QMHD87, LUMOSFUN, MMHYGAME,
         TRUEPLAY, IGAME58, SOULGAME, QXYGAME, BKGAME, TUYOO, YXMNYS, MIHUANGAME, SHRYOU, FLYSHEEP,
-        XWZ
+        XWZ, AIDALAN, BEAUTIFULGARDEN, CDWATERBEAR, JINGYOU, LANDINTHEAIR, MANYOUKEJI2024,
+        MODYOO, MOXIGAME, MOYANGMOYANG, NHYHTAOBAO, ONEMOXIGAME, SERVER8HALIGAME, TGPAX,
+        ULTRALISK, YIGOMOB, YOQU, ZUIQIANGYINGYU
     }
 
     /** d3games 仅在同时具备 appKey 与 gameId 的游戏上启用。 */
@@ -287,6 +326,40 @@ public final class MiniGameVendorReporter {
         // shryou（城主别慌）：登录链为 SDK 私有加密无法构造，uid 从游戏自身流量学习，
         // 再用明文接口 docking/lewan/aliReport 补报 action_code
         SDK_VENDORS.put("shryou", Vendor.SHRYOU);
+        // aidalan（爱打蓝，西游除妖）：虚拟码 → thirdOpenAuthorize 取 open_id → gameAction 上报
+        SDK_VENDORS.put("aidalan", Vendor.AIDALAN);
+        // beautifulgarden（农场萌小院）：POST JSON 登录换 {gameId, token} → POST JSON 上报（XR [236]–[239]）
+        SDK_VENDORS.put("beautifulgarden", Vendor.BEAUTIFULGARDEN);
+        // cdwaterbear（成语状元/躺平植物战僵尸/超凡打螺丝）：createaccount 换 jwt → alipayIncrementGameAction 上报（XR [199]–[202]）
+        SDK_VENDORS.put("cdwaterbear", Vendor.CDWATERBEAR);
+        // jingyou（悠悠：小鸡方块拼图、解压俄罗斯方块）：init→platform/login 两步 + action_report（XR [150]–[157]）
+        SDK_VENDORS.put("jingyou", Vendor.JINGYOU);
+        // landintheair（疯狂爱消除/会员爱解压）：GET openid/zfb 换 openId → alipay/gameaction 上报（XR [232]–[235]）
+        SDK_VENDORS.put("landintheair", Vendor.LANDINTHEAIR);
+        // manyoukeji2024（营救小鸡）：两段登录 + Bearer 上报，表单编码（XR [370]–[378]）
+        SDK_VENDORS.put("manyoukeji2024", Vendor.MANYOUKEJI2024);
+        // modyoo（动物叠高高）：game/user/login 换 openId + token → game/user/report 上报（XR [291]–[295]）
+        SDK_VENDORS.put("modyoo", Vendor.MODYOO);
+        // moxigame（小鸡料理王）：role/login 登录 → alipay/redirect 上报（XR [259]–[262]）
+        SDK_VENDORS.put("moxigame", Vendor.MOXIGAME);
+        // moyangmoyang（森林改造计划）：无服务端登录，直接带支付宝用户 id 上报（XR [296]–[298]）
+        SDK_VENDORS.put("moyangmoyang", Vendor.MOYANGMOYANG);
+        // nhyhtaobao（女孩与海）：GET 登录换 openid → GET 上报，无动作码（XR [269]–[272]）
+        SDK_VENDORS.put("nhyhtaobao", Vendor.NHYHTAOBAO);
+        // oneMoxigame（会员小庭院）：两步登录（平台登录 → 角色登录）→ redirectAlipay 上报（XR [240]–[245]）
+        SDK_VENDORS.put("oneMoxigame", Vendor.ONEMOXIGAME);
+        // server8haligame（果园消螺丝）：zfb_getopenid 登录 → zfb/sendevent 上报（XR [287]–[290]）
+        SDK_VENDORS.put("server8haligame", Vendor.SERVER8HALIGAME);
+        // tgpax（农场水滴排序）：token/alipay 登录 → increment_game_action 上报（XR [227]–[231]）
+        SDK_VENDORS.put("tgpax", Vendor.TGPAX);
+        // ultralisk（茶叶蛋大解密/大冒险/废物幸存者）：userlogin 登录 → h5alipayuploadgamebehaviour 上报（XR [203]–[207]）
+        SDK_VENDORS.put("ultralisk", Vendor.ULTRALISK);
+        // yigomob（消消小能手）：aliLogin 登录 → event 上报，均为 POST_FORM（XR [299]–[303]）
+        SDK_VENDORS.put("yigomob", Vendor.YIGOMOB);
+        // yoqu（我要下西洋三款）：两步登录 + useContext 复用 → ali_action_callback 上报（XR [273]–[281]）
+        SDK_VENDORS.put("yoqu", Vendor.YOQU);
+        // zuiqiangyingyu（农场火柴人）：登录、上报均为 GET（XR [251]–[254]）
+        SDK_VENDORS.put("zuiqiangyingyu", Vendor.ZUIQIANGYINGYU);
 
         XWZ_KEYS.put("1.0.2", "5h3DAKBgNVBAoMA3huMREwDwYDVQQIDAhaf");
         XWZ_KEYS.put("1.0.7", "hh44aZm5vRC8gcbF78qcHxdQbzxSW/CFj0e");
@@ -331,6 +404,91 @@ public final class MiniGameVendorReporter {
         if (vendor == Vendor.MIHUANGAME) {
             return !MiniGameTaskTable.param(appId, "channelAppId").isEmpty()
                     && !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
+        }
+        // aidalan 每款游戏登录/上报 URL 都不同，缺 URL 时不启用
+        if (vendor == Vendor.AIDALAN) {
+            return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
+        }
+        // beautifulgarden：登录/上报 URL + clientVersion 齐全才启用（表漏补时挡在门外，不发残缺体）
+        if (vendor == Vendor.BEAUTIFULGARDEN) {
+            return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "clientVersion").isEmpty();
+        }
+        // cdwaterbear：登录/上报体都要 gameID，缺 gameID 时拒绝
+        if (vendor == Vendor.CDWATERBEAR) {
+            return !MiniGameTaskTable.param(appId, "gameID").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
+        }
+        // landintheair：登录/上报体除 URL 外无表参数依赖，只需双 URL 齐全
+        if (vendor == Vendor.LANDINTHEAIR) {
+            return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
+        }
+        // manyoukeji2024：双 URL 齐全才启用
+        if (vendor == Vendor.MANYOUKEJI2024) {
+            return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
+        }
+        // modyoo：双 URL 齐全才启用
+        if (vendor == Vendor.MODYOO) {
+            return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
+        }
+        // moxigame：双 URL 齐全才启用
+        if (vendor == Vendor.MOXIGAME) {
+            return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
+        }
+        // moyangmoyang：无登录，只查 submitUrl（查 loginUrl 会把厂商永久关掉）
+        if (vendor == Vendor.MOYANGMOYANG) {
+            return !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
+        }
+        // nhyhtaobao：双 URL 齐全才启用
+        if (vendor == Vendor.NHYHTAOBAO) {
+            return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
+        }
+        // oneMoxigame：双 URL 齐全才启用
+        if (vendor == Vendor.ONEMOXIGAME) {
+            return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
+        }
+        // server8haligame：登录体含 gameName，缺 gameName 时拒绝
+        if (vendor == Vendor.SERVER8HALIGAME) {
+            return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "gameName").isEmpty();
+        }
+        // tgpax：双 URL 齐全才启用
+        if (vendor == Vendor.TGPAX) {
+            return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
+        }
+        // ultralisk：登录/上报体都要数字 gameId，缺 gameId 时拒绝
+        if (vendor == Vendor.ULTRALISK) {
+            return !MiniGameTaskTable.param(appId, "gameId").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
+        }
+        // yigomob：登录体含 appkey，缺 appKey 时拒绝
+        if (vendor == Vendor.YIGOMOB) {
+            return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "appKey").isEmpty();
+        }
+        // yoqu：上报头 X-LEYO-APP-ID 取表 xAppId，缺 xAppId 时拒绝
+        if (vendor == Vendor.YOQU) {
+            return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "xAppId").isEmpty();
+        }
+        // zuiqiangyingyu：双 URL 齐全才启用
+        if (vendor == Vendor.ZUIQIANGYINGYU) {
+            return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
                     && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
         }
         return true;
@@ -743,6 +901,40 @@ public final class MiniGameVendorReporter {
                     return loginShryou(meta, appId, action, headers);
                 case XWZ:
                     return loginXwz(meta, appId, action, headers);
+                case AIDALAN:
+                    return loginAidalan(meta, appId, action, headers);
+                case BEAUTIFULGARDEN:
+                    return loginBeautifulgarden(meta, appId, action, headers);
+                case CDWATERBEAR:
+                    return loginCdwaterbear(meta, appId, action, headers);
+                case JINGYOU:
+                    return loginJingyou(meta, appId, action, headers);
+                case LANDINTHEAIR:
+                    return loginLandintheair(meta, appId, action, headers);
+                case MANYOUKEJI2024:
+                    return loginManyoukeji2024(meta, appId, action, headers);
+                case MODYOO:
+                    return loginModyoo(meta, appId, action, headers);
+                case MOXIGAME:
+                    return loginMoxigame(meta, appId, action, headers);
+                case MOYANGMOYANG:
+                    return loginMoyangmoyang(meta, appId, action, headers);
+                case NHYHTAOBAO:
+                    return loginNhyhtaobao(meta, appId, action, headers);
+                case ONEMOXIGAME:
+                    return loginOneMoxigame(meta, appId, action, headers);
+                case SERVER8HALIGAME:
+                    return loginServer8haligame(meta, appId, action, headers);
+                case TGPAX:
+                    return loginTgpax(meta, appId, action, headers);
+                case ULTRALISK:
+                    return loginUltralisk(meta, appId, action, headers);
+                case YIGOMOB:
+                    return loginYigomob(meta, appId, action, headers);
+                case YOQU:
+                    return loginYoqu(meta, appId, action, headers);
+                case ZUIQIANGYINGYU:
+                    return loginZuiqiangyingyu(meta, appId, action, headers);
                 default:
                     return null;
             }
@@ -815,6 +1007,40 @@ public final class MiniGameVendorReporter {
                     return submitShryou(session, meta, appId, action, headers);
                 case XWZ:
                     return submitXwz(session, meta, appId, action, headers);
+                case AIDALAN:
+                    return submitAidalan(session, meta, appId, action, headers);
+                case BEAUTIFULGARDEN:
+                    return submitBeautifulgarden(session, meta, appId, action, headers);
+                case CDWATERBEAR:
+                    return submitCdwaterbear(session, meta, appId, action, headers);
+                case JINGYOU:
+                    return submitJingyou(session, meta, appId, action, headers);
+                case LANDINTHEAIR:
+                    return submitLandintheair(session, meta, appId, action, headers);
+                case MANYOUKEJI2024:
+                    return submitManyoukeji2024(session, meta, appId, action, headers);
+                case MODYOO:
+                    return submitModyoo(session, meta, appId, action, headers);
+                case MOXIGAME:
+                    return submitMoxigame(session, meta, appId, action, headers);
+                case MOYANGMOYANG:
+                    return submitMoyangmoyang(session, meta, appId, action, headers);
+                case NHYHTAOBAO:
+                    return submitNhyhtaobao(session, meta, appId, action, headers);
+                case ONEMOXIGAME:
+                    return submitOneMoxigame(session, meta, appId, action, headers);
+                case SERVER8HALIGAME:
+                    return submitServer8haligame(session, meta, appId, action, headers);
+                case TGPAX:
+                    return submitTgpax(session, meta, appId, action, headers);
+                case ULTRALISK:
+                    return submitUltralisk(session, meta, appId, action, headers);
+                case YIGOMOB:
+                    return submitYigomob(session, meta, appId, action, headers);
+                case YOQU:
+                    return submitYoqu(session, meta, appId, action, headers);
+                case ZUIQIANGYINGYU:
+                    return submitZuiqiangyingyu(session, meta, appId, action, headers);
                 default:
                     return false;
             }
@@ -1637,6 +1863,2399 @@ public final class MiniGameVendorReporter {
     }
 
     /** dianwanshidai：user/login → ZfbSop/behavior（0.1932 P-1，按 XR [218]/[219] 打印号）。 */
+    // ---- 0.1933 GameTask 第 2 批：aidalan ----
+/**
+ * 爱打蓝 aidalan —— 西游除妖（appId 2021004135635323）厂商适配器。
+ *
+ * <p>代码片段：粘贴进 {@code MiniGameVendorReporter.java}（与其它 loginXxx/submitXxx 并列）。
+ * 不含 import：本文件已 import {@code org.json.JSONObject}、{@code java.util.*} 等；
+ * {@code aidalanClientTimeZone} 里用了全限定名 {@code java.util.TimeZone}，无需补 import。
+ *
+ * <p>XR 证据（GameTask.js_5fcf3bb7.dis.txt，打印号，均经 map_fclosure.py 核对，
+ * 注册表 cpool 90/91 = 打印号 [112]/[113]）：
+ * <ul>
+ *   <li>签名 ra [30]（反汇编行 1163–1186，计数闭包 [29] 行 1130–1162）：
+ *       {@code MD5(字符频次串 + 'abcc5ca15e4a138a39cf65c59ab09c71')}，
+ *       频次串 = 对 JSON 序列化后的上报体（不含 sign），按
+ *       {@code A–Z a–z 0–9} 顺序数每个字符出现次数、十进制直连（无分隔符）。
+ *       已用 QuickJS 2024-01-13 源码实证：{@code get_arg0} 读 {@code arg_buf}、
+ *       {@code put_loc0} 写 {@code var_buf}，参数与局部变量分槽，计数闭包读到的
+ *       {@code b} 就是 JSON 串局部变量，频次算法成立（见 spec §1.4）。</li>
+ *   <li>上报体构造 U [31]（行 1187–1338）：game + device（含 extra）+ other +
+ *       channel_platform 五段，字段与常量全在函数体内。</li>
+ *   <li>上报 sa [33]（行 1344–1377）：体加 {@code sign=ra(体）}，POST JSON
+ *      （{@code content-type: application/json}），经 S 解析（无效 JSON → null）。</li>
+ *   <li>登录 execute [112]（行 5783–5900）：取授权码 → U 体 + verify{aaa:'aaa'} →
+ *       POST {@code member.aidalan.com/v2/oauth/virtualCode} 取 virtual_code
+ *      （须 ret==1 且非空）→ U 体（含 virtual_code）+ verify{third_open_id:'', flag:41,
+ *       code:授权码} → POST {@code member.aidalan.com/v2/oauth/thirdOpenAuthorize}
+ *       取 open_id（须 ret==1 且非空）→ 会话 {openId, virtualCode}。</li>
+ *   <li>上报 execute [113]（行 5901–5953）：U 体（含会话 virtualCode）+
+ *       verify{action_code, action_finish_channel, open_id, type:41} →
+ *       POST {@code game.aidalan.com/v1/miniGame/gameAction}；
+ *       成功判据见 {@link #aidalanContentOk} 的 javadoc（字节码字面是
+ *       {@code content === true}，审计读作“content 非空”，实现取两者并集并在 spec §4 留残留）。</li>
+ * </ul>
+ *
+ * <p>表依赖：mappingGameId 取表 param（见 aidalan-table.txt 补
+ * {@code mappingGameId=200006646}，XR 注册表常量），缺失时回落同值；
+ * gameVersion / sdkVersion 取表 param（行内已有），缺失回落 1.0 / 1.9.7。
+ * loginUrl 两步 URL 表内已有（但表解析丢弃无 {@code =} 的分号段，见 spec §2，
+ * 故第二步 URL 以 tableUrl fallback 形式写死，与 trueplay/qufang 的既有做法一致）。
+ */
+
+    /** 爱打蓝签名常量：ra [30] 行 55（XR 注册表外常量，直接写在签名函数体内）。 */
+    private static final String AIDALAN_SIGN_KEY = "abcc5ca15e4a138a39cf65c59ab09c71";
+
+    /** ra [30] 的字母表：频次统计顺序 A–Z a–z 0–9。 */
+    private static final String AIDALAN_SIGN_ALPHABET =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+    /**
+     * ra [30]：爱打蓝签名。
+     * 对 {@code body}（不含 sign 字段）做 {@code JSON.stringify}，按字母表顺序数每个字符
+     * 在该串里出现次数、十进制直连（无分隔符），再 {@code MD5(频次串 + 签名常量)}。
+     * 频次统计与键顺序无关（只数字符个数），故 mod 的 {@code JSONObject}（不保序）可直接用；
+     * 但序列化形态须与 JS 一致：{@code JSONObject.toString()} 与
+     * {@code JSON.stringify} 在本体的值域内一致（ASCII + 原样输出的中文游戏名，
+     * 均不转义非 ASCII，只转义 {@code "}、{@code \} 与控制字符）。
+     */
+    private static String aidalanSign(JSONObject body) throws Exception {
+        String json = body.toString();
+        int[] count = new int[AIDALAN_SIGN_ALPHABET.length()];
+        for (int i = 0; i < json.length(); i++) {
+            int idx = AIDALAN_SIGN_ALPHABET.indexOf(json.charAt(i));
+            if (idx >= 0) {
+                count[idx]++;
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int c : count) {
+            sb.append(c);
+        }
+        return md5(sb.toString() + AIDALAN_SIGN_KEY);
+    }
+
+    /**
+     * U [31]：爱打蓝五段上报体。
+     * {@code channel} = 本轮渠道（meta.channel）；{@code virtualCode} = 登录第一步
+     * 换到的虚拟码，第一步传 {@code ""}（XR [112] 调 U 时第三参缺省）。
+     * device 段内常量（屏 2400x1080、device_id 'h5'、device_name 'Android'、
+     * os_ver/brand 字面 'undefined'、model 'Xiaomi 2210132C'、os_type '16'、
+     * net_type '0'、screen_brightness 0、其余空串）全部照抄，不取真机值。
+     */
+    private static JSONObject aidalanInfoBody(Meta meta, String appId, String channel,
+                                              String virtualCode) throws Exception {
+        String mappingGameId = MiniGameTaskTable.param(appId, "mappingGameId");
+        if (mappingGameId.isEmpty()) {
+            mappingGameId = "200006646";
+        }
+        String gameVersion = MiniGameTaskTable.param(appId, "gameVersion");
+        if (gameVersion.isEmpty()) {
+            gameVersion = "1.0";
+        }
+        String sdkVersion = MiniGameTaskTable.param(appId, "sdkVersion");
+        if (sdkVersion.isEmpty()) {
+            sdkVersion = "1.9.7";
+        }
+
+        JSONObject game = new JSONObject();
+        game.put("game_id", mappingGameId);
+        game.put("game_name", meta.name);
+        game.put("game_ver", gameVersion);
+
+        JSONObject minigame = new JSONObject();
+        minigame.put("channel", channel);
+        JSONObject extra = new JSONObject();
+        extra.put("minigame", minigame);
+        extra.put("minigame_scene", "");
+
+        JSONObject device = new JSONObject();
+        device.put("screen_height", 2400);
+        device.put("screen_width", 1080);
+        device.put("device_id", "h5");
+        device.put("ios_idfa", "");
+        device.put("android_imei", "");
+        device.put("android_adv_id", "");
+        device.put("android_id", "");
+        device.put("device_name", "Android");
+        device.put("os_ver", "undefined");
+        device.put("sdk_ver", sdkVersion);
+        device.put("package_name", meta.name);
+        device.put("os_type", "16");
+        device.put("net_type", "0");
+        device.put("user_agent", "");
+        device.put("imsi", "");
+        device.put("wifi_name", "");
+        device.put("mac", "");
+        device.put("brand", "undefined");
+        device.put("model", "Xiaomi 2210132C");
+        device.put("battery_level", "");
+        device.put("screen_brightness", 0);
+        device.put("virtual_code", virtualCode);
+        device.put("extra", extra.toString());
+
+        long now = System.currentTimeMillis();
+        JSONObject other = new JSONObject();
+        other.put("client_time_zone", aidalanClientTimeZone(now));
+        other.put("client_ts", (now + 500) / 1000);
+
+        JSONObject channelPlatform = new JSONObject();
+        channelPlatform.put("ad_id", "minigames");
+        channelPlatform.put("ios_channel_ad_id", "");
+        channelPlatform.put("clue_token", "");
+
+        JSONObject body = new JSONObject();
+        body.put("game", game);
+        body.put("device", device);
+        body.put("other", other);
+        body.put("channel_platform", channelPlatform);
+        return body;
+    }
+
+    /**
+     * U [31] 的 other.client_time_zone：{@code new Date().getTimezoneOffset()/60}。
+     * JS 口径：偏移量 = 本地时间加多少分钟得 UTC（东八区为 -480）；符号与常规相反，
+     * 偏移为负取 {@code "+ "}、否则取 {@code "- "}（符号后带一个空格），绝对值小于 10
+     * 补一位 0，再拼 {@code ":00"}。如东八区得 {@code "+ 08:00"}。
+     */
+    private static String aidalanClientTimeZone(long now) {
+        double offsetHours = -java.util.TimeZone.getDefault().getOffset(now) / 3600000.0;
+        String sign = offsetHours < 0 ? "+ " : "- ";
+        double abs = Math.abs(offsetHours);
+        String absStr = abs == Math.floor(abs) ? Long.toString((long) abs) : Double.toString(abs);
+        if (abs < 10) {
+            absStr = "0" + absStr;
+        }
+        return sign + absStr + ":00";
+    }
+
+    /**
+     * sa [33]：爱打蓝上报。
+     * 体加 {@code sign=ra(体）}（签名算在加 sign 之前），POST JSON 到入参地址，
+     * {@code content-type: application/json}；响应经 S 解析：空响应或无效 JSON
+     * 记“请求失败[游戏名-地址]”返回 null（mod 各厂商点同款容忍处理；S 第 4 参的
+     * 准确含义见 spec §4，未证实但不影响结果——login() 外层 try/catch 本来就返回 null）。
+     * 注意：mod 的 request() 还会带上 baseHeaders（alipayminimark/referer/UA），
+     * XR 的 sa 只发 content-type；与其它已实现厂商同款处理，不单独剥离。
+     */
+    private static JSONObject aidalanPost(Meta meta, String appId, String url, JSONObject body,
+                                          Map<String, String> headers) throws Exception {
+        body.put("sign", aidalanSign(body));
+        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+        jsonHeaders.put("content-type", "application/json");
+        String resp = post(url, body.toString(), jsonHeaders);
+        if (resp == null || resp.isEmpty()) {
+            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#aidalan 请求失败[" + meta.name + "-" + url + "]：响应为空");
+            return null;
+        }
+        try {
+            return new JSONObject(resp);
+        } catch (Throwable ignored) {
+            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#aidalan 请求失败[" + meta.name + "-" + url + "]：响应不是 JSON");
+            return null;
+        }
+    }
+
+    /** 爱打蓝登录 execute [112]：虚拟码 → thirdOpenAuthorize 取 open_id。 */
+    private static Session loginAidalan(Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
+        // 第一步：U 体 + verify{aaa:'aaa'} → virtualCode 取虚拟码
+        JSONObject body1 = aidalanInfoBody(meta, appId, meta.channel, "");
+        JSONObject verify1 = new JSONObject();
+        verify1.put("aaa", "aaa");
+        body1.put("verify", verify1);
+        JSONObject resp1 = aidalanPost(meta, appId,
+                tableUrl(appId, "login", 0, "https://member.aidalan.com/v2/oauth/virtualCode"),
+                body1, headers);
+        String virtualCode = "";
+        if (resp1 != null) {
+            JSONObject content = resp1.optJSONObject("content");
+            if (content != null) {
+                virtualCode = content.optString("virtual_code", "");
+            }
+        }
+        if (resp1 == null || resp1.optInt("ret", 0) != 1 || virtualCode.isEmpty()) {
+            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#aidalan 未取到 virtual_code，响应=" + resp1);
+            return null;
+        }
+        // 第二步：U 体（含 virtual_code）+ verify{third_open_id:'', flag:41, code:授权码}
+        // → thirdOpenAuthorize 取 open_id
+        JSONObject body2 = aidalanInfoBody(meta, appId, meta.channel, virtualCode);
+        JSONObject verify2 = new JSONObject();
+        verify2.put("third_open_id", "");
+        verify2.put("flag", 41);
+        verify2.put("code", authCode);
+        body2.put("verify", verify2);
+        JSONObject resp2 = aidalanPost(meta, appId,
+                tableUrl(appId, "login", 1, "https://member.aidalan.com/v2/oauth/thirdOpenAuthorize"),
+                body2, headers);
+        String openId = "";
+        if (resp2 != null) {
+            JSONObject content = resp2.optJSONObject("content");
+            if (content != null) {
+                openId = content.optString("open_id", "");
+            }
+        }
+        if (resp2 == null || resp2.optInt("ret", 0) != 1 || openId.isEmpty()) {
+            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#aidalan 未取到 open_id，响应=" + resp2);
+            return null;
+        }
+        Session session = new Session();
+        session.openId = openId;
+        session.extra.put("virtualCode", virtualCode);
+        return session;
+    }
+
+    /** 爱打蓝上报 execute [113]：gameAction，type 41。 */
+    private static boolean submitAidalan(Session session, Meta meta, String appId, String action,
+                                         Map<String, String> headers) throws Exception {
+        String submitUrl = tableUrl(appId, "submit", 0,
+                "https://game.aidalan.com/v1/miniGame/gameAction");
+        JSONObject body = aidalanInfoBody(meta, appId, meta.channel, session.extra("virtualCode"));
+        JSONObject verify = new JSONObject();
+        verify.put("action_code", action);
+        verify.put("action_finish_channel", meta.channel);
+        verify.put("open_id", session.openId);
+        verify.put("type", 41);
+        body.put("verify", verify);
+        JSONObject resp = aidalanPost(meta, appId, submitUrl, body, headers);
+        boolean ok = resp != null && resp.optInt("ret", 0) == 1 && aidalanContentOk(resp);
+        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+                + (ok ? "" : "，响应=" + resp));
+        logReportResult(meta, ok);
+        return ok;
+    }
+
+    /**
+     * 上报成功判据 [113] 的 content 一半：字节码字面是 {@code content === true}
+     *（行 90–97：取 content 后 {@code push_0 + lnot + strict_eq}，即与布尔 true 全等），
+     * 审计 chunk-C 读作“content 非空”。两者在服务端回 {@code content:true} 时一致；
+     * 若服务端回对象/字符串，字面读法会使 XR 永远判失败——与“XR 能做”矛盾。
+     * 实现取并集：ret==1 且 content 存在且为真值（布尔取本身、字符串非空、
+     * 对象/数组非空、数字非 0），覆盖两种读法；真凭实据待一次真实 gameAction
+     * 响应确认 content 形态（见 spec-aidalan.md §4 U-A1）。
+     */
+    private static boolean aidalanContentOk(JSONObject resp) {
+        if (!resp.has("content") || resp.isNull("content")) {
+            return false;
+        }
+        Object content = resp.opt("content");
+        if (content instanceof Boolean) {
+            return (Boolean) content;
+        }
+        if (content instanceof String) {
+            return !((String) content).isEmpty();
+        }
+        if (content instanceof JSONObject) {
+            return ((JSONObject) content).length() > 0;
+        }
+        if (content instanceof org.json.JSONArray) {
+            return ((org.json.JSONArray) content).length() > 0;
+        }
+        if (content instanceof Number) {
+            return ((Number) content).doubleValue() != 0;
+        }
+        return true;
+    }
+
+    // ---- 0.1933 GameTask 第 2 批：beautifulgarden ----
+/**
+ * beautifulgarden（农场萌小院）厂商适配器 —— 待合入 MiniGameVendorReporter.java 的方法片段。
+ *
+ * <p>XR 依据：GameTask.js 打印号 [236] 登录体 / [237] 登录取标识 / [238] 上报体 /
+ * [239] 上报成功判定；注册表 dis L18030–L18095。函数号已用 map_fclosure.py
+ * 对 .bin 核对：cpool 228→[236]、229→[237]、230→[238]、231→[239]。
+ * 审计：gametask-full-parity-2026-12-06.md B-9 行（函数 236–239）；移植表
+ * gametask-porting-items-2026-12-07.md B-9 行（缺口属实，原“已定不做”是双重阻塞；
+ * 本次核实：阻塞①已不存在——见 beautifulgarden-table.txt；只剩注册 + 适配器）。
+ * 表行：MiniGameTaskTable.java L152（appId 2021004115691527，动作码
+ * ncmxy_game_dingdan_every_1^1 / ncmxy_game_synthetise_num_10^10，双 URL 与
+ * loginMethod=POST/submitMethod=POST 已与 XR 一致；clientVersion=v1.109.0 需补表，
+ * 见 beautifulgarden-table.txt）。
+ *
+ * <p>要点：
+ * <ul>
+ *   <li>登录 POST JSON [236] {authCode: 授权码, channel: 频道, reqIdx: 自增序号,
+ *       targetServer: 'onlineA', clientVersion: 'v1.109.0'}，字段顺序照 XR；
+ *       clientVersion 取 XR 注册表 app 词条（dis L18045），mod 经表 param
+ *       clientVersion 取（先例：L1308 取 clientVersion 作 versionApp）。</li>
+ *   <li>reqIdx 是 XR 模块级共享计数器 x：初值 1（[418] 初始化 dis L15596–L15599，
+ *       bc 437–438 push_1 → put_var_ref2 2:x），登录 [236] 与上报 [238] 各调一次
+ *       post_inc（先取值、再加 1），且与 oneMoxigame [242]/[244]、moxigame [259]/[261]
+ *       共用同一个 x（[418] 闭包表里只有一个 x，dis L15434）。mod 用静态字段
+ *       moxigameReqIdx 复现（初值 1，登录/上报共用；以后接 oneMoxigame/moxigame
+ *       时必须复用本字段，不许各建各的）。</li>
+ *   <li>取标识 [237]：响应 code 严格等于数字 200 且 data 非空时，返回
+ *       {gameId: data.gameId, token: data.token}，否则 null；gameId 与 token
+ *       缺一不可（上报 [238] 两字段都要）。mod：token 进 session.token，
+ *       gameId 进 session.extra("gameId")。</li>
+ *   <li>上报 POST JSON [238] {actionCode: 动作码, finishChannel: 频道, reqIdx: 自增序号,
+ *       gameId: 会话.gameId, token: 会话.token, targetServer: 'onlineA',
+ *       clientVersion: 'v1.109.0'}——注意上报字段名是 finishChannel（不是
+ *       action_finish_channel / event_finish_channel），不要按别家习惯改名。</li>
+ *   <li>成功判定 [239]：响应 code 严格等于数字 200。</li>
+ *   <li>登录/上报均无厂商级 buildHeader、无 useRawBody（注册表 login/submit 对象只有
+ *       url/method/buildData/extractor，dis L18066–L18089）；mod 按文件惯例用
+ *       baseHeaders + 显式 application/json 头。</li>
+ * </ul>
+ */
+
+/**
+ * moxigame 系共享自增序号：复现 XR 模块级计数器 x（初值 1，[418] dis L15596–L15599）。
+ * beautifulgarden 登录 [236] / 上报 [238] 各取一次（post_inc：先取值、再加 1）；
+ * XR 里 oneMoxigame [242]/[244]、moxigame [259]/[261] 共用同一个 x——以后接那两家时
+ * 必须复用本字段，不许各建各的。调用路径与文件内其余静态状态（如 DEVICE_UUID）一样是
+ * 单线程假设，不另加锁。
+ * 放置：类静态字段区（如 DEVICE_UUID 附近）。
+ */
+private static int moxigameReqIdx = 1;
+
+/**
+ * beautifulgarden（农场萌小院）：POST 登录换 {gameId, token}。XR [236]–[237]。
+ * 登录 POST https://partition-zfb.moxigame.cn/api/role/login。
+ */
+private static Session loginBeautifulgarden(Meta meta, String appId, String action,
+                                            Map<String, String> headers) throws Exception {
+    String authCode = AuthCodeHelper.getAuthCode(appId);
+    if (authCode == null || authCode.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        return null;
+    }
+    // XR 注册表 clientVersion='v1.109.0'（dis L18045），mod 经表 param 取（先例 L1308）
+    String clientVersion = MiniGameTaskTable.param(appId, "clientVersion");
+    if (clientVersion.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#beautifulgarden 缺 clientVersion（表 param），跳过厂商上报");
+        return null;
+    }
+    // XR [236]：{authCode:<授权码>, channel:<频道>, reqIdx:<自增序号>,
+    // targetServer:'onlineA', clientVersion:<版本>}（字段顺序照 XR）
+    JSONObject login = new JSONObject();
+    login.put("authCode", authCode);
+    login.put("channel", meta.channel);
+    login.put("reqIdx", moxigameReqIdx++);
+    login.put("targetServer", "onlineA");
+    login.put("clientVersion", clientVersion);
+    Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
+    loginHeaders.put("content-type", "application/json; charset=utf-8");
+    String loginResp = post(tableUrl(appId, "login", 0,
+                    "https://partition-zfb.moxigame.cn/api/role/login"),
+            login.toString(), loginHeaders);
+    // XR [237]：code===200（数字）且 data 非空时取 {gameId: data.gameId, token: data.token}，
+    // 否则 null；两字段缺一不可。显式按 data 路径解析，不用 findString（它会递归全树，
+    // 响应里若别处另有 gameId/token 必须不取）。
+    if (!isCode200(loginResp)) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#beautifulgarden 登录失败，响应=" + loginResp);
+        return null;
+    }
+    String gameId = "";
+    String token = "";
+    try {
+        JSONObject data = new JSONObject(loginResp).optJSONObject("data");
+        if (data != null) {
+            gameId = data.optString("gameId");
+            token = data.optString("token");
+        }
+    } catch (Throwable ignored) {
+        // 非 JSON 响应：gameId/token 留空，走下方失败分支
+    }
+    if (gameId.isEmpty() || token.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#beautifulgarden 未取到 gameId/token，响应=" + loginResp);
+        return null;
+    }
+    Session session = new Session();
+    session.token = token;
+    session.extra.put("gameId", gameId);
+    return session;
+}
+
+/**
+ * beautifulgarden（农场萌小院）：POST 上报。XR [238]–[239]。
+ * 上报 POST https://two-zfb.moxigame.cn/beautifulgarden-zfb-ncxy/api/api/redirectAlipay。
+ */
+private static boolean submitBeautifulgarden(Session session, Meta meta, String appId, String action,
+                                             Map<String, String> headers) throws Exception {
+    String clientVersion = MiniGameTaskTable.param(appId, "clientVersion");
+    String gameId = session.extra("gameId");
+    if (clientVersion.isEmpty() || gameId.isEmpty()
+            || session.token == null || session.token.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#beautifulgarden 缺 clientVersion/gameId/token，跳过厂商上报");
+        return false;
+    }
+    // XR [238]：{actionCode:<动作码>, finishChannel:<频道>, reqIdx:<自增序号>,
+    // gameId:<会话.gameId>, token:<会话.token>, targetServer:'onlineA',
+    // clientVersion:<版本>}（字段顺序照 XR；finishChannel 不要改名成 action_finish_channel）
+    JSONObject body = new JSONObject();
+    body.put("actionCode", action);
+    body.put("finishChannel", meta.channel);
+    body.put("reqIdx", moxigameReqIdx++);
+    body.put("gameId", gameId);
+    body.put("token", session.token);
+    body.put("targetServer", "onlineA");
+    body.put("clientVersion", clientVersion);
+    Map<String, String> submitHeaders = new LinkedHashMap<>(headers);
+    submitHeaders.put("content-type", "application/json; charset=utf-8");
+    String resp = post(tableUrl(appId, "submit", 0,
+                    "https://two-zfb.moxigame.cn/beautifulgarden-zfb-ncxy/api/api/redirectAlipay"),
+            body.toString(), submitHeaders);
+    // XR [239]：响应 code 严格等于数字 200
+    boolean ok = isCode200(resp);
+    logReportResult(meta, ok);
+    return ok;
+}
+
+    // ---- 0.1933 GameTask 第 2 批：cdwaterbear ----
+// B-5 cdwaterbear（成语水熊）适配器 —— MiniGameVendorReporter.java 新增方法
+// XR 来源：GameTask.js_5fcf3bb7 快照，顶层函数 [418] _eval_ 注册表词条 'cdwaterbear'
+// （反汇编行 17369–17440；cpool 187→[199]、188→[200]、189→[201]、190→[202]，
+// 以 ~/workspace/sesame-merge/map_fclosure.py 对照，cpool 下标 ≠ 打印号）。
+// 服务游戏：成语状元（2021004182639175）、躺平植物战僵尸（2021004157672803）、
+// 超凡打螺丝（2021004159660680）。表行 MiniGameTaskTable.java L125–127。
+// 前置表改动：三行须补 gameID 参数（见 cdwaterbear-table.txt），否则 login/submit
+// 取不到 gameID 而直接跳过。
+/**
+ * cdwaterbear 登录（XR [199] buildData + [200] extractor）。
+ * 登录：POST https://idauth.cdwaterbear.cn/createaccount（注册表反汇编行 17413–17424，
+ * method 'POST'，无 buildHeader → Q 默认头 content-type: application/json; charset=utf-8，
+ * 无 useRawBody → 走 S 解析 + extractor）。
+ * 登录体 [199]（反汇编行 8916–8947，入参 a=游戏词条）：
+ * <pre>
+ * {platform: "alipay", jwt: "", gameID: a.gameID,
+ *  third: {code: &lt;授权码&gt;, anonymous_code: &lt;授权码&gt;, openid: ""},
+ *  strict: 1, inviteId: "", chatType: 1}
+ * </pre>
+ * 授权码取法：Debug.getAuthCode(a.appId) → mod 侧 AuthCodeHelper.getAuthCode(appId)。
+ * 注意：请求体里的 jwt 是空串；会话 jwt 从响应里取。
+ * 取标识 [200]（反汇编行 8948–8957）：响应根级 {@code jwt}，为空则 null（登录失败）。
+ */
+private static Session loginCdwaterbear(Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+    String authCode = AuthCodeHelper.getAuthCode(appId);
+    if (authCode == null || authCode.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        return null;
+    }
+    String gameID = MiniGameTaskTable.param(appId, "gameID");
+    if (gameID.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#cdwaterbear 缺 gameID（表 param），跳过");
+        return null;
+    }
+    JSONObject third = new JSONObject();
+    third.put("code", authCode);
+    third.put("anonymous_code", authCode);
+    third.put("openid", "");
+    JSONObject login = new JSONObject();
+    login.put("platform", "alipay");
+    login.put("jwt", "");
+    login.put("gameID", gameID);
+    login.put("third", third);
+    login.put("strict", 1);
+    login.put("inviteId", "");
+    login.put("chatType", 1);
+    Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+    jsonHeaders.put("content-type", "application/json; charset=utf-8");
+    String loginResp = post(tableUrl(appId, "login", 0,
+            "https://idauth.cdwaterbear.cn/createaccount"), login.toString(), jsonHeaders);
+    String jwt = "";
+    try {
+        jwt = new JSONObject(loginResp).optString("jwt");
+    } catch (Throwable ignored) {
+    }
+    if (jwt.isEmpty()) {
+        Log.i("游戏任务🎮厂商登录[" + meta.name + "]#cdwaterbear 登录未取到 jwt，响应=" + loginResp);
+        return null;
+    }
+    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#cdwaterbear 成功");
+    Session session = new Session();
+    session.token = jwt;
+    return session;
+}
+
+/**
+ * cdwaterbear 上报（XR [201] buildData + [202] buildHeader；无 extractor）。
+ * 上报：POST https://idauth.cdwaterbear.cn/alipayIncrementGameAction（注册表反汇编行
+ * 17425–17440，method 'POST'，useRawBody=true——反汇编行 17438–17439：
+ * {@code push_0; lnot} → true）。
+ * 上报体 [201]（反汇编行 8958–8975，入参 a=词条、b=登录标识（本厂商未用）、c=频道）：
+ * <pre>
+ * {platform: "alipay", gameID: a.gameID, channel: c,
+ *  userid: baseHook.userId, actionCode: a.actionCode}
+ * </pre>
+ * 注意：登录标识 jwt 不进体，只进请求头；userid 取支付宝用户 id（baseHook.userId →
+ * mod 侧 ApplicationHook.getUserId()，取不到回落 UserIdMap.getCurrentUid()，
+ * 与 submitQxygame 的写法一致）。
+ * 上报头 [202]（反汇编行 8976–8982，入参 b=登录标识 jwt）：
+ * {@code {authorization: b}}——键小写、jwt 原值，不加 Bearer 前缀；其余头沿用 Q 默认
+ * （content-type: application/json; charset=utf-8 等，由 baseHeaders 提供）。
+ * 成功判定：submit 无 extractor 且 useRawBody=true，$a [95] 直接返回原始响应
+ * （反汇编行 5079–5096：useRawBody 为真时响应非空即返回、为空返回 null），
+ * 即收到任何非空响应即算成功，无结构化 code 校验——照抄此口径。
+ */
+private static boolean submitCdwaterbear(Session session, Meta meta, String appId, String action,
+                                         Map<String, String> headers) throws Exception {
+    String gameID = MiniGameTaskTable.param(appId, "gameID");
+    if (gameID.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#cdwaterbear 缺 gameID（表 param），跳过");
+        return false;
+    }
+    String alipayUserId = ApplicationHook.getUserId();
+    if (alipayUserId == null || alipayUserId.isEmpty()) {
+        alipayUserId = UserIdMap.getCurrentUid();
+    }
+    JSONObject body = new JSONObject();
+    body.put("platform", "alipay");
+    body.put("gameID", gameID);
+    body.put("channel", meta.channel);
+    body.put("userid", alipayUserId == null ? "" : alipayUserId);
+    body.put("actionCode", action);
+    Map<String, String> submitHeaders = new LinkedHashMap<>(headers);
+    submitHeaders.put("content-type", "application/json; charset=utf-8");
+    submitHeaders.put("authorization", session.token);
+    String resp = post(tableUrl(appId, "submit", 0,
+            "https://idauth.cdwaterbear.cn/alipayIncrementGameAction"), body.toString(), submitHeaders);
+    boolean ok = resp != null && !resp.isEmpty();
+    Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+            + (ok ? "" : "，响应=" + resp));
+    logReportResult(meta, ok);
+    return ok;
+}
+
+    // ---- 0.1933 GameTask 第 2 批：jingyou ----
+// jingyou-adapter.java — B-4 jingyou（悠悠）农场流适配器代码片段
+// ============================================================
+// 用途：只挖证据、写代码片段。不要直接粘进 mod 文件、不提交、不构建。
+// 目标文件：~/workspace/sesame-merge/mod/app/src/main/java/io/github/aw1y2z/sesame/model/task/antGame/MiniGameVendorReporter.java
+// 放置位置：loginSoulgame/submitSoulgame 附近（与其它 loginXxx/submitXxx 并列）；
+//           常量与签名器放在 soulgameSig 附近；Vendor 枚举、注册、分发见 jingyou-register.txt。
+// 依赖的既有成员（均已在该文件内，无需新增 import）：AuthCodeHelper、Log、Meta、Session、
+//   tableUrl(appId, phase, step, fallback)、post(url, body, headers)、md5()（L4104–L4116，小写 hex）、
+//   randomHex(n)（L4117）、isCodeZero()（未用，见 jingyouCodeZero 说明）、alipayVersion()（L3626）、
+//   logReportResult(meta, ok)、JSONObject / LinkedHashMap / ArrayList / Collections / List / Map /
+//   Iterator（Iterator 需核对 import，不在文件里时补 import java.util.Iterator;）。
+//
+// 证据（先读透再写码，铁律：每个参数追到来源）：
+// - 抠清报告 ~/workspace/sesame-merge/gametask-fix-clarity-2026-12-07.md「补挖：B-4 jingyou」节。
+// - 反汇编 ~/workspace/xr-capture/captures/XRScriptCapture/GameTask.js_5fcf3bb7.dis.txt，
+//   函数号已用 ~/workspace/sesame-merge/map_fclosure.py 对 .bin 算映射（本次实测）：
+//   cpool 136→[150]、137→[151]、138→[152]、139→[153]、140→[154]、141→[155]、142→[156]、143→[157]；
+//   cpool 132='1760063194'（小鸡 sdkAppId）、134='1750390480'（解压 sdkAppId）。报告统一用打印号 === [N]。
+// - 审计 ~/workspace/sesame-merge/gametask-full-parity-2026-12-06.md：总表 L53、V-16（L238）、U-14（L282）、
+//   U-39（L305）、§6 逐函数行 L486–L493；移植表 gametask-porting-items-2026-12-07.md B-4 行（L37）。
+// - 7 个影响问题（spec-jingyou.md §4）是 rung-② 残留，本次不阻塞写码：实现照抄 XR 链，不用自己的判断替代。
+
+    // ---------------------------------------------------------------- jingyou（悠悠）
+    // XR 适配器 [418]：两款游戏共用同一套 init→login→report 链，仅 sdkAppId 与动作码不同。
+    // 小鸡方块拼图：支付宝 appId 2021005197696986，sdkAppId 1760063194，动作
+    //   xjfkpt_game_jingdian_every_500（count 500）、xjfkpt_game_pass_every_1（count 1）；
+    // 解压俄罗斯方块：支付宝 appId 2021005176645204，sdkAppId 1750390480，动作
+    //   jyelsfk_game_pass_every_1（count 1）。channelId/clientVer/sdkVer/appKey 两款相同。
+
+    /** jingyou SDK 根地址。表行 loginUrl/submitUrl 已是同值，此处只作回退。 */
+    private static final String JY_BASE = "https://pt-sdk-api.jingyougz.com";
+    private static final String JY_INIT_PATH = "/api/v1/app/init";
+    private static final String JY_LOGIN_PATH = "/api/v1/platform/login";
+    private static final String JY_REPORT_PATH = "/api/v1/platform/action_report";
+    /** XR 适配器 [418] 两款游戏共用的固定值：channelId/clientVer/sdkVer（dis L16232–L16273 一带）。 */
+    private static final String JY_CHANNEL_ID = "1036";
+    private static final String JY_CLIENT_VER = "7.2.5";
+    private static final String JY_SDK_VER = "1.4.16";
+    /** appKey 回退值：表行已有 appKey 时以 meta.appKey 为准（metaOf 经 firstParam 取表值）。 */
+    private static final String JY_APP_KEY_FALLBACK = "ofHCFJVjdl7Wr169G5uSOmXjKaMEIniT";
+    /** XR 签名白名单 Ha（[418] 内构造，字符串见抠清报告注 dis L15686–L15693；12 键，与 GameCenter JY_SIGN_KEYS 相同）。 */
+    private static final String[] JY_SIGN_KEYS = {"app_id", "channel_id", "aid", "ad_group", "sdk_ver",
+            "sdk_type", "client_ver", "t", "trace_id", "device_id", "os", "os_ver"};
+
+    /**
+     * XR [418]：app_id 取各游戏的 sdkAppId，不是支付宝 appId。
+     * 小鸡方块拼图 1760063194（dis cpool 132；[418] L16232），解压俄罗斯方块 1750390480（cpool 134；L16265）。
+     * 表行没有 sdkAppId 参数，故此处按支付宝 appId 硬编码映射；未知 appId 回空串、调用方拒绝登录。
+     */
+    private static String jingyouSdkAppId(String appId) {
+        if ("2021005197696986".equals(appId)) {
+            return "1760063194";
+        }
+        if ("2021005176645204".equals(appId)) {
+            return "1750390480";
+        }
+        return "";
+    }
+
+    /**
+     * XR [150] init 请求体（登录第 1 步请求体构造器；dis L7772–L7897）。
+     * 逐字照抄：t 为秒（Math.floor(Date.now()/1000)）；device_id 留空串（等服务端下发）；
+     * device_info/model/brand/os_ver/system 全部写死 XR 值；query 带 oriChInfo；
+     * trace_id/device_uuid 为“秒 + 随机串”（RandomUtil.getRandomString(32)/(22)）。
+     * 返回未签名体；调用方用 {@link #jingyouSignJa} 签名后发送，并把未签名体存进会话 baseData
+     * （XR [150] 尾部 b.baseData = 体，[152]/[155] 复制它再签名；Ja 内部复制、不改原体）。
+     * 两处与 XR 无法逐字对齐、已在 spec-jingyou.md §4 挂残留：
+     * device_info.version 取值（Q5：XR hostVersionName 真实值未抠到，此处用既有 alipayVersion()
+     * 近似，等价性未证实）；随机串字符集（Q6：XR RandomUtil.getRandomString 字符集是运行时解密的
+     * 混淆常量，静态抠不到，此处用既有 randomHex(n) 的 hex 字符集）。
+     */
+    private static JSONObject jingyouBaseData(String sdkAppId, String channel) throws Exception {
+        long sec = System.currentTimeMillis() / 1000;
+        String hostVersion = alipayVersion();
+        // device_info：XR [150] dis L7790–L7830 逐字；其中 version 取宿主全局 hostVersionName（Q5）。
+        // device_info 本身不在签名白名单内，内部键顺序不影响签名；此处仍按 XR 字段顺序拼串。
+        String deviceInfo = "{\"screenWidth\":1080,\"screenHeight\":2400,\"windowWidth\":411,"
+                + "\"windowHeight\":914,\"pixelRatio\":2.625,\"model\":\"Xiaomi 2210132C\",\"system\":\"16\","
+                + "\"platform\":\"Android\",\"version\":" + JSONObject.quote(hostVersion)
+                + ",\"language\":\"zh-Hans\",\"isIphoneXSeries\":false}";
+        String query = "{\"channel\":" + JSONObject.quote(channel)
+                + ",\"oriChInfo\":\"ch_appcenter__chsub_commonapp\"}";
+        JSONObject body = new JSONObject();
+        body.put("action_finish_channel", channel);
+        body.put("ad_group", 0);
+        body.put("aid", 0);
+        body.put("app_id", sdkAppId);
+        body.put("brand", "");
+        body.put("channel_id", JY_CHANNEL_ID);
+        body.put("client_ver", JY_CLIENT_VER);
+        body.put("device_id", "");
+        body.put("device_info", deviceInfo);
+        body.put("device_uuid", sec + randomHex(22));
+        body.put("from_share_ad_group", 0);
+        body.put("from_share_aid", 0);
+        body.put("from_share_id", "");
+        body.put("from_share_image_id", 0);
+        body.put("from_share_user", "");
+        body.put("model", "Xiaomi 2210132C");
+        body.put("open_id", "");
+        body.put("os", "android");
+        body.put("os_ver", "16");
+        body.put("pf_openid", "");
+        body.put("query", query);
+        body.put("referrer", "{}");
+        body.put("scene", "unknown");
+        body.put("sdk_type", "minigame");
+        body.put("sdk_ver", JY_SDK_VER);
+        body.put("t", sec);
+        body.put("trace_id", sec + randomHex(32));
+        body.put("user_id", "");
+        return body;
+    }
+
+    /**
+     * XR [66] Ia（dis L2885–L2911）：白名单过滤（Ha.has）→ key 排序 → k=v 以 &amp; 连接 →
+     * + appKey → MD5 小写。
+     * 关键：XR 不跳过空值——init 体 device_id='' 时签成 device_id=。GameCenter 的 jySign
+     * 会跳空值（L1546–L1548），此处绝不能复用它。
+     * 数值按 JS 拼接形态转字符串（0 → "0"，t → 秒十进制）；sign 键本身不在白名单内，无影响。
+     */
+    private static String jingyouSignIa(Map<String, String> params, String appKey) throws Exception {
+        List<String> keys = new ArrayList<>(params.keySet());
+        Collections.sort(keys);
+        StringBuilder sb = new StringBuilder();
+        for (String key : keys) {
+            boolean allowed = false;
+            for (String allow : JY_SIGN_KEYS) {
+                if (allow.equals(key)) {
+                    allowed = true;
+                    break;
+                }
+            }
+            if (!allowed) {
+                continue;
+            }
+            String value = params.get(key);
+            if (value == null) {
+                value = "";
+            }
+            if (sb.length() > 0) {
+                sb.append('&');
+            }
+            sb.append(key).append('=').append(value);
+        }
+        // md5()（L4104–L4116）返回小写 hex，对应 XR md5Encode(...).toLowerCase()。
+        return md5(sb.toString() + appKey);
+    }
+
+    /**
+     * XR [67] Ja（dis L2912–L2970）：复制体 → t 刷新为当前秒 → sign = Ia(体, 配置.appKey) → 返回带 sign 的体。
+     * 入参 JSONObject 不会被修改（与 XR 的 copy_data_properties 对应）。
+     */
+    private static JSONObject jingyouSignJa(JSONObject body, String appKey) throws Exception {
+        JSONObject signed = new JSONObject(body.toString());
+        signed.put("t", System.currentTimeMillis() / 1000);
+        signed.put("sign", jingyouSignIa(jingyouStringMap(signed), appKey));
+        return signed;
+    }
+
+    /** JSONObject → String 值映射（数值按原值 toString，供签名用；NULL 按空串）。 */
+    private static Map<String, String> jingyouStringMap(JSONObject body) {
+        Map<String, String> map = new LinkedHashMap<>();
+        Iterator<String> keys = body.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            Object value = body.opt(key);
+            map.put(key, value == null || JSONObject.NULL.equals(value) ? "" : String.valueOf(value));
+        }
+        return map;
+    }
+
+    /**
+     * XR 的 code===0 严格判定（[151]/[153]/[157] 均为 strict_eq 0）：code 必须是数字 0，
+     * 字符串 "0" 不算。不要复用 isCodeZero()（它用 findString/optString，字符串 "0" 也认）。
+     */
+    private static boolean jingyouCodeZero(JSONObject resp) {
+        if (resp == null) {
+            return false;
+        }
+        Object code = resp.opt("code");
+        return code instanceof Number && ((Number) code).intValue() == 0;
+    }
+
+    /** JSONObject 取值：NULL/缺失按空串；数字按原值转字符串（user_id 数字/字符串两态都认）。 */
+    private static String jingyouOptString(JSONObject jo, String key) {
+        if (jo == null) {
+            return "";
+        }
+        Object v = jo.opt(key);
+        if (v == null || JSONObject.NULL.equals(v)) {
+            return "";
+        }
+        return String.valueOf(v);
+    }
+
+    /**
+     * jingyou（悠悠）农场流登录：init → platform/login 两步（XR login.steps，[150]–[154]）。
+     * 第 1 步 init：POST 表 loginUrl（即 init 地址，[150] 体 + [151] 取 data.device_id）；
+     * 第 2 步 login：POST platform/login（[152] 体 = baseData 复制 + 服务端 device_id +
+     * pf_session=授权码，[153] 严格判定）。
+     * 会话：token/userId/openId + extra pf_openid、device_id、baseData（未签名 init 体 JSON，
+     * [154] 的原样组装：{...[153] 结果, baseData, deviceId}）。
+     * 失败返回 null（调用方 break，不再尝试）。channel 取 meta.channel：report() 已按调用方传入的
+     * 任务 channel 覆盖它，未传时为 metaOf 的族默认 GAME_TASK_CHANNEL（见 jingyou-register.txt）。
+     * 请求头：沿用调用方传入的 headers + content-type，与其它 loginXxx 一致；XR 的 Q 基础头
+     * （alipayminimark/referer/UA/x-release-type）依赖 baseHeaders，此处不另拼（spec §4 Q1/Q3 关联）。
+     */
+    private static Session loginJingyou(Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String sdkAppId = jingyouSdkAppId(appId);
+        if (sdkAppId.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#jingyou 未知游戏，无 sdkAppId 映射，appId=" + appId);
+            return null;
+        }
+        String appKey = meta.appKey == null || meta.appKey.isEmpty() ? JY_APP_KEY_FALLBACK : meta.appKey;
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#jingyou 取不到授权码，跳过厂商上报");
+            return null;
+        }
+        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+        jsonHeaders.put("content-type", "application/json; charset=utf-8");
+        // --- 第 1 步 init（XR login.steps[0]，[150]/[151]）---
+        JSONObject base = jingyouBaseData(sdkAppId, meta.channel);
+        String baseJson = base.toString(); // 未签名体：XR [150] 存进上下文 baseData 的就是它
+        String initUrl = tableUrl(appId, "login", 0, JY_BASE + JY_INIT_PATH);
+        String initResp = post(initUrl, jingyouSignJa(base, appKey).toString(), jsonHeaders);
+        String deviceId = "";
+        try {
+            JSONObject jo = new JSONObject(initResp);
+            if (jingyouCodeZero(jo)) {
+                JSONObject data = jo.optJSONObject("data");
+                if (data != null) {
+                    deviceId = jingyouOptString(data, "device_id");
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (deviceId.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#jingyou init 未取到 device_id，响应=" + initResp);
+            return null;
+        }
+        // --- 第 2 步 platform/login（XR login.steps[1]，[152]/[153]）---
+        // 表 loginUrl 只有一段（init 地址），第 2 步用 step 1 槽位、无值时回退常量地址（见 jingyou-table.txt）。
+        String loginUrl = tableUrl(appId, "login", 1, JY_BASE + JY_LOGIN_PATH);
+        JSONObject loginBody = new JSONObject(baseJson);
+        loginBody.put("device_id", deviceId);
+        loginBody.put("pf_session", authCode);
+        String loginResp = post(loginUrl, jingyouSignJa(loginBody, appKey).toString(), jsonHeaders);
+        Session session = null;
+        try {
+            JSONObject jo = new JSONObject(loginResp);
+            JSONObject data = jo.optJSONObject("data");
+            JSONObject user = data == null ? null : data.optJSONObject("user");
+            // XR [153]（dis L7941–L8012）：code===0 且 token、user.user_id、user.open_id、
+            // user.pf_openid 四者全非空。user_id 为数字 0 时 JS 侧判 falsy，此处同样按缺失处理。
+            String token = jingyouOptString(data, "token");
+            String userId = jingyouOptString(user, "user_id");
+            if ("0".equals(userId)) {
+                userId = "";
+            }
+            String openId = jingyouOptString(user, "open_id");
+            String pfOpenId = jingyouOptString(user, "pf_openid");
+            if (jingyouCodeZero(jo) && !token.isEmpty() && !userId.isEmpty()
+                    && !openId.isEmpty() && !pfOpenId.isEmpty()) {
+                session = new Session();
+                session.token = token;
+                session.userId = userId;
+                session.openId = openId;
+                session.extra.put("pf_openid", pfOpenId);
+                session.extra.put("device_id", deviceId);
+                session.extra.put("baseData", baseJson);
+            }
+        } catch (Throwable ignored) {
+        }
+        if (session == null) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#jingyou platform/login 未通过 [153] 判定，响应=" + loginResp);
+            return null;
+        }
+        Log.i("游戏任务🎮厂商登录[" + meta.name + "]#jingyou 登录成功");
+        return session;
+    }
+
+    /**
+     * jingyou 上报（XR submit，[155]/[156]/[157]）：体 = 会话 baseData 复制 + 动作码/渠道/
+     * device_id/open_id/pf_openid/user_id，经 Ja 签名；头 Authorization: Bearer &lt;token&gt;；
+     * 成功判定 code===0。
+     * 注意：体里不含 token（token 只走请求头）；user_id 按登录响应原值形态发（数字则数字，见下）。
+     */
+    private static boolean submitJingyou(Session session, Meta meta, String appId, String action,
+                                         Map<String, String> headers) throws Exception {
+        String baseJson = session.extra("baseData");
+        String deviceId = session.extra("device_id");
+        String pfOpenId = session.extra("pf_openid");
+        if (baseJson.isEmpty() || deviceId.isEmpty() || session.token.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#jingyou 会话缺 baseData/device_id/token，跳过上报");
+            return false;
+        }
+        String appKey = meta.appKey == null || meta.appKey.isEmpty() ? JY_APP_KEY_FALLBACK : meta.appKey;
+        JSONObject body = new JSONObject(baseJson);
+        body.put("action_code", action);
+        body.put("action_finish_channel", meta.channel);
+        body.put("device_id", deviceId);
+        body.put("open_id", session.openId);
+        body.put("pf_openid", pfOpenId);
+        jingyouPutUserId(body, session.userId);
+        Map<String, String> reportHeaders = new LinkedHashMap<>(headers);
+        reportHeaders.put("content-type", "application/json; charset=utf-8");
+        reportHeaders.put("Authorization", "Bearer " + session.token);
+        String submitUrl = tableUrl(appId, "submit", 0, JY_BASE + JY_REPORT_PATH);
+        String resp = post(submitUrl, jingyouSignJa(body, appKey).toString(), reportHeaders);
+        boolean ok = false;
+        try {
+            ok = jingyouCodeZero(new JSONObject(resp));
+        } catch (Throwable ignored) {
+        }
+        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#jingyou action=" + action + " 结果="
+                + (ok ? "成功" : "失败，响应=" + resp));
+        logReportResult(meta, ok);
+        return ok;
+    }
+
+    /**
+     * user_id 形态：XR [155] 原样透传登录响应值（服务端给什么类型就是什么类型）。
+     * mod 会话里 userId 存的是字符串，此处能解析为整数时按数字发，否则按字符串发。
+     */
+    private static void jingyouPutUserId(JSONObject body, String userId) throws Exception {
+        if (userId != null && userId.matches("-?\\d+")) {
+            try {
+                body.put("user_id", Long.parseLong(userId));
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        body.put("user_id", userId == null ? "" : userId);
+    }
+
+    // ---- 0.1933 GameTask 第 2 批：landintheair ----
+// B-8 landintheair（疯狂爱消除 / 会员爱解压）适配器 —— MiniGameVendorReporter.java 新增方法
+// XR 来源：GameTask.js_5fcf3bb7 快照，顶层函数 [418] _eval_ 注册表词条 'landintheair'
+// （反汇编行 17987–18036；cpool 224→[232]、225→[233]、226→[234]、227→[235]，
+// 以 ~/workspace/sesame-merge/map_fclosure.py 对照，cpool 下标 ≠ 打印号）。
+// 服务游戏：疯狂爱消除（2060170000366791，动作 fkaxc_game_hecheng_every_10，count 10）、
+// 会员爱解压（2060170000358569，动作 hyajy_game_pass_every_1，count 1）。
+// 表行 MiniGameTaskTable.java L150–151，登录/上报 URL 与方法（GET/POST）已与 XR 一致，
+// 无需改表。
+
+/**
+ * landintheair 登录（XR [232] buildData + [233] extractor）。
+ * 登录：GET https://service.landintheair.com/game/api/openid/zfb（注册表反汇编行
+ * 18012–18023，method 'GET'，无 buildHeader → Q 默认头，无 useRawBody → 走 S 解析
+ * + extractor；GET 时体随查询串发送，见 $a [95] → R [7] → [6] 的 Http.get 分支）。
+ * 登录体 [232]（反汇编行 9421–9434，入参 a=游戏词条）：
+ * <pre>
+ * {appId: a.appId, code: &lt;授权码&gt;}
+ * </pre>
+ * 两个字段都拼进查询串（照 loginHaligame/loginLumosfun 的 GET 范式，
+ * request("GET", url + "?appId=…&code=…", null, headers)）。
+ * 授权码取法：Debug.getAuthCode(a.appId) → mod 侧 AuthCodeHelper.getAuthCode(appId)。
+ * 取标识 [233]（反汇编行 9435–9454）：响应 errCode 严格等于数字 0 时取
+ * {@code data.openId}（data 为空时取不到 → undefined → 登录失败），否则 null。
+ * 注意 errCode 是数字 0，字符串 "0" 在 XR 里不算（strict_eq）。
+ */
+private static Session loginLandintheair(Meta meta, String appId, String action,
+                                         Map<String, String> headers) throws Exception {
+    String authCode = AuthCodeHelper.getAuthCode(appId);
+    if (authCode == null || authCode.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        return null;
+    }
+    String loginUrl = tableUrl(appId, "login", 0,
+            "https://service.landintheair.com/game/api/openid/zfb");
+    String sep = loginUrl.contains("?") ? "&" : "?";
+    String loginResp = request("GET", loginUrl + sep + "appId="
+            + URLEncoder.encode(appId, "UTF-8") + "&code=" + URLEncoder.encode(authCode, "UTF-8"),
+            null, headers);
+    String openId = "";
+    try {
+        JSONObject jo = new JSONObject(loginResp);
+        Object errCode = jo.opt("errCode");
+        if (errCode instanceof Number && ((Number) errCode).intValue() == 0) {
+            JSONObject data = jo.optJSONObject("data");
+            if (data != null) {
+                openId = data.optString("openId");
+            }
+        }
+    } catch (Throwable ignored) {
+    }
+    if (openId.isEmpty()) {
+        Log.i("游戏任务🎮厂商登录[" + meta.name + "]#landintheair 登录未取到 openId，响应=" + loginResp);
+        return null;
+    }
+    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#landintheair 成功");
+    Session session = new Session();
+    session.openId = openId;
+    return session;
+}
+
+/**
+ * landintheair 上报（XR [234] buildData + [235] extractor；无 buildHeader）。
+ * 上报：POST https://service.landintheair.com/game/api/alipay/gameaction
+ * （注册表反汇编行 18024–18036，method 'POST'，无 buildHeader → Q 默认头
+ * content-type: application/json; charset=utf-8，无 useRawBody → 走 S 解析 + extractor）。
+ * 上报体 [234]（反汇编行 9455–9469，入参 a=词条、b=登录标识 openId、c=频道）：
+ * <pre>
+ * {actionCode: a.actionCode, actionChannel: c, appId: a.appId, openId: b}
+ * </pre>
+ * 注意频道键名是 actionChannel（不是 actionCode 族常见的 action_finish_channel，
+ * 也不是 ultralisk 的 actionFinishChannel）。
+ * 成功判定 [235]（反汇编行 9470–9484）：{@code (data?.code)==="10000"}——
+ * code 在 data 内、是字符串 "10000"；data 为空时不成功。
+ */
+private static boolean submitLandintheair(Session session, Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+    JSONObject body = new JSONObject();
+    body.put("actionCode", action);
+    body.put("actionChannel", meta.channel);
+    body.put("appId", appId);
+    body.put("openId", session.openId);
+    Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+    jsonHeaders.put("content-type", "application/json; charset=utf-8");
+    String resp = post(tableUrl(appId, "submit", 0,
+            "https://service.landintheair.com/game/api/alipay/gameaction"),
+            body.toString(), jsonHeaders);
+    boolean ok = false;
+    try {
+        JSONObject data = new JSONObject(resp).optJSONObject("data");
+        ok = data != null && "10000".equals(data.optString("code"));
+    } catch (Throwable ignored) {
+    }
+    Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+            + (ok ? "" : "，响应=" + resp));
+    logReportResult(meta, ok);
+    return ok;
+}
+
+    // ---- 0.1933 GameTask 第 2 批：manyoukeji2024 ----
+/**
+ * 漫游科技 manyoukeji2024 —— 营救小鸡（appId 2021004138694188）厂商适配器。
+ *
+ * <p>代码片段：粘贴进 {@code MiniGameVendorReporter.java}（与其它 loginXxx/submitXxx 并列）。
+ *
+ * <p>XR 证据（GameTask.js_5fcf3bb7.dis.txt，打印号，均经 map_fclosure.py 核对，
+ * 注册表 cpool 367–375 = 打印号 [370]–[378]）：
+ * <ul>
+ *   <li>签名器 createSign [370]（反汇编行 12430–12478）：参数按 key 排序拼
+ *       {@code k=v&}（跳过 sign 本身），{@code MD5(串 + 'url=' + 接口路径 +
+ *       '&key=wR98pbzVzdgF3p5AHMpZwaNU3WTuFVCn')}。注意 {@code url=} 接的是
+ *       路径（如 {@code /auth/platformLogin}），不是完整 URL。</li>
+ *   <li>请求头 buildHeader [371]（行 12479–12484）：
+ *       {@code content-type: application/x-www-form-urlencoded}（登录两步与上报共用；
+ *       上报再叠加 [376] 的 Bearer 头，段级与步骤级头合并、步骤级优先）。</li>
+ *   <li>平台登录 buildData [372]（行 12485–12509）：
+ *       {@code {thirdCode: 授权码, thirdPlatformType: 2, time: 当前毫秒}} + sign，
+ *       POST_FORM {@code https://jump.manyoukeji2024.com/auth/platformLogin}。</li>
+ *   <li>平台登录 extractor [373]（行 12510–12529）：{@code code==0} →
+ *       {@code data.thirdAccount}（第三方账号名）；否则 null。
+ *       注册表里本步 {@code extractKey: 'openId'} 只是通用执行器的槽位名，
+ *       不是真的 openid，mod 里不进 {@code session.openId}，只放 extra 备查。</li>
+ *   <li>账号登录 buildData [374]（行 12530–12554）：
+ *       {@code {accountName: thirdAccount, password: '', thirdCode: '',
+ *       thirdPlatformType: 2, time: 当前毫秒}} + sign，
+ *       POST_FORM {@code https://s1jump.manyoukeji2024.com/auth/login}。</li>
+ *   <li>账号登录 extractor [375]（行 12555–12577）：{@code code==0} 且 data 非空 →
+ *       {@code {accessToken, accountId}}；否则 null。</li>
+ *   <li>上报 buildHeader [376]（行 12578–12587）：
+ *       {@code authorization: 'Bearer ' + accessToken}。</li>
+ *   <li>上报 buildData [377]（行 12588–12612）：
+ *       {@code {account_id: accountId, actionCode: 动作码,
+ *       actionFinishChannel: 渠道, time: 当前毫秒}} + sign，
+ *       POST_FORM {@code https://s1jump.manyoukeji2024.com/alipay-report/report}。</li>
+ *   <li>上报 extractor [378]（行 12613–12620）：{@code code==0} → 成功。</li>
+ * </ul>
+ *
+ * <p>表依赖：loginUrl 第 0 步（platformLogin）与 submitUrl 表内已有；
+ * 账号登录 URL（s1jump…/auth/login）表内没有——表解析丢弃无 {@code =} 的分号段，
+ * 故以 tableUrl fallback 形式写死，与 trueplay/qufang 的既有做法一致
+ * （见 manyoukeji2024-table.txt）。loginMethod/submitMethod 表内已是 POST_FORM。
+ */
+
+    /** 漫游科技签名密钥：createSign [370] 行 90（写在签名函数体内的字符串常量）。 */
+    private static final String MANYOUKEJI2024_SIGN_KEY = "wR98pbzVzdgF3p5AHMpZwaNU3WTuFVCn";
+
+    /**
+     * createSign [370]：漫游科技签名。
+     * 参数按 key 排序（JS 默认排序 = UTF-16 码元序，Java {@code String.compareTo}
+     * 同款），跳过 sign 本身，拼 {@code k=v&}（每项尾带 {@code &}），再
+     * {@code MD5(串 + 'url=' + 接口路径 + '&key=' + 签名密钥）}。
+     * {@code params} 里的值在签名时取原值（time 是毫秒数字的字符串形态，
+     * JS {@code String(毫秒数)} 与 Java {@code String.valueOf(long)} 一致）；
+     * 签名算完再把 sign 放进 map，表单编码由 {@link #postForm} 在传输时做。
+     */
+    private static String manyoukeji2024CreateSign(String path, Map<String, String> params)
+            throws Exception {
+        List<String> keys = new ArrayList<>(params.keySet());
+        Collections.sort(keys);
+        StringBuilder sb = new StringBuilder();
+        for (String key : keys) {
+            if ("sign".equals(key)) {
+                continue;
+            }
+            sb.append(key).append('=').append(params.get(key)).append('&');
+        }
+        sb.append("url=").append(path).append("&key=").append(MANYOUKEJI2024_SIGN_KEY);
+        return md5(sb.toString());
+    }
+
+    /**
+     * 漫游科技登录：平台登录 [372]/[373] → 账号登录 [374]/[375]，两步均为 POST_FORM。
+     * 授权码只在第一步用（第二步的 thirdCode 是空串，不是新取的码）。
+     * 每步的 time 各取一次当前毫秒（XR 的 buildData 每次调用现取 Date.now()）。
+     */
+    private static Session loginManyoukeji2024(Meta meta, String appId, String action,
+                                               Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
+        // 第一步：平台登录，换 thirdAccount（第三方账号名）
+        Map<String, String> platformLogin = new LinkedHashMap<>();
+        platformLogin.put("thirdCode", authCode);
+        platformLogin.put("thirdPlatformType", "2");
+        platformLogin.put("time", String.valueOf(System.currentTimeMillis()));
+        platformLogin.put("sign", manyoukeji2024CreateSign("/auth/platformLogin", platformLogin));
+        String platformResp = postForm(tableUrl(appId, "login", 0,
+                        "https://jump.manyoukeji2024.com/auth/platformLogin"),
+                platformLogin, headers);
+        String thirdAccount = "";
+        if (isCodeZero(platformResp)) {
+            try {
+                JSONObject data = new JSONObject(platformResp).optJSONObject("data");
+                if (data != null) {
+                    thirdAccount = data.optString("thirdAccount", "");
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (thirdAccount.isEmpty()) {
+            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#manyoukeji2024 未取到 thirdAccount，响应=" + platformResp);
+            return null;
+        }
+        // 第二步：账号登录，换 accessToken + accountId
+        Map<String, String> accountLogin = new LinkedHashMap<>();
+        accountLogin.put("accountName", thirdAccount);
+        accountLogin.put("password", "");
+        accountLogin.put("thirdCode", "");
+        accountLogin.put("thirdPlatformType", "2");
+        accountLogin.put("time", String.valueOf(System.currentTimeMillis()));
+        accountLogin.put("sign", manyoukeji2024CreateSign("/auth/login", accountLogin));
+        String loginResp = postForm(tableUrl(appId, "login", 1,
+                        "https://s1jump.manyoukeji2024.com/auth/login"),
+                accountLogin, headers);
+        String accessToken = "";
+        String accountId = "";
+        if (isCodeZero(loginResp)) {
+            try {
+                JSONObject data = new JSONObject(loginResp).optJSONObject("data");
+                if (data != null) {
+                    accessToken = data.optString("accessToken", "");
+                    accountId = data.optString("accountId", "");
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (accessToken.isEmpty() || accountId.isEmpty()) {
+            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#manyoukeji2024 未取到 accessToken/accountId，响应=" + loginResp);
+            return null;
+        }
+        Session session = new Session();
+        session.accessToken = accessToken;
+        session.accountId = accountId;
+        session.extra.put("thirdAccount", thirdAccount);
+        return session;
+    }
+
+    /**
+     * 漫游科技上报 [376]/[377]/[378]：POST_FORM + Bearer 头。
+     * 请求头 = 段级 buildHeader [371]（content-type 表单，postForm 自带）+
+     * 步骤级 buildHeader [376]（authorization Bearer）；成功判据 code==0。
+     */
+    private static boolean submitManyoukeji2024(Session session, Meta meta, String appId, String action,
+                                                Map<String, String> headers) throws Exception {
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("account_id", session.accountId);
+        body.put("actionCode", action);
+        body.put("actionFinishChannel", meta.channel);
+        body.put("time", String.valueOf(System.currentTimeMillis()));
+        body.put("sign", manyoukeji2024CreateSign("/alipay-report/report", body));
+        Map<String, String> submitHeaders = new LinkedHashMap<>(headers);
+        submitHeaders.put("Authorization", "Bearer " + session.accessToken);
+        String resp = postForm(tableUrl(appId, "submit", 0,
+                        "https://s1jump.manyoukeji2024.com/alipay-report/report"),
+                body, submitHeaders);
+        boolean ok = isCodeZero(resp);
+        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+                + (ok ? "" : "，响应=" + resp));
+        logReportResult(meta, ok);
+        return ok;
+    }
+
+    // ---- 0.1933 GameTask 第 2 批：modyoo ----
+/**
+ * modyoo（动物叠高高）厂商适配器 —— 待合入 MiniGameVendorReporter.java 的方法片段。
+ *
+ * <p>XR 依据：GameTask.js 打印号 [291] 厂商级头 / [292] 登录体 / [293] 登录取标识 /
+ * [294] 上报体 / [295] 上报头；注册表 dis L18691–L18735。函数号已用 map_fclosure.py
+ * 对 .bin 核对：cpool 283→[291]、284→[292]、285→[293]、286→[294]、287→[295]。
+ * 抠清报告：gametask-fix-clarity-2026-12-07.md §A3（B-16，已明确）。
+ * 表行：MiniGameTaskTable.java L169（appId 2021005112624997，动作码
+ * dwdgg_game_hecheng_every_1^1，双 URL 与 loginMethod=POST/submitMethod=POST 已与 XR 一致，
+ * 无需改表）。
+ *
+ * <p>要点：
+ * <ul>
+ *   <li>[291] 是厂商级 buildHeader {kz-platform:'ALIPAY_MINI_GAME'}，登录/上报两步都叠加。</li>
+ *   <li>登录 POST JSON [292]，取标识 [293]：code===0 时取 {openId: data.gameUser.openId,
+ *       token: data.token}，否则 null。</li>
+ *   <li>上报 POST JSON [294] {openId, actionCode, channel}，头 [295] {'kz-token': 会话.token}
+ *       再叠加 [291] 的 kz-platform。</li>
+ *   <li>成功判定 = useRawBody（XR $a [95]，dis L5001–L5021；submit 配置 dis L18733）：
+ *       响应体非空字符串即成功，不解析 JSON、不看任何字段。照抄，不要自加字段校验。</li>
+ * </ul>
+ */
+
+/**
+ * modyoo（动物叠高高）：POST 登录换 {openId, token}。XR [291]–[293]。
+ * 登录 POST https://ddl.topnod.modyoo.com/game/user/login。
+ */
+private static Session loginModyoo(Meta meta, String appId, String action,
+                                   Map<String, String> headers) throws Exception {
+    String authCode = AuthCodeHelper.getAuthCode(appId);
+    if (authCode == null || authCode.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        return null;
+    }
+    // XR [292]：{code:<授权码>, state: Math.random().toString(), type:'zfb',
+    // platform:'Android', game:'k1042'}
+    JSONObject login = new JSONObject();
+    login.put("code", authCode);
+    login.put("state", String.valueOf(Math.random()));
+    login.put("type", "zfb");
+    login.put("platform", "Android");
+    login.put("game", "k1042");
+    // XR [291] 厂商级头 {kz-platform:'ALIPAY_MINI_GAME'}，登录/上报两步都叠加
+    Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
+    loginHeaders.put("content-type", "application/json; charset=utf-8");
+    loginHeaders.put("kz-platform", "ALIPAY_MINI_GAME");
+    String loginResp = post(tableUrl(appId, "login", 0,
+                    "https://ddl.topnod.modyoo.com/game/user/login"),
+            login.toString(), loginHeaders);
+    // XR [293]：code===0 时取 {openId: data.gameUser.openId, token: data.token}，否则 null
+    if (!isCodeZero(loginResp)) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#modyoo 登录失败，响应=" + loginResp);
+        return null;
+    }
+    String openId = findString(loginResp, "openId");
+    String token = findString(loginResp, "token");
+    if (openId.isEmpty() || token.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#modyoo 未取到 openId/token，响应=" + loginResp);
+        return null;
+    }
+    Session session = new Session();
+    session.openId = openId;
+    session.token = token;
+    return session;
+}
+
+/**
+ * modyoo（动物叠高高）：POST 上报。XR [294]–[295] + useRawBody。
+ * 上报 POST https://ddl.topnod.modyoo.com/game/user/report。
+ */
+private static boolean submitModyoo(Session session, Meta meta, String appId, String action,
+                                    Map<String, String> headers) throws Exception {
+    // XR [294]：{openId: 会话.openId, actionCode: 动作.actionCode, channel}
+    JSONObject body = new JSONObject();
+    body.put("openId", session.openId);
+    body.put("actionCode", action);
+    body.put("channel", meta.channel);
+    // XR [295] 上报头 {'kz-token': 会话.token} + [291] 厂商级头 kz-platform
+    Map<String, String> submitHeaders = new LinkedHashMap<>(headers);
+    submitHeaders.put("content-type", "application/json; charset=utf-8");
+    submitHeaders.put("kz-platform", "ALIPAY_MINI_GAME");
+    submitHeaders.put("kz-token", session.token);
+    String resp = post(tableUrl(appId, "submit", 0,
+                    "https://ddl.topnod.modyoo.com/game/user/report"),
+            body.toString(), submitHeaders);
+    // 成功判定 = useRawBody（XR $a [95]）：响应体非空字符串即成功，不解析 JSON、不看任何字段
+    boolean ok = resp != null && !resp.isEmpty();
+    Log.i("游戏任务🎮厂商上报[" + meta.name + "]#modyoo action=" + action + " 结果="
+            + (ok ? "成功" : "失败，响应=" + resp));
+    logReportResult(meta, ok);
+    return ok;
+}
+
+    // ---- 0.1933 GameTask 第 2 批：moxigame ----
+/**
+ * moxigame（小鸡料理王）适配器片段——贴入 MiniGameVendorReporter.java。
+ *
+ * <p>XR 依据：GameTask.js_5fcf3bb7，反汇编打印号（map_fclosure.py：cpool 251→[259]、
+ * 252→[260]、253→[261]、254→[262]）。适配器定义见顶层函数 [418] _eval_
+ * （disassembly 行 18333–18356）：apps=[小鸡料理王 appId 2021004157677654、version
+ * 0.2.2608071935.8、clientVersion 'v1.3.44'、targetServer 'onlineB']，
+ * login={url https://txy-xj.moxigame.cn/cookking-b/api/role/login, POST,
+ * buildData [259], extractor [260]}，
+ * submit={url https://txy-xj.moxigame.cn/cookking-b/api/alipay/redirect, POST,
+ * buildData [261], extractor [262]}。无厂商级 buildHeader（只用 baseHeaders +
+ * JSON content-type）。
+ *
+ * <p>登录 [259] 体：{authCode: 授权码, entranceTags: 频道（执行器第 3 入参 c）,
+ * isMiniApp: false（字面量 push_1 再 lnot）, reqIdx: 自增序号,
+ * targetServer: 'onlineB'（注册表 a.targetServer）, clientVersion: 'v1.3.44'
+ * （注册表 a.clientVersion）}。取标识 [260]：响应 success 为真、且
+ * data.code 严格等于数字 200，才取 {token: data.data.token,
+ * gameId: data.data.gameId}（双层 data：外层 data.code，内层 data.token/gameId）。
+ * 上报 [261] 体：{actionCode, finishChannel: 频道, reqIdx, token: 登录取回的 token,
+ * gameId: 登录取回的 gameId, targetServer: 'onlineB', clientVersion: 'v1.3.44'}。
+ * 成功判定 [262]：响应 data.code 严格等于数字 200（注意不是顶层 code）。
+ *
+ * <p>reqIdx：与 oneMoxigame、beautifulgarden 共用同一静态字段
+ * {@code moxigameReqIdx}（XR [418] 模块级共享计数器 x，初值 1，post_inc；
+ * 字段定义见 beautifulgarden-adapter.java，调用处写 {@code moxigameReqIdx++}，
+ * 本文件不另定义计数器）。
+ * 序号起点 1、步进 1 已证实（[418] 初始化 push_1，disassembly 行 15598）；
+ * 目标服字段取值来源是 XR 注册表里该厂商的 targetServer 字段（'onlineB'），
+ * 不是运行时算出来的（见 spec §1）。
+ */
+// XR moxigame：登录 [259]/[260]，上报 [261]/[262]。
+// reqIdx 复用 beautifulgarden 已定义的静态字段 moxigameReqIdx（初值 1，post_inc），
+// 与 oneMoxigame 共用同一字段；本文件不另定义计数器。
+/** moxigame（小鸡料理王）：role/login 换 token + gameId → redirect 上报。 */
+private static Session loginMoxigame(Meta meta, String appId, String action,
+                                     Map<String, String> headers) throws Exception {
+    String authCode = AuthCodeHelper.getAuthCode(appId);
+    if (authCode == null || authCode.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        return null;
+    }
+    // 登录体 XR [259]：isMiniApp 恒 false；targetServer/clientVersion 取注册表值。
+    JSONObject login = new JSONObject();
+    login.put("authCode", authCode);
+    login.put("entranceTags", meta.channel);
+    login.put("isMiniApp", false);
+    login.put("reqIdx", moxigameReqIdx++);
+    login.put("targetServer", "onlineB");
+    login.put("clientVersion", "v1.3.44");
+    Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+    jsonHeaders.put("content-type", "application/json; charset=utf-8");
+    String loginResp = post(tableUrl(appId, "login", 0,
+                    "https://txy-xj.moxigame.cn/cookking-b/api/role/login"),
+            login.toString(), jsonHeaders);
+    // [260]：success 为真且 data.code 严格等于数字 200，才取 data.data.{token, gameId}。
+    JSONObject loginJson = new JSONObject(loginResp);
+    if (!loginJson.optBoolean("success", false)) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#moxigame 登录失败，响应=" + loginResp);
+        return null;
+    }
+    JSONObject data = loginJson.optJSONObject("data");
+    if (data == null) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#moxigame 登录无 data，响应=" + loginResp);
+        return null;
+    }
+    Object dataCode = data.opt("code");
+    if (!(dataCode instanceof Number) || ((Number) dataCode).intValue() != 200) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#moxigame 登录 data.code 非 200，响应=" + loginResp);
+        return null;
+    }
+    JSONObject inner = data.optJSONObject("data");
+    String token = inner == null ? "" : inner.optString("token");
+    String gameId = inner == null ? "" : inner.optString("gameId");
+    if (token.isEmpty() || gameId.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#moxigame 未取到 token/gameId，响应=" + loginResp);
+        return null;
+    }
+    Session session = new Session();
+    session.token = token;
+    session.extra.put("gameId", gameId);
+    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#moxigame 成功，gameId=" + gameId);
+    return session;
+}
+
+private static boolean submitMoxigame(Session session, Meta meta, String appId, String action,
+                                      Map<String, String> headers) throws Exception {
+    // 上报体 XR [261]：token/gameId 取登录第二步返回；targetServer/clientVersion 同登录。
+    JSONObject body = new JSONObject();
+    body.put("actionCode", action);
+    body.put("finishChannel", meta.channel);
+    body.put("reqIdx", moxigameReqIdx++);
+    body.put("token", session.token);
+    body.put("gameId", session.extra("gameId"));
+    body.put("targetServer", "onlineB");
+    body.put("clientVersion", "v1.3.44");
+    Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+    jsonHeaders.put("content-type", "application/json; charset=utf-8");
+    String resp = post(tableUrl(appId, "submit", 0,
+                    "https://txy-xj.moxigame.cn/cookking-b/api/alipay/redirect"),
+            body.toString(), jsonHeaders);
+    // 成功判定 XR [262]：响应 data.code 严格等于数字 200。
+    JSONObject respJson = new JSONObject(resp);
+    JSONObject respData = respJson.optJSONObject("data");
+    Object code = respData == null ? null : respData.opt("code");
+    boolean ok = code instanceof Number && ((Number) code).intValue() == 200;
+    Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+            + (ok ? "" : "，响应=" + resp));
+    logReportResult(meta, ok);
+    return ok;
+}
+
+    // ---- 0.1933 GameTask 第 2 批：moyangmoyang ----
+/**
+ * moyangmoyang（森林改造计划）厂商适配器 —— 待合入 MiniGameVendorReporter.java 的方法片段。
+ *
+ * <p>XR 依据：GameTask.js 打印号 [296] 登录执行 / [297] 上报体 / [298] 上报头；
+ * 注册表 dis L18738–L18770。函数号已用 map_fclosure.py 对 .bin 核对：
+ * cpool 288→[296]、289→[297]、290→[298]。
+ * 抠清报告：gametask-fix-clarity-2026-12-07.md §A4（B-17，已明确）。
+ * 表行：MiniGameTaskTable.java L170（appId 2021005113663065，动作码
+ * slgzjh_game_hecheng_every_10^10，只有 submitUrl + submitMethod=POST，无 loginUrl——
+ * 与 XR 的“login 段无 URL、只有 execute”一致，无需改表）。
+ *
+ * <p>要点：
+ * <ul>
+ *   <li>无服务端登录：[296] 函数体只有一行 return baseHook.userId。mod 等价取法现成：
+ *       ApplicationHook.getUserId()（hook/ApplicationHook.java:2013），取不到回落
+ *       UserIdMap.getCurrentUid()——与 submitYyxx L1722–1726、L2836–2840 同款写法。
+ *       不要用游戏侧 openid 或授权码去填 open_id。</li>
+ *   <li>会话本身就是支付宝用户 id 字符串（XR 分发 [97]：login.execute 存在即直接调用，
+ *       返回值就是会话；db [110] 以其真值判断登录成功）。loginMoyangmoyang 取不到 uid
+ *       时返回 null，对应 XR 的 falsy 会话 = 登录失败。</li>
+ *   <li>上报 POST [297] {open_id: 会话, action_code: 动作.actionCode,
+ *       action_finish_channel: channel}，头 [298] {content-type:
+ *       application/x-www-form-urlencoded}。</li>
+ *   <li>成功判定 = useRawBody（XR $a [95]，dis L5001–L5021；submit 配置 dis L18768）：
+ *       响应体非空字符串即成功，不解析 JSON。</li>
+ *   <li>体编码：XR 方法是 POST（非 POST_FORM）且无 buildRequestBody，[6] 发的是
+ *       JSON.stringify(体)，content-type 却是 form-urlencoded——照抄即 post(JSON 体, 该头)。
+ *       若服务端实为 PHP $_POST 形态（只认 k=v 表单），改一行 postForm 即可，见 spec §4。</li>
+ * </ul>
+ */
+
+/**
+ * moyangmoyang（森林改造计划）：无服务端登录，直接取支付宝用户 id 作会话。XR [296]。
+ * （无登录 URL——表 L170 无 loginUrl 与 XR 一致，不要补。）
+ */
+private static Session loginMoyangmoyang(Meta meta, String appId, String action,
+                                         Map<String, String> headers) throws Exception {
+    // XR [296]：return baseHook.userId。mod 等价取法：ApplicationHook.getUserId()，
+    // 取不到回落 UserIdMap.getCurrentUid()（与 submitYyxx L1722–1726 同款）
+    String userId = ApplicationHook.getUserId();
+    if (userId == null || userId.isEmpty()) {
+        userId = UserIdMap.getCurrentUid();
+    }
+    if (userId == null || userId.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#moyangmoyang 未取到支付宝用户 id，跳过厂商上报");
+        return null;
+    }
+    Session session = new Session();
+    session.userId = userId;
+    session.openId = userId;
+    return session;
+}
+
+/**
+ * moyangmoyang（森林改造计划）：POST 上报。XR [297]–[298] + useRawBody。
+ * 上报 POST https://slgz-ali.moyangmoyang.com/alipay/reportData.php。
+ */
+private static boolean submitMoyangmoyang(Session session, Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+    // XR [297]：{open_id: 会话(支付宝用户 id), action_code: 动作.actionCode,
+    // action_finish_channel: channel}
+    JSONObject body = new JSONObject();
+    body.put("open_id", session.userId);
+    body.put("action_code", action);
+    body.put("action_finish_channel", meta.channel);
+    // XR [298]：{content-type: application/x-www-form-urlencoded}
+    Map<String, String> submitHeaders = new LinkedHashMap<>(headers);
+    submitHeaders.put("content-type", "application/x-www-form-urlencoded");
+    String resp = post(tableUrl(appId, "submit", 0,
+                    "https://slgz-ali.moyangmoyang.com/alipay/reportData.php"),
+            body.toString(), submitHeaders);
+    // 成功判定 = useRawBody（XR $a [95]）：响应体非空字符串即成功，不解析 JSON
+    boolean ok = resp != null && !resp.isEmpty();
+    Log.i("游戏任务🎮厂商上报[" + meta.name + "]#moyangmoyang action=" + action + " 结果="
+            + (ok ? "成功" : "失败，响应=" + resp));
+    logReportResult(meta, ok);
+    return ok;
+}
+
+    // ---- 0.1933 GameTask 第 2 批：nhyhtaobao ----
+/**
+ * nhyhtaobao（女孩与海）厂商适配器 —— 待合入 MiniGameVendorReporter.java 的方法片段。
+ *
+ * <p>XR 依据：GameTask.js 打印号 [269] buildHeader / [270] buildData / [271] extractor /
+ * [272] 上报体；注册表 dis L18440–L18480。函数号已用 map_fclosure.py 对 .bin 核对：
+ * cpool 261→[269]、262→[270]、263→[271]、264→[272]。
+ * 抠清报告：gametask-fix-clarity-2026-12-07.md §A1（B-13，已明确）。
+ * 表行：MiniGameTaskTable.java L163（appId 2021004171692313，loginUrl/submitUrl 与
+ * loginMethod=GET/submitMethod=GET 已与 XR 一致，动作码为空是忠实反映，无需改表）。
+ *
+ * <p>要点：
+ * <ul>
+ *   <li>动作码在 XR 里不存在——注册表 app 对象只有 {appId, appName, version, count:10}，
+ *       无 actions 字段；count:10 是 app 级字段，不是动作次数。不要填、不要编。</li>
+ *   <li>登录/上报均为 GET，参数拼查询串（XR Http.get 经 eq1.s 拼 query；mod 范式见
+ *       loginMicrofun L3026：request("GET", url + sep + 编码后参数, null, headers)）。</li>
+ *   <li>上报体只有 {alipay_user_id, action_finish_channel}，[272] 的动作对象入参 a
+ *       完全未被使用；submitNhyhtaobao 的 action 入参按 XR 忽略。</li>
+ *   <li>成功判定 = useRawBody（XR $a [95]，dis L5001–L5021）：响应体非空字符串即成功，
+ *       不解析 JSON、不看任何字段。submit 配置无 extractor、无 buildHeader（dis L18477）。</li>
+ * </ul>
+ */
+
+/**
+ * nhyhtaobao（女孩与海）：GET 登录换 openid。XR [269]–[271]。
+ * 登录 GET https://nhyhalipay-login.gameserver.iplay11g.com:8001/login。
+ */
+private static Session loginNhyhtaobao(Meta meta, String appId, String action,
+                                       Map<String, String> headers) throws Exception {
+    String authCode = AuthCodeHelper.getAuthCode(appId);
+    if (authCode == null || authCode.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        return null;
+    }
+    // XR [270]：{uid:'小游戏无需输入', ch:'9', group:'alipay', token:<授权码>}，GET 走查询串
+    String loginUrl = tableUrl(appId, "login", 0,
+            "https://nhyhalipay-login.gameserver.iplay11g.com:8001/login");
+    String sep = loginUrl.contains("?") ? "&" : "?";
+    String query = "uid=" + URLEncoder.encode("小游戏无需输入", "UTF-8")
+            + "&ch=9"
+            + "&group=alipay"
+            + "&token=" + URLEncoder.encode(authCode, "UTF-8");
+    // XR [269]：请求头只有 content-type: application/x-www-form-urlencoded（GET 无请求体，仅带头）
+    Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
+    loginHeaders.put("content-type", "application/x-www-form-urlencoded");
+    String loginResp = request("GET", loginUrl + sep + query, null, loginHeaders);
+    // XR [271]：ret===0 时取 data.openid，否则 null（mod 用 findString 的 "0" 口径，
+    // 与 isCodeZero 同款宽松判定：数字 0 与字符串 "0" 都认，见 spec §4）
+    if (!"0".equals(findString(loginResp, "ret"))) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#nhyhtaobao 登录失败，响应=" + loginResp);
+        return null;
+    }
+    String openId = findString(loginResp, "openid", "open_id");
+    if (openId.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#nhyhtaobao 未取到 openid，响应=" + loginResp);
+        return null;
+    }
+    Session session = new Session();
+    session.openId = openId;
+    return session;
+}
+
+/**
+ * nhyhtaobao（女孩与海）：GET 上报。XR [272] + useRawBody。
+ * 上报 GET https://nhyhtaobao-gm.gameserver.iplay11g.com/gmsys/alipay/gameactionsubmit.php。
+ */
+private static boolean submitNhyhtaobao(Session session, Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+    // XR [272]：体只有 {alipay_user_id: 会话 openid, action_finish_channel: channel}；
+    // 动作对象入参 a 完全未被使用——上报体里没有任何动作字段。action 入参按 XR 忽略，
+    // 但 report() 入口仍要求 action 非空（表无动作码时 pickAction 取不到码会直接跳过），
+    // 见 spec-nhyhtaobao.md §4 R2。
+    String submitUrl = tableUrl(appId, "submit", 0,
+            "https://nhyhtaobao-gm.gameserver.iplay11g.com/gmsys/alipay/gameactionsubmit.php");
+    String sep = submitUrl.contains("?") ? "&" : "?";
+    String query = "alipay_user_id=" + URLEncoder.encode(session.openId, "UTF-8")
+            + "&action_finish_channel=" + URLEncoder.encode(meta.channel, "UTF-8");
+    // submit 配置无 buildHeader：只用 baseHeaders，不叠加 content-type
+    String resp = request("GET", submitUrl + sep + query, null, headers);
+    // 成功判定 = useRawBody（XR $a [95]）：响应体非空字符串即成功，不解析 JSON
+    boolean ok = resp != null && !resp.isEmpty();
+    Log.i("游戏任务🎮厂商上报[" + meta.name + "]#nhyhtaobao action=" + action + " 结果="
+            + (ok ? "成功" : "失败，响应=" + resp));
+    logReportResult(meta, ok);
+    return ok;
+}
+
+    // ---- 0.1933 GameTask 第 2 批：onemoxigame ----
+/**
+ * oneMoxigame（会员小庭院）适配器片段——贴入 MiniGameVendorReporter.java。
+ *
+ * <p>XR 依据：GameTask.js_5fcf3bb7，反汇编打印号（map_fclosure.py：cpool 232→[240]、
+ * 233→[241]、234→[242]、235→[243]、236→[244]、237→[245]）。适配器定义见顶层函数
+ * [418] _eval_（disassembly 行 18069–18159）：apps=[会员小庭院 appId
+ * 2021004143669557、version 0.2.2607301647.41、clientVersion v2.41.0]，
+ * login.steps=[{url https://pay.moxigame.cn/auth/login, POST, buildData [240],
+ * extractor [241], extractKey 'openId'},
+ * {url https://one-zfb-hy.moxigame.cn/hy-banhao-gameproxy/api/role/login, POST,
+ * buildData [242], extractor [243]}]，
+ * submit={url https://one-zfb-hy.moxigame.cn/xmty-hy-banhao-a/api/api/redirectAlipay,
+ * POST, buildData [244], extractor [245]}。无厂商级 buildHeader（登录/上报只用
+ * baseHeaders + JSON content-type）。
+ *
+ * <p>两步登录（通用多步执行器 [97] + 单步执行器 [95] 的语义）：
+ * 第一步 [240] 体 {code: 授权码, appid: appId}（注意 appid 全小写）；[241] 要求响应
+ * code 严格等于数字 0 才取 data（整个 data 对象，不是 data.openId 字符串），执行器
+ * 按 extractKey='openId' 把它存进上下文 k.openId。第二步 [242] 体
+ * {authCode, channel, middleLoginData=k.openId（即第一步的整个 data 对象）,
+ * reqIdx, targetServer='onlineA'（写死）, clientVersion='v2.41.0'（注册表）,
+ * gameId=baseHook.userId（支付宝账号 id，不是游戏内 id）}；[243] 要求 code 严格等于
+ * 数字 200 且 data 非空，取 {gameId: data.gameId, token: data.token}（这里的 gameId
+ * 是服务端角色 id，与第二步请求体里的 gameId 含义不同，不要混淆）。上报 [244] 体
+ * {actionCode, finishChannel, reqIdx, targetServer='onlineA',
+ * clientVersion='v2.41.0', gameId=登录第二步返回的 gameId, token}；[245] 成功判定
+ * 为响应 code 严格等于数字 200。
+ *
+ * <p>reqIdx：XR 模块级共享计数器 x（[418] 初始化 push_1，disassembly 行 15598，
+ * 即 x 初值 1；各 builder 用 post_inc 先取值再加一），beautifulgarden /
+ * oneMoxigame / moxigame 三家共用同一计数器。mod 侧直接复用 beautifulgarden
+ * 适配器已定义的静态字段 {@code moxigameReqIdx}（初值 1，定义见
+ * beautifulgarden-adapter.java，调用处写 {@code moxigameReqIdx++}，与 XR 的
+ * post_inc 语义一致：首次取值为 1）；本适配器不另定义计数器。
+ * 注意：三家在 mod 侧共用同一字段（以 beautifulgarden 的定义为准）；与 XR 的
+ * 绝对值是否对得上，取决于 XR 进程内该计数器此前的消耗——服务端是否校验 reqIdx
+ * 的绝对值/连续性未证实（见 spec §4）。
+ */
+// XR oneMoxigame：登录 [240]/[241]/[242]/[243]，上报 [244]/[245]。
+// reqIdx 复用 beautifulgarden 已定义的静态字段 moxigameReqIdx（初值 1，post_inc），
+// 本文件不另定义计数器。
+
+/** oneMoxigame（会员小庭院）：两步登录换 token + 角色 gameId。 */
+private static Session loginOneMoxigame(Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+    String authCode = AuthCodeHelper.getAuthCode(appId);
+    if (authCode == null || authCode.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        return null;
+    }
+    Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+    jsonHeaders.put("content-type", "application/json; charset=utf-8");
+    // 第一步 XR [240]：{code: 授权码, appid: appId}，POST auth/login。
+    JSONObject step1 = new JSONObject();
+    step1.put("code", authCode);
+    step1.put("appid", appId);
+    String step1Resp = post(tableUrl(appId, "login", 0,
+                    "https://pay.moxigame.cn/auth/login"),
+            step1.toString(), jsonHeaders);
+    // [241]：响应 code 严格等于数字 0 才取 data（整个 data 对象）。
+    JSONObject step1Json = new JSONObject(step1Resp);
+    Object step1Code = step1Json.opt("code");
+    if (!(step1Code instanceof Number) || ((Number) step1Code).intValue() != 0) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#oneMoxigame 第一步登录失败，响应=" + step1Resp);
+        return null;
+    }
+    Object middleLoginData = step1Json.opt("data");
+    if (middleLoginData == null || JSONObject.NULL.equals(middleLoginData)) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#oneMoxigame 第一步登录无 data，响应=" + step1Resp);
+        return null;
+    }
+    // 第二步 XR [242]：gameId 取支付宝账号 id（baseHook.userId）。
+    String alipayUserId = ApplicationHook.getUserId();
+    if (alipayUserId == null || alipayUserId.isEmpty()) {
+        alipayUserId = UserIdMap.getCurrentUid();
+    }
+    if (alipayUserId == null || alipayUserId.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#oneMoxigame 未取到支付宝 UID，跳过");
+        return null;
+    }
+    JSONObject step2 = new JSONObject();
+    step2.put("authCode", authCode);
+    step2.put("channel", meta.channel);
+    step2.put("middleLoginData", middleLoginData);
+    step2.put("reqIdx", moxigameReqIdx++);
+    step2.put("targetServer", "onlineA");
+    step2.put("clientVersion", "v2.41.0");
+    step2.put("gameId", alipayUserId);
+    // 第二步 URL 不在表里：表 extras 按 ";" 切分，loginUrl 写不成 "url1;url2"
+    //（见 MiniGameTaskTable.parseRow），故按 trueplay 第二步 URL 的先例写死在代码里。
+    String step2Resp = post("https://one-zfb-hy.moxigame.cn/hy-banhao-gameproxy/api/role/login",
+            step2.toString(), jsonHeaders);
+    // [243]：响应 code 严格等于数字 200 且 data 非空，取 {gameId, token}。
+    JSONObject step2Json = new JSONObject(step2Resp);
+    Object step2Code = step2Json.opt("code");
+    JSONObject step2Data = step2Json.optJSONObject("data");
+    if (!(step2Code instanceof Number) || ((Number) step2Code).intValue() != 200
+            || step2Data == null) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#oneMoxigame 第二步登录失败，响应=" + step2Resp);
+        return null;
+    }
+    String gameId = step2Data.optString("gameId");
+    String token = step2Data.optString("token");
+    if (gameId.isEmpty() || token.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#oneMoxigame 第二步登录未取到 gameId/token，响应="
+                + step2Resp);
+        return null;
+    }
+    Session session = new Session();
+    session.token = token;
+    session.extra.put("gameId", gameId);
+    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#oneMoxigame 成功，gameId=" + gameId);
+    return session;
+}
+
+private static boolean submitOneMoxigame(Session session, Meta meta, String appId, String action,
+                                         Map<String, String> headers) throws Exception {
+    // 上报体 XR [244]：{actionCode, finishChannel, reqIdx, targetServer, clientVersion,
+    // gameId（登录第二步返回的服务端角色 id）, token}。
+    JSONObject body = new JSONObject();
+    body.put("actionCode", action);
+    body.put("finishChannel", meta.channel);
+    body.put("reqIdx", moxigameReqIdx++);
+    body.put("targetServer", "onlineA");
+    body.put("clientVersion", "v2.41.0");
+    body.put("gameId", session.extra("gameId"));
+    body.put("token", session.token);
+    Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+    jsonHeaders.put("content-type", "application/json; charset=utf-8");
+    String resp = post(tableUrl(appId, "submit", 0,
+                    "https://one-zfb-hy.moxigame.cn/xmty-hy-banhao-a/api/api/redirectAlipay"),
+            body.toString(), jsonHeaders);
+    // 成功判定 XR [245]：响应 code 严格等于数字 200。
+    JSONObject respJson = new JSONObject(resp);
+    Object code = respJson.opt("code");
+    boolean ok = code instanceof Number && ((Number) code).intValue() == 200;
+    Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+            + (ok ? "" : "，响应=" + resp));
+    logReportResult(meta, ok);
+    return ok;
+}
+
+    // ---- 0.1933 GameTask 第 2 批：server8haligame ----
+/**
+ * server8haligame（果园消螺丝）厂商适配器 —— 待合入 MiniGameVendorReporter.java 的方法片段。
+ *
+ * <p>XR 依据：GameTask.js 打印号 [287] 登录体 / [288] 登录取标识 / [289] 上报体 /
+ * [290] 上报成功判定；注册表 dis L18640–L18700。函数号已用 map_fclosure.py
+ * 对 .bin 核对：cpool 279→[287]、280→[288]、281→[289]、282→[290]。
+ * 审计：gametask-full-parity-2026-12-06.md B-15 行（函数 287–290）；移植表
+ * gametask-porting-items-2026-12-07.md B-15 行（缺口属实，修法已明）。
+ * 表行：MiniGameTaskTable.java L168（appId 2021006118661999，动作码
+ * gyxls_game_xiaochu_every_5^5，双 URL 与 loginMethod=POST/submitMethod=POST 已与 XR
+ * 一致；gameName=gyxls 需补表，见 server8haligame-table.txt）。
+ *
+ * <p>要点：
+ * <ul>
+ *   <li>与同族 haligame（打个螺丝，[282]–[286]）是两个独立适配器：登录方法不同
+ *       （server8 是 POST JSON，haligame 是 GET 查询串）、登录体不同、取标识路径不同、
+ *       上报端口不同。不要复用 loginHaligame / submitHaligame。</li>
+ *   <li>登录 POST JSON [287] {code: 授权码, game_name: 'gyxls'}，game_name 取 XR
+ *       注册表 app 词条的 gameName 字段（dis L18660），不是游戏中文名。</li>
+ *   <li>取标识 [288]：读登录响应 JSON 的嵌套字段
+ *       {@code alipay_system_oauth_token_response.open_id}——即 server8 的
+ *       zfb_getopenid 端点在服务端换码后，把支付宝换码响应原样包在该字段里返回；
+ *       该字段缺失/为 null 时返回 null。注意 [288] 没有 code 门控：不校验任何
+ *       code，只看嵌套字段在不在。</li>
+ *   <li>上报 POST JSON [289] {open_id, event_id: 动作码, event_finish_channel: 频道,
+ *       game_name}，URL 端口 39101 与登录端口 39100 不同（表 submitUrl 已是 39101）。</li>
+ *   <li>成功判定 [290]：响应 code 严格等于字符串 '10000'。</li>
+ *   <li>登录/上报均无厂商级 buildHeader（注册表 login/submit 对象只有 url/method/
+ *       buildData/extractor，dis L18665–L18699）；mod 按文件惯例用 baseHeaders +
+ *       显式 application/json 头。</li>
+ * </ul>
+ */
+
+/**
+ * server8haligame（果园消螺丝）：POST 登录换 open_id。XR [287]–[288]。
+ * 登录 POST https://server8.haligame.com:39100/zfb_getopenid。
+ */
+private static Session loginServer8haligame(Meta meta, String appId, String action,
+                                            Map<String, String> headers) throws Exception {
+    String authCode = AuthCodeHelper.getAuthCode(appId);
+    if (authCode == null || authCode.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        return null;
+    }
+    // XR 注册表 app 词条 gameName='gyxls'（dis L18660）；表 param gameName 缺失时不猜、不发
+    String gameName = MiniGameTaskTable.param(appId, "gameName");
+    if (gameName.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#server8haligame 缺 gameName（表 param），跳过厂商上报");
+        return null;
+    }
+    // XR [287]：{code:<授权码>, game_name:<游戏名>}
+    JSONObject login = new JSONObject();
+    login.put("code", authCode);
+    login.put("game_name", gameName);
+    Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
+    loginHeaders.put("content-type", "application/json; charset=utf-8");
+    String loginResp = post(tableUrl(appId, "login", 0,
+                    "https://server8.haligame.com:39100/zfb_getopenid"),
+            login.toString(), loginHeaders);
+    // XR [288]：取 alipay_system_oauth_token_response.open_id，缺失/为 null 时返回 null；
+    // 不校验 code（[288] 无 code 门控）。不用 findString：它会递归全树找 open_id，
+    // 而 XR 只认这一条嵌套路径，响应里若别处另有 open_id 必须不取。
+    String openId = "";
+    try {
+        JSONObject respJson = new JSONObject(loginResp);
+        JSONObject tokenResp = respJson.optJSONObject("alipay_system_oauth_token_response");
+        if (tokenResp != null) {
+            openId = tokenResp.optString("open_id");
+        }
+    } catch (Throwable ignored) {
+        // 非 JSON 响应：openId 留空，走下方失败分支
+    }
+    if (openId.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#server8haligame 未取到 open_id，响应=" + loginResp);
+        return null;
+    }
+    Session session = new Session();
+    session.openId = openId;
+    return session;
+}
+
+/**
+ * server8haligame（果园消螺丝）：POST 上报。XR [289]–[290]。
+ * 上报 POST https://server8.haligame.com:39101/zfb/sendevent（端口 39101，与登录 39100 不同）。
+ */
+private static boolean submitServer8haligame(Session session, Meta meta, String appId, String action,
+                                             Map<String, String> headers) throws Exception {
+    String gameName = MiniGameTaskTable.param(appId, "gameName");
+    if (gameName.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#server8haligame 缺 gameName（表 param），跳过厂商上报");
+        return false;
+    }
+    // XR [289]：{open_id: 会话.openId, event_id: 动作.actionCode,
+    // event_finish_channel: 频道, game_name: 游戏名}（字段顺序照 XR）
+    JSONObject body = new JSONObject();
+    body.put("open_id", session.openId);
+    body.put("event_id", action);
+    body.put("event_finish_channel", meta.channel);
+    body.put("game_name", gameName);
+    Map<String, String> submitHeaders = new LinkedHashMap<>(headers);
+    submitHeaders.put("content-type", "application/json; charset=utf-8");
+    String resp = post(tableUrl(appId, "submit", 0,
+                    "https://server8.haligame.com:39101/zfb/sendevent"),
+            body.toString(), submitHeaders);
+    // XR [290]：响应 code 严格等于字符串 '10000'
+    boolean ok = false;
+    try {
+        ok = "10000".equals(new JSONObject(resp).optString("code"));
+    } catch (Throwable ignored) {
+        // 非 JSON 响应：ok 留 false
+    }
+    logReportResult(meta, ok);
+    return ok;
+}
+
+    // ---- 0.1933 GameTask 第 2 批：tgpax ----
+// B-7 tgpax（农场水滴排序）适配器 —— MiniGameVendorReporter.java 新增方法
+// XR 来源：GameTask.js_5fcf3bb7 快照，顶层函数 [418] _eval_ 注册表词条 'tgpax'
+// （反汇编行 17945–17986；cpool 219→[227]、220→[228]、221→[229]、222→[230]、223→[231]，
+// 以 ~/workspace/sesame-merge/map_fclosure.py 对照，cpool 下标 ≠ 打印号）。
+// 服务游戏：农场水滴排序（2021004167642405）。表行 MiniGameTaskTable.java L149，
+// 登录/上报 URL 与方法（POST/POST）已与 XR 一致，无需改表。
+
+/**
+ * tgpax 登录（XR [227] buildData + [228] extractor）。
+ * 登录：POST https://zfbvip.tgpax.cn/game/v3/token_api/token/alipay（注册表反汇编行
+ * 17959–17970，method 'POST'，无 buildHeader → Q 默认头 content-type:
+ * application/json; charset=utf-8，无 useRawBody → 走 S 解析 + extractor）。
+ * 登录体 [227]（反汇编行 9366–9382，入参 a=游戏词条）：
+ * <pre>
+ * {appid: a.appId, code: &lt;授权码&gt;, version: a.version}
+ * </pre>
+ * 注意键是小写 appid（不是 appId）；version 取词条 version（mod 侧 meta.version，
+ * 即表里的 0.2.2507111655.8，与 XR 注册表一致）。
+ * 授权码取法：Debug.getAuthCode(a.appId) → mod 侧 AuthCodeHelper.getAuthCode(appId)。
+ * 取标识 [228]（反汇编行 9383–9395）：响应 status 严格等于字符串 "ok" 时取根级
+ * {@code token}，否则 null（登录失败）。
+ */
+private static Session loginTgpax(Meta meta, String appId, String action,
+                                  Map<String, String> headers) throws Exception {
+    String authCode = AuthCodeHelper.getAuthCode(appId);
+    if (authCode == null || authCode.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        return null;
+    }
+    JSONObject login = new JSONObject();
+    login.put("appid", appId);
+    login.put("code", authCode);
+    login.put("version", meta.version);
+    Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+    jsonHeaders.put("content-type", "application/json; charset=utf-8");
+    String loginResp = post(tableUrl(appId, "login", 0,
+            "https://zfbvip.tgpax.cn/game/v3/token_api/token/alipay"), login.toString(), jsonHeaders);
+    String token = "";
+    try {
+        JSONObject jo = new JSONObject(loginResp);
+        if ("ok".equals(jo.optString("status"))) {
+            token = jo.optString("token");
+        }
+    } catch (Throwable ignored) {
+    }
+    if (token.isEmpty()) {
+        Log.i("游戏任务🎮厂商登录[" + meta.name + "]#tgpax 登录未取到 token，响应=" + loginResp);
+        return null;
+    }
+    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#tgpax 成功");
+    Session session = new Session();
+    session.token = token;
+    return session;
+}
+
+/**
+ * tgpax 上报（XR [229] buildData + [230] buildHeader + [231] extractor）。
+ * 上报：POST https://zfbvip.tgpax.cn/game/v3/alipay_api/increment_game_action
+ * （注册表反汇编行 17971–17986，method 'POST'，无 useRawBody → 走 S 解析 + extractor）。
+ * 上报体 [229]（反汇编行 9396–9405，入参 a=词条、b=登录标识（本厂商未用）、c=频道）：
+ * <pre>
+ * {action_code: a.actionCode, action_finish_channel: c}
+ * </pre>
+ * 注意：登录标识 token 不进体，只进请求头；体里只有两个字段。
+ * 上报头 [230]（反汇编行 9406–9412，入参 b=登录标识 token）：
+ * {@code {Authorization: b}}——键首字母大写、token 原值，不加 Bearer 前缀；
+ * 其余头沿用 Q 默认（content-type: application/json; charset=utf-8 等，
+ * 由 baseHeaders 提供）。maskedHeaders 会把 authorization 的值涂掉，不进日志。
+ * 成功判定 [231]（反汇编行 9413–9420）：响应 status 严格等于字符串 "ok"。
+ */
+private static boolean submitTgpax(Session session, Meta meta, String appId, String action,
+                                   Map<String, String> headers) throws Exception {
+    JSONObject body = new JSONObject();
+    body.put("action_code", action);
+    body.put("action_finish_channel", meta.channel);
+    Map<String, String> submitHeaders = new LinkedHashMap<>(headers);
+    submitHeaders.put("content-type", "application/json; charset=utf-8");
+    submitHeaders.put("Authorization", session.token);
+    String resp = post(tableUrl(appId, "submit", 0,
+            "https://zfbvip.tgpax.cn/game/v3/alipay_api/increment_game_action"),
+            body.toString(), submitHeaders);
+    boolean ok = false;
+    try {
+        ok = "ok".equals(new JSONObject(resp).optString("status"));
+    } catch (Throwable ignored) {
+    }
+    Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+            + (ok ? "" : "，响应=" + resp));
+    logReportResult(meta, ok);
+    return ok;
+}
+
+    // ---- 0.1933 GameTask 第 2 批：ultralisk ----
+// B-6 ultralisk（超立斯克）适配器 —— MiniGameVendorReporter.java 新增方法
+// XR 来源：GameTask.js_5fcf3bb7 快照，顶层函数 [418] _eval_ 注册表词条 'ultralisk'
+// （反汇编行 17441–17513；cpool 191→[203]、192→[204]、193→[205]、194→[206]、195→[207]，
+// 以 ~/workspace/sesame-merge/map_fclosure.py 对照，cpool 下标 ≠ 打印号）。
+// 服务游戏：茶叶蛋大解密（2021005107607717，gameId 1314）、茶叶蛋大冒险
+// （2021003193629997，gameId 1200）、废物幸存者（2021005130646326，gameId 1631）。
+// 表行 MiniGameTaskTable.java L128–130。
+// 前置表改动：三行须补 gameId 参数（见 ultralisk-table.txt），否则 login/submit
+// 取不到 gameId 而直接跳过。
+// 入口分裂：茶叶蛋大冒险的游戏中心入口已有实现（GameCenterMiniGameReporter.reportUltra，
+// L1628–1670），本次只补农场流（MiniGameVendorReporter 侧）；三款农场流此前全缺。
+
+/**
+ * ultralisk 登录（XR [203] buildData + [204] extractor）。
+ * 登录：POST https://common.ultralisk.cn/sdkserver/userlogin（注册表反汇编行
+ * 17486–17497，method 'POST'，无 buildHeader → Q 默认头 content-type:
+ * application/json; charset=utf-8，无 useRawBody → 走 S 解析 + extractor）。
+ * 登录体 [203]（反汇编行 8983–8998，入参 a=游戏词条）：
+ * <pre>
+ * {token: &lt;授权码&gt;, channel: "h5alipay", gameId: a.gameId}
+ * </pre>
+ * gameId 是数字（注册表 push_i16：大解密 1314、大冒险 1200、幸存者 1631；
+ * 反汇编行 17454、17467、17480），体里必须发 JSON number，不能发字符串。
+ * 授权码取法：Debug.getAuthCode(a.appId) → mod 侧 AuthCodeHelper.getAuthCode(appId)。
+ * 取标识 [204]（反汇编行 8999–9011）：响应 code 严格等于数字 1 时取根级
+ * {@code openId}，否则 null（登录失败）。注意是根级 openId，不是 data.openId。
+ */
+private static Session loginUltralisk(Meta meta, String appId, String action,
+                                      Map<String, String> headers) throws Exception {
+    String authCode = AuthCodeHelper.getAuthCode(appId);
+    if (authCode == null || authCode.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        return null;
+    }
+    int gameId = 0;
+    try {
+        gameId = Integer.parseInt(MiniGameTaskTable.param(appId, "gameId"));
+    } catch (Throwable ignored) {
+    }
+    if (gameId <= 0) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#ultralisk 缺 gameId（表 param），跳过");
+        return null;
+    }
+    JSONObject login = new JSONObject();
+    login.put("token", authCode);
+    login.put("channel", "h5alipay");
+    login.put("gameId", gameId);
+    Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+    jsonHeaders.put("content-type", "application/json; charset=utf-8");
+    String loginResp = post(tableUrl(appId, "login", 0,
+            "https://common.ultralisk.cn/sdkserver/userlogin"), login.toString(), jsonHeaders);
+    String openId = "";
+    try {
+        JSONObject jo = new JSONObject(loginResp);
+        Object code = jo.opt("code");
+        if (code instanceof Number && ((Number) code).intValue() == 1) {
+            openId = jo.optString("openId");
+        }
+    } catch (Throwable ignored) {
+    }
+    if (openId.isEmpty()) {
+        Log.i("游戏任务🎮厂商登录[" + meta.name + "]#ultralisk 登录未取到 openId，响应=" + loginResp);
+        return null;
+    }
+    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#ultralisk 成功");
+    Session session = new Session();
+    session.openId = openId;
+    return session;
+}
+
+/**
+ * ultralisk 上报（XR [205] buildData + [206] buildHeader + [207] extractor）。
+ * 上报：POST https://common.ultralisk.cn/sdkserver/h5alipayuploadgamebehaviour
+ * （注册表反汇编行 17498–17513，method 'POST'，无 useRawBody → 走 S 解析 + extractor）。
+ * 上报体 [205]（反汇编行 9012–9026，入参 a=词条、b=登录标识 openId、c=频道）：
+ * <pre>
+ * {gameId: a.gameId, openId: b, actionCode: a.actionCode, actionFinishChannel: c}
+ * </pre>
+ * 上报头 [206]（反汇编行 9027–9032，入参 0 个）：
+ * {@code {content-type: "application/x-www-form-urlencoded"}}。
+ * 注意：方法仍是 POST、体仍是 JSON 文本（XR $a [95] → R [7] → [6]：k =
+ * JSON.stringify(c)，头由 Q 默认 JSON 被 buildHeader 覆盖为表单；
+ * 见 gametask-fix-clarity-2026-12-07.md L108 的 R/Q 链路说明）。
+ * mod 侧与 submitHaligame 的“JSON 体 + 表单头”写法一致（post + formHeaders），
+ * 不要改成 postForm（那会把体按表单序列化，字节形态与 XR 不同）。
+ * 与游戏中心侧的区别：GameCenterMiniGameReporter.reportUltra（L1641–1645、
+ * L1662–1670）上报用 Content-Type: application/json，与 XR [206] 的表单头不符；
+ * 农场流照 XR [206] 发表单头。
+ * 成功判定 [207]（反汇编行 9033–9040）：响应 code 严格等于数字 1。
+ */
+private static boolean submitUltralisk(Session session, Meta meta, String appId, String action,
+                                       Map<String, String> headers) throws Exception {
+    int gameId = 0;
+    try {
+        gameId = Integer.parseInt(MiniGameTaskTable.param(appId, "gameId"));
+    } catch (Throwable ignored) {
+    }
+    if (gameId <= 0) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#ultralisk 缺 gameId（表 param），跳过");
+        return false;
+    }
+    JSONObject body = new JSONObject();
+    body.put("gameId", gameId);
+    body.put("openId", session.openId);
+    body.put("actionCode", action);
+    body.put("actionFinishChannel", meta.channel);
+    Map<String, String> formHeaders = new LinkedHashMap<>(headers);
+    formHeaders.put("content-type", "application/x-www-form-urlencoded");
+    String resp = post(tableUrl(appId, "submit", 0,
+            "https://common.ultralisk.cn/sdkserver/h5alipayuploadgamebehaviour"),
+            body.toString(), formHeaders);
+    boolean ok = isCodeOne(resp);
+    Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+            + (ok ? "" : "，响应=" + resp));
+    logReportResult(meta, ok);
+    return ok;
+}
+
+/**
+ * 响应 code 是否严格等于数字 1（XR [207] 打印号：code===1，字符串 "1" 不算；
+ * 与 isCodeZero/isCode200 同款位置，放在 isCode200 之后）。
+ * 注意：findString 会把字符串 "1" 也读成 "1"，故此处不用 findString，
+ * 直接用 JSONObject.opt("code") 做 instanceof Number 判断。
+ */
+private static boolean isCodeOne(String resp) {
+    if (resp == null || resp.isEmpty()) {
+        return false;
+    }
+    try {
+        Object code = new JSONObject(resp).opt("code");
+        return code instanceof Number && ((Number) code).intValue() == 1;
+    } catch (Throwable ignored) {
+        return false;
+    }
+}
+
+    // ---- 0.1933 GameTask 第 2 批：yigomob ----
+/**
+ * yigomob（消消小能手）厂商适配器 —— 待合入 MiniGameVendorReporter.java 的方法片段。
+ *
+ * <p>XR 依据：GameTask.js 打印号 [299] 厂商级头 / [300] 登录体 / [301] 登录取标识 /
+ * [302] 上报体 / [303] 上报成功判定；注册表 dis L18765–L18820。函数号已用
+ * map_fclosure.py 对 .bin 核对：cpool 291→[299]、292→[300]、293→[301]、294→[302]、
+ * 295→[303]。
+ * 审计：gametask-full-parity-2026-12-06.md B-18 行（函数 299–303）；移植表
+ * gametask-porting-items-2026-12-07.md B-18 行（缺口属实，修法已明）。
+ * 表行：MiniGameTaskTable.java L171（appId 2021005100698187，动作码
+ * xxxns_game_pass_every_1^1，双 URL 与 loginMethod=POST_FORM/submitMethod=POST_FORM
+ * 已与 XR 一致；appKey 需补表，见 yigomob-table.txt）。
+ *
+ * <p>要点：
+ * <ul>
+ *   <li>登录、上报均为 POST_FORM（表单编码），不是 JSON。登录 [300] / 上报 [302]
+ *       的体都按表单序列化发；mod 用现成 postForm()（L4056），它逐字段 urlencode
+ *       并置 content-type 为 application/x-www-form-urlencoded，与 XR [299]
+ *       的厂商级头等价。</li>
+ *   <li>登录体 [300] {appid, code: 授权码, appkey}，三字段顺序照 XR；appkey 取 XR
+ *       注册表 app 词条（dis L18783，'40059bd68d2311f0ba46525400c7192f'），mod 经
+ *       meta.appKey 取（表 param appKey，需补表）。</li>
+ *   <li>取标识 [301]：响应 code 严格等于数字 200 时取 data.open_id，否则 null。</li>
+ *   <li>上报体 [302]：18 个字段全是写死常量或取自登录/调用方，逐项见方法内注释；
+ *       其中 event_id 是固定值 'incrementgameaction'（不是动作码），动作码只进
+ *       event_param 里手拼的 JSON 串；event_param 必须按 XR 的字符串拼接原样构造
+ *       （{"appid":"…","action_code":"…","action_finish_channel":"…"}），不要换
+ *       JSONObject 拼（键顺序与转义须与 XR 一致）。</li>
+ *   <li>成功判定 [303]：响应 code 严格等于数字 200。</li>
+ *   <li>登录/上报对象均无 useRawBody 字段（注册表 dis L18791–L18814 只有 url/method/
+ *       buildData/extractor），即默认表单序列化；不要发 JSON 文本配表单头
+ *       （haligame P-2/U-27 的教训）。</li>
+ * </ul>
+ */
+
+/**
+ * yigomob（消消小能手）：POST_FORM 登录换 open_id。XR [299]–[301]。
+ * 登录 POST_FORM https://bi-api.yigomob.com/api/v1/dygame/aliLogin。
+ */
+private static Session loginYigomob(Meta meta, String appId, String action,
+                                    Map<String, String> headers) throws Exception {
+    String authCode = AuthCodeHelper.getAuthCode(appId);
+    if (authCode == null || authCode.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        return null;
+    }
+    // XR 注册表 appkey（dis L18783），mod 经 meta.appKey 取（表 param appKey，见表改动）
+    if (meta.appKey == null || meta.appKey.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#yigomob 缺 appKey（表 param），跳过厂商上报");
+        return null;
+    }
+    // XR [300]：{appid, code:<授权码>, appkey}（字段顺序照 XR，表单编码）
+    Map<String, String> params = new LinkedHashMap<>();
+    params.put("appid", appId);
+    params.put("code", authCode);
+    params.put("appkey", meta.appKey);
+    // XR [299] 厂商级头 {content-type: application/x-www-form-urlencoded, ...调用方头}：
+    // postForm() 已置该 content-type，baseHeaders 的其余头原样带上
+    String loginResp = postForm(tableUrl(appId, "login", 0,
+                    "https://bi-api.yigomob.com/api/v1/dygame/aliLogin"),
+            params, headers);
+    // XR [301]：code===200（数字）时取 data.open_id，否则 null
+    if (!isCode200(loginResp)) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#yigomob 登录失败，响应=" + loginResp);
+        return null;
+    }
+    String openId = "";
+    try {
+        JSONObject data = new JSONObject(loginResp).optJSONObject("data");
+        if (data != null) {
+            openId = data.optString("open_id");
+        }
+    } catch (Throwable ignored) {
+        // 非 JSON 响应：openId 留空，走下方失败分支
+    }
+    if (openId.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#yigomob 未取到 open_id，响应=" + loginResp);
+        return null;
+    }
+    Session session = new Session();
+    session.openId = openId;
+    return session;
+}
+
+/**
+ * yigomob（消消小能手）：POST_FORM 上报。XR [302]–[303]。
+ * 上报 POST_FORM https://bi-api.yigomob.com/api/v1/dygame/event。
+ */
+private static boolean submitYigomob(Session session, Meta meta, String appId, String action,
+                                     Map<String, String> headers) throws Exception {
+    if (meta.appKey == null || meta.appKey.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#yigomob 缺 appKey（表 param），跳过厂商上报");
+        return false;
+    }
+    // XR [302] 逐项（字段顺序照 XR，全部表单编码）：
+    // app_channel='alipay'、app_init_channel='alipay'（写死常量）；
+    // app_version / sdk_version = hostVersionName（支付宝宿主版本号，mod 用 alipayVersion()，L3626）；
+    // appkey = 注册表 appkey（meta.appKey）；clickid=''、projectid=''、promotionid=''（写死空串）；
+    // device_model='Xiaomi 2220432C'（XR 写死的常量，不是运行机型号，见 spec §4 R5）；
+    // uuid = uuid()（每次上报现取一个，mod 用 UUID.randomUUID；带不带横杠未证实，见 spec §4 R4）；
+    // event_id='incrementgameaction'（固定值，不是动作码）；
+    // network_type='5G'、os_type='Android'、os_version='16'（写死常量，见 spec §4 R5）；
+    // openid = 登录取回的 open_id；event_time / install_time = DateUtil.formatDate()
+    // （0 参 = 当前时间 "yyyy-MM-dd HH:mm:ss"，见 spec §1-12；XR 调两次，mod 照抄调两次）。
+    Map<String, String> params = new LinkedHashMap<>();
+    params.put("app_channel", "alipay");
+    params.put("app_init_channel", "alipay");
+    params.put("app_version", alipayVersion());
+    params.put("appkey", meta.appKey);
+    params.put("clickid", "");
+    params.put("device_model", "Xiaomi 2220432C");
+    params.put("uuid", UUID.randomUUID().toString());
+    params.put("event_id", "incrementgameaction");
+    params.put("network_type", "5G");
+    params.put("openid", session.openId);
+    params.put("projectid", "");
+    // event_param：XR [302] 手拼字符串 {"appid":"…","action_code":"…","action_finish_channel":"…"}，
+    // 不要换 JSONObject 拼（键顺序与转义须与 XR 一致）
+    params.put("event_param", "{\"appid\":\"" + appId + "\",\"action_code\":\"" + action
+            + "\",\"action_finish_channel\":\"" + meta.channel + "\"}");
+    params.put("event_time", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
+            .format(new Date()));
+    params.put("install_time", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
+            .format(new Date()));
+    params.put("os_type", "Android");
+    params.put("os_version", "16");
+    params.put("promotionid", "");
+    params.put("sdk_version", alipayVersion());
+    String resp = postForm(tableUrl(appId, "submit", 0,
+                    "https://bi-api.yigomob.com/api/v1/dygame/event"),
+            params, headers);
+    // XR [303]：响应 code 严格等于数字 200
+    boolean ok = isCode200(resp);
+    logReportResult(meta, ok);
+    return ok;
+}
+
+    // ---- 0.1933 GameTask 第 2 批：yoqu ----
+/**
+ * yoqu（我要下西洋农场版/会员版/普通版）适配器片段——贴入 MiniGameVendorReporter.java。
+ *
+ * <p>XR 依据：GameTask.js_5fcf3bb7，反汇编打印号（map_fclosure.py：cpool 265→[273]、
+ * 266→[274]、267→[275]、268→[276]、269→[277]、270→[278]、271→[279]、272→[280]、
+ * 273→[281]）。适配器定义见顶层函数 [418] _eval_（disassembly 行 18540–18584）：
+ * apps=[农场版 appId 2060170000359949、xAppId 'c3070c73bd'；
+ * 会员版 appId 2060170000359968、xAppId '252dc4f3c1'；
+ * 普通版 appId 2060170000357463、xAppId '8e302400c7'；三款 xVersion 均为 '3.1.9']，
+ * buildHeader [273]（厂商级），
+ * login.steps=[{url https://data.3yoqu.com/api/v1.index/get_openid, POST,
+ * buildData [274], extractor [275], extractKey 'openId'},
+ * {url https://data.3yoqu.com/api/v1.index/login, POST, buildData [276],
+ * extractor [277], useContext [278]}]，
+ * submit={url https://data.3yoqu.com/api/v1.Game/ali_action_callback, POST,
+ * buildData [279], buildHeader [280], extractor [281]}。
+ *
+ * <p>两步登录（通用多步执行器 [97] + 单步执行器 [95] 的语义）：
+ * 第一步 [274] 体 {code: 授权码}；[275] 要求响应 status 严格等于数字 200，
+ * 取 data.openid（字符串）；执行器按 extractKey='openId' 存进上下文 k.openId。
+ * 第二步 [276] 体 {uid: k.openId（即第一步取回的 openid 字符串）,
+ * invite_uid: ''（空串写死）, project_id: '81'（字符串写死）}；[277] 要求
+ * status 严格等于数字 200 且 data.token 非空，取 {token}。第二步挂的 useContext
+ * [278]（即“登录上下文复用标记”）在第二步成功后执行：result.openId = k.openId，
+ * 把第一步的 openid 抄进第二步的结果对象，最终登录结果 = {token, openId}。
+ * （[97] 偏移 172–196：有 useContext 时调 step.useContext(结果, 步号, 上下文)；
+ * [278] 本体：a.openId = c.openId，其中 a=第二步结果、c=上下文。）
+ *
+ * <p>请求头：厂商级 buildHeader [273] = {X-LEYO-APP-ID:  merged.xAppId,
+ * X-LEYO-VERSION: merged.xVersion, ...<第二入参>}。单步执行器 [95] 偏移 90–112
+ * 把厂商级 buildHeader(merged) 的结果并进请求头（无厂商级 buildHeader 的厂商
+ * 该步跳过）；偏移 114–145 再并入 step/submit 自身的 buildHeader。登录两步无
+ * step 级 buildHeader，故两步都只带 X-LEYO-APP-ID + X-LEYO-VERSION；
+ * 上报另有 submit 级 buildHeader [280] = {X-LEYO-TOKEN: 登录结果.token}，
+ * 故上报头 = baseHeaders + X-LEYO-APP-ID + X-LEYO-VERSION + X-LEYO-TOKEN。
+ * （[273] 的第二入参在 [95] 里只传一个实参，调用时为 undefined，copy 不到任何
+ * 字段；xAppId/xVersion 取自 merged 配置——xAppId 每款不同，走表 param，
+ * xVersion 三款同为 '3.1.9'，写死在代码里。）
+ *
+ * <p>上报 [279] 体：{uid: 登录结果.openId, action_code: 动作码, channel: 频道}。
+ * 成功判定 [281]：响应 status 严格等于数字 200。
+ */
+ // XR yoqu：厂商级请求头 [273]；登录 [274]/[275]/[276]/[277]/[278]；
+ // 上报 [279]/[280]/[281]。
+ /** yoqu 请求头：baseHeaders + X-LEYO-APP-ID/X-LEYO-VERSION（+ 上报时 X-LEYO-TOKEN）。 */
+private static Map<String, String> yoquHeaders(Meta meta, String appId,
+                                               Map<String, String> headers, String token) {
+    String xAppId = MiniGameTaskTable.param(appId, "xAppId");
+    Map<String, String> yoqu = new LinkedHashMap<>(headers);
+    yoqu.put("X-LEYO-APP-ID", xAppId);
+    yoqu.put("X-LEYO-VERSION", "3.1.9");
+    if (token != null && !token.isEmpty()) {
+        yoqu.put("X-LEYO-TOKEN", token);
+    }
+    return yoqu;
+}
+
+/** yoqu（我要下西洋）：两步登录换 token（第二步复用第一步 openid）→ 上报。 */
+private static Session loginYoqu(Meta meta, String appId, String action,
+                                 Map<String, String> headers) throws Exception {
+    String authCode = AuthCodeHelper.getAuthCode(appId);
+    if (authCode == null || authCode.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        return null;
+    }
+    if (MiniGameTaskTable.param(appId, "xAppId").isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#yoqu 静态表缺少 xAppId");
+        return null;
+    }
+    Map<String, String> jsonHeaders = new LinkedHashMap<>(yoquHeaders(meta, appId, headers, null));
+    jsonHeaders.put("content-type", "application/json; charset=utf-8");
+    // 第一步 XR [274]：{code: 授权码}，POST get_openid。
+    JSONObject step1 = new JSONObject();
+    step1.put("code", authCode);
+    String step1Resp = post(tableUrl(appId, "login", 0,
+                    "https://data.3yoqu.com/api/v1.index/get_openid"),
+            step1.toString(), jsonHeaders);
+    // [275]：响应 status 严格等于数字 200，取 data.openid。
+    JSONObject step1Json = new JSONObject(step1Resp);
+    Object step1Status = step1Json.opt("status");
+    JSONObject step1Data = step1Json.optJSONObject("data");
+    String openId = step1Data == null ? "" : step1Data.optString("openid");
+    if (!(step1Status instanceof Number) || ((Number) step1Status).intValue() != 200
+            || openId.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#yoqu 第一步登录失败，响应=" + step1Resp);
+        return null;
+    }
+    // 第二步 XR [276]：{uid: 第一步 openid, invite_uid: '', project_id: '81'}。
+    JSONObject step2 = new JSONObject();
+    step2.put("uid", openId);
+    step2.put("invite_uid", "");
+    step2.put("project_id", "81");
+    // 第二步 URL 不在表里：表 extras 按 ";" 切分，loginUrl 写不成 "url1;url2"
+    //（见 MiniGameTaskTable.parseRow），故按 trueplay 第二步 URL 的先例写死在代码里。
+    String step2Resp = post("https://data.3yoqu.com/api/v1.index/login",
+            step2.toString(), jsonHeaders);
+    // [277]：响应 status 严格等于数字 200 且 data.token 非空，取 {token}；
+    // [278] useContext：结果.openId = 上下文.openId（第一步的 openid）。
+    JSONObject step2Json = new JSONObject(step2Resp);
+    Object step2Status = step2Json.opt("status");
+    JSONObject step2Data = step2Json.optJSONObject("data");
+    String token = step2Data == null ? "" : step2Data.optString("token");
+    if (!(step2Status instanceof Number) || ((Number) step2Status).intValue() != 200
+            || token.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#yoqu 第二步登录失败，响应=" + step2Resp);
+        return null;
+    }
+    Session session = new Session();
+    session.openId = openId;
+    session.token = token;
+    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#yoqu 成功");
+    return session;
+}
+
+private static boolean submitYoqu(Session session, Meta meta, String appId, String action,
+                                  Map<String, String> headers) throws Exception {
+    // 上报体 XR [279]：{uid: 登录结果.openId, action_code, channel}；
+    // 上报头 XR [280]：X-LEYO-TOKEN 取登录结果.token（另带厂商级 X-LEYO-APP-ID/VERSION）。
+    JSONObject body = new JSONObject();
+    body.put("uid", session.openId);
+    body.put("action_code", action);
+    body.put("channel", meta.channel);
+    Map<String, String> yoquHeaders = new LinkedHashMap<>(
+            yoquHeaders(meta, appId, headers, session.token));
+    yoquHeaders.put("content-type", "application/json; charset=utf-8");
+    String resp = post(tableUrl(appId, "submit", 0,
+                    "https://data.3yoqu.com/api/v1.Game/ali_action_callback"),
+            body.toString(), yoquHeaders);
+    // 成功判定 XR [281]：响应 status 严格等于数字 200。
+    JSONObject respJson = new JSONObject(resp);
+    Object status = respJson.opt("status");
+    boolean ok = status instanceof Number && ((Number) status).intValue() == 200;
+    Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+            + (ok ? "" : "，响应=" + resp));
+    logReportResult(meta, ok);
+    return ok;
+}
+
+    // ---- 0.1933 GameTask 第 2 批：zuiqiangyingyu ----
+/**
+ * zuiqiangyingyu（最强英语，农场火柴人）适配器片段——贴入 MiniGameVendorReporter.java。
+ *
+ * <p>XR 依据：GameTask.js_5fcf3bb7，反汇编打印号（map_fclosure.py：cpool 243→[251]、
+ * 244→[252]、245→[253]、246→[254]）。适配器定义见顶层函数 [418] _eval_
+ * （disassembly 行 18238–18261）：apps=[农场火柴人 appId 2021004184670590、version
+ * 0.2.2504281703.57、app_name 'nchcrzfb']，
+ * login={url https://game.zuiqiangyingyu.net/common/alipay/login, GET,
+ * buildData [251], extractor [252]}，
+ * submit={url https://game.zuiqiangyingyu.net/common/alipay/gameActionSubmit, GET,
+ * buildData [253], extractor [254]}。无厂商级 buildHeader（只用 baseHeaders）。
+ * 登录、上报均为 GET：请求体对象由宿主 Http.get 拼成查询串（序列化细节在宿主 Http
+ * 实现里，反汇编 .bin 看不到；见 spec §4）。
+ *
+ * <p>登录 [251] 查询串：{app_name: 'nchcrzfb'（注册表）, authorization_code: 授权码,
+ * scope: 'auth_base'}。取标识 [252]：响应 code 转字符串后等于 '0' 才取
+ * data.alipay_system_oauth_token_response.user_id（注意是支付宝换码响应的嵌套字段，
+ * 不是顶层 openid）。上报 [253] 查询串：{app_name: 'nchcrzfb',
+ * alipay_user_id: 登录取回的 user_id 字符串, action_code: 动作码,
+ * channel: 频道, timestamp: Date.now()/1000（JS 浮点秒，如 1765123456.789）}。
+ * 成功判定 [254]：响应 code 严格等于数字 0。
+ */
+// XR zuiqiangyingyu：登录 [251]/[252]，上报 [253]/[254]，均为 GET。
+ /** zuiqiangyingyu（农场火柴人）：GET 登录换 alipay user_id → GET 上报。 */
+private static Session loginZuiqiangyingyu(Meta meta, String appId, String action,
+                                           Map<String, String> headers) throws Exception {
+    String authCode = AuthCodeHelper.getAuthCode(appId);
+    if (authCode == null || authCode.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        return null;
+    }
+    // 登录查询串 XR [251]：app_name 取注册表 'nchcrzfb'，scope 固定 'auth_base'。
+    String loginUrl = tableUrl(appId, "login", 0,
+            "https://game.zuiqiangyingyu.net/common/alipay/login");
+    String query = "?app_name=" + URLEncoder.encode("nchcrzfb", "UTF-8")
+            + "&authorization_code=" + URLEncoder.encode(authCode, "UTF-8")
+            + "&scope=" + URLEncoder.encode("auth_base", "UTF-8");
+    String loginResp = request("GET", loginUrl + query, null, headers);
+    // [252]：响应 code 转字符串后为 '0' 才取 data.alipay_system_oauth_token_response.user_id。
+    if (!isCodeZero(loginResp)) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#zuiqiangyingyu 登录失败，响应=" + loginResp);
+        return null;
+    }
+    JSONObject data = new JSONObject(loginResp).optJSONObject("data");
+    String userId = "";
+    if (data != null) {
+        JSONObject oauth = data.optJSONObject("alipay_system_oauth_token_response");
+        if (oauth != null) {
+            userId = oauth.optString("user_id");
+        }
+    }
+    if (userId.isEmpty()) {
+        Log.i("游戏任务⏭️[" + meta.name + "]#zuiqiangyingyu 未取到 user_id，响应=" + loginResp);
+        return null;
+    }
+    Session session = new Session();
+    session.openId = userId;
+    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#zuiqiangyingyu 成功");
+    return session;
+}
+
+private static boolean submitZuiqiangyingyu(Session session, Meta meta, String appId, String action,
+                                            Map<String, String> headers) throws Exception {
+    // 上报查询串 XR [253]：alipay_user_id 是登录取回的 user_id 字符串；
+    // timestamp 是 Date.now()/1000 的 JS 浮点秒，这里按 %.3f 拼成同一形态，避免
+    // Double.toString() 写成科学计数法（如 1.765123456789E9）。
+    String timestamp = String.format(Locale.ROOT, "%.3f",
+            System.currentTimeMillis() / 1000.0);
+    String submitUrl = tableUrl(appId, "submit", 0,
+            "https://game.zuiqiangyingyu.net/common/alipay/gameActionSubmit");
+    String query = "?app_name=" + URLEncoder.encode("nchcrzfb", "UTF-8")
+            + "&alipay_user_id=" + URLEncoder.encode(session.openId, "UTF-8")
+            + "&action_code=" + URLEncoder.encode(action, "UTF-8")
+            + "&channel=" + URLEncoder.encode(meta.channel, "UTF-8")
+            + "&timestamp=" + URLEncoder.encode(timestamp, "UTF-8");
+    String resp = request("GET", submitUrl + query, null, headers);
+    // 成功判定 XR [254]：响应 code 严格等于数字 0。
+    JSONObject respJson = new JSONObject(resp);
+    Object code = respJson.opt("code");
+    boolean ok = code instanceof Number && ((Number) code).intValue() == 0;
+    Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
+            + (ok ? "" : "，响应=" + resp));
+    logReportResult(meta, ok);
+    return ok;
+}
+
     private static Session loginDianwanshidai(Meta meta, String appId, String action,
                                               Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);

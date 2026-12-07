@@ -173,6 +173,8 @@ public class GameCenterMiniGameReporter {
                 "wgds_game_pass_every_1", "", CHANNEL, "", "", "6798", "", "", "", 0));
         put(new Spec("2021005176645204", "玩解压俄罗斯方块", Vendor.JINGYOU,
                 "jyelsfk_game_pass_every_1", "", CHANNEL, "7.2.5", "", "", "", "", "", 0));
+        put(new Spec("2021005197696986", "玩小鸡方块拼图", Vendor.JINGYOU,
+                "xjfkpt_game_pass_every_1", "xjfkpt_game_jingdian_every_500", CHANNEL, "7.2.5", "", "", "", "", "", 0));
         put(new Spec("2021005132680209", "这关我很行", Vendor.DIANWANSHIDAI,
                 "zgwhx_game_level_every_1", "", CHANNEL, "0.2.2602130949.23", "", "6560", "", "", "", 0));
         put(new Spec("2021004128666655", "玩玩梗高手", Vendor.ASLK_GAME,
@@ -1367,51 +1369,84 @@ public class GameCenterMiniGameReporter {
     // 签名 = md5(白名单字段按 key 排序拼 k=v& … + app_key)，已用真机抓到的请求逐字节验证通过。
 
     private static final String JY_BASE = "https://pt-sdk-api.jingyougz.com";
-    private static final String JY_APP_ID = "1750390480";
+    /**
+     * XR [418]：app_id 取各游戏的 sdkAppId，不是支付宝 appId。
+     * 小鸡方块拼图 1760063194（dis cpool 132；[418] L16232），解压俄罗斯方块 1750390480（cpool 134；L16265）。
+     */
+    private static String jySdkAppId(Spec spec) {
+        if ("2021005197696986".equals(spec.appId)) {
+            return "1760063194";
+        }
+        return "1750390480";
+    }
     private static final String JY_APP_KEY = "ofHCFJVjdl7Wr169G5uSOmXjKaMEIniT";
     private static final String JY_CHANNEL_ID = "1036";
     private static final String JY_SDK_TYPE = "minigame";
-    private static final String JY_SDK_VER = "1.0.1";
+    private static final String JY_SDK_VER = "1.4.16";
     private static final String JY_CLIENT_VER = "7.2.5";
     private static final String JY_PREF = "sesame_jingyou_sdk";
     private static final String[] JY_SIGN_KEYS = {"app_id", "channel_id", "aid", "ad_group", "sdk_ver",
             "sdk_type", "client_ver", "t", "trace_id", "device_id", "os", "os_ver"};
-    private static final String JY_NUMBER_KEYS = ",t,aid,ad_group,user_id,";
+    private static final String JY_NUMBER_KEYS = ",t,aid,ad_group,user_id,from_share_ad_group,from_share_aid,from_share_image_id,";
 
     private static int reportJingyou(Spec spec, int times) {
         String uid = UserIdMap.getCurrentUid();
         if (uid == null) {
             uid = "";
         }
+        String channel = channelOf(spec);
         String openId = jyLoad(uid, "open_id");
         String userId = jyLoad(uid, "user_id");
         String token = "";
+        // 本轮登录拿到的服务端值（仅本轮有效，不持久化；XR [154] 会话也是按轮缓存的）：
+        String deviceId = "";   // init 下发的 device_id（XR [151]）
+        String pfOpenId = "";   // 登录响应 data.user.pf_openid（XR [153]）
         if (openId.isEmpty()) {
             String authCode = AuthCodeHelper.getAuthCode(spec.appId);
             if (authCode == null || authCode.isEmpty()) {
                 Log.i("游戏中心🎮[" + spec.title + "]未取到支付宝授权码，跳过(action=" + spec.action + ")");
                 return 0;
             }
-            Map<String, String> params = jyBaseParams(uid);
+            // --- 第 1 步 init（XR [150]/[151]，新增）：取服务端下发的 device_id ---
+            // 同一份 base 体复用于 init 与 login（XR [150] 把体存进上下文 baseData，[152] 复制它）；
+            // jyPost 不改传入的 params（内部复制后签名），复用是安全的。
+            Map<String, String> params = jyBaseParams(spec, uid, "", channel);
+            params.put("action_finish_channel", channel);
+            String initResp = jyPost(JY_BASE + "/api/v1/app/init", params, "");
+            JSONObject initJo = jyJson(initResp);
+            if (initJo != null && jyCodeZero(initJo)) {
+                JSONObject initData = initJo.optJSONObject("data");
+                if (initData != null) {
+                    deviceId = initData.optString("device_id", "");
+                }
+            }
+            if (deviceId.isEmpty()) {
+                Log.i("游戏中心🎮[" + spec.title + "]JY app/init 未取到 device_id，跳过：" + jyClip(initResp));
+                return 0;
+            }
+            // --- 第 2 步 platform/login（XR [152]/[153]）：init 体原样复用 + 服务端 device_id + 授权码 ---
+            params.put("device_id", deviceId);
             params.put("pf_session", authCode);
-            params.put("action_finish_channel", CHANNEL);
             String resp = jyPost(JY_BASE + "/api/v1/platform/login", params, "");
             JSONObject jo = jyJson(resp);
             JSONObject data = jo == null ? null : jo.optJSONObject("data");
             JSONObject user = data == null ? null : data.optJSONObject("user");
+            if (data != null) {
+                token = data.optString("token", "");
+            }
             if (user != null) {
                 openId = user.optString("open_id", "");
                 int id = user.optInt("user_id", 0);
                 if (id > 0) {
                     userId = String.valueOf(id);
                 }
-            }
-            if (data != null) {
-                token = data.optString("token", "");
+                pfOpenId = user.optString("pf_openid", "");
             }
             Log.i("游戏中心🎮[" + spec.title + "]JY platform/login 响应：" + jyClip(resp));
-            if (openId.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]JY 登录未取到openid，跳过");
+            // XR [153] 收紧判定（dis L7941–L8012）：code===0 且 token、user.user_id、user.open_id、
+            // user.pf_openid 四者全非空。旧判定只看 openId 非空，不校验 code 与其余三项。
+            if (!jyCodeZero(jo) || token.isEmpty() || userId.isEmpty() || openId.isEmpty() || pfOpenId.isEmpty()) {
+                Log.i("游戏中心🎮[" + spec.title + "]JY 登录未通过 [153] 判定，跳过");
                 return 0;
             }
             jySave(uid, "open_id", openId);
@@ -1421,7 +1456,7 @@ public class GameCenterMiniGameReporter {
         }
         if (token.isEmpty()) {
             Map<String, String> params = new LinkedHashMap<>();
-            params.put("app_id", JY_APP_ID);
+            params.put("app_id", jySdkAppId(spec));
             params.put("channel_id", JY_CHANNEL_ID);
             params.put("client_ver", JY_CLIENT_VER);
             params.put("sdk_type", JY_SDK_TYPE);
@@ -1446,19 +1481,25 @@ public class GameCenterMiniGameReporter {
                 return 0;
             }
         }
+        // 上报体基底：本轮 init 的 base 体复用（XR [155] 复制会话 baseData）；device_id 用本轮 init 下发的，
+        // openId 已缓存、本轮未走 init 时无服务端 device_id，沿用自造值（Q1 残留）；
+        // pf_openid 用本轮登录响应的，否则沿用 uid（Q4 残留）。
+        String reportDeviceId = deviceId.isEmpty() ? jyDeviceId(uid) : deviceId;
+        String reportPfOpenId = pfOpenId.isEmpty() ? uid : pfOpenId;
+        Map<String, String> reportBase = jyBaseParams(spec, uid, reportDeviceId, channel);
+        reportBase.put("action_finish_channel", channel);
+        reportBase.put("open_id", openId);
+        reportBase.put("pf_openid", reportPfOpenId);
+        if (!userId.isEmpty()) {
+            reportBase.put("user_id", userId);
+        }
         int done = 0;
         for (int i = 0; i < times; i++) {
-            Map<String, String> params = jyBaseParams(uid);
-            params.put("action_finish_channel", CHANNEL);
-            params.put("open_id", openId);
-            params.put("pf_openid", uid);
-            if (!userId.isEmpty()) {
-                params.put("user_id", userId);
-            }
+            Map<String, String> params = new LinkedHashMap<>(reportBase);
             params.put("action_code", spec.action);
             String resp = jyPost(JY_BASE + "/api/v1/platform/action_report", params, token);
             JSONObject jo = jyJson(resp);
-            boolean ok = jo != null && jo.optInt("code", -1) == 0;
+            boolean ok = jyCodeZero(jo);
             Log.i("游戏中心🎮[" + spec.title + "]JY 上报第" + (i + 1) + "/" + times + "次"
                     + (ok ? " 成功" : " 失败：" + jyClip(resp)));
             if (ok) {
@@ -1471,9 +1512,15 @@ public class GameCenterMiniGameReporter {
         return done;
     }
 
-    private static Map<String, String> jyBaseParams(String uid) {
+    /**
+     * XR [150] init 体（登录第 1 步的设备基础体），登录/上报复用同一份（XR 里它叫 baseData，
+     * [152]/[155] 都是复制它；本方法每次调用生成一份，调用方在 init→login→上报的同一轮里复用同一份，
+     * 见 reportJingyou）。deviceId 由调用方传入：init 调用传 ""（XR [150] device_id=''），login/上报传
+     * init 下发的服务端值；openId 已缓存、本轮未走 init 时调用方传自造值（Q1 残留，见 spec §4）。
+     */
+    private static Map<String, String> jyBaseParams(Spec spec, String uid, String deviceId, String channel) {
         Map<String, String> params = new LinkedHashMap<>();
-        params.put("app_id", JY_APP_ID);
+        params.put("app_id", jySdkAppId(spec));
         params.put("channel_id", JY_CHANNEL_ID);
         params.put("client_ver", JY_CLIENT_VER);
         params.put("sdk_type", JY_SDK_TYPE);
@@ -1482,15 +1529,21 @@ public class GameCenterMiniGameReporter {
         params.put("trace_id", jyTraceId());
         params.put("aid", "0");
         params.put("ad_group", "0");
-        params.put("device_id", jyDeviceId(uid));
-        params.put("device_uuid", jyDeviceId(uid));
+        params.put("device_id", deviceId);
+        params.put("device_uuid", jyDeviceUuid());
         params.put("os", "android");
-        params.put("os_ver", android.os.Build.VERSION.RELEASE);
-        params.put("model", android.os.Build.MODEL);
-        params.put("brand", android.os.Build.BRAND);
+        params.put("os_ver", "16");
+        params.put("model", "Xiaomi 2210132C");
+        params.put("brand", "");
         params.put("scene", "unknown");
         params.put("referrer", "{}");
-        params.put("query", "{\"channel\":\"" + CHANNEL + "\"}");
+        params.put("query", "{\"channel\":\"" + channel + "\",\"oriChInfo\":\"ch_appcenter__chsub_commonapp\"}");
+        params.put("device_info", jyDeviceInfo());
+        params.put("from_share_ad_group", "0");
+        params.put("from_share_aid", "0");
+        params.put("from_share_id", "");
+        params.put("from_share_image_id", "0");
+        params.put("from_share_user", "");
         return params;
     }
 
@@ -1544,8 +1597,8 @@ public class GameCenterMiniGameReporter {
                 continue;
             }
             String value = params.get(key);
-            if (value == null || value.isEmpty()) {
-                continue;
+            if (value == null) {
+                value = "";
             }
             sb.append(key).append('=').append(value).append('&');
         }
@@ -1555,13 +1608,54 @@ public class GameCenterMiniGameReporter {
         return md5(sb.toString() + JY_APP_KEY);
     }
 
+    // XR [150] trace_id = <秒> + 32 位随机串；UUID 去横线恰为 32 位 hex，字符集与 XR 的
+    // RandomUtil.getRandomString 是否相同未证实（Q6）。旧实现用毫秒前缀，现改秒前缀。
     private static String jyTraceId() {
-        return System.currentTimeMillis() + UUID.randomUUID().toString().replace("-", "");
+        return System.currentTimeMillis() / 1000 + UUID.randomUUID().toString().replace("-", "");
     }
 
+    // 自造 device_id：仅在 openId 已缓存、本轮未走 init 的上报里作回退（XR 没有自造逻辑；Q1）。
+    // 新登录分支一律用 init 下发的服务端值，不再调它。
     private static String jyDeviceId(String uid) {
         String seed = "jingyou|" + (uid == null ? "" : uid);
         return "1795" + md5(seed).substring(0, 28);
+    }
+
+    /** XR [150] device_uuid = <秒> + 22 位随机串；此处取 UUID hex 前 22 位，字符集未证实（Q6）。 */
+    private static String jyDeviceUuid() {
+        return System.currentTimeMillis() / 1000 + UUID.randomUUID().toString().replace("-", "").substring(0, 22);
+    }
+
+    /**
+     * XR [150] device_info（dis L7790–L7830）：除 version 外全部写死；version 取宿主全局
+     * hostVersionName——mod 无同名量，此处用 ApplicationHook.getAlipayVersion() 近似，
+     * 等价性未证实（spec §4 Q5）。ApplicationHook 已是本文件 import（L20）。
+     */
+    private static String jyDeviceInfo() {
+        String hostVersion = "";
+        try {
+            hostVersion = ApplicationHook.getAlipayVersion().getVersionString();
+        } catch (Throwable ignored) {
+        }
+        if (hostVersion == null) {
+            hostVersion = "";
+        }
+        return "{\"screenWidth\":1080,\"screenHeight\":2400,\"windowWidth\":411,"
+                + "\"windowHeight\":914,\"pixelRatio\":2.625,\"model\":\"Xiaomi 2210132C\",\"system\":\"16\","
+                + "\"platform\":\"Android\",\"version\":" + JSONObject.quote(hostVersion)
+                + ",\"language\":\"zh-Hans\",\"isIphoneXSeries\":false}";
+    }
+
+    /**
+     * XR 的 code===0 严格判定（[151]/[153]/[157] 均为 strict_eq 0）：code 必须是数字 0，
+     * 字符串 "0" 不算。不要用 optInt("code", -1) == 0（字符串 "0" 也认）。
+     */
+    private static boolean jyCodeZero(JSONObject jo) {
+        if (jo == null) {
+            return false;
+        }
+        Object code = jo.opt("code");
+        return code instanceof Number && ((Number) code).intValue() == 0;
     }
 
     private static JSONObject jyJson(String text) {
