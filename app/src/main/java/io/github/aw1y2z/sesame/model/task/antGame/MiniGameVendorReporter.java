@@ -148,7 +148,7 @@ public final class MiniGameVendorReporter {
      *     <li>ultralisk →（21 款表）：登录 191/192，上报 193/194/195</li>
      *     <li>lumosfun → LUMOSFUN：登录 198/199，上报 200/201</li>
      *     <li>raiyantway → RAYIANTWAY：登录 204/205，上报 206/207/208</li>
-     *     <li>dianwanshidai → DIANWANSHIDAI：登录 210/209/211，上报 212/213</li>
+     *     <li>dianwanshidai → DIANWANSHIDAI：登录 [218]/[219]，上报 [220]/[221]，请求头 [217]</li>
      *     <li>cpchxapi → CPCHX：登录 214/215，上报 216/217/218</li>
      *     <li>hnycgames → HNYC：登录 304/303/305，上报 306/307</li>
      *     <li>flourish → FLOURISH：登录 310/308/311/309，上报 312/313</li>
@@ -1610,11 +1610,12 @@ public final class MiniGameVendorReporter {
             return null;
         }
         String loginUrl = tableUrl(appId, "login", 0, "https://zf.haligame.com/ajax/get_openid.php");
-        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
-        jsonHeaders.put("content-type", "application/json; charset=utf-8");
-        String openIdResp = post(loginUrl, haligameLoginBody(authCode), jsonHeaders);
+        // 登录 XR [282]：GET，auth_code 随查询串（照 microfun GET 范式）
+        String sep = loginUrl.contains("?") ? "&" : "?";
+        String openIdResp = request("GET", loginUrl + sep + "auth_code="
+                + URLEncoder.encode(authCode, "UTF-8"), null, headers);
         String openId = findString(openIdResp, "open_id", "openid", "openId");
-        if (openId.isEmpty()) {
+        if (openId.isEmpty() || !isCodeZero(openIdResp)) {
             Log.i("游戏任务⏭️[" + meta.name + "]#haligame 未取到 open_id，响应=" + openIdResp);
             return null;
         }
@@ -1635,19 +1636,21 @@ public final class MiniGameVendorReporter {
         return ok;
     }
 
-    /** dianwanshidai：user/login → ZfbSop/behavior（0.1854②，按 XR 事件体）。 */
+    /** dianwanshidai：user/login → ZfbSop/behavior（0.1932 P-1，按 XR [218]/[219] 打印号）。 */
     private static Session loginDianwanshidai(Meta meta, String appId, String action,
                                               Map<String, String> headers) throws Exception {
-        // 登录包体是事件体，不带 authCode（XR 的登录 buildData [210]）；
-        // openId 首登为空（XR 填上轮会话的 openId，mod 不缓存，首登恒为空）。
-        // EventFinishDate 格式为 yyyy-MM-dd（XR 的 DateUtil.formatDate()，未实证，见上机验证清单）。
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
+        // 登录体 XR [218]：{openid:"", code:<授权码>, query:{channel:""}}
         JSONObject login = new JSONObject();
-        login.put("openId", "");
-        login.put("eventId", action);
-        login.put("EventFinishChannel", meta.channel);
-        login.put("AlipayUserId", "");
-        login.put("EventFinishDate", new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date()));
-        login.put("OutBizNo", "SB_" + (System.currentTimeMillis() / 1000));
+        login.put("openid", "");
+        login.put("code", authCode);
+        JSONObject query = new JSONObject();
+        query.put("channel", "");
+        login.put("query", query);
         Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
         loginHeaders.put("content-type", "application/json; charset=utf-8");
         loginHeaders.put("appid", appId);
@@ -1657,8 +1660,8 @@ public final class MiniGameVendorReporter {
                         "https://platformv2.dianwanshidai.com/api_v2/v1/user/login"),
                 login.toString(), loginHeaders);
         String openId = findString(loginResp, "openid", "open_id", "openId");
-        // 成功判定是 code "0"（XR 的 extractor 只在 code=='0' 时取 openId）
-        if (openId.isEmpty() || !isCodeZero(loginResp)) {
+        // 成功判定 XR [219]：响应 code 为 200 才取 data.openid
+        if (openId.isEmpty() || !isCode200(loginResp)) {
             Log.i("游戏任务⏭️[" + meta.name + "]#dianwanshidai 未取到 openid，响应=" + loginResp);
             return null;
         }
@@ -1669,16 +1672,11 @@ public final class MiniGameVendorReporter {
 
     private static boolean submitDianwanshidai(Session session, Meta meta, String appId, String action,
                                                Map<String, String> headers) throws Exception {
-        // 提交：每次新取一个 authCode（一次性），发给 /ZfbSop/behavior（XR 的提交 buildData [212]）
-        String code = AuthCodeHelper.getAuthCode(appId);
-        if (code == null || code.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#dianwanshidai 未取到 authCode");
-            return false;
-        }
+        // 上报体 XR [220]：{openid, action_code, channel}
         JSONObject body = new JSONObject();
-        body.put("userType", "31");
-        body.put("appId", appId);
-        body.put("code", code);
+        body.put("openid", session.openId);
+        body.put("action_code", action);
+        body.put("channel", meta.channel);
         Map<String, String> submitHeaders = new LinkedHashMap<>(headers);
         submitHeaders.put("content-type", "application/json; charset=utf-8");
         submitHeaders.put("appid", appId);
@@ -1687,8 +1685,8 @@ public final class MiniGameVendorReporter {
         String resp = post(tableUrl(appId, "submit", 0,
                         "https://platformv2.dianwanshidai.com/api_v2/v1/ZfbSop/behavior"),
                 body.toString(), submitHeaders);
-        // 成功格式 {"code":"0",...}（XR：code=='0' 才算成功，不是 200）
-        boolean ok = isCodeZero(resp);
+        // 成功判定 XR [221]：响应 code 为 200 才算成功
+        boolean ok = isCode200(resp);
         logReportResult(meta, ok);
         return ok;
     }
@@ -1699,6 +1697,14 @@ public final class MiniGameVendorReporter {
             return false;
         }
         return "0".equals(findString(resp, "code"));
+    }
+
+    /** 响应 code 是否为 "200"（字符串 "200" 或数字 200 都认，XR [219]/[221] 打印号）。 */
+    private static boolean isCode200(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return false;
+        }
+        return "200".equals(findString(resp, "code"));
     }
 
     /** yyxxgame：无登录，直接带支付宝 UID + md5 签名上报。域名按表 param[reportHost] 取
@@ -1948,7 +1954,7 @@ public final class MiniGameVendorReporter {
     }
 
     /**
-     * mmhygame（这关我很行等）：login 换 openid → api/reqZfbGameEvent。
+     * mmhygame（这关我很行等）：login 换 token → api/reqZfbGameEvent。
      * GameTask.js：登录体 {@code {type:7, code:authCode, version, packageType:2}}；
      * 上报体 {@code {eventId:action, eventChannel:channel}}。
      */
@@ -1969,14 +1975,13 @@ public final class MiniGameVendorReporter {
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
         String loginResp = post(loginUrl, mmhygameLoginBody(authCode, meta.version, 2), jsonHeaders);
-        String openId = findString(loginResp, "openid", "open_id", "uid");
-        if (openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 未取到 openid，响应=" + loginResp);
-
+        String token = findString(loginResp, "token");
+        if (token.isEmpty() || !isCodeZero(loginResp)) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 未取到 token，响应=" + loginResp);
             return null;
         }
         Session session = new Session();
-        session.openId = openId;
+        session.token = token;
         return session;
     }
 
@@ -1991,6 +1996,7 @@ public final class MiniGameVendorReporter {
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
+        jsonHeaders.put("Authorization", "Bearer " + session.token);
         String resp = post(submitUrl, mmhygameSubmitBody(action, meta.channel), jsonHeaders);
         boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
@@ -2203,7 +2209,18 @@ public final class MiniGameVendorReporter {
         login.put("sdkLogin", "1");
         login.put("sig", soulgameSig(login));
         String loginResp = postForm(loginUrl, login, formHeaders);
-        String userId = findString(loginResp, "userId", "user_id", "uid");
+        // XR [165]：code==2000 时取 data.cid（响应无 userId/user_id/uid 键）
+        String userId = "";
+        try {
+            JSONObject jo = new JSONObject(loginResp);
+            if (jo.optInt("code", -1) == 2000) {
+                JSONObject data = jo.optJSONObject("data");
+                if (data != null) {
+                    userId = data.optString("cid", "");
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         if (userId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#soulgame 未取到 userId，响应=" + loginResp);
             return null;
@@ -2232,7 +2249,12 @@ public final class MiniGameVendorReporter {
         report.put("out_biz_no", "");
         report.put("sig", soulgameSig(report));
         String resp = postForm(submitUrl, report, formHeaders);
-        boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
+        // XR [167]：只看 code，code==2000 即成功（响应无 success 字段）
+        boolean ok = false;
+        try {
+            ok = new JSONObject(resp).optInt("code", -1) == 2000;
+        } catch (Throwable ignored) {
+        }
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
@@ -2342,7 +2364,7 @@ public final class MiniGameVendorReporter {
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
         String loginResp = post(loginUrl, mihuangameLoginBody(authCode, channelAppId), jsonHeaders);
         String token = findString(loginResp, "authentication");
-        if (token.isEmpty()) {
+        if (token.isEmpty() || !isCodeZero(loginResp)) {
             Log.i("游戏任务⏭️[" + meta.name + "]#mihuangame 未取到 authentication，响应=" + loginResp);
             return null;
         }
@@ -2362,10 +2384,18 @@ public final class MiniGameVendorReporter {
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
         Map<String, String> submitHeaders = new LinkedHashMap<>(jsonHeaders);
         submitHeaders.put("authentication", session.token);
-        String resp = post(submitUrl, mihuangameSubmitBody(action, meta.channel,
-                System.currentTimeMillis()), submitHeaders);
-        String trimmed = resp == null ? "" : resp.trim();
-        boolean ok = trimmed.isEmpty() || trimmed.equals("{}") || trimmed.contains("\"code\":0");
+        String resp;
+        boolean ok;
+        if (submitUrl.contains("/alipay/point")) {
+            // point 端点（躺平发育/猛鬼宿舍）：XR [248] event 体，成功判定 code 0（XR [250]）
+            resp = post(submitUrl, mihuangamePointBody(action, meta.channel), submitHeaders);
+            ok = isCodeZero(resp);
+        } else {
+            resp = post(submitUrl, mihuangameSubmitBody(action, meta.channel,
+                    System.currentTimeMillis()), submitHeaders);
+            String trimmed = resp == null ? "" : resp.trim();
+            ok = trimmed.isEmpty() || trimmed.equals("{}") || trimmed.contains("\"code\":0");
+        }
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
@@ -3936,6 +3966,23 @@ public final class MiniGameVendorReporter {
             body.put("action_code", action);
             body.put("action_finish_date", finishDate);
             body.put("action_finish_channel", channel);
+        } catch (Throwable ignored) {
+        }
+        return body.toString();
+    }
+
+    /** mihuangame point 端点上报体（XR [248]：eventId + eventFinishChannel + propertyMap，躺平发育/猛鬼宿舍）。 */
+    public static String mihuangamePointBody(String action, String channel) {
+        JSONObject body = new JSONObject();
+        try {
+            body.put("eventId", action);
+            body.put("eventFinishChannel", channel);
+            JSONArray propertyMap = new JSONArray();
+            JSONObject prop = new JSONObject();
+            prop.put("value", "1");
+            prop.put("key", "shengji_every");
+            propertyMap.put(prop);
+            body.put("propertyMap", propertyMap);
         } catch (Throwable ignored) {
         }
         return body.toString();

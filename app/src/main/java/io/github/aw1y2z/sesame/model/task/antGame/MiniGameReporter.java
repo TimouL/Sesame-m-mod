@@ -502,8 +502,8 @@ public class MiniGameReporter {
 
     /**
      * 组件任务列表循环（jb 的 nb [410]）。
-     * <p>COMPLETED → ob(false) 计证书/领奖；IN_PROGRESS / NOT_DONE / IN_COMPLETE → pb 解析
-     * 动作与剩余次数 → gb（任务名上报）或 lb（动作码上报），成功后计入 counter 再 ob(true)
+     * <p>COMPLETED → ob(true) 计证书/领奖；IN_PROGRESS / NOT_DONE / IN_COMPLETE → pb 解析
+     * 动作与剩余次数 → gb（任务名上报）或 lb（动作码上报），成功后计入 counter 再 ob(false)
      * 重拉奖品；其余状态跳过。返回 hasReceived ? 已领奖数 : 证书总数。
      */
     private static int runGameComponentTasks(JSONArray taskList, String appId, String channel,
@@ -545,13 +545,13 @@ public class MiniGameReporter {
                     continue;
                 }
                 counter.put(pa.actionCode, counter.getOrDefault(pa.actionCode, 0) + pa.count);
-                PrizeOutcome pr = claimComponentPrizes(true, appId, mainActivityId, receiveRpc, appName, task);
+                PrizeOutcome pr = claimComponentPrizes(false, appId, mainActivityId, receiveRpc, appName, task);
                 certTotal += pr.certCount > 0 ? pr.certCount : pa.count;
                 if (pr.hasReceived) {
                     receivedTotal++;
                 }
             } else if ("COMPLETED".equals(status)) {
-                PrizeOutcome pr = claimComponentPrizes(false, appId, mainActivityId, receiveRpc, appName, task);
+                PrizeOutcome pr = claimComponentPrizes(true, appId, mainActivityId, receiveRpc, appName, task);
                 certTotal += pr.certCount;
                 if (pr.hasReceived) {
                     receivedTotal++;
