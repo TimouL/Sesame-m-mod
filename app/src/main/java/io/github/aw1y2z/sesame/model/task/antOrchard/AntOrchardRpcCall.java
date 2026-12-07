@@ -547,12 +547,15 @@ public class AntOrchardRpcCall {
     }
 
     /**
-     * 0.1918 P0-11：XR Ab [112] 的批量抽奖。
-     * 体 = Z(sceneCode) + ,"times":N + ,"userId":"<uid>"；不带 activityId。
+     * 0.1918 P0-11：XR Ab [112] 的批量抽奖（0.1936 修正：体带 activityId）。
+     * 体 = Z(sceneCode) + ,"activityId": "<id>" + ,"times":N + ,"userId":"<uid>"；
+     * XR Ab 先把 arg0 重赋为 Z + activityId（反汇编 off 0–23），批量抽奖体
+     * 是该 arg0 再拼 times/userId（off 128），所以带 activityId；0.1918 的
+     * “不带 activityId”是误读，服务端拒收无 activityId 的体（0.1936 实包验证）。
      * 每批 N = min(10, blance)，由调用方算好传进来。
      */
-    public static String batchDrawantorchard(String sceneCode, int times, String userId) {
-        String args = "[{\"extend\":{\"appMode\":\"normal\"},\"requestType\":\"RPC\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"antorchard\",\"times\":" + times + ",\"userId\":\"" + userId + "\"}]";
+    public static String batchDrawantorchard(String sceneCode, String activityId, int times, String userId) {
+        String args = "[{\"extend\":{\"appMode\":\"normal\"},\"requestType\":\"RPC\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"antorchard\",\"activityId\": \"" + activityId + "\",\"times\":" + times + ",\"userId\":\"" + userId + "\"}]";
         return ApplicationHook.requestString("com.alipay.antiepdrawprod.batchDrawantorchard", args);
     }
 

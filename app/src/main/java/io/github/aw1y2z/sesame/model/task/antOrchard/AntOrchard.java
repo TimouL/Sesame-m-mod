@@ -1430,18 +1430,21 @@ public class AntOrchard extends ModelTask {
             int batches = 0;
             while (times > 0 && batches < 30) {
                 batches++;
-                String batchRes = AntOrchardRpcCall.batchDrawantorchard(sceneCode, times, userId);
+                String batchRes = AntOrchardRpcCall.batchDrawantorchard(sceneCode, activityId, times, userId);
                 if (batchRes == null || batchRes.isEmpty()) {
+                    Log.farm("农场抽抽乐🎰️[" + drawScenename + "]批量抽奖无响应，停");
                     return; // XR：batchDraw 响应 falsy 即停
                 }
                 JSONObject batchJo;
                 try {
                     batchJo = new JSONObject(batchRes);
                 } catch (Throwable ignored) {
+                    Log.farm("农场抽抽乐🎰️[" + drawScenename + "]批量抽奖响应解析失败，停");
                     return; // 解析失败即停（XR：响应 falsy 即停的等价处理）
                 }
                 JSONArray drawResultList = batchJo.optJSONArray("drawResultList");
                 if (drawResultList == null) {
+                    Log.farm("农场抽抽乐🎰️[" + drawScenename + "]批量抽奖无结果列表，停");
                     return; // 无结果列表即停（XR：for_of undefined 会抛；mod 停循环保本轮，见 spec §4）
                 }
                 // ③a 逐项聚合（每批新建聚合表；LinkedHashMap 保首次出现顺序，与 JS Object.entries 同形）
