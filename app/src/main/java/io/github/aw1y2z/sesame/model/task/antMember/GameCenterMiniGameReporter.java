@@ -25,6 +25,7 @@ import io.github.aw1y2z.sesame.model.task.antGame.HotConfig;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameTaskTable;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.aw1y2z.sesame.util.Log;
+import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 
@@ -328,45 +329,93 @@ public class GameCenterMiniGameReporter {
      * @return 成功上报的次数
      */
     public static int report(Spec spec, int times) {
+        return report(spec, times, false);
+    }
+
+    /**
+     * 上报入口：循环上报进度（带 F-2 当日去重门控）。
+     * <p>0.1934 F-2：{@code dedup} 为真时走当日去重门控（XR db [110]）：执行前查
+     * {@code Status.hasFlagToday(key)}，已记则整单返回 0（不上报、不登录、不建会话）；
+     * 整单结束、且成功数 &gt; 0、且失败数 &lt; 2 时写盘 {@code Status.flagToday(key)}。
+     * 去重键的后缀用动作码（Spec.action；XR 的 lb [405] 路。Spec 里任务名与动作码
+     * 两者都有时动作码优先——任务名路只在 reportMiniGame 的 isTask 分支走
+     * MiniGameVendorReporter，不走这里）。
+     * <p>失败数的口径：各厂商方法只返回成功次数、不回传逐次失败数，这里以未完成次数
+     * （{@code times - done}）作失败数的近似——多数厂商方法首败即停，真实失败数
+     * ≤ 该值，故该口径只会少写盘（下一轮重报），不会把未完成的任务误标为已做。
+     *
+     * @param dedup 是否走当日去重门控（XR nb [410] 的 rb）
+     * @return 成功上报的次数
+     */
+    public static int report(Spec spec, int times, boolean dedup) {
         if (spec == null || times <= 0) {
             return 0;
         }
+        // F-2 当日去重门控：门控在登录与会话建立之前，已记则整单跳过。
+        String dedupKey = null;
+        if (dedup) {
+            dedupKey = "gameTask::" + spec.appId + "::" + channelOf(spec) + "-" + spec.action;
+            if (Status.hasFlagToday(dedupKey)) {
+                Log.i(TAG, "游戏中心🎮[" + spec.title + "]当日已上报，跳过：key=" + dedupKey);
+                return 0;
+            }
+        }
+        int done = 0;
         try {
             switch (spec.vendor) {
                 case DIANWANSHIDAI:
-                    return reportDianwanshidai(spec, times);
+                    done = reportDianwanshidai(spec, times);
+                    break;
                 case ASLK_GAME:
-                    return reportGamesapi2(spec, times);
+                    done = reportGamesapi2(spec, times);
+                    break;
                 case DEVOURAD:
-                    return reportDevourad(spec, times);
+                    done = reportDevourad(spec, times);
+                    break;
                 case RAIYANTWAY:
-                    return reportRaiyantway(spec, times);
+                    done = reportRaiyantway(spec, times);
+                    break;
                 case MMHYGAME:
-                    return reportMmhygame(spec, times);
+                    done = reportMmhygame(spec, times);
+                    break;
                 case FLYSHEEP:
-                    return reportFlysheep(spec, times);
+                    done = reportFlysheep(spec, times);
+                    break;
                 case MIHUANGAME:
-                    return reportMihuangame(spec, times);
+                    done = reportMihuangame(spec, times);
+                    break;
                 case IGAME58:
-                    return reportIgame58(spec, times);
+                    done = reportIgame58(spec, times);
+                    break;
                 case CPCHX:
-                    return reportCpchx(spec, times);
+                    done = reportCpchx(spec, times);
+                    break;
                 case HALIGAME:
-                    return reportHaligame(spec, times);
+                    done = reportHaligame(spec, times);
+                    break;
                 case ASKB48:
-                    return reportAskb48(spec, times);
+                    done = reportAskb48(spec, times);
+                    break;
                 case JINGYOU:
-                    return reportJingyou(spec, times);
+                    done = reportJingyou(spec, times);
+                    break;
                 case ULTRA:
-                    return reportUltra(spec, times);
+                    done = reportUltra(spec, times);
+                    break;
                 default:
-                    return 0;
+                    done = 0;
+                    break;
             }
         } catch (Throwable t) {
             Log.i(TAG, "report " + spec.title + " err:");
             Log.printStackTrace(TAG, t);
             return 0;
         }
+        // F-2：整单结束、成功数 > 0 且失败数（以未完成次数计）< 2 时写当日标记。
+        if (dedup && dedupKey != null && done > 0 && Math.max(0, times - done) < 2) {
+            Status.flagToday(dedupKey);
+        }
+        return done;
     }
 
     // ---------------------------------------------------------------- 各厂商实现

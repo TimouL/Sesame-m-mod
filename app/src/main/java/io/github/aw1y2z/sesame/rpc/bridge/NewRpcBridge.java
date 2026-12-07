@@ -123,6 +123,7 @@ public class NewRpcBridge implements RpcBridge {
         String method = rpcEntity.getRequestMethod();
         String data = rpcEntity.getRequestData();
         String relation = rpcEntity.getRequestRelation();
+        String rawExtra = rpcEntity.getRequestRawExtra();
         try {
             int count = 0;
             do {
@@ -130,7 +131,7 @@ public class NewRpcBridge implements RpcBridge {
                 try {
                     RpcIntervalLimit.enterIntervalLimit(method);
                     newRpcCallMethod.invoke(
-                            newRpcInstance, method, false, false, "json", parseObjectMethod.invoke(null, "{\"__apiCallStartTime\":" + System.currentTimeMillis() + ",\"apiCallLink\":\"XRiverNotFound\",\"execEngine\":\"XRiver\",\"operationType\":\"" + method + "\",\"requestData\":" + data + (relation == null ? "" : ",\"relationLocal\":" + relation) + "}"), "", null, true, false, 0, false, "", null, null, null, Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
+                            newRpcInstance, method, false, false, "json", parseObjectMethod.invoke(null, "{\"__apiCallStartTime\":" + System.currentTimeMillis() + ",\"apiCallLink\":\"XRiverNotFound\",\"execEngine\":\"XRiver\",\"operationType\":\"" + method + "\",\"requestData\":" + data + (relation == null ? "" : ",\"relationLocal\":" + relation) + (rawExtra == null ? "" : "," + rawExtra) + "}"), "", null, true, false, 0, false, "", null, null, null, Proxy.newProxyInstance(loader, bridgeCallbackClazzArray, new InvocationHandler() {
                                 @Override
                                 public Object invoke(Object proxy, Method innerMethod, Object[] args) {
                                     if (args.length == 1 && "sendJSONResponse".equals(innerMethod.getName())) {

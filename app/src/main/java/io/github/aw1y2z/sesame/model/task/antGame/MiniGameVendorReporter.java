@@ -1,6 +1,5 @@
 package io.github.aw1y2z.sesame.model.task.antGame;
 
-import android.content.Context;
 import android.os.Build;
 import android.util.Base64;
 
@@ -38,9 +37,9 @@ import javax.crypto.spec.SecretKeySpec;
 import io.github.aw1y2z.sesame.hook.AlipayMiniMarkHelper;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.AuthCodeHelper;
-import io.github.aw1y2z.sesame.hook.SimplePageManager;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
+import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 
 /**
@@ -86,7 +85,8 @@ import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
  * dianli100、d3games、flysheeep、tomato、aslk2018、raiyantway、flourish、devourad、microfun、qufang、
  * qmhd87、lumosfun、mmhygame、trueplay、igame58、soulgame、qxygame、aidalan、beautifulgarden、
  * cdwaterbear、jingyou、landintheair、manyoukeji2024、modyoo、moxigame、moyangmoyang、
- * nhyhtaobao、oneMoxigame、server8haligame、tgpax、ultralisk、yigomob、yoqu、zuiqiangyingyu；
+ * nhyhtaobao、oneMoxigame、server8haligame、tgpax、ultralisk、yigomob、yoqu、zuiqiangyingyu、
+ * cygame666、honghuangxianyun、maoyumeng、sheep、vip888888、youyantech；
  * 族内差异参数（{@code bgid / gcid / oid / appKey}）从 {@link MiniGameTaskTable} 取；
  * d3games 其余游戏的密钥虽有静态表但算法只验证过森林环游记，暂不启用；
  * qmhd87 请求体按 GameTask.js 使用 eData 整包加密，请求头按 {@code Sa/W} 补 accept/lang/plat。
@@ -201,6 +201,23 @@ public final class MiniGameVendorReporter {
      *         第二步 URL 不在表里（见适配器注释）</li>
      *     <li>zuiqiangyingyu → ZUIQIANGYINGYU：登录 [251]/[252]，上报 [253]/[254]；
      *         登录、上报均为 GET</li>
+     *     <li>cygame666 → CYGAME666：能力探测 [392]，登录 [393]（getServerInfo → Login →
+     *         LoginGame 三步），上报 [394]；签名 [79]（H1 FNV-1a + H2 链式 + 终混，16 位 hex），
+     *         规范 JSON [77]，OpenSSL 加解密（AES/CBC/PKCS5Padding + MD5 EVP_BytesToKey，
+     *         8 字节盐，Base64("Salted__"+盐+密文)）</li>
+     *     <li>honghuangxianyun → HONGHUANGXIANYUN：登录 [128]（网关 init → 网关 login →
+     *         login_verify → 角色列表 [40]），上报 [129]（直接拼接 MD5，GET 发往 wc10）；
+     *         键排序签名器 [36] 是死代码（注册表密钥为 null），不要实现</li>
+     *     <li>maoyumeng → MAOYUMENG：登录 [356]/[357]/[358]（GET getIdKey），上报 [359]/[360]/[361]；
+     *         共用签名器 Ca [55]（signPrefix + 拼接值 + signKey + 毫秒时间戳 → MD5）</li>
+     *     <li>sheep → SHEEP：登录 [352]/[353]，上报 [354]/[355]（protobuf 累计次数 varint +
+     *         channel 再 Base64；成功判定 err_code===0 且嵌套 code==='10000'）；
+     *         “匹配”不发服务端，注册表只有中文名、无动作码</li>
+     *     <li>vip888888 → VIP888888：登录 [344]/[345]/[346]/[347]，上报 [348]/[349]/[350]/[351]；
+     *         请求体 [343]（复制体 + 毫秒 time → JSON → Base64），登录签 md5(Base64体+loginKey)，
+     *         上报签 md5(Base64体+session token)</li>
+     *     <li>youyantech → YOUYANTECH：登录 [130]（无服务端登录，直接取支付宝用户 id），
+     *         上报 [131]/[132]（直接拼接 MD5，GET 发往 wc08；成功判定 code==='10000'）</li>
      * </ul>
      * <p>无 GameTask.js 适配器的 mod 厂商（disassembly 全文无定义，不编造编号）：
      * bkxgame（仅放行，不实现协议）、tuyoo（只有游戏自身 biLog，无平台上报）、
@@ -212,7 +229,8 @@ public final class MiniGameVendorReporter {
         TRUEPLAY, IGAME58, SOULGAME, QXYGAME, BKGAME, TUYOO, YXMNYS, MIHUANGAME, SHRYOU, FLYSHEEP,
         XWZ, AIDALAN, BEAUTIFULGARDEN, CDWATERBEAR, JINGYOU, LANDINTHEAIR, MANYOUKEJI2024,
         MODYOO, MOXIGAME, MOYANGMOYANG, NHYHTAOBAO, ONEMOXIGAME, SERVER8HALIGAME, TGPAX,
-        ULTRALISK, YIGOMOB, YOQU, ZUIQIANGYINGYU
+        ULTRALISK, YIGOMOB, YOQU, ZUIQIANGYINGYU, CYGAME666, HONGHUANGXIANYUN, MAOYUMENG,
+        SHEEP, VIP888888, YOUYANTECH
     }
 
     /** d3games 仅在同时具备 appKey 与 gameId 的游戏上启用。 */
@@ -323,9 +341,21 @@ public final class MiniGameVendorReporter {
         SDK_VENDORS.put("yxmys", Vendor.YXMNYS);
         // mihuangame（赵云与阿斗）：user/login 取 authentication → alipay/submit 上报 action_code
         SDK_VENDORS.put("mihuangame", Vendor.MIHUANGAME);
-        // shryou（城主别慌）：登录链为 SDK 私有加密无法构造，uid 从游戏自身流量学习，
-        // 再用明文接口 docking/lewan/aliReport 补报 action_code
+        // shryou（城主别慌）：三段登录链（UserReg → Auth → token，lwEncrypt 加密，见 LwCrypto）
+        // → docking/lewan/aliReport 补报 action_code（XR [367]/[368]/[369]）
         SDK_VENDORS.put("shryou", Vendor.SHRYOU);
+        // cygame666（指尖幻影）：规范 JSON + 双哈希签名 + OpenSSL 加解密，三步登录（XR [392]–[394]）
+        SDK_VENDORS.put("cygame666", Vendor.CYGAME666);
+        // honghuangxianyun（洪荒仙韵）：网关四步登录 + 角色列表 + 直接拼接 MD5 上报（XR [128]/[129]）
+        SDK_VENDORS.put("honghuangxianyun", Vendor.HONGHUANGXIANYUN);
+        // maoyumeng（密室出逃）：共用签名器 Ca（signPrefix + 拼接值 + signKey + 毫秒时间戳 → MD5，XR [55]）
+        SDK_VENDORS.put("maoyumeng", Vendor.MAOYUMENG);
+        // sheep（羊了个羊农场版）：protobuf 累计次数上报（XR [352]–[355]）
+        SDK_VENDORS.put("sheep", Vendor.SHEEP);
+        // vip888888（农场叠叠叠）：Base64 请求体 + MD5 签名（XR [343]–[351]）
+        SDK_VENDORS.put("vip888888", Vendor.VIP888888);
+        // youyantech（九梦仙域）：无登录，直接拼接 MD5 上报（XR [130]/[131]）
+        SDK_VENDORS.put("youyantech", Vendor.YOUYANTECH);
         // aidalan（爱打蓝，西游除妖）：虚拟码 → thirdOpenAuthorize 取 open_id → gameAction 上报
         SDK_VENDORS.put("aidalan", Vendor.AIDALAN);
         // beautifulgarden（农场萌小院）：POST JSON 登录换 {gameId, token} → POST JSON 上报（XR [236]–[239]）
@@ -935,6 +965,18 @@ public final class MiniGameVendorReporter {
                     return loginYoqu(meta, appId, action, headers);
                 case ZUIQIANGYINGYU:
                     return loginZuiqiangyingyu(meta, appId, action, headers);
+                case CYGAME666:
+                    return loginCygame666(meta, appId, action, headers);
+                case HONGHUANGXIANYUN:
+                    return loginHonghuangxianyun(meta, appId, action, headers);
+                case MAOYUMENG:
+                    return loginMaoyumeng(meta, appId, action, headers);
+                case SHEEP:
+                    return loginSheep(meta, appId, action, headers);
+                case VIP888888:
+                    return loginVip888888(meta, appId, action, headers);
+                case YOUYANTECH:
+                    return loginYouyantech(meta, appId, action, headers);
                 default:
                     return null;
             }
@@ -948,7 +990,7 @@ public final class MiniGameVendorReporter {
      * 用已登录的会话提交一次行为；成功返回 true。
      * 失败时调用方清会话、下次循环重登（0.1854⑤），不要在这里 break。
      * <p>0.1885：厂商适配器（见本文件顶部「厂商适配器注册表」注释）：各厂商的 submitXxx
-     * 各自实现自己的上报体；aslk2018 上报只走 v3 信封（fn147），qufang 上报只走 v3，
+     * 各自实现自己的上报体；aslk2018 上报已改回简单体（0.1925，4007），qufang 上报只走 v3，
      * 其余厂商按各自原有实现。不再用 {@code format} 参数。
      */
     private static boolean submit(Session session, Vendor vendor, Meta meta, String appId, String action,
@@ -1041,6 +1083,18 @@ public final class MiniGameVendorReporter {
                     return submitYoqu(session, meta, appId, action, headers);
                 case ZUIQIANGYINGYU:
                     return submitZuiqiangyingyu(session, meta, appId, action, headers);
+                case CYGAME666:
+                    return submitCygame666(session, meta, appId, action, headers);
+                case HONGHUANGXIANYUN:
+                    return submitHonghuangxianyun(session, meta, appId, action, headers);
+                case MAOYUMENG:
+                    return submitMaoyumeng(session, meta, appId, action, headers);
+                case SHEEP:
+                    return submitSheep(session, meta, appId, action, headers);
+                case VIP888888:
+                    return submitVip888888(session, meta, appId, action, headers);
+                case YOUYANTECH:
+                    return submitYouyantech(session, meta, appId, action, headers);
                 default:
                     return false;
             }
@@ -1064,6 +1118,34 @@ public final class MiniGameVendorReporter {
      */
     public static int report(String appId, String title, String channel, String action, int times,
                              String listTitle) {
+        return report(appId, title, channel, action, times, listTitle, false);
+    }
+
+    /**
+     * 登录厂商服务器并上报行为；action 优先用阶梯任务下发的动作码，times 为还需上报次数
+     * （阶梯进度差，一次上报推进 1 个进度）。返回实际成功上报次数（0.1854③⑤）。
+     * <p>0.1934 F-2：{@code dedup} 为真时走当日去重门控（XR db [110]）：执行前查
+     * {@code Status.hasFlagToday(key)}，已记则整单返回 0（不上报、不登录、不建会话）；
+     * 整单循环结束、且成功数 &gt; 0、且提交失败数 &lt; 2 时写盘 {@code Status.flagToday(key)}。
+     * 去重键的后缀默认用动作码（lb [405] 的动作码路，如组件任务的 !isTask 分支）。
+     *
+     * @param dedup 是否走当日去重门控（XR nb [410] 的 rb）
+     */
+    public static int report(String appId, String title, String channel, String action, int times,
+                             String listTitle, boolean dedup) {
+        return report(appId, title, channel, action, times, listTitle, dedup, false);
+    }
+
+    /**
+     * 带去重键后缀选择的 report() 完整实现（包内可见，供 MiniGameReporter 的任务名上报路调用）。
+     * <p>XR 的 gb [401]（任务名路）置 {@code m = '-' + taskName}、lb [405]（动作码路）置
+     * {@code m = '-' + actionCode}；mod 的 report() 入口同时收到任务名（title）与动作码
+     * （action），须由调用方指明键后缀取哪一个：{@code dedupByTitle} 为真时用任务名
+     * （reportMiniGame 的 isTask 分支），为假时用动作码（runGameComponentTasks 的
+     * !isTask 分支直接调用）。
+     */
+    static int report(String appId, String title, String channel, String action, int times,
+                      String listTitle, boolean dedup, boolean dedupByTitle) {
         Meta meta = metaOf(appId);
         if (meta == null) {
             // 未适配游戏进入学习模式：探活已知族端点，日志用于补充适配
@@ -1080,6 +1162,16 @@ public final class MiniGameVendorReporter {
         if (action.isEmpty()) {
             Log.i("游戏任务 厂商上报[" + meta.name + "] 跳过：任务标题无法确定动作码，title=" + title);
             return 0;
+        }
+        // F-2 当日去重门控：门控在登录与会话建立之前，已记则整单跳过。
+        String dedupKey = null;
+        if (dedup) {
+            dedupKey = "gameTask::" + appId + "::" + meta.channel + "-"
+                    + (dedupByTitle ? title : action);
+            if (Status.hasFlagToday(dedupKey)) {
+                Log.i("游戏任务 厂商上报[" + meta.name + "]当日已上报，跳过：key=" + dedupKey);
+                return 0;
+            }
         }
         Log.i("游戏任务 厂商上报[" + meta.name + "]#vendor=" + meta.vendor
                 + "，channel=" + meta.channel + "，action=" + action + "，times=" + times
@@ -1102,12 +1194,20 @@ public final class MiniGameVendorReporter {
                 boolean ok = meta.vendor == Vendor.TUYOO
                         ? loginTuyoo(meta, appId, authCode, headers)
                         : loginYxmys(meta, appId, authCode, headers);
+                // F-2：只登录即上报的族，登录成功即整单成功，写当日标记。
+                if (ok && dedup && dedupKey != null) {
+                    Status.flagToday(dedupKey);
+                }
                 return ok ? n : 0;
             }
             Log.i("游戏任务🎮厂商上报[" + meta.name + "]任务列表["
                     + MessageUtil.getTaskListName(listTitle) + "]，厂商=" + meta.vendor + "，次数=" + n
                     + (every > 1 ? "（每次上报=" + every + "次游戏行为）" : "") + "，开始登录并提交");
             int done = 0;
+            // F-2 写盘条件用的提交失败次数（只用于写盘条件，不改循环本身、不加停轮门）。
+            int submitFailed = 0;
+            // XR db [110] 里登录失败直接返回 false、不写盘；循环中途登录失败同样不写。
+            boolean loginFailed = false;
             Session session = null;
             for (int i = 0; i < n; i++) {
                 // 会话与登录配对、都在循环内（0.1885，照 XR db [110]）：无会话时先建会话
@@ -1120,6 +1220,7 @@ public final class MiniGameVendorReporter {
                     session = login(meta.vendor, meta, appId, action, headers);
                     if (session == null) {
                         Log.i("游戏任务🎮厂商上报[" + meta.name + "]登录失败，本轮不再尝试");
+                        loginFailed = true;
                         break;
                     }
                 }
@@ -1128,6 +1229,7 @@ public final class MiniGameVendorReporter {
                     done++;
                 } else {
                     // 提交失败清会话，下次循环重登；不立即 break，继续把剩余次数跑完
+                    submitFailed++;
                     session = null;
                 }
                 String progressMessage = "游戏任务🎮厂商上报[" + meta.name + "]"
@@ -1141,6 +1243,11 @@ public final class MiniGameVendorReporter {
                 if (i + 1 < n) {
                     Thread.sleep(1200);
                 }
+            }
+            // F-2：整单循环结束、且成功数 > 0、且提交失败数 < 2、且中途无登录失败时写当日标记；
+            // 全失败或失败数达上限不写。
+            if (dedup && dedupKey != null && done > 0 && submitFailed < 2 && !loginFailed) {
+                Status.flagToday(dedupKey);
             }
             return done;
         } catch (Throwable t) {
@@ -1164,6 +1271,11 @@ public final class MiniGameVendorReporter {
      *  → 动作码语义兜底 → 单一动作唯一兜底；多动作未匹配返回空串。 */
     private static String pickAction(Meta meta, String appId, String title) {
         String text = title == null ? "" : title;
+        // 0.1934 B-20 SHEEP 特例：羊了个羊表行无动作码，上报体根本不含动作码（只用累计次数），
+        // 故标题直接作标签（只进日志）；标题为空仍走现有逻辑返回 ""，report() 按现有逻辑跳过。
+        if (meta.vendor == Vendor.SHEEP && !text.isEmpty()) {
+            return text;
+        }
         // 显式关键词优先于表内标签：表里的泛化标签（如「任务/挑战」）会抢走更具体的
         // 「首领/BOSS」等动作；空关键词项只作为默认值，稍后再用。
         String extraDefault = "";
@@ -4310,6 +4422,579 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         return ok;
     }
 
+    // ---- 0.1934 GameTask 第 3 批：youyantech / honghuangxianyun / vip888888 / sheep / maoyumeng ----
+
+    /** GET 参数拼 query（值 URL 编码；XR Http.get 的参数 Map 拼串形态，haligame 登录同款范式）。 */
+    private static String appendQuery(String url, Map<String, String> params) throws Exception {
+        StringBuilder sb = new StringBuilder(url);
+        boolean first = !url.contains("?");
+        for (Map.Entry<String, String> entry : params.entrySet()) {
+            sb.append(first ? "?" : "&");
+            first = false;
+            sb.append(URLEncoder.encode(entry.getKey(), "UTF-8"));
+            sb.append("=");
+            sb.append(URLEncoder.encode(entry.getValue() == null ? "" : entry.getValue(), "UTF-8"));
+        }
+        return sb.toString();
+    }
+
+    /** XR DateUtil.formatDate() 无参形态："yyyy-MM-dd HH:mm:ss"（系统默认时区）。 */
+    private static String nowDateTime() {
+        return new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(new Date());
+    }
+
+    /** 九梦仙域 youyantech：登录 [130]——无服务端登录，直接取支付宝用户 id 作会话。 */
+    private static Session loginYouyantech(Meta meta, String appId, String action,
+                                          Map<String, String> headers) {
+        String userId = ApplicationHook.getUserId();
+        if (userId == null || userId.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#youyantech 未取到支付宝用户 id，跳过厂商上报");
+            return null;
+        }
+        Session session = new Session();
+        session.userId = userId;
+        return session;
+    }
+
+    /** 九梦仙域 youyantech：上报 [131]——秒级 time、直接拼接 MD5，GET 发往表内 wc08 地址。 */
+    private static boolean submitYouyantech(Session session, Meta meta, String appId, String action,
+                                            Map<String, String> headers) throws Exception {
+        String userId = session.userId;
+        if (userId == null || userId.isEmpty()) {
+            userId = ApplicationHook.getUserId();
+        }
+        if (userId == null || userId.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#youyantech 未取到支付宝用户 id，跳过厂商上报");
+            return false;
+        }
+        String time = String.valueOf(System.currentTimeMillis() / 1000);
+        String outBizNo = userId + time;
+        String finishDate = nowDateTime();
+        // 直接拼接签名 [131]：md5(alipay_user_id + action_code + out_biz_no + time + signKey)，
+        // signKey 与洪荒仙韵共用同一值（XR [129]/[131]）；ta() 键排序签名器是死代码，不实现。
+        String sign = md5(userId + action + outBizNo + time + "bd1364ebcf705e12d247ec9b8a80ed57");
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("action_code", action);
+        params.put("action_finish_date", finishDate);
+        params.put("action_finish_channel", meta.channel);
+        params.put("out_biz_no", outBizNo);
+        params.put("alipay_user_id", userId);
+        params.put("time", time);
+        params.put("sign", sign);
+        String submitUrl = tableUrl(appId, "submit", 0,
+                "https://cl1-wc08.youyantech.com/hcz/incrementgameaction.php");
+        String resp = request("GET", appendQuery(submitUrl, params), null, headers);
+        // 成功判定 [132]：响应 code === '10000'（字符串严格比较）
+        boolean ok = false;
+        try {
+            ok = "10000".equals(new JSONObject(resp).opt("code"));
+        } catch (Throwable ignored) {
+        }
+        logReportResult(meta, ok);
+        return ok;
+    }
+
+    /** 洪荒仙韵 honghuangxianyun：登录 [128] 四步——网关 init → 网关 login → login_verify → 角色列表 [40]。 */
+    private static Session loginHonghuangxianyun(Meta meta, String appId, String action,
+                                                Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
+        // ② 网关 init：ta() 的密钥为 null，无 sign 字段；GET 取 data.openid
+        Map<String, String> initParams = new LinkedHashMap<>();
+        initParams.put("os", "Android");
+        initParams.put("device", "0000");
+        initParams.put("channel", "2410100001");
+        initParams.put("app_id", "24101");
+        initParams.put("sdkVer", "1.0.0");
+        initParams.put("authCode", authCode);
+        initParams.put("time", String.valueOf(System.currentTimeMillis() / 1000));
+        String initResp = request("GET", appendQuery(
+                "https://gw1-tf.gzyxtech.com/third_mini/zhifubao/init", initParams), null, headers);
+        JSONObject initJson = new JSONObject(initResp);
+        JSONObject initData = initJson.optJSONObject("data");
+        String openid = initData == null ? "" : initData.optString("openid");
+        if (openid.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 网关 init 未取到 openid");
+            return null;
+        }
+        // ③ 网关 login：同款基础字段 + openid/time；要求 data.userId 与 data.token 齐全
+        Map<String, String> loginParams = new LinkedHashMap<>(initParams);
+        loginParams.put("openid", openid);
+        loginParams.put("time", String.valueOf(System.currentTimeMillis() / 1000));
+        String loginResp = request("GET", appendQuery(
+                "https://gw1-tf.gzyxtech.com/third_mini/zhifubao/login", loginParams), null, headers);
+        JSONObject loginJson = new JSONObject(loginResp);
+        JSONObject loginData = loginJson.optJSONObject("data");
+        String gatewayUserId = loginData == null ? "" : loginData.optString("userId");
+        String gatewayToken = loginData == null ? "" : loginData.optString("token");
+        if (gatewayUserId.isEmpty() || gatewayToken.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 网关 login 未取到 userId/token");
+            return null;
+        }
+        String gatewayAlipayOpenId = loginData.optString("alipay_open_id");
+        if (gatewayAlipayOpenId.isEmpty()) {
+            gatewayAlipayOpenId = openid;
+        }
+        // ④ login_verify：会话 JSON → Base64，GET 取 user；门禁 ret==0 且 uid/alipay_open_id 齐全
+        JSONObject sessionJson = new JSONObject();
+        sessionJson.put("userId", gatewayUserId);
+        sessionJson.put("alipay_open_id", gatewayAlipayOpenId);
+        sessionJson.put("token", gatewayToken);
+        String sessionB64 = Base64.encodeToString(
+                sessionJson.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+        Map<String, String> verifyParams = new LinkedHashMap<>();
+        verifyParams.put("channelId", "hy1");
+        verifyParams.put("agentId", "ay0");
+        verifyParams.put("data", sessionB64);
+        verifyParams.put("device", UUID.randomUUID().toString());
+        verifyParams.put("isSimulator", "0");
+        String verifyResp = request("GET", appendQuery(
+                "https://cl2-wc10-zfb.youyantech.com/hy1/login_verify.php", verifyParams), null, headers);
+        JSONObject verifyJson = new JSONObject(verifyResp);
+        if (verifyJson.optInt("ret", -1) != 0) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#honghuangxianyun login_verify 未通过");
+            return null;
+        }
+        JSONObject verifyData = verifyJson.optJSONObject("data");
+        JSONObject user = verifyJson.optJSONObject("user");
+        if (user == null && verifyData != null) {
+            user = verifyData.optJSONObject("user");
+        }
+        if (user == null) {
+            user = verifyData;
+        }
+        String uid = "";
+        String alipayOpenId = "";
+        if (user != null) {
+            uid = user.optString("uid");
+            if (uid.isEmpty()) {
+                String account = user.optString("account");
+                if (account.startsWith("^hy1_")) {
+                    account = account.substring("^hy1_".length());
+                }
+                uid = account;
+            }
+            alipayOpenId = user.optString("alipay_open_id");
+        }
+        if (uid.isEmpty()) {
+            uid = gatewayUserId;
+        }
+        if (alipayOpenId.isEmpty()) {
+            alipayOpenId = gatewayAlipayOpenId;
+        }
+        if (uid.isEmpty() || alipayOpenId.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#honghuangxianyun login_verify 未取到 uid/openid");
+            return null;
+        }
+        // ⑤ 角色列表：time 是毫秒对 10000 取余（不是秒）；[40] ua 取首个有 role_id 的角色
+        Map<String, String> roleParams = new LinkedHashMap<>();
+        roleParams.put("spid", "hy1");
+        roleParams.put("user", "hy1_" + uid);
+        roleParams.put("time", String.valueOf(System.currentTimeMillis() % 10000));
+        roleParams.put("usews", "1");
+        String roleResp = request("GET", appendQuery(
+                "https://cl1-wc10-zfb.youyantech.com/api/c2s/fetch_role_list.php", roleParams), null, headers);
+        JSONObject roleJson = new JSONObject(roleResp);
+        JSONObject roleData = roleJson.optJSONObject("data");
+        JSONObject role = null;
+        if (roleData != null) {
+            Iterator<String> keys = roleData.keys();
+            while (role == null && keys.hasNext()) {
+                Object group = roleData.opt(keys.next());
+                if (group instanceof JSONArray) {
+                    JSONArray arr = (JSONArray) group;
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject candidate = arr.optJSONObject(i);
+                        if (candidate == null) {
+                            continue;
+                        }
+                        String roleId = candidate.optString("role_id");
+                        if (roleId.isEmpty()) {
+                            roleId = candidate.optString("roleId");
+                        }
+                        if (!roleId.isEmpty()) {
+                            role = candidate;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (role == null) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 角色列表未取到角色");
+            return null;
+        }
+        String roleId = role.optString("role_id");
+        if (roleId.isEmpty()) {
+            roleId = role.optString("roleId");
+        }
+        double levelValue = role.optDouble("level", role.optDouble("role_level", 0));
+        int level = (Double.isFinite(levelValue) && levelValue > 0) ? (int) levelValue : 0;
+        String serverId = role.optString("server_id");
+        if (serverId.isEmpty()) {
+            serverId = role.optString("serverId");
+        }
+        if (serverId.isEmpty()) {
+            serverId = role.optString("last_server");
+        }
+        Session session = new Session();
+        session.userId = uid;
+        session.openId = alipayOpenId;
+        session.token = gatewayToken;
+        session.extra.put("honghuangRoleId", roleId);
+        session.extra.put("honghuangLevel", String.valueOf(level));
+        session.extra.put("honghuangServerId", serverId);
+        return session;
+    }
+
+    /** 洪荒仙韵 honghuangxianyun：上报 [129]——秒级 time、直接拼接 MD5，GET 发往 wc10 的 hy1 地址。 */
+    private static boolean submitHonghuangxianyun(Session session, Meta meta, String appId, String action,
+                                                  Map<String, String> headers) throws Exception {
+        String roleId = session.extra("honghuangRoleId");
+        if (roleId.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 会话无角色 id，跳过厂商上报");
+            return false;
+        }
+        int level = 0;
+        try {
+            level = Integer.parseInt(session.extra("honghuangLevel"));
+        } catch (NumberFormatException ignored) {
+        }
+        String openId = session.openId;
+        if (openId.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 会话无 openid，跳过厂商上报");
+            return false;
+        }
+        String time = String.valueOf(System.currentTimeMillis() / 1000);
+        String outBizNo = "" + roleId + time + level;
+        String finishDate = nowDateTime();
+        // 直接拼接签名 [129]：md5(alipay_user_id + action_code + out_biz_no + time + signKey)，
+        // signKey 与九梦仙域共用同一值（XR [129]/[131]）；ta() 键排序签名器是死代码，不实现。
+        String sign = md5(openId + action + outBizNo + time + "bd1364ebcf705e12d247ec9b8a80ed57");
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("action_code", action);
+        params.put("action_finish_date", finishDate);
+        params.put("action_finish_channel", meta.channel);
+        params.put("out_biz_no", outBizNo);
+        params.put("alipay_user_id", openId);
+        params.put("time", time);
+        params.put("sign", sign);
+        String resp = request("GET", appendQuery(
+                "https://cl1-wc10-zfb.youyantech.com/hy1/incrementgameaction.php", params), null, headers);
+        // 成功判定 [129]：ret==0 或 code=='10000' 或 code==10000，三者任一
+        boolean ok = false;
+        try {
+            JSONObject jo = new JSONObject(resp);
+            Object code = jo.opt("code");
+            ok = jo.optInt("ret", -1) == 0
+                    || "10000".equals(code)
+                    || Integer.valueOf(10000).equals(code);
+        } catch (Throwable ignored) {
+        }
+        logReportResult(meta, ok);
+        return ok;
+    }
+
+    /** 农场叠叠叠 vip888888：[343]——复制体对象 + 毫秒 time → JSON → Base64（NO_WRAP）。 */
+    private static String vip888888Base64Body(JSONObject body) {
+        JSONObject copy = new JSONObject(body.toString());
+        copy.put("time", System.currentTimeMillis());
+        return Base64.encodeToString(copy.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+    }
+
+    /** 农场叠叠叠 vip888888：登录 [344]–[347]——Base64 体 + md5(体 + loginKey) 签名，门禁 status===200。 */
+    private static Session loginVip888888(Meta meta, String appId, String action,
+                                         Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
+        String platformId = MiniGameTaskTable.param(appId, "platformId");
+        if (platformId.isEmpty()) {
+            platformId = "13";
+        }
+        String sdkAppId = MiniGameTaskTable.param(appId, "sdkAppId");
+        if (sdkAppId.isEmpty()) {
+            sdkAppId = "7428";
+        }
+        String loginKey = MiniGameTaskTable.param(appId, "loginKey");
+        if (loginKey.isEmpty()) {
+            loginKey = "KsrPfSdfQsld56WaPnYj8nfIVEaa7LDk";
+        }
+        String gameVersion = MiniGameTaskTable.param(appId, "gameVersion");
+        if (gameVersion.isEmpty()) {
+            gameVersion = "20250331V1.0.0";
+        }
+        String sdkVersion = MiniGameTaskTable.param(appId, "sdkVersion");
+        if (sdkVersion.isEmpty()) {
+            sdkVersion = "v1.0.1";
+        }
+        String wxVersion = alipayVersion();
+        if (wxVersion.isEmpty()) {
+            wxVersion = "12.12.1.8000";
+        }
+        JSONObject body = new JSONObject();
+        body.put("platform_id", platformId);
+        body.put("app_id", sdkAppId);
+        body.put("param1", authCode);
+        body.put("param2", JSONObject.NULL);
+        body.put("param3", JSONObject.NULL);
+        body.put("channel_id", "");
+        body.put("jump_id", -1);
+        body.put("scene_id", 0);
+        body.put("share_id", 0);
+        body.put("version", gameVersion);
+        body.put("wx_version", wxVersion);
+        body.put("language", "zh-Hans");
+        body.put("sdk_version", sdkVersion);
+        JSONObject wxQuery = new JSONObject();
+        wxQuery.put("channel", meta.channel);
+        body.put("wx_query", wxQuery);
+        String base64Body = vip888888Base64Body(body);
+        Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
+        loginHeaders.put("sign", md5(base64Body + loginKey));
+        loginHeaders.put("content-type", "application/json; charset=utf-8");
+        String loginUrl = tableUrl(appId, "login", 0, "https://api.vip888888.top/v1/login");
+        String resp = post(loginUrl, base64Body, loginHeaders);
+        // 门禁 [347]：status===200（数字严格比较）且 data.id/data.token 齐全
+        JSONObject jo = new JSONObject(resp);
+        JSONObject data = jo.optJSONObject("data");
+        String id = data == null ? "" : data.optString("id");
+        String token = data == null ? "" : data.optString("token");
+        if (!Integer.valueOf(200).equals(jo.opt("status")) || id.isEmpty() || token.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#vip888888 登录未取到 id/token");
+            return null;
+        }
+        Session session = new Session();
+        session.accountId = id;
+        session.token = token;
+        return session;
+    }
+
+    /** 农场叠叠叠 vip888888：上报 [348]–[351]——Base64 体 + md5(体 + session token) 签名，门禁 status===200。 */
+    private static boolean submitVip888888(Session session, Meta meta, String appId, String action,
+                                           Map<String, String> headers) throws Exception {
+        String sdkAppId = MiniGameTaskTable.param(appId, "sdkAppId");
+        if (sdkAppId.isEmpty()) {
+            sdkAppId = "7428";
+        }
+        JSONObject body = new JSONObject();
+        body.put("action_code", action);
+        body.put("action_finish_channel", meta.channel);
+        String base64Body = vip888888Base64Body(body);
+        Map<String, String> submitHeaders = new LinkedHashMap<>(headers);
+        submitHeaders.put("appid", sdkAppId);
+        submitHeaders.put("id", session.accountId);
+        submitHeaders.put("sign", md5(base64Body + session.token));
+        submitHeaders.put("content-type", "application/json; charset=utf-8");
+        String submitUrl = tableUrl(appId, "submit", 0, "https://api.vip888888.top/v1/alipayIncReport");
+        String resp = post(submitUrl, base64Body, submitHeaders);
+        // 门禁 [351]：status===200（数字严格比较）且 data 非空
+        boolean ok = false;
+        try {
+            JSONObject jo = new JSONObject(resp);
+            Object data = jo.opt("data");
+            ok = Integer.valueOf(200).equals(jo.opt("status"))
+                    && data != null && data != JSONObject.NULL;
+        } catch (Throwable ignored) {
+        }
+        logReportResult(meta, ok);
+        return ok;
+    }
+
+    /** 羊了个羊 sheep：[43] xa——protobuf 风格字节流再 Base64（字段 1 累计总数 varint，字段 2 channel）。 */
+    private static String sheepUploadInfo(int total, String channel) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(0x08);
+        sheepWriteLeb128(out, total);
+        out.write(0x12);
+        byte[] channelBytes = channel == null ? new byte[0]
+                : channel.getBytes(StandardCharsets.UTF_8);
+        sheepWriteLeb128(out, channelBytes.length);
+        out.write(channelBytes);
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+    }
+
+    /** LEB128（[42] wa）：n%128，高位置 1 续接。 */
+    private static void sheepWriteLeb128(ByteArrayOutputStream out, int value) {
+        int n = value;
+        while (true) {
+            int b = n % 128;
+            n /= 128;
+            if (n > 0) {
+                out.write(b | 0x80);
+            } else {
+                out.write(b);
+                break;
+            }
+        }
+    }
+
+    /** 羊了个羊 sheep：请求头模板 [44] ya——b 固定 '1150'，oaid 固定空串。 */
+    private static Map<String, String> sheepHeaders(String token) {
+        Map<String, String> yaHeaders = new LinkedHashMap<>();
+        yaHeaders.put("b", "1150");
+        yaHeaders.put("content-type", "application/json");
+        yaHeaders.put("oaid", "");
+        yaHeaders.put("t", token == null ? "" : token);
+        return yaHeaders;
+    }
+
+    /** 羊了个羊 sheep：登录 [352]/[353]——POST 取 data.token，会话含 token + 已传次数 0。 */
+    private static Session loginSheep(Meta meta, String appId, String action,
+                                     Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
+        JSONObject body = new JSONObject();
+        body.put("auth_code", authCode);
+        body.put("rwd_ver", "1.0.0");
+        body.put("osType", 1);
+        String loginUrl = tableUrl(appId, "login", 0,
+                "https://cat-match.easygame2021.com/sheep/v1/user/login_ali_farm?query_scene=");
+        String resp = post(loginUrl, body.toString(), sheepHeaders(""));
+        // 门禁 [352]：Number(err_code)===0 时取 data；[353] 再取 data.token
+        JSONObject jo = new JSONObject(resp);
+        JSONObject data = jo.optJSONObject("data");
+        String token = data == null ? "" : data.optString("token");
+        if (jo.optInt("err_code", -1) != 0 || token.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#sheep 登录未取到 token");
+            return null;
+        }
+        Session session = new Session();
+        session.token = token;
+        session.extra.put("sheepUploadCount", "0");
+        return session;
+    }
+
+    /** 羊了个羊 sheep：上报 [354]/[355]——每调一次累计 +1（mod 一次 submit = 一个阶梯进度）。 */
+    private static boolean submitSheep(Session session, Meta meta, String appId, String action,
+                                       Map<String, String> headers) throws Exception {
+        int uploaded = 0;
+        try {
+            uploaded = Integer.parseInt(session.extra("sheepUploadCount"));
+        } catch (NumberFormatException ignored) {
+        }
+        int total = uploaded + 1;
+        String channel = meta.channel == null ? "" : meta.channel;
+        JSONObject body = new JSONObject();
+        body.put("info", sheepUploadInfo(total, channel));
+        String submitUrl = tableUrl(appId, "submit", 0,
+                "https://cat-match.easygame2021.com/sheep/v1/game/ali_farm/upload_count");
+        String resp = post(submitUrl, body.toString(), sheepHeaders(session.token));
+        // 成功判定 [354]：Number(err_code)===0 且嵌套 code==='10000'（字符串严格比较）
+        boolean ok = false;
+        try {
+            JSONObject jo = new JSONObject(resp);
+            JSONObject data = jo.optJSONObject("data");
+            JSONObject nested = data == null ? null
+                    : data.optJSONObject("alipay_user_gamecenter_incrementgameaction_submit_response");
+            Object code = nested == null ? null : nested.opt("code");
+            ok = jo.optInt("err_code", -1) == 0 && "10000".equals(code);
+        } catch (Throwable ignored) {
+        }
+        if (ok) {
+            session.extra.put("sheepUploadCount", String.valueOf(total));
+        }
+        logReportResult(meta, ok);
+        return ok;
+    }
+
+    /** 密室出逃 maoyumeng：共用签名器 [55] Ca——signPrefix + 值逐项转字符串拼接 + signKey + 毫秒时间戳 → MD5。 */
+    private static String[] maoyumengCa(String signPrefix, String signKey, String... values) throws Exception {
+        String timestamp = String.valueOf(System.currentTimeMillis());
+        StringBuilder sb = new StringBuilder(signPrefix == null ? "" : signPrefix);
+        for (String value : values) {
+            sb.append(String.valueOf(value));
+        }
+        sb.append(signKey == null ? "" : signKey);
+        sb.append(timestamp);
+        return new String[]{timestamp, md5(sb.toString())};
+    }
+
+    /** 密室出逃 maoyumeng：登录 [356]–[358]——GET getIdKey 取 openid，头加 Ca 签名。 */
+    private static Session loginMaoyumeng(Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
+        String signPrefix = MiniGameTaskTable.param(appId, "signPrefix");
+        String signKey = MiniGameTaskTable.param(appId, "signKey");
+        String[] ca = maoyumengCa(signPrefix, signKey, appId, authCode);
+        Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
+        loginHeaders.put("timestamp", ca[0]);
+        loginHeaders.put("sign", ca[1]);
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("type", appId);
+        params.put("code", authCode);
+        String loginUrl = tableUrl(appId, "login", 0,
+                "https://www.maoyumeng.club/api/interface/open/getIdKey");
+        String resp = request("GET", appendQuery(loginUrl, params), null, loginHeaders);
+        // 门禁 [358]：code==200（数字）→ data.alipay_system_oauth_token_response.open_id
+        JSONObject jo = new JSONObject(resp);
+        Object dataObj = jo.opt("data");
+        JSONObject data = null;
+        if (dataObj instanceof JSONObject) {
+            data = (JSONObject) dataObj;
+        } else if (dataObj instanceof String && !((String) dataObj).isEmpty()) {
+            data = new JSONObject((String) dataObj);
+        }
+        JSONObject tokenResp = data == null ? null
+                : data.optJSONObject("alipay_system_oauth_token_response");
+        String openId = tokenResp == null ? "" : tokenResp.optString("open_id");
+        if (jo.optInt("code", -1) != 200 || openId.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#maoyumeng 登录未取到 openid");
+            return null;
+        }
+        Session session = new Session();
+        session.userId = openId;
+        return session;
+    }
+
+    /** 密室出逃 maoyumeng：上报 [359]–[361]——POST JSON，头加 Ca 签名，成功判定嵌套 code==='10000'。 */
+    private static boolean submitMaoyumeng(Session session, Meta meta, String appId, String action,
+                                           Map<String, String> headers) throws Exception {
+        String openId = session.userId;
+        if (openId == null || openId.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#maoyumeng 会话无 openid，跳过厂商上报");
+            return false;
+        }
+        String signPrefix = MiniGameTaskTable.param(appId, "signPrefix");
+        String signKey = MiniGameTaskTable.param(appId, "signKey");
+        String channel = meta.channel == null ? "" : meta.channel;
+        String[] ca = maoyumengCa(signPrefix, signKey, action, channel, openId);
+        Map<String, String> submitHeaders = new LinkedHashMap<>(headers);
+        submitHeaders.put("timestamp", ca[0]);
+        submitHeaders.put("sign", ca[1]);
+        submitHeaders.put("content-type", "application/json; charset=utf-8");
+        JSONObject body = new JSONObject();
+        body.put("actionCode", action);
+        body.put("actionFinishChannel", channel);
+        body.put("openId", openId);
+        String submitUrl = tableUrl(appId, "submit", 0,
+                "https://www.maoyumeng.club/api/interface/alipay/incrementGameAction");
+        String resp = post(submitUrl, body.toString(), submitHeaders);
+        // 成功判定 [361]：..._response.code === '10000'（字符串严格比较）
+        boolean ok = false;
+        try {
+            JSONObject jo = new JSONObject(resp);
+            JSONObject nested = jo.optJSONObject(
+                    "alipay_user_gamecenter_incrementgameaction_submit_response");
+            ok = nested != null && "10000".equals(nested.opt("code"));
+        } catch (Throwable ignored) {
+        }
+        logReportResult(meta, ok);
+        return ok;
+    }
+
     /** 响应 code 是否为 "0"（字符串 "0" 或数字 0 都认，findString 的 optString 会统一转成 "0"）。 */
     private static boolean isCodeZero(String resp) {
         if (resp == null || resp.isEmpty()) {
@@ -6039,6 +6724,428 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         return gunzip(Base64.decode(gzipBase64, Base64.DEFAULT));
     }
 
+    // ---- 0.1934 GameTask 第 3 批：cygame666（指尖幻影） ----
+    /**
+     * cygame666 —— 指尖幻影（appId 2021000100675812）厂商适配器。
+     *
+     * <p>XR 证据（GameTask.js_5fcf3bb7.dis.txt，打印号，均经 map_fclosure.py 核对）：
+     * 能力探测 [392]、登录 [393]（getServerInfo → Login → LoginGame）、上报 [394]、
+     * 规范 JSON [77] Pa、签名+加密+收发 [79] Ra、POST 传输器 [78] Qa、请求头 [5] Q。
+     * 注册表词条在 [418] 内：serverUrl https://zjhywx-server.cygame666.cn/bpd-tb/、
+     * clientVersion '2.55.10'、actionCode 'zjhy_game_boci_every_3'、count 3。
+     *
+     * <p>失败日志脱敏：XR 的 Ra 失败日志会打出解密后完整响应与请求体原文（含 __token /
+     * apiToken），本厂商的失败日志只记路径与失败原因，不记 token、不记请求体原文。
+     * （request() 本身记密文请求体与密文响应，是全厂商共用的既有行为，不在本批动。）
+     */
+    private static final String CYGAME_SERVER_URL = "https://zjhywx-server.cygame666.cn/bpd-tb/";
+    private static final String CYGAME_CLIENT_VERSION = "2.55.10";
+    /** 第 1 步静态密钥，硬编码在 [393] 里，不在注册表。 */
+    private static final String CYGAME_STATIC_KEY = "arx7yv1c5x";
+    /** 表行动作码；report() 传空时才用此值回落（上报体动作码取自表行，不写死）。 */
+    private static final String CYGAME_DEFAULT_ACTION = "zjhy_game_boci_every_3";
+    private static final byte[] CYGAME_SALTED_MAGIC = "Salted__".getBytes(StandardCharsets.US_ASCII);
+
+    /** cygame666 请求头：baseHeaders 全套 + Qa 覆盖 content-type 为 application/json（XR [78]）。 */
+    private static Map<String, String> cygameHeaders(Map<String, String> headers) {
+        Map<String, String> h = new LinkedHashMap<>(headers);
+        h.put("content-type", "application/json");
+        return h;
+    }
+
+    /** JS 真值判定（供 isSucc / encrypt 门禁）：null、false、0、空串为假，其余为真。 */
+    private static boolean cygameTruthy(Object v) {
+        if (v == null || JSONObject.NULL.equals(v)) {
+            return false;
+        }
+        if (v instanceof Boolean) {
+            return (Boolean) v;
+        }
+        if (v instanceof Number) {
+            return ((Number) v).doubleValue() != 0;
+        }
+        if (v instanceof String) {
+            return !((String) v).isEmpty();
+        }
+        return true;
+    }
+
+    /**
+     * 规范 JSON（XR [77] Pa）：键默认排序（UTF-16 码元字典序）、滤掉值为 undefined 的键、递归；
+     * undefined 入参 → 'null'，null 值保留。Java 侧：null 引用键跳过，JSONObject.NULL 保留。
+     */
+    private static String cygameCanonicalJson(Object value) {
+        if (value == null) {
+            return "null";
+        }
+        if (value instanceof JSONObject) {
+            JSONObject jo = (JSONObject) value;
+            List<String> keys = new ArrayList<>();
+            Iterator<String> it = jo.keys();
+            while (it.hasNext()) {
+                keys.add(it.next());
+            }
+            Collections.sort(keys);
+            StringBuilder sb = new StringBuilder("{");
+            boolean first = true;
+            for (String key : keys) {
+                Object v = jo.opt(key);
+                if (v == null) {
+                    continue;
+                }
+                if (!first) {
+                    sb.append(',');
+                }
+                first = false;
+                sb.append(JSONObject.quote(key)).append(':').append(cygameCanonicalJson(v));
+            }
+            sb.append('}');
+            return sb.toString();
+        }
+        if (value instanceof JSONArray) {
+            JSONArray arr = (JSONArray) value;
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < arr.length(); i++) {
+                if (i > 0) {
+                    sb.append(',');
+                }
+                sb.append(cygameCanonicalJson(arr.opt(i)));
+            }
+            sb.append(']');
+            return sb.toString();
+        }
+        // org.json.JSONObject.valueToString 在 android-34 的 org.json 里不存在
+        //（f345 工人 javap 核实），叶子值按其语义手写：字符串 quote，其余 toString。
+        if (value == JSONObject.NULL) {
+            return "null";
+        }
+        if (value instanceof String) {
+            return JSONObject.quote((String) value);
+        }
+        return String.valueOf(value);
+    }
+
+    /** 32 位无符号数转 8 位小写 hex（不足补前导 0）。 */
+    private static String cygameHex8(int x) {
+        char[] digits = "0123456789abcdef".toCharArray();
+        char[] out = new char[8];
+        for (int i = 7; i >= 0; i--) {
+            out[i] = digits[x & 0xF];
+            x >>>= 4;
+        }
+        return new String(out);
+    }
+
+    /**
+     * 双哈希签名（XR [79] Ra）：H1 是标准 FNV-1a（初值 0x811C9DC5，素数 0x01000193）；
+     * H2 初值 0x9E3779B9，每字节用刚更新过的 H1 的低 8 位喂入，乘数 0x85EBCA6B；
+     * 终混 0x7FEB352D / 0x846CA68B；签名 = hex8((h1 ^ (h1 >>> 15))) + hex8((h2 ^ (h2 >>> 16)))，
+     * 16 位小写 hex——注意 H1 用 >>> 15，H2 用 >>> 16。Java int 乘法本身就是 32 位回绕，
+     * 与 Math.imul 一致；逐码元喂入（String.charAt 与 JS charCodeAt 同为 UTF-16 码元，
+     * 含非 ASCII 时不要先转 UTF-8 字节）。
+     */
+    private static String cygameSign(String signInput) {
+        int h1 = 0x811C9DC5;
+        int h2 = 0x9E3779B9;
+        for (int i = 0; i < signInput.length(); i++) {
+            int b = signInput.charAt(i);
+            h1 = (h1 ^ b) * 0x01000193;
+            h2 = (h2 ^ (b + (h1 & 0xFF))) * 0x85EBCA6B;
+        }
+        h1 = (h1 ^ (h1 >>> 16)) * 0x7FEB352D;
+        h2 = (h2 ^ (h2 >>> 16)) * 0x846CA68B;
+        return cygameHex8(h1 ^ (h1 >>> 15)) + cygameHex8(h2 ^ (h2 >>> 16));
+    }
+
+    /**
+     * MD5 版 EVP_BytesToKey（宿主 hi3 case 22/23 的 KDF）：D1=MD5(密码UTF-8+盐)，
+     * Di=MD5(D_{i-1}+密码UTF-8+盐)，拼至 48 字节；key 前 32 字节、IV 后 16 字节。
+     */
+    private static byte[][] cygameEvpBytesToKey(String password, byte[] salt) throws Exception {
+        MessageDigest md5 = MessageDigest.getInstance("MD5");
+        byte[] pw = password.getBytes(StandardCharsets.UTF_8);
+        byte[] out = new byte[48];
+        byte[] prev = new byte[0];
+        int filled = 0;
+        while (filled < 48) {
+            md5.reset();
+            md5.update(prev);
+            md5.update(pw);
+            md5.update(salt);
+            prev = md5.digest();
+            int n = Math.min(prev.length, 48 - filled);
+            System.arraycopy(prev, 0, out, filled, n);
+            filled += n;
+        }
+        byte[] key = new byte[32];
+        byte[] iv = new byte[16];
+        System.arraycopy(out, 0, key, 0, 32);
+        System.arraycopy(out, 32, iv, 0, 16);
+        return new byte[][]{key, iv};
+    }
+
+    /**
+     * OpenSSL 兼容加密（宿主 hi3 case 22）：AES/CBC/PKCS5Padding + MD5 EVP_BytesToKey，
+     * 8 字节随机盐，线格式 Base64("Salted__"+盐+密文)（标准 Base64，带 padding）。
+     * 失败返回 null（宿主同样返回 null）。
+     */
+    private static String cygameOpenSslEncrypt(String plain, String password) {
+        if (plain == null || plain.isEmpty() || password == null || password.isEmpty()) {
+            return null;
+        }
+        try {
+            byte[] salt = new byte[8];
+            new java.security.SecureRandom().nextBytes(salt);
+            byte[][] kv = cygameEvpBytesToKey(password, salt);
+            Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+            cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(kv[0], "AES"),
+                    new javax.crypto.spec.IvParameterSpec(kv[1]));
+            byte[] ct = cipher.doFinal(plain.getBytes(StandardCharsets.UTF_8));
+            byte[] out = new byte[8 + 8 + ct.length];
+            System.arraycopy(CYGAME_SALTED_MAGIC, 0, out, 0, 8);
+            System.arraycopy(salt, 0, out, 8, 8);
+            System.arraycopy(ct, 0, out, 16, ct.length);
+            return Base64.encodeToString(out, Base64.NO_WRAP);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * OpenSSL 兼容解密（宿主 hi3 case 23）：只认 Salted__ 头，前 8 字节不符返回 null；
+     * 解密失败同样返回 null。
+     */
+    private static String cygameOpenSslDecrypt(String base64, String password) {
+        if (base64 == null || base64.isEmpty() || password == null || password.isEmpty()) {
+            return null;
+        }
+        try {
+            byte[] raw = Base64.decode(base64, Base64.DEFAULT);
+            if (raw.length <= 16) {
+                return null;
+            }
+            for (int i = 0; i < 8; i++) {
+                if (raw[i] != CYGAME_SALTED_MAGIC[i]) {
+                    return null;
+                }
+            }
+            byte[] salt = new byte[8];
+            byte[] ct = new byte[raw.length - 16];
+            System.arraycopy(raw, 8, salt, 0, 8);
+            System.arraycopy(raw, 16, ct, 0, ct.length);
+            byte[][] kv = cygameEvpBytesToKey(password, salt);
+            Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(kv[0], "AES"),
+                    new javax.crypto.spec.IvParameterSpec(kv[1]));
+            return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * Ra 形态共用调用器（XR [79]）：体补 __appVer/__resVer 后算 __sign（签名字符串 =
+     * (body.__token || apiCallSignKey) + '|' + Pa(body)，__sign 写入前算签名），再 OpenSSL
+     * 加密整 JSON.stringify(body)，体是裸密文字符串（不是 JSON 包裹）；POST，
+     * content-type: application/json，头用调用方传来的 baseHeaders；解密验真：
+     * parsed.isSucc 真 → 返回 parsed.res（JSONObject 或 null），否则返回 null。
+     * 加密密钥恒为 apiCallSignKey；签名密钥：体有 __token 时用它，否则用 apiCallSignKey。
+     */
+    private static JSONObject cygameRa(Session session, Meta meta, String appId, String path,
+                                       JSONObject bodyObj, Map<String, String> headers) throws Exception {
+        String apiCallSignKey = session.extra("cygameApiCallSignKey");
+        String serverUrl = session.extra("cygameServerUrl");
+        if (apiCallSignKey.isEmpty() || serverUrl.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 缺会话字段，path=" + path);
+            return null;
+        }
+        JSONObject body = new JSONObject();
+        Iterator<String> it = bodyObj.keys();
+        while (it.hasNext()) {
+            String key = it.next();
+            body.put(key, bodyObj.opt(key));
+        }
+        body.put("__appVer", session.extra("cygameAppVer"));
+        body.put("__resVer", session.extra("cygameResVer"));
+        String token = body.optString("__token", "");
+        String signKey = token.isEmpty() ? apiCallSignKey : token;
+        body.put("__sign", cygameSign(signKey + "|" + cygameCanonicalJson(body)));
+        String cipherText = cygameOpenSslEncrypt(body.toString(), apiCallSignKey);
+        if (cipherText == null) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 加密失败，path=" + path);
+            return null;
+        }
+        String resp = post(serverUrl + path, cipherText, cygameHeaders(headers));
+        if (resp == null || resp.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 无响应，path=" + path);
+            return null;
+        }
+        String plain = cygameOpenSslDecrypt(resp.trim(), apiCallSignKey);
+        if (plain == null) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 解密失败，path=" + path);
+            return null;
+        }
+        JSONObject parsed;
+        try {
+            parsed = new JSONObject(plain);
+        } catch (Throwable t) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 响应不是 JSON，path=" + path);
+            return null;
+        }
+        if (!cygameTruthy(parsed.opt("isSucc"))) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 失败，path=" + path);
+            return null;
+        }
+        Object res = parsed.opt("res");
+        return res instanceof JSONObject ? (JSONObject) res : null;
+    }
+
+    /**
+     * cygame666 登录（XR [393]，三步，任一步失败返回 null）：
+     * ① POST {serverUrl}user/user/getServerInfo，体 {"data": openSslEncrypt(
+     * JSON({"appVer":"2.55.10","platType":"ALiPay_QK"}), 'arx7yv1c5x')}；回包 outer.data
+     * 解密后须 inner.encrypt 真且 inner.apiCallSignKey 真；取 apiCallSignKey / appVer
+     * （缺省回落 clientVersion '2.55.10'）/ resVer（同上）/ url（缺省回落原 serverUrl，
+     * 末尾斜杠归一化）。
+     * ② AuthCodeHelper.getAuthCode(appId) 取授权码 → Ra 调 user/Login，体 {platUid: 码,
+     * platType: 'ALiPay_QK', sign: '', token: 码, countryCode: ''}，须 res.sid 且 res.token。
+     * ③ Ra 调 user/LoginGame，体 {sid, token, scene: 'no_from', vCode: '#N!zA2kD'}，
+     * 取 res.__token 作 apiToken。
+     */
+    private static Session loginCygame666(Meta meta, String appId, String action,
+                                          Map<String, String> headers) throws Exception {
+        JSONObject plainObj = new JSONObject();
+        plainObj.put("appVer", CYGAME_CLIENT_VERSION);
+        plainObj.put("platType", "ALiPay_QK");
+        String enc = cygameOpenSslEncrypt(plainObj.toString(), CYGAME_STATIC_KEY);
+        if (enc == null) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 加密失败");
+            return null;
+        }
+        JSONObject dataBody = new JSONObject();
+        dataBody.put("data", enc);
+        String resp = post(CYGAME_SERVER_URL + "user/user/getServerInfo",
+                dataBody.toString(), cygameHeaders(headers));
+        if (resp == null || resp.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 无响应");
+            return null;
+        }
+        JSONObject outer;
+        try {
+            outer = new JSONObject(resp);
+        } catch (Throwable t) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 响应不是 JSON");
+            return null;
+        }
+        String outerData = outer.optString("data", "");
+        if (outerData.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 回包无 data");
+            return null;
+        }
+        String innerStr = cygameOpenSslDecrypt(outerData, CYGAME_STATIC_KEY);
+        if (innerStr == null) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 解密失败");
+            return null;
+        }
+        JSONObject inner;
+        try {
+            inner = new JSONObject(innerStr);
+        } catch (Throwable t) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 内层不是 JSON");
+            return null;
+        }
+        if (!cygameTruthy(inner.opt("encrypt"))) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 内层 encrypt 不真");
+            return null;
+        }
+        String apiCallSignKey = inner.optString("apiCallSignKey", "");
+        if (apiCallSignKey.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 未下发 apiCallSignKey");
+            return null;
+        }
+        String appVer = inner.optString("appVer", "");
+        if (appVer.isEmpty()) {
+            appVer = CYGAME_CLIENT_VERSION;
+        }
+        String resVer = inner.optString("resVer", "");
+        if (resVer.isEmpty()) {
+            resVer = CYGAME_CLIENT_VERSION;
+        }
+        String serverUrl = inner.optString("url", "");
+        if (serverUrl.isEmpty()) {
+            serverUrl = CYGAME_SERVER_URL;
+        }
+        serverUrl = serverUrl.replaceAll("/?$", "/");
+        Session session = new Session();
+        session.extra.put("cygameApiCallSignKey", apiCallSignKey);
+        session.extra.put("cygameAppVer", appVer);
+        session.extra.put("cygameResVer", resVer);
+        session.extra.put("cygameServerUrl", serverUrl);
+
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
+        JSONObject loginBody = new JSONObject();
+        loginBody.put("platUid", authCode);
+        loginBody.put("platType", "ALiPay_QK");
+        loginBody.put("sign", "");
+        loginBody.put("token", authCode);
+        loginBody.put("countryCode", "");
+        JSONObject loginRes = cygameRa(session, meta, appId, "user/Login", loginBody, headers);
+        if (loginRes == null) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Login 失败");
+            return null;
+        }
+        String sid = loginRes.optString("sid", "");
+        String loginToken = loginRes.optString("token", "");
+        if (sid.isEmpty() || loginToken.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Login 未取到 sid/token");
+            return null;
+        }
+        JSONObject gameBody = new JSONObject();
+        gameBody.put("sid", sid);
+        gameBody.put("token", loginToken);
+        gameBody.put("scene", "no_from");
+        gameBody.put("vCode", "#N!zA2kD");
+        JSONObject gameRes = cygameRa(session, meta, appId, "user/LoginGame", gameBody, headers);
+        if (gameRes == null) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 LoginGame 失败");
+            return null;
+        }
+        String apiToken = gameRes.optString("__token", "");
+        if (apiToken.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 LoginGame 未取到 __token");
+            return null;
+        }
+        session.extra.put("cygameApiToken", apiToken);
+        return session;
+    }
+
+    /**
+     * cygame666 上报（XR [394]）：Ra 调 {serverUrl}alipay/SubmitGameAction，体
+     * {__token: session.apiToken, actionCode, actionFinishChannel: channel}；
+     * 成功判定在 Ra 内（解密后 isSucc 真且 res 非 null）。
+     */
+    private static boolean submitCygame666(Session session, Meta meta, String appId, String action,
+                                           Map<String, String> headers) throws Exception {
+        String actionCode = action;
+        if (actionCode == null || actionCode.isEmpty()) {
+            actionCode = CYGAME_DEFAULT_ACTION;
+            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 动作码为空，用表内默认值回落");
+        }
+        JSONObject body = new JSONObject();
+        body.put("__token", session.extra("cygameApiToken"));
+        body.put("actionCode", actionCode);
+        body.put("actionFinishChannel", meta.channel == null ? JSONObject.NULL : meta.channel);
+        JSONObject res = cygameRa(session, meta, appId, "alipay/SubmitGameAction", body, headers);
+        boolean ok = res != null;
+        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + actionCode + " 结果=" + (ok ? "成功" : "失败"));
+        logReportResult(meta, ok);
+        return ok;
+    }
+
     /** lumosfun/gusspro（弓箭手对决）：MiniGameServer 登录 → mini-alipay event/submit。 */
     private static Session loginLumosfun(Meta meta, String appId, String action,
                                         Map<String, String> headers) throws Exception {
@@ -6287,77 +7394,225 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         return md5(sb.toString());
     }
 
-    /** 流量学习到的 shryou 账号 uid（key=游戏 code，如 chengzhubiehuangzhang-zfb）。 */
-    private static final Map<String, String> SHRYOU_UIDS = new HashMap<>();
-    private static final String SHRYOU_UID_PREF = "sesame_shryou_uid";
-
     /**
-     * 从游戏流量里学习 shryou 账号 uid。
-     *
-     * <p>shryou 的登录链（{@code graph.llewan.com/v5/AliGame/UserReg} →
-     * {@code exc.llewan.com/v5/GameUser/Auth}）请求体是 SDK 私有加密（{@code St_EgxMV_} 前缀），
-     * 无法自行构造；但游戏自己上报 {@code docking/lewan/aliReport} 时带的是明文 uid，
-     * 这里把 game→uid 记下来，同一账号之后即可自动补报。
+     * shryou（城主别慌）签名器 [11] {@code fa}：键按 JS 默认字典序排（Java
+     * {@code String.compareTo} 是 UTF-16 码元序，与 JS 默认排序一致），{@code 'sign'} 键排除，
+     * {@code k=v} 用 {@code &} 连接，末尾直接拼接 {@code apiSecret}（无 {@code &} 分隔），再 MD5。
+     * 值是 JS 拼接的十进制/字符串形态（数字用十进制原样拼）。
      */
-    public static void observeTraffic(String url, String body) {
-        try {
-            if (url == null || body == null || !url.contains("shryou.com") || !url.contains("lewan")) {
-                return;
+    private static String shryouFa(JSONObject body, String apiSecret) throws Exception {
+        List<String> keys = new ArrayList<>(body.length());
+        Iterator<String> it = body.keys();
+        while (it.hasNext()) {
+            keys.add(it.next());
+        }
+        Collections.sort(keys);
+        StringBuilder sb = new StringBuilder();
+        for (String key : keys) {
+            if ("sign".equals(key)) {
+                continue;
             }
-            String uid = findString(body, "uid");
-            String game = findString(body, "game");
-            if (uid.isEmpty() || game.isEmpty() || uid.equals(SHRYOU_UIDS.get(game))) {
-                return;
+            if (sb.length() > 0) {
+                sb.append('&');
             }
-            SHRYOU_UIDS.put(game, uid);
-            Context context = SimplePageManager.getContext();
-            if (context != null) {
-                context.getSharedPreferences(SHRYOU_UID_PREF, Context.MODE_PRIVATE)
-                        .edit().putString(game, uid).apply();
+            Object v = body.opt(key);
+            String vs;
+            if (v instanceof Number) {
+                // 体里只有整数（ts 是毫秒 long）；JS 拼的是十进制形态
+                vs = Long.toString(((Number) v).longValue());
+            } else if (v == null || v == JSONObject.NULL) {
+                vs = "null";
+            } else {
+                vs = String.valueOf(v);
             }
-            Log.i("游戏任务 学习shryou uid[" + game + "]=" + uid);
-        } catch (Throwable ignored) {
+            sb.append(key).append('=').append(vs);
         }
-    }
-
-    private static String shryouUid(String game) {
-        if (game == null || game.isEmpty()) {
-            return "";
-        }
-        String uid = SHRYOU_UIDS.get(game);
-        if (uid != null && !uid.isEmpty()) {
-            return uid;
-        }
-        Context context = SimplePageManager.getContext();
-        if (context == null) {
-            return "";
-        }
-        uid = context.getSharedPreferences(SHRYOU_UID_PREF, Context.MODE_PRIVATE)
-                .getString(game, "");
-        if (uid != null && !uid.isEmpty()) {
-            SHRYOU_UIDS.put(game, uid);
-            return uid;
-        }
-        return "";
+        sb.append(apiSecret == null ? "" : apiSecret);
+        return md5(sb.toString());
     }
 
     /**
-     * shryou（城主别慌）：登录链加密无法自行构造，改用流量学习到的 uid 直接调用明文
-     * 上报接口 {@code docking/lewan/aliReport}（字段与游戏自身上报一致）。
+     * shryou（城主别慌）加密请求器 [12] {@code ha(url, body, config)}：补毫秒 {@code ts} +
+     * {@code api_v='v5'} + {@code sign}，整包 {@code lwEncrypt} 后 POST（体就是加密串原样，
+     * {@code content-type: application/x-www-form-urlencoded}）；响应 {@code .data} 非空 →
+     * {@code lwDecrypt} → {@code Number(code)===1} 才返回 {@code d}，否则 null。
+     */
+    private static JSONObject shryouHa(String url, JSONObject body, String lwPassword,
+                                       String apiSecret, Map<String, String> headers) throws Exception {
+        body.put("ts", System.currentTimeMillis());
+        body.put("api_v", "v5");
+        body.put("sign", shryouFa(body, apiSecret));
+        String enc = LwCrypto.lwEncrypt(body.toString(), lwPassword);
+        if (enc == null || enc.isEmpty()) {
+            return null;
+        }
+        Map<String, String> formHeaders = new LinkedHashMap<>(headers);
+        formHeaders.put("content-type", "application/x-www-form-urlencoded");
+        String resp = post(url, enc, formHeaders);
+        if (resp == null || resp.isEmpty()) {
+            return null;
+        }
+        JSONObject outer;
+        try {
+            outer = new JSONObject(resp);
+        } catch (Throwable ignored) {
+            return null;
+        }
+        String data = outer.optString("data", "");
+        if (data.isEmpty()) {
+            return null;
+        }
+        String plain = LwCrypto.lwDecrypt(data, lwPassword);
+        if (plain == null || plain.isEmpty()) {
+            return null;
+        }
+        JSONObject inner;
+        try {
+            inner = new JSONObject(plain);
+        } catch (Throwable ignored) {
+            return null;
+        }
+        // Number(code)===1：code 可能是数字 1 也可能是字符串 "1"，统一按字符串比
+        if (!"1".equals(inner.optString("code", ""))) {
+            return null;
+        }
+        return inner.optJSONObject("d");
+    }
+
+    /**
+     * shryou（城主别慌）：三段登录链 [368]（UserReg → Auth → token）。
+     * <p>第一段注册与第二段鉴权走 {@code ha()}（lwEncrypt 加密）；第三段换 token 是明文 JSON。
+     * 会话 uid → {@code Session.userId}（{@code auth_token_info.uid}），
+     * token → {@code Session.token}。
      */
     private static Session loginShryou(Meta meta, String appId, String action,
-                                     Map<String, String> headers) {
-        // 无需登录：shryou 的登录链是 SDK 私有加密，uid 从游戏自身流量学习，上报时直接带 uid
-        return new Session();
+                                       Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
+        String game = MiniGameTaskTable.param(appId, "game");
+        String lwPassword = MiniGameTaskTable.param(appId, "lwPassword");
+        String apiSecret = MiniGameTaskTable.param(appId, "apiSecret");
+        String channel = meta.channel == null ? "" : meta.channel;
+
+        // 第一段 注册 POST https://graph.llewan.com/v5/AliGame/UserReg
+        JSONObject reg = new JSONObject();
+        reg.put("referee_id", "");
+        reg.put("source_id", 0);
+        reg.put("share_id", "");
+        reg.put("gdt_vid", "");
+        reg.put("weixinadinfo", "");
+        reg.put("platform", "android");
+        reg.put("uniq_id", 0);
+        reg.put("origin_uid", "");
+        reg.put("origin_game", "");
+        reg.put("ad_id", "");
+        reg.put("clue_token", "");
+        reg.put("clue_id", "");
+        reg.put("creative_id", "");
+        reg.put("from_switch", 0);
+        reg.put("code", authCode);
+        reg.put("channel", channel);
+        reg.put("track_id", "");
+        reg.put("ua", "");
+        reg.put("enter_scene", 0);
+        JSONObject queryData = new JSONObject();
+        if (!channel.isEmpty()) {
+            queryData.put("channel", channel);
+        }
+        reg.put("query_data", queryData.toString());
+        reg.put("game", game);
+        reg.put("version", "1.0.0");
+        reg.put("dev_platform", "ali_mini");
+        reg.put("llewan_sdk_version", "7.260126.1");
+        JSONObject d1 = shryouHa(tableUrl(appId, "login", 0,
+                "https://graph.llewan.com/v5/AliGame/UserReg"), reg, lwPassword, apiSecret, headers);
+        if (d1 == null) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#shryou 注册失败，跳过厂商上报");
+            return null;
+        }
+        String cpUid = d1.optString("uid", "");
+        String cpToken = d1.optString("token", "");
+        if (cpUid.isEmpty() || cpToken.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#shryou 注册返回缺 uid/token，跳过厂商上报");
+            return null;
+        }
+
+        // 第二段 鉴权 POST https://exc.llewan.com/v5/GameUser/Auth
+        // uuid: 与 idfv: 是两次独立的 uuid() 调用，不是同一个值
+        JSONObject auth = new JSONObject();
+        auth.put("uuid", LwCrypto.md5Encode("uuid:" + UUID.randomUUID().toString()));
+        auth.put("idfv", LwCrypto.md5Encode("idfv:" + UUID.randomUUID().toString()));
+        auth.put("package_id", "25");
+        auth.put("game_id", "251");
+        auth.put("channel_id", "1");
+        auth.put("channel_label", "lewan");
+        auth.put("client_type", "ali_mini");
+        JSONObject userInfo = new JSONObject();
+        userInfo.put("cp_uid", cpUid);
+        userInfo.put("cp_token", cpToken);
+        auth.put("user_info", userInfo.toString());
+        auth.put("game", game);
+        auth.put("game_version", "1.0.0");
+        auth.put("sdk_version", "7.260126.1");
+        auth.put("platform", "android");
+        JSONObject d2 = shryouHa(tableUrl(appId, "login", 1,
+                "https://exc.llewan.com/v5/GameUser/Auth"), auth, lwPassword, apiSecret, headers);
+        if (d2 == null) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#shryou 鉴权失败，跳过厂商上报");
+            return null;
+        }
+        String sdkToken = d2.optString("sdk_token", "");
+        if (sdkToken.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#shryou 鉴权返回缺 sdk_token，跳过厂商上报");
+            return null;
+        }
+
+        // 第三段 换 token POST https://tf-api.shryou.com/auth/token（不走 ha()，明文 JSON）
+        JSONObject tokenBody = new JSONObject();
+        tokenBody.put("token", sdkToken);
+        tokenBody.put("game", game);
+        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
+        jsonHeaders.put("content-type", "application/json; charset=utf-8");
+        String resp = post(tableUrl(appId, "login", 2,
+                "https://tf-api.shryou.com/auth/token"), tokenBody.toString(), jsonHeaders);
+        if (resp == null || resp.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#shryou 换 token 无响应，跳过厂商上报");
+            return null;
+        }
+        JSONObject info;
+        try {
+            info = new JSONObject(resp).optJSONObject("data");
+            if (info != null) {
+                info = info.optJSONObject("auth_token_info");
+            }
+        } catch (Throwable ignored) {
+            return null;
+        }
+        if (info == null) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#shryou 换 token 返回缺 auth_token_info，跳过厂商上报");
+            return null;
+        }
+        String uid = info.optString("uid", "");
+        String token = info.optString("token", "");
+        if (uid.isEmpty() || token.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#shryou 换 token 返回缺 uid/token，跳过厂商上报");
+            return null;
+        }
+        Session session = new Session();
+        session.userId = uid;
+        session.token = token;
+        return session;
     }
 
     private static boolean submitShryou(Session session, Meta meta, String appId, String action,
                                         Map<String, String> headers) throws Exception {
         String game = MiniGameTaskTable.param(appId, "game");
-        String uid = shryouUid(game);
+        String uid = session == null ? "" : session.userId;
         if (uid.isEmpty()) {
-            Log.i("游戏任务 厂商上报[" + meta.name + "] 跳过：还没有学到shryou uid，"
-                    + "先手动打开一次游戏即可自动学习，game=" + game);
+            Log.i("游戏任务 厂商上报[" + meta.name + "] 跳过：登录会话无 shryou uid，game=" + game);
             return false;
         }
         String submitUrl = tableUrl(appId, "submit", 0,

@@ -24,6 +24,7 @@ import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
 import io.github.aw1y2z.sesame.model.base.TaskAlternative;
 import io.github.aw1y2z.sesame.model.extensions.ExtensionsHandle;
+import io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter;
 import io.github.aw1y2z.sesame.util.*;
 import io.github.aw1y2z.sesame.util.idMap.AntMemberAdTaskListMap;
 import io.github.aw1y2z.sesame.util.idMap.AntMemberTaskListMap;
@@ -212,7 +213,7 @@ public class AntMember extends BaseAntMember {
                 //查询并处理任务列表
                 queryAndProcessTaskList();
                 //游戏中心任务奖励（整场景一键领取；游戏类任务需真实游玩才能推进，不做完成尝试）
-                gameCenterTaskPrize();
+                gameCenterTaskPrize("xlyy_WJCNJT");
 
                 //查询玩乐豆小球列表，有则领取
                 queryPointBallList();
@@ -1446,13 +1447,14 @@ public class AntMember extends BaseAntMember {
     }
     
     /**
-     * 游戏中心（会员场景 xlyy_WJCNJT）宝箱领取：任务流条目无 taskId/taskStatus，不对其发完成请求，
-     * 宝箱由游戏侧上报才 +1，只领首页有待领的（上限 {@code dailyTaskCertCntUpperLimit}）；
-     * 任务名仍进「会员任务」黑名单候选供手动剔除。
+     * 游戏中心（会员场景）宝箱批量领奖完整链（XR qb [413]）：
+     * 首页查询 → 完成浏览任务 → 算剩余 → 试玩消耗 → 循环领取（无弹窗或副标题不含“可继续开奖”即停，
+     * 通过则每轮末 sleep 2000ms 再下一轮）。
      */
-    public void gameCenterTaskPrize() {
+    public void gameCenterTaskPrize(String sceneId) {
         try {
-            JSONObject homeJo = new JSONObject(AntMemberRpcCall.gameCenterHomePage());
+            String homeBody = AntMemberRpcCall.gameCenterHomePageBody(sceneId);
+            JSONObject homeJo = new JSONObject(AntMemberRpcCall.gameCenterHomePage(sceneId));
             if (!MessageUtil.checkSuccess(TAG, homeJo)) {
                 Log.record("游戏中心首页异常：" + homeJo);
                 return;
@@ -1462,33 +1464,81 @@ public class AntMember extends BaseAntMember {
             if (taskModule == null) {
                 return;
             }
-            if (taskModule.optBoolean("reachTaskCertLimit", false)) {
+            AntMemberRpcCall.completeBrowseTask(taskModule.optJSONObject("browseTaskVO"), sceneId);
+            boolean reachLimit = taskModule.optBoolean("reachTaskCertLimit", false);
+            if (reachLimit) {
                 Log.record("游戏中心宝箱已达今日上限（"
                         + taskModule.optString("taskProgressDesc", GAME_CENTER_CERT_LIMIT + "/天") + "）");
-                return;
             }
-            boolean needReceive = homeData.has("taskPrizePopup") || taskModule.optBoolean("needReceive", false)
-                    || taskModule.optInt("needReceiveTaskCertCnt", 0) > 0;
-            if (!needReceive) {
-                return;
+            int remaining = reachLimit ? 0
+                    : taskModule.optInt("dailyTaskCertCntUpperLimit", 0) - taskModule.optInt("dailyTaskCertCnt", 0);
+            int limit = taskModule.optInt("needReceiveTaskCertCnt", 0) * 2;
+            if (remaining > 0 && gameCenterTrialPlay(remaining, sceneId)) {
+                limit = GAME_CENTER_CERT_LIMIT;
             }
-
-            JSONObject receiveJo = new JSONObject(AntMemberRpcCall.batchReceiveTaskPrize());
-            if (!MessageUtil.checkSuccess(TAG, receiveJo)) {
-                Log.record("游戏中心宝箱领取失败：" + receiveJo);
-                return;
+            for (int i = 0; i < limit; i++) {
+                JSONObject receiveJo = new JSONObject(AntMemberRpcCall.batchReceiveTaskPrize(homeBody));
+                JSONObject receiveData = receiveJo.optJSONObject("data");
+                JSONObject prizePopup = receiveData == null ? null : receiveData.optJSONObject("prizePopup");
+                if (prizePopup == null) {
+                    break;
+                }
+                JSONArray prizeItems = prizePopup.optJSONArray("prizeItems");
+                StringBuilder amounts = new StringBuilder();
+                if (prizeItems != null) {
+                    for (int j = 0; j < prizeItems.length(); j++) {
+                        JSONObject prizeItem = prizeItems.optJSONObject(j);
+                        if (amounts.length() > 0) {
+                            amounts.append("+");
+                        }
+                        amounts.append(prizeItem == null ? "" : prizeItem.optString("prizeAmount", ""));
+                    }
+                }
+                Log.other("游戏中心游戏宝箱+" + amounts);
+                if (!prizePopup.optString("subTitle", "").contains("可继续开奖")) {
+                    break;
+                }
+                Thread.sleep(2000);
             }
-            JSONObject receiveData = receiveJo.optJSONObject("data");
-            JSONObject prizePopup = receiveData == null ? null : receiveData.optJSONObject("prizePopup");
-            String tip = prizePopup == null ? "" : prizePopup.optString("subTitle", "").trim();
-            if (tip.isEmpty() && prizePopup != null) {
-                tip = prizePopup.optString("actionText", "").trim();
-            }
-            String desc = taskModule.optString("taskProgressDesc", "").trim();
-            Log.other("游戏中心🎁[领取宝箱]" + (tip.isEmpty() ? "" : "#" + tip) + (desc.isEmpty() ? "" : "#" + desc));
         }
         catch (Throwable t) {
             Log.err(TAG, "gameCenterTaskPrize err:", t);
+        }
+    }
+
+    /**
+     * 推荐游戏试玩消耗（XR tb [415] 的对等物）：逐个推荐游戏调组件任务总查，扣减剩余证书数；
+     * 只要本轮有任一游戏成功，最终返回 true。重试次数缺省 3。
+     */
+    private boolean gameCenterTrialPlay(int remaining, String sceneId) {
+        return gameCenterTrialPlay(remaining, sceneId, 3);
+    }
+
+    private boolean gameCenterTrialPlay(int remaining, String sceneId, int retries) {
+        try {
+            JSONArray gameList = AntMemberRpcCall.queryRecommendGames(sceneId);
+            boolean success = false;
+            for (int i = 0; i < gameList.length() && remaining > 0; i++) {
+                JSONObject game = gameList.optJSONObject(i);
+                if (game == null) {
+                    continue;
+                }
+                int d = MiniGameReporter.queryGameComponentTask(game.optString("jumpUrl", ""), false, null);
+                if (d <= 0) {
+                    continue;
+                }
+                success = true;
+                remaining -= d;
+            }
+            if (remaining > 0 && retries > 0 && success) {
+                boolean r = gameCenterTrialPlay(remaining, sceneId, retries - 1);
+                return r ? r : success;
+            }
+            return success;
+        }
+        catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+            return false;
         }
     }
 

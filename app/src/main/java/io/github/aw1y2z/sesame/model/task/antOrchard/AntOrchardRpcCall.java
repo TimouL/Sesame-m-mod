@@ -12,6 +12,7 @@ import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import io.github.aw1y2z.sesame.entity.RpcEntity;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.model.base.TaskAlternative;
 import io.github.aw1y2z.sesame.mtop.bridge.MtopCaller;
@@ -724,6 +725,28 @@ public class AntOrchardRpcCall {
             return ApplicationHook.requestString(
                     "com.alipay.gamecenteruprod.biz.rpc.channeltask.floatingball.complete",
                     new JSONArray().put(args).toString());
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * 悬浮球 driver 直报（GameTask.js ub [417]）：体是字符串拼接，非 JSON 对象；
+     * gameId 写死 "xwdsh"（= 向往的生活，U-31 已证实）；gameModuleId 与 trafficDriverId
+     * 均取 driverId；source 取 chInfo，缺失时即字面量 "undefined"（照 XR 原样拼串）。
+     * 发 requestData=[{体}] + "params":[{体}]（XR requestString 第 5 参 jv3.c 槽位），
+     * 经 RpcEntity.requestRawExtra 由 NewRpcBridge 拼进信封。返回响应原文，调用方判 success。
+     */
+    public static String floatingBallDriverComplete(String driverId, String chInfo) {
+        try {
+            String body = "\"floatingBallTypeList\": [\"CHANNEL_FLOATING_BALL\"],\"gameId\": \"xwdsh\",\n \"gameModuleId\": \"" + driverId + "\",\"source\": \"" + (chInfo == null ? "undefined" : chInfo) + "\",\"trafficDriverId\": \"" + driverId + "\"";
+            // 体是无大括号的片段（XR [417] 原样）；宿主拼成 '[{'+体+'}]' 作 requestData，
+            // 第 5 参是 '"params":[{' + 体 + '}]'——两处都要补 '{' '}'，不能只包 '[' ']'。
+            String data = "[{" + body + "}]";
+            String rawExtra = "\"params\":[{" + body + "}]";
+            return ApplicationHook.requestString(new RpcEntity(
+                    "com.alipay.gamecenteruprod.biz.rpc.floatingball.complete",
+                    data, null, rawExtra));
         } catch (Throwable t) {
             return null;
         }

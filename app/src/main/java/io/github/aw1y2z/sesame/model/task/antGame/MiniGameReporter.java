@@ -140,6 +140,18 @@ public class MiniGameReporter {
      * MiniGameVendorReporter.report() 循环内建（照 XR db [110]，会话与登录配对）。
      */
     public static Result reportMiniGame(String appId, String actionDesc, String title, String channel, String listTitle) {
+        return reportMiniGame(appId, actionDesc, title, channel, listTitle, false);
+    }
+
+    /**
+     * 上报一次过关进度（带 F-2 当日去重门控）。
+     *
+     * @param dedup 是否走当日去重门控（XR nb [410] 的 rb）：true 时任务名上报路
+     *              （21 款表走 GameCenterMiniGameReporter、通用表走 MiniGameVendorReporter）
+     *              在执行器入口查当日标记，已记则整单跳过、成功后写盘；false 时不查不写。
+     */
+    public static Result reportMiniGame(String appId, String actionDesc, String title, String channel, String listTitle,
+                                        boolean dedup) {
         if (appId == null || appId.isEmpty()) {
             return Result.fail("缺 appId，无法上报", "", "", 0, 0, true);
         }
@@ -169,7 +181,7 @@ public class MiniGameReporter {
                 if (channel != null && !channel.isEmpty()) {
                     GameCenterMiniGameReporter.setChannelOverride(channel);
                 }
-                done = GameCenterMiniGameReporter.report(spec.withAction(action), need);
+                done = GameCenterMiniGameReporter.report(spec.withAction(action), need, dedup);
             } catch (Throwable t) {
                 Log.printStackTrace(TAG, t);
             } finally {
@@ -196,9 +208,11 @@ public class MiniGameReporter {
                     + " 描述=" + desc);
             int done = 0;
             try {
+                // 任务名路（gb [401]）：去重键用任务名，见 MiniGameVendorReporter.report
+                // 的 dedupByTitle 重载。
                 done = MiniGameVendorReporter.report(appId, name,
                         (channel == null || channel.isEmpty()) ? GameCenterMiniGameReporter.CHANNEL : channel,
-                        action, need, listTitle == null ? "" : listTitle);
+                        action, need, listTitle == null ? "" : listTitle, dedup, true);
             } catch (Throwable t) {
                 Log.printStackTrace(TAG, t);
             }
@@ -523,11 +537,17 @@ public class MiniGameReporter {
                 if (pa == null || pa.actionCode == null || pa.actionCode.isEmpty() || pa.count <= 0) {
                     continue;
                 }
+                // F-2（0.1934）：OUTER_ 任务当日去重门控。rb 只在 taskType==2 时、
+                // 该动作码本轮尚未成功上报过时为真；须在成功后 counter.put 累加之前算
+                //（与 XR nb [410] bc 303–316 一致）。
+                boolean rb = taskType == 2
+                        && (!counter.containsKey(pa.actionCode)
+                        || counter.getOrDefault(pa.actionCode, 0) == 0);
                 boolean ok;
                 if (pa.isTask) {
                     // gb [401]：任务名上报。desc 首位放剩余次数，requiredTimes 取首个数作目标，
                     // need = ceil(count / every)，与 pb 的剩余次数对应。
-                    Result r = reportMiniGame(appId, pa.count + "次" + taskName, taskName, channel, null);
+                    Result r = reportMiniGame(appId, pa.count + "次" + taskName, taskName, channel, null, rb);
                     ok = r != null && r.ok;
                 } else {
                     // lb [405]：动作码已定，直接按码上报。会话与登录在 report() 循环内做
@@ -535,7 +555,7 @@ public class MiniGameReporter {
                     int done = 0;
                     try {
                         done = MiniGameVendorReporter.report(appId, taskName, channel,
-                                pa.actionCode, pa.count, "");
+                                pa.actionCode, pa.count, "", rb);
                     } catch (Throwable t) {
                         Log.printStackTrace(TAG, t);
                     }

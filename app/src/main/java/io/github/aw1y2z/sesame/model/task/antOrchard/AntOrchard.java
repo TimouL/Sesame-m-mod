@@ -4572,9 +4572,9 @@ public class AntOrchard extends ModelTask {
      * 悬浮球（GameTask.js ib [416] handleGameFloatingBall）：按 URL 参数分流。
      * <p>无 trafficDriverId 且无 channelTaskPassThrough → 直接 false（午夜抓包 151 个农场
      * 任务链接里 0 个带这两个参数，该步对农场任务基本恒为 false，走后续回落）。
-     * driverId 分支（ub）未接线：它要 requestString 的 5 参数形态（'"params":[{...}]'），
-     * mod 的 RpcBridge 没有对应形态，无法按 XR 原样发包；且 0/151 的链接带该参数，
-     * 先记一行、返回 false，待出现真实 driverId 链接时抓包再接（见 spec-0.1882）。
+     * driverId 分支（ub [417]）已接线（spec-0.1934 F-6）：每轮调
+     * AntOrchardRpcCall.floatingBallDriverComplete(driverId, chInfo)，失败立即返回 false；
+     * 成功则跳过 consult/complete、进下一轮。0/151 的农场任务链接带该参数，触发面极小。
      * consult/complete 分支按 XR 原样：body = {"passThrough": &lt;解码后的 JSON 对象&gt;,
      * "source": chInfo}；consult 无 floatingBallVO → false；complete 失败 → false；
      * 任一 attempt 失败立即返回 false，全部成功才返回 true。
@@ -4594,8 +4594,17 @@ public class AntOrchard extends ModelTask {
             }
             for (int i = 0; i < count; i++) {
                 if (driverId != null && !driverId.isEmpty()) {
-                    Log.farm("肥料任务🎈跳过[" + title + "]#悬浮球 driver 分支未接线（trafficDriverId=" + driverId + "），见 spec-0.1882");
-                    return false;
+                    String driverResp = AntOrchardRpcCall.floatingBallDriverComplete(driverId, chInfo);
+                    boolean driverOk = false;
+                    try {
+                        driverOk = driverResp != null && !driverResp.isEmpty()
+                                && MessageUtil.checkSuccess(TAG, new JSONObject(driverResp));
+                    } catch (Throwable ignored) {
+                    }
+                    if (!driverOk) {
+                        return false;
+                    }
+                    continue;
                 }
                 String consultResp = AntOrchardRpcCall.floatingBallConsult(passThrough, chInfo);
                 boolean hasBall = false;

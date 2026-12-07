@@ -6,6 +6,7 @@ import org.json.JSONObject;
 import io.github.aw1y2z.sesame.entity.RpcEntity;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.model.base.TaskAlternative;
+import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.RandomUtil;
 import io.github.aw1y2z.sesame.util.StringUtil;
 
@@ -287,11 +288,24 @@ public class AntMemberRpcCall {
     }
     
     /**
-     * 游戏中心（会员场景 xlyy_WJCNJT）首页：任务进度与是否有待领奖励
+     * 游戏中心（会员场景）首页：任务进度与是否有待领奖励。
+     * 体按 XR qb [413]：9 字段，source="zmxy_mc_xctsup08"，无 __git。
      */
-    public static String gameCenterHomePage() {
+    public static String gameCenterHomePage(String sceneId) {
         return ApplicationHook.requestString("com.alipay.gamecenteruprod.biz.rpc.external.gamecenter.queryHomePage",
-                "[{\"__git\":\"9e159d58cce04c13a\",\"channelTaskPassThrough\":\"\",\"deviceLevel\":\"high\",\"guideType\":\"\",\"moduleId\":\"\",\"sceneId\":\"xlyy_WJCNJT\",\"source\":\"zfbhy_mc_wkenoz66\",\"unityDeviceLevel\":\"high\"}]");
+                gameCenterHomePageBody(sceneId));
+    }
+
+    /**
+     * 游戏中心首页请求体（完整 JSON 数组串），供 batchReceiveTaskPrize 复用
+     * （XR 的“体复用同一个字符串 a”）。
+     */
+    public static String gameCenterHomePageBody(String sceneId) {
+        return "[{\"alreadyDisplayedGeneralDeliveryPopups\":[],\"channelTaskPassThrough\":\"\",\"cantShowGeneralDeliveryPopups\":[\"VOUCHER\"],\"deviceLevel\":\"high\",\"guideType\":\"\",\"moduleId\":\"\",\"sceneId\":\"" + sceneId + "\",\"source\":\"zmxy_mc_xctsup08\",\"unityDeviceLevel\":\"high\"}]";
+    }
+
+    public static String gameCenterHomePage() {
+        return gameCenterHomePage("xlyy_WJCNJT");
     }
 
     /**
@@ -305,11 +319,52 @@ public class AntMemberRpcCall {
     }
 
     /**
-     * 游戏中心一键领取任务奖励（整场景批量，无需任务 id）
+     * 游戏中心一键领取任务奖励（整场景批量，无需任务 id）。
+     * 体复用首页体原样（XR qb [413] 的“体复用同一个字符串 a”）。
      */
-    public static String batchReceiveTaskPrize() {
+    public static String batchReceiveTaskPrize(String homeBody) {
         return ApplicationHook.requestString("com.alipay.gamecenteruprod.biz.rpc.external.gamecenter.batchReceiveTaskPrize",
-                "[{\"__git\":\"9e159d58cce04c13a\",\"deviceLevel\":\"high\",\"sceneId\":\"xlyy_WJCNJT\",\"source\":\"zfbhy_mc_wkenoz66\",\"unityDeviceLevel\":\"high\"}]");
+                homeBody);
+    }
+
+    /**
+     * 游戏中心浏览任务完成（XR sb [414]）。
+     * 只取 browseTaskVO 的 sceneExtInfo 字段再 JSON 编码；成功 = 响应非空，
+     * 不看任何响应字段、不重试、无返回值。
+     */
+    public static void completeBrowseTask(JSONObject browseTaskVO, String sceneId) {
+        if (browseTaskVO == null) {
+            return;
+        }
+        // sceneExtInfo 在线上是 JSON 字符串：JSON.stringify 的等价写法是 quote（转义后加引号）；
+        // 若为对象/数字则直接 toString，缺失时为 "null"。
+        Object sceneExtInfo = browseTaskVO.opt("sceneExtInfo");
+        String sceneExtInfoJson = sceneExtInfo instanceof String
+                ? JSONObject.quote((String) sceneExtInfo) : String.valueOf(sceneExtInfo);
+        String resp = ApplicationHook.requestString("com.alipay.gamecenteruprod.biz.rpc.external.gamecenter.completeBrowseTask",
+                "[{\"sceneExtInfo\":" + sceneExtInfoJson
+                        + ",\"sceneId\": \"" + sceneId + "\"}]");
+        if (resp != null && !resp.isEmpty()) {
+            Log.other("游戏中心完成[" + browseTaskVO.optString("taskTitle", "") + "]");
+        }
+    }
+
+    /**
+     * 游戏中心推荐游戏列表（XR tb [415]）。
+     * 返回 data.todayRecommendVO.gameList，任一层空 → 空数组（不返回 null）。
+     */
+    public static JSONArray queryRecommendGames(String sceneId) {
+        String resp = ApplicationHook.requestString("com.alipay.gamecenteruprod.biz.rpc.external.gamecenter.queryRecommendGames",
+                "[{\"sceneId\":\"" + sceneId + "\",\"source\":\"zmxy_mc_xctsup08\",\"creativeId\":\"\",\"topGameId\":\"\"}]");
+        try {
+            JSONObject respJo = new JSONObject(resp);
+            JSONObject data = respJo.optJSONObject("data");
+            JSONObject todayRecommendVO = data == null ? null : data.optJSONObject("todayRecommendVO");
+            JSONArray gameList = todayRecommendVO == null ? null : todayRecommendVO.optJSONArray("gameList");
+            return gameList == null ? new JSONArray() : gameList;
+        } catch (Throwable t) {
+            return new JSONArray();
+        }
     }
     
     /**

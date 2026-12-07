@@ -213,7 +213,21 @@ public class JsBridge {
             }
             if (body != null && !body.isEmpty()) {
                 conn.setDoOutput(true);
-                conn.setRequestProperty("content-type", "application/json; charset=utf-8");
+                // 调用方没设 content-type 才默认 application/json；lewan 的 ha() 要
+                // application/x-www-form-urlencoded，不能被写死覆盖（C-1，XR [12]）。
+                boolean hasContentType = false;
+                if (headers != null) {
+                    java.util.Iterator<String> keys = headers.keys();
+                    while (keys.hasNext()) {
+                        if ("content-type".equalsIgnoreCase(keys.next())) {
+                            hasContentType = true;
+                            break;
+                        }
+                    }
+                }
+                if (!hasContentType) {
+                    conn.setRequestProperty("content-type", "application/json; charset=utf-8");
+                }
                 try (OutputStreamWriter writer = new OutputStreamWriter(conn.getOutputStream(), StandardCharsets.UTF_8)) {
                     writer.write(body);
                 }
@@ -247,5 +261,79 @@ public class JsBridge {
     @JavascriptInterface
     public String uuid() {
         return UUID.randomUUID().toString();
+    }
+
+    /**
+     * C-1：lewan 加密（XR 宿主 {@code CryptoUtil.lwEncrypt}，见 {@link LwCrypto}）。
+     * 参数是一个 JSON 字符串：{@code {"plain":"...","password":"..."}}。
+     * 返回 Base64 密文；失败返回以「错误：」开头的文本。不记日志（明文可能含敏感值）。
+     */
+    @JavascriptInterface
+    public String lwEncrypt(String argsJson) {
+        try {
+            JSONObject args = new JSONObject(argsJson == null ? "{}" : argsJson);
+            String plain = args.optString("plain", "");
+            String password = args.optString("password", "");
+            if (plain.isEmpty() || password.isEmpty()) {
+                return "错误：lwEncrypt 缺 plain/password（参数形如 {\"plain\":\"...\",\"password\":\"...\"})";
+            }
+            String enc = LwCrypto.lwEncrypt(plain, password);
+            if (enc == null) {
+                return "错误：lwEncrypt 加密失败（见运行日志）";
+            }
+            return enc;
+        } catch (Throwable t) {
+            Log.i("[JS] lwEncrypt 异常: " + t);
+            return "错误：" + t;
+        }
+    }
+
+    /**
+     * C-1：lewan 解密（XR 宿主 {@code CryptoUtil.lwDecrypt}，见 {@link LwCrypto}）。
+     * 参数是一个 JSON 字符串：{@code {"base64":"...","password":"..."}}。
+     * 返回明文；失败返回以「错误：」开头的文本。不记日志（明文可能含敏感值）。
+     */
+    @JavascriptInterface
+    public String lwDecrypt(String argsJson) {
+        try {
+            JSONObject args = new JSONObject(argsJson == null ? "{}" : argsJson);
+            String base64 = args.optString("base64", "");
+            String password = args.optString("password", "");
+            if (base64.isEmpty() || password.isEmpty()) {
+                return "错误：lwDecrypt 缺 base64/password（参数形如 {\"base64\":\"...\",\"password\":\"...\"})";
+            }
+            String plain = LwCrypto.lwDecrypt(base64, password);
+            if (plain == null) {
+                return "错误：lwDecrypt 解密失败（长度不足/magic 不符/密码错误，见运行日志）";
+            }
+            return plain;
+        } catch (Throwable t) {
+            Log.i("[JS] lwDecrypt 异常: " + t);
+            return "错误：" + t;
+        }
+    }
+
+    /**
+     * C-1：MD5 小写 hex（XR 宿主 {@code CryptoUtil.md5Encode}，见 {@link LwCrypto}）。
+     * 参数是一个 JSON 字符串：{@code {"s":"..."}}。返回 32 位小写 hex；
+     * 失败返回以「错误：」开头的文本。
+     */
+    @JavascriptInterface
+    public String md5Encode(String argsJson) {
+        try {
+            JSONObject args = new JSONObject(argsJson == null ? "{}" : argsJson);
+            String s = args.optString("s", "");
+            if (s.isEmpty()) {
+                return "错误：md5Encode 缺 s（参数形如 {\"s\":\"...\"})";
+            }
+            String hex = LwCrypto.md5Encode(s);
+            if (hex == null) {
+                return "错误：md5Encode 计算失败（见运行日志）";
+            }
+            return hex;
+        } catch (Throwable t) {
+            Log.i("[JS] md5Encode 异常: " + t);
+            return "错误：" + t;
+        }
     }
 }
