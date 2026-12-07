@@ -4699,7 +4699,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
     }
 
     /** 农场叠叠叠 vip888888：[343]——复制体对象 + 毫秒 time → JSON → Base64（NO_WRAP）。 */
-    private static String vip888888Base64Body(JSONObject body) {
+    private static String vip888888Base64Body(JSONObject body) throws Exception {
         JSONObject copy = new JSONObject(body.toString());
         copy.put("time", System.currentTimeMillis());
         return Base64.encodeToString(copy.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
