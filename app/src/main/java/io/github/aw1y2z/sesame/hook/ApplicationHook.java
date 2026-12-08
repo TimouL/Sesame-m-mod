@@ -29,7 +29,9 @@ import java.lang.ref.WeakReference;
 import java.util.Objects;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -1325,6 +1327,118 @@ public class ApplicationHook extends XposedModule {
         } catch (Throwable t) {
             Log.err(TAG, "stopAliveHeartbeat err:", t);
         }
+    }
+
+    /**
+     * 0.1945：宿主进程配置变更通知（黑名单实时同步，全模块）。
+     * <p>所有自动拉黑的汇合点（MessageUtil.doMarkTaskBlackList）与解禁/预置释放
+     * 在落盘成功后调这里；2 秒 trailing-edge 防抖：2 秒内多次调用只发一次广播，
+     * payload 带这 2 秒内攒的变更摘要（新增/移出标题、涉及的字段编码、账号）。
+     * <p>不用 CONTROL 通道的频控表（那是 App→宿主方向的）；广播不带 token——
+     * 内容只是“配置变了 + 哪几项”，无敏感信息；接收方按包名验发送方（照 AliveReceiver）。
+     * <p>UI 侧不做二次防抖：宿主 2 秒合并已把一轮多次拉黑压成一次广播，
+     * 重载本身是毫秒级解析且幂等，第二次广播来了再重载一次也无害。
+     */
+    private static final long CONFIG_CHANGED_DEBOUNCE_MILLIS = 2_000L;
+    private static final Object CONFIG_CHANGED_LOCK = new Object();
+    private static final Map<String, List<String>> pendingConfigAdded = new LinkedHashMap<>();
+    private static final Map<String, List<String>> pendingConfigRemoved = new LinkedHashMap<>();
+    private static final List<String> pendingConfigFieldCodes = new ArrayList<>();
+    private static String pendingConfigUserId;
+    private static boolean configChangedPending = false;
+    private static final Runnable CONFIG_CHANGED_FLUSH = new Runnable() {
+        @Override
+        public void run() {
+            flushConfigChanged();
+        }
+    };
+
+    /** 宿主侧配置变了就调：fieldCode 是黑名单字段编码（如 AntOrchardTaskList），added 为 true 表示新增、false 表示移出 */
+    public static void notifyConfigChanged(String userId, String fieldCode, boolean added, String title) {
+        boolean flushNow = false;
+        synchronized (CONFIG_CHANGED_LOCK) {
+            if (userId != null && !userId.isEmpty()) {
+                pendingConfigUserId = userId;
+            }
+            String key = fieldCode == null ? "" : fieldCode;
+            if (!key.isEmpty() && !pendingConfigFieldCodes.contains(key)) {
+                pendingConfigFieldCodes.add(key);
+            }
+            if (title != null && !title.isEmpty()) {
+                Map<String, List<String>> target = added ? pendingConfigAdded : pendingConfigRemoved;
+                List<String> list = target.get(key);
+                if (list == null) {
+                    list = new ArrayList<>();
+                    target.put(key, list);
+                }
+                if (!list.contains(title)) {
+                    list.add(title);
+                }
+            }
+            if (!configChangedPending) {
+                configChangedPending = true;
+                if (mainHandler != null) {
+                    mainHandler.postDelayed(CONFIG_CHANGED_FLUSH, CONFIG_CHANGED_DEBOUNCE_MILLIS);
+                } else {
+                    // mainHandler 未就绪（如刚启动）：不等防抖，直接发
+                    flushNow = true;
+                }
+            }
+        }
+        if (flushNow) {
+            flushConfigChanged();
+        }
+    }
+
+    private static void flushConfigChanged() {
+        Map<String, List<String>> added;
+        Map<String, List<String>> removed;
+        List<String> fieldCodes;
+        String userId;
+        synchronized (CONFIG_CHANGED_LOCK) {
+            configChangedPending = false;
+            if (pendingConfigAdded.isEmpty() && pendingConfigRemoved.isEmpty()
+                    && pendingConfigFieldCodes.isEmpty()) {
+                return;
+            }
+            added = new LinkedHashMap<>(pendingConfigAdded);
+            removed = new LinkedHashMap<>(pendingConfigRemoved);
+            fieldCodes = new ArrayList<>(pendingConfigFieldCodes);
+            userId = pendingConfigUserId;
+            pendingConfigAdded.clear();
+            pendingConfigRemoved.clear();
+            pendingConfigFieldCodes.clear();
+            pendingConfigUserId = null;
+        }
+        try {
+            if (context == null) {
+                return;
+            }
+            Intent intent = new Intent(KeepAlive.ACTION_CONFIG_CHANGED);
+            intent.setPackage(MODULE_PACKAGE_NAME);
+            if (userId != null) {
+                intent.putExtra("userId", userId);
+            }
+            intent.putExtra("fieldCodes", fieldCodes.toArray(new String[0]));
+            intent.putExtra("added", flattenConfigTitles(added));
+            intent.putExtra("removed", flattenConfigTitles(removed));
+            intent.putExtra("at", System.currentTimeMillis());
+            context.sendBroadcast(intent);
+        } catch (Throwable t) {
+            Log.err(TAG, "notifyConfigChanged err:", t);
+        }
+    }
+
+    private static String[] flattenConfigTitles(Map<String, List<String>> byField) {
+        List<String> all = new ArrayList<>();
+        for (List<String> list : byField.values()) {
+            for (String title : list) {
+                if (!all.contains(title)) {
+                    all.add(title);
+                }
+            }
+        }
+        return all.toArray(new String[0]);
     }
 
     /** 起跳失败或取不到间隔时的兜底排期间隔（下限 1 分钟，避免自旋） */

@@ -128,6 +128,9 @@ class MiuixSettingsActivity : MiuixBaseActivity() {
         }
     }
 
+    /** 0.1945：实时同步用——本页对应的账号；基类 onResume 的 mtime 兜底与重载都按它找文件。 */
+    override fun currentUserId(): String? = userId
+
     override fun onBackPressed() {
         save()
         super.onBackPressed()
@@ -148,6 +151,8 @@ class MiuixSettingsActivity : MiuixBaseActivity() {
         if (!ConfigV2.hasFieldChanges()) return
         if (ConfigV2.save(userId, true)) {
             ToastUtil.show(this, "保存成功！")
+            // 0.1945：写盘后更新 mtime 基线，否则 onResume 会把“自己刚才的保存”误判成宿主的改动
+            recordConfigMtime()
             sendRestartIfNeeded()
         } else {
             ToastUtil.show(this, "保存失败，改动未落盘")
@@ -201,24 +206,32 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            val file = ConfigPreload.getConfigFile(userId)
             try {
                 val text = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }
                 // 必须是合法的 config_v2（顶层含 modelFieldsMap）：只验 JSON 语法挡不住误选其它 JSON
                 if (text.isNullOrBlank()) throw IllegalArgumentException("empty config")
                 val node = JsonUtil.toNode(text) as? com.fasterxml.jackson.databind.JsonNode
                 if (node?.has("modelFieldsMap") != true) throw IllegalArgumentException("not a config_v2 json")
-                // 覆盖前先备份现有配置：即时快照与每日滚动备份各自独立
-                FileUtil.backupConfigV2BeforeWrite(userId ?: "")
-                FileUtil.backupConfigV2WithRolling(if (StringUtil.isEmpty(userId)) "默认" else userId!!)
-                if (!FileUtil.write2File(text, file)) throw IllegalStateException("write config failed")
+                // 0.1945 修补 #3：不再直接整份覆盖写盘——把导入内容读进单例再走 ConfigV2.save，
+                // 让三路合并接管（宿主进程同时期的改动不会被导入整份抹掉）。
+                // save() 内部自带备份（即时快照 + 每日滚动备份），不再这里单独备份。
+                // 注意：导入文件里缺失的字段保持当前值（readerForUpdating 只更新已有的键）；
+                // 导出的完整 config_v2 本来就含全部字段，不影响正常导入。
+                JsonUtil.copyMapper().readerForUpdating(ConfigV2.INSTANCE).readValue(text)
+                if (!ConfigV2.save(userId, true)) throw IllegalStateException("save config failed")
                 if (!StringUtil.isEmpty(userId)) {
                     HostBridge.send(context, "restart", userId, null, false)
                 }
                 Model.initAllModel()
                 ConfigPreload.prepare(userId)
+                activity.recordConfigMtime()
                 ToastUtil.show(context, "导入成功！")
             } catch (e: Exception) {
+                // 读入一半失败时，单例可能已被部分改写：从磁盘重载，恢复成导入前状态
+                try {
+                    ConfigV2.load(userId)
+                } catch (_: Exception) {
+                }
                 ToastUtil.show(context, "导入失败！")
             }
         }
@@ -275,6 +288,11 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
+            // 0.1945：宿主配置变更横幅（本页无 Compose 侧 dirty，合并刷新直接丢弃未保存改动并重载）
+            ConfigSyncBanner(activity, onMergeRefresh = {
+                activity.mergeRefreshConfig()
+                activity.configSyncBanner = "已同步最新"
+            })
             // 搜索框：点顶栏放大镜才显示；点叉收起并清空
             if (showSearch) {
                 Row(
@@ -768,12 +786,15 @@ fun FieldItem(
     jumpUrl: String? = null,
     summaryOverride: String? = null,
     disabled: Boolean = false,
-    disabledReason: String? = null
+    disabledReason: String? = null,
+    // 0.1945：宿主配置变更版本号。Boolean 开关的勾选态缓存在 remember 里，
+    // 版本号变了才重读 field.value（开关拨动会立即写回 field，重置读到的是同一值，不丢改动）。
+    configVersion: Int = 0
 ) {
     val context = LocalContext.current
     Box(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth().alpha(if (disabled) 0.45f else 1f)) {
-            FieldItemBody(field, onFieldChanged, onGlobalChanged, jumpUrl, summaryOverride, disabled)
+            FieldItemBody(field, onFieldChanged, onGlobalChanged, jumpUrl, summaryOverride, disabled, configVersion)
             // 字段说明统一在这里渲染；BOOLEAN 的说明由 SwitchPreference(summary) 承载，不重复
             val description = field.description
             if (field.type != "BOOLEAN" && !description.isNullOrBlank()) {
@@ -815,7 +836,9 @@ private fun FieldItemBody(
     summaryOverride: String? = null,
     // 置灰时：开关本身 enabled=false；展开类行不展开（开着的编辑器也收起），
     // 各 onClick/onCheckedChange 再守一道，防外层遮罩被将来重构拿掉后误写值。
-    disabled: Boolean = false
+    disabled: Boolean = false,
+    // 0.1945：宿主配置变更版本号（见 FieldItem）。
+    configVersion: Int = 0
 ) {
     // 用字段名唯一标识展开状态，避免 LazyColumn 复用导致错位
     val fieldKey = "${field.type}:${field.name}"
@@ -832,7 +855,9 @@ private fun FieldItemBody(
     when {
         field.type == "BOOLEAN" -> {
             // 以字段编码为 key：行被复用/重排时不要沿用上一个字段的勾选状态
-            var checked by remember(field.code) { mutableStateOf(field.value as? Boolean ?: false) }
+            // 0.1945：键里加 configVersion——宿主改了配置后重读 field.value；
+            // 开关拨动会立即写回 field，重置读到的是同一值，不丢改动。
+            var checked by remember(field.code, configVersion) { mutableStateOf(field.value as? Boolean ?: false) }
             val jumpContext = LocalContext.current
             SwitchPreference(
                 title = field.name ?: "",

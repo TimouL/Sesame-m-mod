@@ -145,6 +145,9 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
         }
     }
 
+    /** 0.1945：实时同步用——本页对应的账号；基类 onResume 的 mtime 兜底与重载都按它找文件。 */
+    override fun currentUserId(): String? = userId
+
     override fun onBackPressed() {
         save()
         super.onBackPressed()
@@ -177,6 +180,8 @@ class MiuixGroupFieldsActivity : MiuixBaseActivity() {
         if (!changed) return
         if (ConfigV2.save(userId, true)) {
             ToastUtil.show(this, "保存成功！")
+            // 0.1945：写盘后更新 mtime 基线，否则 onResume 会把“自己刚才的保存”误判成宿主的改动
+            recordConfigMtime()
             sendRestartIfNeeded()
         } else {
             ToastUtil.show(this, "保存失败，改动未落盘")
@@ -374,7 +379,9 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
             .toSet()
     }
     // 字段对象由 ConfigV2 单例持有，引用稳定；仅当分组或依赖版本变化时才重建。
-    val rows = remember(group, depVersion) {
+    // 0.1945：键里加 activity.configVersion——宿主改了配置并广播后版本号 +1，
+    // 这里重建，下游 GroupFieldRow 重读 field.value 的实时值（如黑名单「N 条」）。
+    val rows = remember(group, depVersion, activity.configVersion) {
         val list = ArrayList<GroupFieldsRow>()
         val modelConfigs = Model.getGroupModelConfig(group).values.filter { it.fields.isNotEmpty() }
         // 分组独立后单模型组的小节标题与顶栏组名重复；多模型组才需要标题区分
@@ -556,6 +563,11 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            // 0.1945：宿主配置变更横幅（本页改动只写内存，合并刷新直接丢弃未保存改动并重载）
+            ConfigSyncBanner(activity, onMergeRefresh = {
+                activity.mergeRefreshConfig()
+                activity.configSyncBanner = "已同步最新"
+            })
             // 搜索框（C4：点顶栏放大镜才显示；点叉收起并清空。与四级页 MiuixSelectionEditActivity 一致）
             if (showSearch) {
                 Row(
@@ -838,7 +850,9 @@ private fun GroupFieldRow(
                     jumpUrl = FIELD_JUMP_URLS[field.code],
                     summaryOverride = statsSummary ?: treeSummary ?: fertilizerSummary,
                     disabled = row.disabled,
-                    disabledReason = row.disabledReason
+                    disabledReason = row.disabledReason,
+                    // 0.1945：宿主配置变更版本号（Boolean 开关缓存跟它走）
+                    configVersion = activity.configVersion
                 )
             }
         }

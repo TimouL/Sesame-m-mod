@@ -197,6 +197,22 @@
             </intent-filter>
         </receiver>
 
+        <!--
+          0.1945：宿主进程配置变更通知接收器（黑名单实时同步）。
+          exported 必须是 true：通知来自支付宝宿主进程（与模块 App 不同 UID），
+          exported=false 时系统根本不会把跨应用的广播投递进来。
+          收到只写 SharedPreferences 标记（见 ConfigChangeStore），不碰 UI；
+          前台页面由动态 receiver 直接处理，onResume 读标记兜底。
+          发送方在 Android 14+ 按包名校验（照 AliveReceiver）。
+        -->
+        <receiver
+            android:name=".keepalive.ConfigChangedReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.aw1y2z.sesame.mod.config.CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <!-- 保活：无障碍服务（只监听窗口状态变化；启用后守护服务才能在后台拉起支付宝） -->
         <service
             android:name=".keepalive.KeepAliveAccessibilityService"

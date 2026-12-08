@@ -22,6 +22,11 @@ public final class KeepAlive {
     /** 宿主进程发来的存活心跳广播 action：显式定向到模块包 */
     public static final String ACTION_ALIVE = MODULE_PACKAGE_NAME + ".keepalive.ALIVE";
 
+    /** 0.1945：宿主进程配置变更通知广播 action：显式定向到模块包（照 ACTION_ALIVE 的样子）。
+     * 宿主在自动拉黑/解禁/预置释放落盘成功后发，UI 收到后重载配置并刷新（见 ConfigChangedReceiver）。
+     * 不带 token：内容只是“配置变了 + 哪几项”，无敏感信息；接收方按包名验发送方。 */
+    public static final String ACTION_CONFIG_CHANGED = MODULE_PACKAGE_NAME + ".config.CHANGED";
+
     /** 唤醒广播 action：守护服务发给支付宝进程，显式定向到宿主包。
      * 接收器在支付宝进程里由 hook 动态注册（见 ApplicationHook），
      * 收到后在进程内起 LauncherService / RuntimePowerService，全程不跳前台。 */
@@ -50,6 +55,19 @@ public final class KeepAlive {
     public static final long RESTART_DELAY_MILLIS = 5 * 1000L;
     /** 广播唤醒连续失败多少次后改走无障碍兜底：3 次（照 XR 的 600 秒 3 次限流数） */
     public static final int BROADCAST_WAKE_FAIL_THRESHOLD = 3;
+
+    /** 0.1945：宿主进程配置变更通知：上次收到 CONFIG_CHANGED 广播的 wall clock（毫秒） */
+    public static final String KEY_CONFIG_CHANGED_AT = "configChangedAt";
+    /** 0.1945：已处理到的 CONFIG_CHANGED 广播时间戳（毫秒）：前台处理完 / onCreate 静默消费时写 */
+    public static final String KEY_CONFIG_CHANGED_HANDLED_AT = "configChangedHandledAt";
+    /** 0.1945：CONFIG_CHANGED 广播带的账号 */
+    public static final String KEY_CONFIG_CHANGED_USER_ID = "configChangedUserId";
+    /** 0.1945：CONFIG_CHANGED 广播带的新增标题（\n 连接） */
+    public static final String KEY_CONFIG_CHANGED_ADDED = "configChangedAdded";
+    /** 0.1945：CONFIG_CHANGED 广播带的移出标题（\n 连接） */
+    public static final String KEY_CONFIG_CHANGED_REMOVED = "configChangedRemoved";
+    /** 0.1945：CONFIG_CHANGED 广播带的字段编码（, 连接） */
+    public static final String KEY_CONFIG_CHANGED_FIELDS = "configChangedFields";
 
     /** 守护服务前台通知 id（与宿主侧 NotificationUtil 的 199 区分开） */
     public static final int NOTIFICATION_ID = 1999;

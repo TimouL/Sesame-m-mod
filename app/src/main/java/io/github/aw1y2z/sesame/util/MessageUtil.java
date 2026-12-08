@@ -16,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import io.github.aw1y2z.sesame.data.ConfigV2;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
+import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.model.task.antMember.AntMember;
 import io.github.aw1y2z.sesame.util.idMap.AutoBlackListMap;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
@@ -853,10 +854,16 @@ public class MessageUtil {
             Log.record("[" + TaskListName + "]任务[" + taskTitle + "]在白名单中，跳过自动拉黑");
             return;
         }
+        // 0.1945：只有确实新加了一项才发配置变更通知；已在名单里的重复拉黑不发，避免 UI 空刷新
+        boolean added = false;
         if (!TaskSelectModelField.contains(taskTitle)) {
             TaskSelectModelField.add(taskTitle, 0); // 数组类型忽略count，传0
+            added = true;
         }
-        if (ConfigV2.save(UserIdMap.getCurrentUid(), false)) {
+        // 0.1945：uid 只取一次复用——UserIdMap.getCurrentUid() 是 Lombok 生成方法，
+        // 本地 stub 编译（-proc:none）下不可见，每多调一次多一个假错；本处复用不新增调用点。
+        String currentUid = UserIdMap.getCurrentUid();
+        if (ConfigV2.save(currentUid, false)) {
             // 0.1888：dump 行带 taskId/groupId——手动清黑名单前先核对来源与条数
             //（21:11 52 条 dump 与 21:16 17 条文件对不上，就是缺了这俩标识）。
             String idTag = (taskId != null && !taskId.isEmpty() ? "#taskId=" + taskId : "")
@@ -870,6 +877,10 @@ public class MessageUtil {
                 recordAutoBlackPermanent(ModelFieldsType, listTitle, taskTitle);
             } else {
                 recordAutoBlack(ModelFieldsType, listTitle, taskTitle);
+            }
+            // 0.1945：落盘成功且确实新加了一项，通知 UI 实时刷新（2 秒防抖合并，见 ApplicationHook）
+            if (added) {
+                ApplicationHook.notifyConfigChanged(currentUid, listTitle, true, taskTitle);
             }
         } else {
             Log.record("添加" + TaskListName + "黑名单失败：" + taskTitle);
@@ -896,8 +907,11 @@ public class MessageUtil {
                 record.hits = record.hits + 1;
                 record.lastDay = today;
                 record.blackDay = 0L;
-                AutoBlackListMap.put(key, record.format());
-                AutoBlackListMap.save();
+                // 0.1945：put+save 包进同一个临界区，防 sweep 的 load() 在两者之间插进来清空刚记的命中
+                synchronized (AutoBlackListMap.class) {
+                    AutoBlackListMap.put(key, record.format());
+                    AutoBlackListMap.save();
+                }
                 Log.record("自动拉黑🕵️[" + TaskListName + "][" + taskTitle + "]可疑错误第"
                         + record.hits + "/" + BLACKLIST_CONFIRM_HITS + "次命中，暂不拉黑");
                 return;
@@ -915,60 +929,73 @@ public class MessageUtil {
      */
     public static void sweepExpiredBlackList() {
         try {
-            AutoBlackListMap.load();
-            if (AutoBlackListMap.getMap().isEmpty()) {
-                return;
-            }
-            long today = todayIndex();
             boolean changed = false;
-            for (String key : new ArrayList<>(AutoBlackListMap.keys())) {
-                AutoBlackRecord record = AutoBlackRecord.parse(AutoBlackListMap.get(key));
-                if (record == null) {
-                    AutoBlackListMap.remove(key);
-                    changed = true;
-                    continue;
+            // 解禁移出的条目：临界区外再发通知（广播发送不占 map 锁）
+            List<String[]> unblacklisted = new ArrayList<>();
+            // 0.1945：load+改+save 包进同一个临界区。之前 load() 先 clear() 再整份读入，
+            // 若恰好在某 put 之后、save 之前插进来，那条 put 会丢（窗口在两次 synchronized 调用之间）。
+            synchronized (AutoBlackListMap.class) {
+                AutoBlackListMap.load();
+                if (AutoBlackListMap.getMap().isEmpty()) {
+                    return;
                 }
-                if (record.blackDay == AutoBlackRecord.PERMANENT) {
-                    // 已永久拉黑（解禁重试次数用尽），不再自动解禁
-                    continue;
-                }
-                if (record.blackDay == 0L) {
-                    // 未拉黑：仅"观察期"记录会在窗口过期后丢弃（解禁后的记录保留重试次数）
-                    if (record.retry == 0 && today - record.lastDay > BLACKLIST_CONFIRM_WINDOW_DAYS) {
+                long today = todayIndex();
+                for (String key : new ArrayList<>(AutoBlackListMap.keys())) {
+                    AutoBlackRecord record = AutoBlackRecord.parse(AutoBlackListMap.get(key));
+                    if (record == null) {
                         AutoBlackListMap.remove(key);
                         changed = true;
+                        continue;
                     }
-                    continue;
-                }
-                if (today - record.blackDay < BLACKLIST_RETRY_DAYS) {
-                    continue;
-                }
-                String[] parts = key.split("\\|", 3);
-                if (parts.length < 3) {
-                    AutoBlackListMap.remove(key);
+                    if (record.blackDay == AutoBlackRecord.PERMANENT) {
+                        // 已永久拉黑（解禁重试次数用尽），不再自动解禁
+                        continue;
+                    }
+                    if (record.blackDay == 0L) {
+                        // 未拉黑：仅"观察期"记录会在窗口过期后丢弃（解禁后的记录保留重试次数）
+                        if (record.retry == 0 && today - record.lastDay > BLACKLIST_CONFIRM_WINDOW_DAYS) {
+                            AutoBlackListMap.remove(key);
+                            changed = true;
+                        }
+                        continue;
+                    }
+                    if (today - record.blackDay < BLACKLIST_RETRY_DAYS) {
+                        continue;
+                    }
+                    String[] parts = key.split("\\|", 3);
+                    if (parts.length < 3) {
+                        AutoBlackListMap.remove(key);
+                        changed = true;
+                        continue;
+                    }
+                    String taskTitle = parts[2];
+                    SelectModelField field = findTaskListField(parts[0], parts[1]);
+                    if (field != null) {
+                        field.remove(taskTitle);
+                        unblacklisted.add(new String[]{parts[1], taskTitle});
+                        record.hits = 0;
+                        record.lastDay = today;
+                        record.blackDay = 0L;
+                        record.retry = record.retry + 1;
+                        // 保留重试次数，供"再失败满 BLACKLIST_MAX_RETRY 次则永久拉黑"判断
+                        AutoBlackListMap.put(key, record.format());
+                        Log.record("自动解禁🕊️[" + taskTitle + "]自动拉黑已满" + BLACKLIST_RETRY_DAYS + "天，移出黑名单重试(第"
+                                + record.retry + "/" + BLACKLIST_MAX_RETRY + "次)");
+                    } else {
+                        AutoBlackListMap.remove(key);
+                    }
                     changed = true;
-                    continue;
                 }
-                String taskTitle = parts[2];
-                SelectModelField field = findTaskListField(parts[0], parts[1]);
-                if (field != null) {
-                    field.remove(taskTitle);
-                    record.hits = 0;
-                    record.lastDay = today;
-                    record.blackDay = 0L;
-                    record.retry = record.retry + 1;
-                    // 保留重试次数，供"再失败满 BLACKLIST_MAX_RETRY 次则永久拉黑"判断
-                    AutoBlackListMap.put(key, record.format());
-                    Log.record("自动解禁🕊️[" + taskTitle + "]自动拉黑已满" + BLACKLIST_RETRY_DAYS + "天，移出黑名单重试(第"
-                            + record.retry + "/" + BLACKLIST_MAX_RETRY + "次)");
-                } else {
-                    AutoBlackListMap.remove(key);
-                }
-                changed = true;
+                AutoBlackListMap.save();
             }
-            AutoBlackListMap.save();
             if (changed) {
-                ConfigV2.save(UserIdMap.getCurrentUid(), false);
+                // 0.1945：uid 只取一次复用（Lombok 生成方法，stub 编译下不可见，不新增调用点）
+                String currentUid = UserIdMap.getCurrentUid();
+                ConfigV2.save(currentUid, false);
+                // 0.1945：解禁移出也要通知 UI（2 秒防抖合并）
+                for (String[] item : unblacklisted) {
+                    ApplicationHook.notifyConfigChanged(currentUid, item[0], false, item[1]);
+                }
             }
         } catch (Throwable t) {
             Log.err(TAG, "sweepExpiredBlackList err:", t);
@@ -1022,6 +1049,8 @@ public class MessageUtil {
     public static void sweepReleasedDefaults() {
         try {
             boolean changed = false;
+            // 释放的条目：循环结束后再发通知（2 秒防抖合并）
+            List<String[]> released = new ArrayList<>();
             for (Map.Entry<String, String[]> entry : RELEASED_DEFAULTS.entrySet()) {
                 String[] keys = entry.getKey().split("\\|", 2);
                 if (keys.length < 2) {
@@ -1035,12 +1064,19 @@ public class MessageUtil {
                     if (field.getValue().contains(task) && !isAutoBlackTracked(keys[0], keys[1], task)) {
                         field.remove(task);
                         changed = true;
+                        released.add(new String[]{keys[1], task});
                         Log.record("黑名单治理🧹[" + task + "]不再预置拉黑，改由自动拉黑机制判定");
                     }
                 }
             }
             if (changed) {
-                ConfigV2.save(UserIdMap.getCurrentUid(), false);
+                // 0.1945：uid 只取一次复用（Lombok 生成方法，stub 编译下不可见，不新增调用点）
+                String currentUid = UserIdMap.getCurrentUid();
+                ConfigV2.save(currentUid, false);
+                // 0.1945：预置释放也要通知 UI
+                for (String[] item : released) {
+                    ApplicationHook.notifyConfigChanged(currentUid, item[0], false, item[1]);
+                }
             }
         } catch (Throwable t) {
             Log.err(TAG, "sweepReleasedDefaults err:", t);
@@ -1204,8 +1240,11 @@ public class MessageUtil {
             } else {
                 record.blackDay = todayIndex();
             }
-            AutoBlackListMap.put(key, record.format());
-            AutoBlackListMap.save();
+            // 0.1945：put+save 包进同一个临界区，防 sweep 的 load() 在两者之间插进来清空刚记的记录
+            synchronized (AutoBlackListMap.class) {
+                AutoBlackListMap.put(key, record.format());
+                AutoBlackListMap.save();
+            }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
@@ -1224,8 +1263,11 @@ public class MessageUtil {
             record.lastDay = todayIndex();
             record.retry = BLACKLIST_MAX_RETRY;
             record.blackDay = AutoBlackRecord.PERMANENT;
-            AutoBlackListMap.put(key, record.format());
-            AutoBlackListMap.save();
+            // 0.1945：put+save 包进同一个临界区，防 sweep 的 load() 在两者之间插进来清空刚记的记录
+            synchronized (AutoBlackListMap.class) {
+                AutoBlackListMap.put(key, record.format());
+                AutoBlackListMap.save();
+            }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }

@@ -118,6 +118,19 @@ class MiuixSelectionEditActivity : MiuixBaseActivity() {
         finish()
     }
 
+    /**
+     * 0.1945 修补 #1：改完没按返回就杀掉 mod App，内存里的 dirty 改动直接没了。
+     * onPause 时若有未保存改动，走与返回键同一条保存路径落盘。
+     * 不会重复保存：返回键的保存先跑（dirty 已清），onPause 再来时 dirty 为 false，直接跳过。
+     */
+    override fun onPause() {
+        saveHandler?.invoke()
+        super.onPause()
+    }
+
+    /** 0.1945：实时同步用——本页对应的账号；基类 onResume 的 mtime 兜底与重载都按它找文件。 */
+    override fun currentUserId(): String? = userId
+
     /** 顶部返回按钮与系统返回统一入口：先保存再退出。 */
     fun saveAndFinish() {
         saveHandler?.invoke()
@@ -156,7 +169,11 @@ fun SelectionEditContent(
     // 选项列表与初始勾选只在进入页面时解析一次（remember 键为不变量）：
     // getExpandValue() 走 AlipayUser::getList 时是「遍历全部好友 + 逐个 new 对象」的 O(n) 分配，
     // 若每次重组都执行，还会让下游 filteredOptions 的 remember(options, ...) 缓存永久失效。
-    val initialState = remember(modelCode, field.code) {
+    // 0.1945：键里加 activity.configVersion——宿主进程改了配置并广播后版本号 +1，
+    // 这里重算一次，从重载后的 ConfigV2 里读最新值；sel 本身不跟这个键走（见下面 LaunchedEffect），
+    // dirty 时不重算、不覆盖用户正在编的勾选。
+    val configVersion = activity.configVersion
+    val initialState = remember(modelCode, field.code, configVersion) {
         @Suppress("UNCHECKED_CAST")
         val options: List<IdAndName> = (smf?.expandValue ?: emptyList<Any>()) as List<IdAndName>
         val v = liveField.value
@@ -231,6 +248,18 @@ fun SelectionEditContent(
     var searchQuery by remember { mutableStateOf("") }
     var dirty by remember { mutableStateOf(false) }
 
+    // 0.1945：宿主变更重载后同步勾选。initialState 重算后 selectedIds 已是最新值，
+    // 未 dirty 时把 sel/counts 同步过去，列表立刻显示新数据；dirty 时不动 sel，
+    // 只由 configChangedHandler 挂起提示（见下面 SideEffect）。
+    // configVersion == 0 是首次组合，不处理。
+    LaunchedEffect(configVersion) {
+        if (configVersion == 0) return@LaunchedEffect
+        if (!dirty) {
+            sel = selectedIds
+            counts = selectedIds.associateWith { initialCounts[it] ?: defaultCount }
+        }
+    }
+
     val filteredOptions = remember(options, searchQuery) {
         if (searchQuery.isBlank()) options
         else options.filter { it.name.contains(searchQuery, ignoreCase = true) || it.id.contains(searchQuery) }
@@ -246,6 +275,9 @@ fun SelectionEditContent(
     fun applyAndSave() {
         // 始终以 ConfigV2.INSTANCE 中的字段为准，避免传入引用与单例不一致导致写入丢失。
         val configField = ConfigV2.INSTANCE.getModelFields(modelCode)?.get(field.code) ?: field
+        // 0.1945：保存前快照本次选的集合；保存后与 field.value 比对——
+        // 三路合并可能把宿主进程同时期的改动并进来，field.value 在 save() 返回时已是合并后的值。
+        val beforeIds = sel.toSet()
         when (configField.type) {
             "SELECT" -> configField.setObjectValue(sel)
             "SELECT_ONE" -> configField.setObjectValue(sel.firstOrNull())
@@ -265,6 +297,16 @@ fun SelectionEditContent(
         if (saved) {
             // 本页的保存是"退出时隐式落盘"，成功不弹气泡（失败才提示）
             dirty = false
+            // 0.1945：保存后 diff。宿主同时期的改动已由三路合并并进 field.value，
+            // 与本次选的集合比对，横幅告诉用户合并了什么；没合并到东西时清掉挂起的提示。
+            val afterIds = selectedIdsOf(configField)
+            val mergedIn = afterIds - beforeIds
+            val mergedOut = beforeIds - afterIds
+            activity.pendingConfigSync = null
+            if (mergedIn.isNotEmpty() || mergedOut.isNotEmpty()) {
+                activity.configSyncBanner = "已合并宿主改动" + formatMergedDiff(mergedIn, mergedOut)
+            }
+            activity.recordConfigMtime()
             if (userId != null) {
                 HostBridge.send(activity, "restart", userId, null, false)
             }
@@ -276,6 +318,19 @@ fun SelectionEditContent(
     // 退出前统一先保存：顶部返回按钮与系统返回键（手势/物理键）共用同一逻辑。
     androidx.compose.runtime.SideEffect {
         activity.saveHandler = { if (dirty) applyAndSave() }
+        // 0.1945：宿主配置变更的处理入口（基类 onConfigChangedEvent 调这里）。
+        // dirty 时不重载、不覆盖 sel，只挂起提示，等用户点 [合并刷新] 或返回保存时再合并；
+        // 未 dirty 时先重载再 bump 版本号，initialState 重算 + 上面 LaunchedEffect 同步 sel。
+        activity.configChangedHandler = { summary ->
+            if (dirty) {
+                activity.pendingConfigSync = summary ?: "配置已更新"
+            } else {
+                if (userId != null) ConfigV2.load(userId)
+                activity.recordConfigMtime()
+                activity.configVersion++
+                activity.configSyncBanner = summary ?: "配置已同步最新"
+            }
+        }
     }
 
     Scaffold(
@@ -347,6 +402,13 @@ fun SelectionEditContent(
                 .padding(padding)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
+            // 0.1945：宿主配置变更横幅。dirty 时挂起提示带 [合并刷新]（点后丢弃本次编辑并显示最新）；
+            // 未 dirty 时显示已同步的提示。
+            ConfigSyncBanner(activity, onMergeRefresh = {
+                dirty = false
+                activity.mergeRefreshConfig()
+                activity.configSyncBanner = "已同步最新"
+            })
             if (!single) {
                 Row(
                     Modifier
@@ -486,4 +548,33 @@ fun SelectionEditContent(
             }
         }
     }
+}
+
+/** 0.1945：按字段类型从字段值里取 id 集合（与 SelectionEditContent 里 initialState 的取法一致，供保存后 diff 用）。 */
+private fun selectedIdsOf(field: ModelField<*>): Set<String> {
+    val v = field.value
+    return when (field.type) {
+        "SELECT" -> (v as? Set<*>)?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+        "SELECT_ONE" -> {
+            val sv = v as? String
+            if (sv != null && sv.isNotEmpty()) setOf(sv) else emptySet()
+        }
+        "SELECT_AND_COUNT_ONE" -> {
+            val key = (v as? KVNode<*, *>)?.key?.toString()
+            if (key != null && key.isNotEmpty()) setOf(key) else emptySet()
+        }
+        else -> (v as? Map<*, *>)?.keys?.mapNotNull { it?.toString() }?.toSet() ?: emptySet()
+    }
+}
+
+/** 0.1945：保存后 diff 的横幅后缀，如“（新增 2 项：A、B；移出 1 项：C）”，标题最多列 3 个。 */
+private fun formatMergedDiff(added: Set<String>, removed: Set<String>): String {
+    val parts = ArrayList<String>()
+    if (added.isNotEmpty()) {
+        parts.add("新增 ${added.size} 项" + added.take(3).joinToString("、", prefix = "：") + if (added.size > 3) "等" else "")
+    }
+    if (removed.isNotEmpty()) {
+        parts.add("移出 ${removed.size} 项" + removed.take(3).joinToString("、", prefix = "：") + if (removed.size > 3) "等" else "")
+    }
+    return if (parts.isEmpty()) "" else "（" + parts.joinToString("；") + "）"
 }
