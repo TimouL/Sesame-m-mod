@@ -90,9 +90,9 @@ public class BaseModel extends Model {
     @Getter
     private static final AccountSwitchIntervalModelField accountSwitchRoundIntervalMinutes =
             new AccountSwitchIntervalModelField("accountSwitchRoundIntervalMinutes",
-                    "切号轮次间隔(分钟,0不等待)", 0, 0, 24 * 60,
+                    "切号轮次间隔(分钟,最低60)", 120, 60, 24 * 60,
                     AccountSwitchIntervalModelField.KIND_ROUND)
-                    .setDescription("一轮跑完回到常态账号后，等多久再开始下一轮，0 就是轮完马上开始下一轮，等待期间常态账号照常跑自己的任务");
+                    .setDescription("一轮跑完回到常态账号后，等多久再开始下一轮，最低 60 分钟、默认 120 分钟，等待期间常态账号照常跑自己的任务");
     @Getter
     private static final AccountSwitchDailyRoundLimitModelField accountSwitchDailyRoundLimit =
             new AccountSwitchDailyRoundLimitModelField("accountSwitchDailyRoundLimit",

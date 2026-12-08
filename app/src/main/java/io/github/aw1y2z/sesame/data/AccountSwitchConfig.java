@@ -42,6 +42,10 @@ public final class AccountSwitchConfig {
 
     private static final String TAG = AccountSwitchConfig.class.getSimpleName();
     private static final int MAX_INTERVAL_MINUTES = 24 * 60;
+    /** 切号轮次间隔默认值（分钟）：0.1949 起默认 120，避免轮次间隔为 0 时快速频繁切号 */
+    public static final int DEFAULT_ROUND_INTERVAL_MINUTES = 120;
+    /** 切号轮次间隔最低值（分钟）：0.1949 起最低 60；切号间隔不受此限，仍可为 0 */
+    public static final int MIN_ROUND_INTERVAL_MINUTES = 60;
     /** 全天切号轮次上限的最大值（0 = 不限）；一轮最快也要几分钟，1000 远超实际可达值 */
     public static final int MAX_DAILY_ROUND_LIMIT = 1000;
     /** 读缓存有效期：任务与界面都会高频读取，过期后重新读盘 */
@@ -130,7 +134,7 @@ public final class AccountSwitchConfig {
         try {
             return read().getAccountSwitchRoundIntervalMinutes();
         } catch (Throwable t) {
-            return 0;
+            return DEFAULT_ROUND_INTERVAL_MINUTES;
         }
     }
 
@@ -181,7 +185,7 @@ public final class AccountSwitchConfig {
 
     public static synchronized boolean setAccountSwitchRoundIntervalMinutes(int minutes) {
         Snapshot snapshot = readFresh();
-        snapshot.setAccountSwitchRoundIntervalMinutes(clampMinutes(minutes));
+        snapshot.setAccountSwitchRoundIntervalMinutes(clampRoundIntervalMinutes(minutes));
         return write(snapshot);
     }
 
@@ -398,7 +402,8 @@ public final class AccountSwitchConfig {
             snapshot.setAccountSwitchIntervalMinutes(
                     clampMinutes(json.optInt("accountSwitchIntervalMinutes", 0)));
             snapshot.setAccountSwitchRoundIntervalMinutes(
-                    clampMinutes(json.optInt("accountSwitchRoundIntervalMinutes", 0)));
+                    clampRoundIntervalMinutes(json.optInt("accountSwitchRoundIntervalMinutes",
+                            DEFAULT_ROUND_INTERVAL_MINUTES)));
             snapshot.setAccountSwitchDailyRoundLimit(
                     clampDailyRoundLimit(json.optInt("accountSwitchDailyRoundLimit", 0)));
             snapshot.setAccountSwitchFinalAccountUid(
@@ -456,7 +461,7 @@ public final class AccountSwitchConfig {
             json.put("accountSwitchIntervalMinutes",
                     clampMinutes(snapshot.getAccountSwitchIntervalMinutes()));
             json.put("accountSwitchRoundIntervalMinutes",
-                    clampMinutes(snapshot.getAccountSwitchRoundIntervalMinutes()));
+                    clampRoundIntervalMinutes(snapshot.getAccountSwitchRoundIntervalMinutes()));
             json.put("accountSwitchDailyRoundLimit",
                     clampDailyRoundLimit(snapshot.getAccountSwitchDailyRoundLimit()));
             json.put("accountSwitchFinalAccountUid",
@@ -586,6 +591,11 @@ public final class AccountSwitchConfig {
             return 0;
         }
         return Math.min(minutes, MAX_INTERVAL_MINUTES);
+    }
+
+    /** 轮次间隔专用夹取：最低 60 分钟（0.1949），上限与切号间隔相同。 */
+    private static int clampRoundIntervalMinutes(int minutes) {
+        return Math.min(Math.max(minutes, MIN_ROUND_INTERVAL_MINUTES), MAX_INTERVAL_MINUTES);
     }
 
     private static int clampDailyRoundLimit(int limit) {
@@ -791,7 +801,7 @@ public final class AccountSwitchConfig {
         }
 
         public void setAccountSwitchRoundIntervalMinutes(int accountSwitchRoundIntervalMinutes) {
-            this.accountSwitchRoundIntervalMinutes = clampMinutes(accountSwitchRoundIntervalMinutes);
+            this.accountSwitchRoundIntervalMinutes = clampRoundIntervalMinutes(accountSwitchRoundIntervalMinutes);
         }
 
         public int getAccountSwitchDailyRoundLimit() {

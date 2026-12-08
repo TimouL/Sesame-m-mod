@@ -35,6 +35,9 @@ public class GiteeTeamRelay {
     private static final int CONNECT_TIMEOUT_MS = 10000;
     private static final int READ_TIMEOUT_MS = 15000;
 
+    /** 最近一次写请求的 Gitee 错误信息（只取 messages/message，不含邀请码）。 */
+    private static String lastHttpError = "";
+
     /** 中转 JSON 的字段名。 */
     public static final String KEY_TEAM_ID = "teamId";
     public static final String KEY_TEAM_NAME = "teamName";
@@ -115,15 +118,21 @@ public class GiteeTeamRelay {
             JSONObject body = new JSONObject();
             body.put("content", content);
             body.put("message", "update team");
+            int code;
             if (sha != null && !sha.isEmpty()) {
+                // Gitee：PUT 改旧文件，必须带 sha。
                 body.put("sha", sha);
+                code = httpPut(url, body.toString());
+            } else {
+                // Gitee：POST 建新文件；PUT 不带 sha 建文件会报 400（sha is missing）。
+                code = httpPost(url, body.toString());
             }
-            int code = httpPut(url, body.toString());
             if (code >= 200 && code <= 299) {
                 Log.farm("合种中转✅已上传邀请码#队伍[" + teamName + "]");
                 return true;
             }
-            Log.farm("合种中转⏭️写失败#HTTP " + code);
+            String err = lastHttpError == null ? "" : lastHttpError;
+            Log.farm("合种中转⏭️写失败#HTTP " + code + (err.isEmpty() ? "" : "#" + err));
             return false;
         } catch (Throwable t) {
             Log.err(TAG, "writeTeamJson err:", t);
@@ -131,11 +140,18 @@ public class GiteeTeamRelay {
         }
     }
 
-    /** GET 当前文件的 blob SHA：文件不存在（404）返回 null（PUT 不带 sha 即新建）。 */
+    /**
+     * GET 当前文件的 blob SHA：文件不存在返回 null（POST 新建）。
+     * Gitee 怪点：不存在的文件 GET 回的不是 404，是 200 + []（空数组），显式判数组。
+     */
     private static String fetchSha(String url) {
         try {
             String resp = httpGet(url);
             if (resp == null || resp.isEmpty()) {
+                return null;
+            }
+            if (resp.trim().startsWith("[")) {
+                // 目录/空数组：文件不存在。
                 return null;
             }
             JSONObject jo = new JSONObject(resp);
@@ -227,12 +243,25 @@ public class GiteeTeamRelay {
         }
     }
 
-    /** PUT：返回 HTTP 状态码；异常返回 -1。 */
+    /** PUT 改旧文件：返回 HTTP 状态码；异常返回 -1。 */
     private static int httpPut(String url, String body) {
+        return httpWrite("PUT", url, body);
+    }
+
+    /** POST 建新文件：返回 HTTP 状态码；异常返回 -1。 */
+    private static int httpPost(String url, String body) {
+        return httpWrite("POST", url, body);
+    }
+
+    /**
+     * 写文件（POST 建 / PUT 改）：返回 HTTP 状态码；异常返回 -1。
+     * 非 2xx 时把 Gitee 的错误信息记到 lastHttpError（错误体只有 messages，不含 inviteCode）。
+     */
+    private static int httpWrite(String method, String url, String body) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
-            conn.setRequestMethod("PUT");
+            conn.setRequestMethod(method);
             conn.setDoOutput(true);
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
@@ -243,23 +272,57 @@ public class GiteeTeamRelay {
                 writer.write(body);
             }
             int code = conn.getResponseCode();
-            // 读掉响应体，避免连接复用异常；内容不记日志（可能含 inviteCode）。
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                    code >= 200 && code <= 299 ? conn.getInputStream() : conn.getErrorStream(),
-                    StandardCharsets.UTF_8))) {
-                while (reader.readLine() != null) {
-                    // 丢弃
-                }
-            } catch (Throwable ignored) {
-            }
+            // 读掉响应体，避免连接复用异常。
+            String respBody = readAll(conn, code >= 200 && code <= 299);
+            lastHttpError = (code >= 200 && code <= 299) ? "" : parseGiteeError(respBody);
             return code;
         } catch (Throwable t) {
-            Log.err(TAG, "httpPut err:", t);
+            Log.err(TAG, "httpWrite err:", t);
             return -1;
         } finally {
             if (conn != null) {
                 conn.disconnect();
             }
+        }
+    }
+
+    /** 读掉响应体（成功读 input，失败读 error），返回字符串；读不到返回 ""。 */
+    private static String readAll(HttpURLConnection conn, boolean success) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                success ? conn.getInputStream() : conn.getErrorStream(),
+                StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line);
+            }
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    /** 从 Gitee 错误体里取 messages/message，拼成一行；取不到返回 ""。 */
+    private static String parseGiteeError(String respBody) {
+        try {
+            if (respBody == null || respBody.isEmpty()) {
+                return "";
+            }
+            JSONObject jo = new JSONObject(respBody);
+            org.json.JSONArray messages = jo.optJSONArray("messages");
+            if (messages != null && messages.length() > 0) {
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < messages.length(); i++) {
+                    if (sb.length() > 0) {
+                        sb.append('；');
+                    }
+                    sb.append(String.valueOf(messages.opt(i)));
+                }
+                return sb.toString();
+            }
+            return jo.optString("message", "");
+        } catch (Throwable t) {
+            return "";
         }
     }
 }

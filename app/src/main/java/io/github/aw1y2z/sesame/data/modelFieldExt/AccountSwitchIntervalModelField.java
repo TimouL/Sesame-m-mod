@@ -51,12 +51,12 @@ public class AccountSwitchIntervalModelField extends IntegerModelField implement
      */
     @Override
     public void setObjectValue(Object objectValue) {
-        super.setObjectValue(parseMinutes(objectValue));
+        super.setObjectValue(parseMinutes(objectValue, kind));
     }
 
     @Override
     public void applyGlobalValue(Object value) {
-        int minutes = parseMinutes(value);
+        int minutes = parseMinutes(value, kind);
         if (kind == KIND_ROUND) {
             AccountSwitchConfig.setAccountSwitchRoundIntervalMinutes(minutes);
         } else {
@@ -65,7 +65,7 @@ public class AccountSwitchIntervalModelField extends IntegerModelField implement
         super.setObjectValue(minutes);
     }
 
-    private static int parseMinutes(Object value) {
+    private static int parseMinutes(Object value, int kind) {
         int minutes = 0;
         if (value != null) {
             try {
@@ -74,6 +74,8 @@ public class AccountSwitchIntervalModelField extends IntegerModelField implement
                 minutes = 0;
             }
         }
-        return Math.max(0, Math.min(minutes, 24 * 60));
+        // 0.1949：轮次间隔最低 60 分钟，切号间隔仍可为 0。
+        int min = kind == KIND_ROUND ? AccountSwitchConfig.MIN_ROUND_INTERVAL_MINUTES : 0;
+        return Math.max(min, Math.min(minutes, 24 * 60));
     }
 }
