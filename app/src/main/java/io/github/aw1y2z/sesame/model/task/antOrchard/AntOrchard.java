@@ -15,6 +15,7 @@ import io.github.aw1y2z.sesame.data.task.TaskAward;
 import io.github.aw1y2z.sesame.hook.Toast;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
 import io.github.aw1y2z.sesame.model.base.TaskAlternative;
+import io.github.aw1y2z.sesame.data.modelFieldExt.AccountSwitchGiteePathModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.AccountSwitchGiteeRepoModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.AccountSwitchGiteeTokenModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
@@ -69,7 +70,6 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField AutoAntOrchardTaskList;
     private SelectModelField AntOrchardTaskList;
     private BooleanModelField orchardSpreadManure;
-    private BooleanModelField useBatchSpread;
     private SelectModelField orchardSpreadManureSceneList;
     private IntegerModelField orchardSpreadManureCount;
     private BooleanModelField activityFertilizer;
@@ -84,12 +84,14 @@ public class AntOrchard extends ModelTask {
     private SelectModelField orchardTeamAcceptList;
     private StringModelField orchardTeamName;
     private ChoiceModelField orchardTeamType;
-    /** 合种中转设置入口行（0.1940）：农场一级页只留这一行，5 个合种字段 + 2 个 Gitee 字段下沉到二级页。 */
+    /** 合种设置入口行（0.1940）：农场一级页只留这一行，5 个合种字段 + 3 个 Gitee 字段下沉到二级页。 */
     private OrchardTeamModelField orchardTeamEntry;
     /** 合种中转 Gitee 私人令牌（全局配置，见 AccountSwitchGiteeTokenModelField）。 */
     private AccountSwitchGiteeTokenModelField giteeTeamToken;
     /** 合种中转 Gitee 私有库 owner/repo（全局配置，见 AccountSwitchGiteeRepoModelField）。 */
     private AccountSwitchGiteeRepoModelField giteeTeamRepo;
+    /** 合种中转 Gitee JSON 文件路径（全局配置，见 AccountSwitchGiteePathModelField）。 */
+    private AccountSwitchGiteePathModelField giteeTeamPath;
     private BooleanModelField drawGameCenterAward;
     private BooleanModelField receiveOrchardGameStay;
     private ChoiceModelField driveAnimalType;
@@ -392,10 +394,6 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(AutoAntOrchardTaskList = new BooleanModelField("AutoAntOrchardTaskList", "农场任务 | 自动黑名单", true).setDependsOn("orchardListTask"));
         modelFields.addField(AntOrchardTaskList = new SelectModelField("AntOrchardTaskList", "农场任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntOrchardTaskList::getList).setDependsOn("AutoAntOrchardTaskList"));
         modelFields.addField(orchardSpreadManure = new BooleanModelField("orchardSpreadManure", "农场施肥 | 开启", false));
-        modelFields.addField(useBatchSpread = new BooleanModelField("useBatchSpread", "一键施肥5次(边界突破)", false)
-                .setDependsOn("orchardSpreadManure")
-                .setDescription("0.1888 起不再读取：批量改为自动（shouldBatchSpread 判定，先单次补足到5的整数倍再批量，"
-                        + "每日次数设为200时额外命中199+5漏洞突破到204；肥料不足5倍时退回单次）。本开关保留只为兼容旧配置。"));
         modelFields.addField(orchardSpreadManureSceneList = new SelectModelField("orchardSpreadManureSceneList", "农场施肥 | 场景列表", new LinkedHashSet<>(), AlipayPlantScene::getList)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("只对勾选且服务端已下发的场景施肥"));
@@ -417,10 +415,10 @@ public class AntOrchard extends ModelTask {
                 .setDescription("树熟了自动收获再种新树；没树时自动种下。默认关。兑换只清树、不发货。"));
         modelFields.addField(orchardAutoChangeSeed = new BooleanModelField("orchardAutoChangeSeed", "自动换种 | 开启", false)
                 .setDescription("对应 XR 开关 50019：先种 30 档到 12 级 30% 时自动换种成 20 档（代码比描述低一档，按代码实现，档位以实测为准）；也控制种下走新路还是老路。"));
-        // 0.1940：合种 5 个字段 + 2 个 Gitee 字段下沉到「合种中转设置」二级页，
+        // 0.1940：合种 5 个字段 + 3 个 Gitee 字段下沉到「合种设置」二级页，
         // 农场一级页只留一行入口。5 个字段的定义本身不动（队长/队员分支读的就是它们），
         // 只是主页面过滤掉它们（见 MiuixGroupFieldsActivity.ORCHARD_TEAM_FIELD_CODES）。
-        modelFields.addField(orchardTeamEntry = new OrchardTeamModelField("orchardTeamEntry", "合种中转设置"));
+        modelFields.addField(orchardTeamEntry = new OrchardTeamModelField("orchardTeamEntry", "合种设置"));
         modelFields.addField(orchardTeamMode = new ChoiceModelField("orchardTeamMode", "自动合种 | 模式", TEAM_MODE_OFF, TEAM_MODE_NAMES)
                 .setDescription("按账号设：关=不组队；队长=建队、定向邀请、把队伍 id/邀请码写进 Gitee 私有库；队员=从私有库取码、接受邀请进队。"));
         // 邀请/接受名单的 dependsOn 只能表达「模式≠关」（框架的 CHOICE 父激活条件是值≠默认值，
@@ -446,6 +444,9 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(giteeTeamRepo = new AccountSwitchGiteeRepoModelField("giteeTeamRepo", "合种 | Gitee 私有库", "")
                 .setDependsOn("orchardTeamMode")
                 .setDescription("格式 owner/repo；已建私有库 outj/sesame-team-relay。文件路径默认 team.json。"));
+        modelFields.addField(giteeTeamPath = new AccountSwitchGiteePathModelField("giteeTeamPath", "合种 | Gitee JSON 路径", "")
+                .setDependsOn("orchardTeamMode")
+                .setDescription("文件路径默认 team.json。"));
         modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "农场乐园 | 游戏宝箱", true));
         modelFields.addField(receiveOrchardGameStay = new BooleanModelField("receiveOrchardGameStay", "游戏时长任务 | 开启", false));
         //modelFields.addField(driveAnimalType = new ChoiceModelField("driveAnimalType", "驱赶小鸡 | 动作", DriveAnimalType.NONE, DriveAnimalType.nickNames));
@@ -3096,7 +3097,7 @@ public class AntOrchard extends ModelTask {
                 return;
             }
             if (!GiteeTeamRelay.isConfigured()) {
-                Log.farm("合种⏭️中转未配置#已建队，邀请码未上传（请在农场组「合种中转设置」里填 Gitee 私有库与 Token）");
+                Log.farm("合种⏭️中转未配置#已建队，邀请码未上传（请在农场组「合种设置」里填 Gitee 私有库与 Token）");
                 return;
             }
             teamJsonWrittenThisRound = true;
@@ -3133,7 +3134,7 @@ public class AntOrchard extends ModelTask {
     private void runMemberFlow() {
         try {
             if (!GiteeTeamRelay.isConfigured()) {
-                Log.farm("合种⏭️中转未配置#无法取码（请在农场组「合种中转设置」里填 Gitee 私有库与 Token）");
+                Log.farm("合种⏭️中转未配置#无法取码（请在农场组「合种设置」里填 Gitee 私有库与 Token）");
                 return;
             }
             JSONObject team = GiteeTeamRelay.readTeamJson();
@@ -3842,29 +3843,12 @@ public class AntOrchard extends ModelTask {
 
     /**
      * 「每日次数」折算成服务端的单次施肥次数目标，封顶漏洞可达上限 204。
-     * <p>开启一键5次时由 {@link #shouldBatchSpread} 决定批量时机，恰好推进到该目标；
-     * 未开启则全程单次推进。
+     * <p>批量全自动（decideSpreadCount 判定），恰好推进到该目标。
      */
     private int targetSpreadTimes() {
         Integer limit = orchardSpreadManureCount.getValue();
         int times = limit == null ? 0 : Math.max(limit, 0);
         return Math.min(times, MAIN_SPREAD_BURST_LIMIT);
-    }
-
-    /**
-     * 批量对齐目标：配到名义上限 200 时取漏洞上限 204，其余取配置值本身。
-     */
-    private static int batchAlignTarget(int limit) {
-        return limit >= MAIN_SPREAD_DAILY_LIMIT ? MAIN_SPREAD_BURST_LIMIT : limit;
-    }
-
-    /**
-     * 本次是否走一键5次：对齐目标的剩余次数恰为 5 的整数倍时才发批量，
-     * 余数先由单次补足，因此总数精确落在对齐目标上且不会越过（服务端已有非整倍数计数也能自适应）。
-     */
-    private static boolean shouldBatchSpread(int limit, int usedTimes) {
-        int remain = batchAlignTarget(limit) - usedTimes;
-        return remain > 0 && remain % BATCH_SPREAD_SIZE == 0;
     }
 
     /** 肥料不足只播报一次：两个场景同池，另一个场景不再重复同一事实 */

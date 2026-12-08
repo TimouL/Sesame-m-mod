@@ -243,18 +243,19 @@ private val SESAME_CREDIT_BLOCKS: Map<String, String> = mapOf(
 )
 
 /**
- * 合种中转设置入口行的动态摘要（0.1940）：当前自动合种模式（关/队长/队员）。
- * 下标与 AntOrchard.TEAM_MODE_NAMES 一致（0 关、1 队长、2 队员）；读不到时默认关。
+ * 合种设置入口行的动态摘要（0.1940，0.1947 改取值+订阅）：当前自动合种模式（关/队长/队员）。
+ * 取值与业务代码同源：模式读字段自身的 getValue()，标签取字段自身的 Choice 选项
+ * （ChoiceModelField.getExpandKey()，即 AntOrchard.TEAM_MODE_NAMES{"关","队长","队员"}），
+ * 下标与模式值一致（0 关、1 队长、2 队员）；读不到时默认关。
+ * 注意：这里只返回值，不订阅状态——订阅在 ORCHARD_TEAM 分支里读 activity.configVersion 完成。
  */
 private fun orchardTeamModeSummary(): String? {
     return try {
         val fields = ConfigV2.INSTANCE.getModelFields("AntOrchard") ?: return "关"
-        val mode = (fields.get("orchardTeamMode")?.value as? Int) ?: 0
-        when (mode) {
-            1 -> "队长"
-            2 -> "队员"
-            else -> "关"
-        }
+        val field = fields.get("orchardTeamMode") as? ChoiceModelField ?: return "关"
+        val mode = field.getValue() ?: 0
+        val names = field.expandKey
+        if (names != null && mode in names.indices) names[mode] else "关"
     } catch (e: Exception) {
         "关"
     }
@@ -339,16 +340,16 @@ internal fun magicBoxSubpage(id: String?): MagicBoxSubpage? = MAGICBOX_SUBPAGES.
 internal val MAGICBOX_ALL_FIELD_CODES: Set<String> = MAGICBOX_SUBPAGES.flatMap { it.fieldCodes }.toSet()
 
 /**
- * 合种中转设置二级页（0.1940）：农场组里原来平铺的 5 个合种字段 + 2 个 Gitee 字段下沉到这里；
- * 农场一级页只留一行「合种中转设置」入口（OrchardTeamModelField）。
+ * 合种设置二级页（0.1940）：农场组里原来平铺的 5 个合种字段 + 3 个 Gitee 字段下沉到这里；
+ * 农场一级页只留一行「合种设置」入口（OrchardTeamModelField）。
  * 与魔盒二级页同款做法：复用同一 Activity 的字段渲染（EXTRA_SUBPAGE="orchardTeam"），
  * 字段本体仍注册在 AntOrchard（队长/队员分支读的就是同一批字段对象），只是主页面过滤掉它们。
  */
 internal const val ORCHARD_TEAM_SUBPAGE_ID = "orchardTeam"
-internal const val ORCHARD_TEAM_TITLE = "合种中转设置"
+internal const val ORCHARD_TEAM_TITLE = "合种设置"
 internal val ORCHARD_TEAM_FIELD_CODES: Set<String> = setOf(
     "orchardTeamMode", "orchardTeamInviteList", "orchardTeamAcceptList",
-    "orchardTeamName", "orchardTeamType", "giteeTeamToken", "giteeTeamRepo"
+    "orchardTeamName", "orchardTeamType", "giteeTeamToken", "giteeTeamRepo", "giteeTeamPath"
 )
 
 @Composable
@@ -357,7 +358,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                        scrollToField: String? = null, scrollToModel: String? = null) {
     // 魔盒二级页（按业务拆分）；非魔盒分组或一级页为 null
     val activeSubpage = magicBoxSubpage(subpage)
-    // 合种中转设置二级页（0.1940）：只在农场组生效
+    // 合种设置二级页（0.1940）：只在农场组生效
     val isOrchardTeamSubpage = subpage == ORCHARD_TEAM_SUBPAGE_ID && group == ModelGroup.ORCHARD
     // 父字段开关/选项变化后，依赖其显示的子字段需重新计算可见性，
     // 用 depVersion 作为 remember 键触发扁平行列表重建。
@@ -777,8 +778,13 @@ private fun GroupFieldRow(
                 )
             }
             "ORCHARD_TEAM" -> {
-                // 0.1940：合种中转设置入口（农场组）。摘要是当前模式（关/队长/队员），实时读，
-                // 不在 remember 里缓存；点开同一 Activity 的合种中转设置二级页（EXTRA_SUBPAGE）。
+                // 0.1940：合种设置入口（农场组）。摘要是当前模式（关/队长/队员），实时读，
+                // 不在 remember 里缓存；点开同一 Activity 的合种设置二级页（EXTRA_SUBPAGE）。
+                // 0.1947：先读一下 activity.configVersion 完成订阅——子页面改完模式回来，
+                // 版本号已变，入口行重算小字；否则小字只读 ConfigV2 单例（非 Compose State），
+                // 不触发重组，停在旧值。
+                @Suppress("UNUSED_VARIABLE")
+                val configVersionSnapshot = activity.configVersion
                 ArrowPreference(
                     title = field.name ?: "",
                     summary = orchardTeamModeSummary(),
