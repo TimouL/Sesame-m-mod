@@ -60,8 +60,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -931,6 +934,48 @@ private fun FieldItemBody(
                             onFieldChanged?.invoke()
                         },
                         label = "",
+                    )
+                }
+            }
+        }
+
+        field.type == "PASSWORD" -> {
+            // 0.1940：密码式字段（合种 Gitee 私人令牌）。摘要不明文，只显示是否已设置；
+            // 编辑框用密码掩码 + 密码键盘。写法与 STRING 分支一致，只多掩码与键盘类型。
+            // 注意：miuix TextField 的 visualTransformation / keyboardOptions 参数是本分支
+            // 唯一的 Kotlin-API 假设（本地无 kotlinc 可编），CI 若报找不到该参数，删掉这两行即退回
+            // 摘要掩码 + 明文编辑框，不影响保存逻辑。
+            if (expandedFieldKey != fieldKey) {
+                expanded = false
+                expandedFieldKey = null
+            }
+            val hasValue = !field.configValue.isNullOrEmpty()
+            ArrowPreference(
+                title = field.name ?: "",
+                summary = if (hasValue) "••••••••" else "未设置",
+                onClick = {
+                    if (disabled) return@ArrowPreference
+                    expanded = !expanded
+                    expandedFieldKey = fieldKey
+                }
+            )
+            if (expanded && !disabled) {
+                var text by remember { mutableStateOf(field.configValue ?: "") }
+                Column(modifier = Modifier.fillMaxWidth().padding(top = 4.dp).padding(horizontal = 16.dp)) {
+                    TextField(
+                        value = text,
+                        onValueChange = {
+                            text = it
+                            if (globalField != null) {
+                                applyGlobal(it)
+                            } else {
+                                field.setObjectValue(it)
+                            }
+                            onFieldChanged?.invoke()
+                        },
+                        label = "",
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     )
                 }
             }

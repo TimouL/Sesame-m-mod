@@ -237,6 +237,24 @@ private val SESAME_CREDIT_BLOCKS: Map<String, String> = mapOf(
 )
 
 /**
+ * 合种中转设置入口行的动态摘要（0.1940）：当前自动合种模式（关/队长/队员）。
+ * 下标与 AntOrchard.TEAM_MODE_NAMES 一致（0 关、1 队长、2 队员）；读不到时默认关。
+ */
+private fun orchardTeamModeSummary(): String? {
+    return try {
+        val fields = ConfigV2.INSTANCE.getModelFields("AntOrchard") ?: return "关"
+        val mode = (fields.get("orchardTeamMode")?.value as? Int) ?: 0
+        when (mode) {
+            1 -> "队长"
+            2 -> "队员"
+            else -> "关"
+        }
+    } catch (e: Exception) {
+        "关"
+    }
+}
+
+/**
  * 芝麻树自动兑换行的动态摘要（0.1851⑤）：只在自动兑换开关开时显示，关时返回 null（显示默认说明）。
  * 格式：树 X 级 Y% ｜ 已选 N 个：商品1、商品2 ｜ 缺货时…
  * 树进度取任务进程写的最近一次首页快照；没跑过第一轮时不显示树进度部分。
@@ -303,12 +321,27 @@ internal fun magicBoxSubpage(id: String?): MagicBoxSubpage? = MAGICBOX_SUBPAGES.
 /** 全部二级页字段：一级页渲染时整体排除 */
 internal val MAGICBOX_ALL_FIELD_CODES: Set<String> = MAGICBOX_SUBPAGES.flatMap { it.fieldCodes }.toSet()
 
+/**
+ * 合种中转设置二级页（0.1940）：农场组里原来平铺的 5 个合种字段 + 2 个 Gitee 字段下沉到这里；
+ * 农场一级页只留一行「合种中转设置」入口（OrchardTeamModelField）。
+ * 与魔盒二级页同款做法：复用同一 Activity 的字段渲染（EXTRA_SUBPAGE="orchardTeam"），
+ * 字段本体仍注册在 AntOrchard（队长/队员分支读的就是同一批字段对象），只是主页面过滤掉它们。
+ */
+internal const val ORCHARD_TEAM_SUBPAGE_ID = "orchardTeam"
+internal const val ORCHARD_TEAM_TITLE = "合种中转设置"
+internal val ORCHARD_TEAM_FIELD_CODES: Set<String> = setOf(
+    "orchardTeamMode", "orchardTeamInviteList", "orchardTeamAcceptList",
+    "orchardTeamName", "orchardTeamType", "giteeTeamToken", "giteeTeamRepo"
+)
+
 @Composable
 fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, groupCode: String, group: ModelGroup,
                        initialQuery: String? = null, subpage: String? = null,
                        scrollToField: String? = null, scrollToModel: String? = null) {
     // 魔盒二级页（按业务拆分）；非魔盒分组或一级页为 null
     val activeSubpage = magicBoxSubpage(subpage)
+    // 合种中转设置二级页（0.1940）：只在农场组生效
+    val isOrchardTeamSubpage = subpage == ORCHARD_TEAM_SUBPAGE_ID && group == ModelGroup.ORCHARD
     // 父字段开关/选项变化后，依赖其显示的子字段需重新计算可见性，
     // 用 depVersion 作为 remember 键触发扁平行列表重建。
     var depVersion by remember { mutableStateOf(0) }
@@ -346,12 +379,15 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
             // （字段本身仍在配置里，只是换了个地方拨）；PROTECT 例外：它俩的 enable 行恢复显示在页里。
             // 分组总开关（protectGroupEnable）只在入口行渲染，页里不显示。
             // 魔盒字段分流：二级页只留本业务字段；魔盒一级页隐藏全部业务字段（只留各业务入口行）
+            // 合种字段分流（0.1940）：二级页只留 7 个合种字段；农场一级页隐藏这 7 个（只留入口行）
             val visibleFields = fields.filter { f ->
                 f.code != "protectGroupEnable" && (group == ModelGroup.PROTECT || f.code != "enable") && f.isVisible(mc)
             }.filter { f ->
                 when {
+                    isOrchardTeamSubpage -> f.code in ORCHARD_TEAM_FIELD_CODES
                     activeSubpage != null -> f.code in activeSubpage.fieldCodes
                     group == ModelGroup.MAGIC_BOX -> f.code !in MAGICBOX_ALL_FIELD_CODES
+                    group == ModelGroup.ORCHARD -> f.code !in ORCHARD_TEAM_FIELD_CODES
                     else -> true
                 }
             }
@@ -413,7 +449,11 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
     Scaffold(
         topBar = {
             LogTopBar(
-                title = activeSubpage?.title ?: group.getName(),
+                title = when {
+                    isOrchardTeamSubpage -> ORCHARD_TEAM_TITLE
+                    activeSubpage != null -> activeSubpage.title
+                    else -> group.getName()
+                },
                 onBack = { activity.saveAndFinish() },
                 onExecute = onExecute,
                 actions = {
@@ -707,6 +747,23 @@ private fun GroupFieldRow(
                         activity.startActivity(
                             Intent(activity, MiuixUnsupportedTasksActivity::class.java).apply {
                                 putExtra(MiuixUnsupportedTasksActivity.EXTRA_USER_ID, userId)
+                            }
+                        )
+                    }
+                )
+            }
+            "ORCHARD_TEAM" -> {
+                // 0.1940：合种中转设置入口（农场组）。摘要是当前模式（关/队长/队员），实时读，
+                // 不在 remember 里缓存；点开同一 Activity 的合种中转设置二级页（EXTRA_SUBPAGE）。
+                ArrowPreference(
+                    title = field.name ?: "",
+                    summary = orchardTeamModeSummary(),
+                    onClick = {
+                        activity.startActivity(
+                            Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
+                                putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
+                                putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, ModelGroup.ORCHARD.name)
+                                putExtra(MiuixGroupFieldsActivity.EXTRA_SUBPAGE, ORCHARD_TEAM_SUBPAGE_ID)
                             }
                         )
                     }

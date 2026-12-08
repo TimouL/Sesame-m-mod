@@ -14,9 +14,12 @@ import io.github.aw1y2z.sesame.data.task.TaskAward;
 import io.github.aw1y2z.sesame.hook.Toast;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
 import io.github.aw1y2z.sesame.model.base.TaskAlternative;
+import io.github.aw1y2z.sesame.data.modelFieldExt.AccountSwitchGiteeRepoModelField;
+import io.github.aw1y2z.sesame.data.modelFieldExt.AccountSwitchGiteeTokenModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
+import io.github.aw1y2z.sesame.data.modelFieldExt.OrchardTeamModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.StringModelField;
 import io.github.aw1y2z.sesame.model.task.antGame.GameTask;
@@ -80,6 +83,12 @@ public class AntOrchard extends ModelTask {
     private SelectModelField orchardTeamAcceptList;
     private StringModelField orchardTeamName;
     private ChoiceModelField orchardTeamType;
+    /** 合种中转设置入口行（0.1940）：农场一级页只留这一行，5 个合种字段 + 2 个 Gitee 字段下沉到二级页。 */
+    private OrchardTeamModelField orchardTeamEntry;
+    /** 合种中转 Gitee 私人令牌（全局配置，见 AccountSwitchGiteeTokenModelField）。 */
+    private AccountSwitchGiteeTokenModelField giteeTeamToken;
+    /** 合种中转 Gitee 私有库 owner/repo（全局配置，见 AccountSwitchGiteeRepoModelField）。 */
+    private AccountSwitchGiteeRepoModelField giteeTeamRepo;
     private BooleanModelField drawGameCenterAward;
     private BooleanModelField receiveOrchardGameStay;
     private ChoiceModelField driveAnimalType;
@@ -395,6 +404,10 @@ public class AntOrchard extends ModelTask {
                 .setDescription("树熟了自动收获再种新树；没树时自动种下。默认关。兑换只清树、不发货。"));
         modelFields.addField(orchardAutoChangeSeed = new BooleanModelField("orchardAutoChangeSeed", "自动换种 | 开启", false)
                 .setDescription("对应 XR 开关 50019：先种 30 档到 12 级 30% 时自动换种成 20 档（代码比描述低一档，按代码实现，档位以实测为准）；也控制种下走新路还是老路。"));
+        // 0.1940：合种 5 个字段 + 2 个 Gitee 字段下沉到「合种中转设置」二级页，
+        // 农场一级页只留一行入口。5 个字段的定义本身不动（队长/队员分支读的就是它们），
+        // 只是主页面过滤掉它们（见 MiuixGroupFieldsActivity.ORCHARD_TEAM_FIELD_CODES）。
+        modelFields.addField(orchardTeamEntry = new OrchardTeamModelField("orchardTeamEntry", "合种中转设置"));
         modelFields.addField(orchardTeamMode = new ChoiceModelField("orchardTeamMode", "自动合种 | 模式", TEAM_MODE_OFF, TEAM_MODE_NAMES)
                 .setDescription("按账号设：关=不组队；队长=建队、定向邀请、把队伍 id/邀请码写进 Gitee 私有库；队员=从私有库取码、接受邀请进队。"));
         // 邀请/接受名单的 dependsOn 只能表达「模式≠关」（框架的 CHOICE 父激活条件是值≠默认值，
@@ -411,6 +424,15 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(orchardTeamType = new ChoiceModelField("orchardTeamType", "合种 | 队伍类型", 0, TEAM_TYPE_NAMES)
                 .setDependsOn("orchardTeamMode")
                 .setDescription("家人=family（11-30 实测证实）、朋友=friend（XR 代码证实）。"));
+        // Gitee 中转设置（全局配置，存在 config_common.json，不跟账号走）：
+        // 私有库 2026-12-08 已建（outj/sesame-team-relay，私有，默认分支 master），
+        // team.json 由队长第一次建队写盘时创建；令牌由用户在子页面填同一份（不进公开仓库、不记日志）。
+        modelFields.addField(giteeTeamToken = new AccountSwitchGiteeTokenModelField("giteeTeamToken", "合种 | Gitee 私人令牌", "")
+                .setDependsOn("orchardTeamMode")
+                .setDescription("队长写、队员读共用；只存设置、不进公开仓库、不记日志。"));
+        modelFields.addField(giteeTeamRepo = new AccountSwitchGiteeRepoModelField("giteeTeamRepo", "合种 | Gitee 私有库", "")
+                .setDependsOn("orchardTeamMode")
+                .setDescription("格式 owner/repo；已建私有库 outj/sesame-team-relay。文件路径默认 team.json。"));
         modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "农场乐园 | 游戏宝箱", true));
         modelFields.addField(receiveOrchardGameStay = new BooleanModelField("receiveOrchardGameStay", "游戏时长任务 | 开启", false));
         //modelFields.addField(driveAnimalType = new ChoiceModelField("driveAnimalType", "驱赶小鸡 | 动作", DriveAnimalType.NONE, DriveAnimalType.nickNames));
@@ -2990,7 +3012,7 @@ public class AntOrchard extends ModelTask {
                 return;
             }
             if (!GiteeTeamRelay.isConfigured()) {
-                Log.farm("合种⏭️中转未配置#已建队，邀请码未上传（请在配置页模块功能里填 Gitee 仓库与 Token）");
+                Log.farm("合种⏭️中转未配置#已建队，邀请码未上传（请在农场组「合种中转设置」里填 Gitee 私有库与 Token）");
                 return;
             }
             teamJsonWrittenThisRound = true;
@@ -3027,7 +3049,7 @@ public class AntOrchard extends ModelTask {
     private void runMemberFlow() {
         try {
             if (!GiteeTeamRelay.isConfigured()) {
-                Log.farm("合种⏭️中转未配置#无法取码（请在配置页模块功能里填 Gitee 仓库与 Token）");
+                Log.farm("合种⏭️中转未配置#无法取码（请在农场组「合种中转设置」里填 Gitee 私有库与 Token）");
                 return;
             }
             JSONObject team = GiteeTeamRelay.readTeamJson();
