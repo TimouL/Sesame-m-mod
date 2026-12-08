@@ -68,4 +68,21 @@ public final class KeepAliveStore {
             // 同上
         }
     }
+
+    /** 广播唤醒连续失败次数；从未失败返回 0 */
+    public static int getBroadcastWakeFailCount(Context context) {
+        try {
+            return prefs(context).getInt(KeepAlive.KEY_BROADCAST_WAKE_FAIL_COUNT, 0);
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    public static void setBroadcastWakeFailCount(Context context, int count) {
+        try {
+            prefs(context).edit().putInt(KeepAlive.KEY_BROADCAST_WAKE_FAIL_COUNT, count).apply();
+        } catch (Throwable t) {
+            // 同上
+        }
+    }
 }

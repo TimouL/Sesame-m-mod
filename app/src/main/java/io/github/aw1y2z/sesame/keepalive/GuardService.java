@@ -28,9 +28,11 @@ import io.github.aw1y2z.sesame.util.TimeUtil;
  *   <li>15 分钟 exact alarm 心跳：服务活着时由 onStartCommand 续挂，
  *       服务死了靠闹钟的 PendingIntent.getForegroundService 拉起；</li>
  *   <li>被划掉时（onTaskRemoved）5 秒自启并重挂心跳；</li>
- *   <li>每次启动都做一次唤醒检查：超过 10 分钟没收到支付宝心跳就尝试唤醒，
- *       唤醒方式按三个开关 + 系统实测决定（见 {@link KeepAliveStatus}），
- *       无障碍优先、闹钟兜底，两个唤醒开关都关了就不唤醒并记日志。</li>
+ *   <li>每次启动都做一次唤醒检查：超过 10 分钟没收到支付宝心跳就尝试唤醒。
+ *       唤醒主路是广播（照 XR 的 StartApp 广播 + 进程内起服务，全程不跳前台）；
+ *       广播连续失败 {@link KeepAlive#BROADCAST_WAKE_FAIL_THRESHOLD} 次后，
+ *       才改走无障碍拉起（会闪一下前台），且记一行明确日志。
+ *       两个唤醒开关都关了就不唤醒并记日志。</li>
  * </ul>
  * <p>开关在全局配置 config_common.json（keepAliveEnabled 等），与设置页共用同一份：
  * 关了就停服务并取消闹钟，不再唤醒。
@@ -208,16 +210,27 @@ public class GuardService extends Service {
 
     /**
      * 超过 10 分钟没收到支付宝心跳就尝试唤醒；15 分钟内只唤醒一次。
-     * <p>唤醒方式按三个开关 + 系统实测决定（与设置页状态卡同一份判定，
-     * 见 {@link KeepAliveStatus}）：无障碍开关开且服务已启用 → 无障碍拉起；
-     * 否则闹钟开关开 → 闹钟兜底；两个唤醒开关都关了 → 不唤醒并记一行日志。
-     * 无障碍拉起抛异常时，只有闹钟开关开着才转兜底。
+     * <p>唤醒主路是广播：发 {@link KeepAlive#ACTION_WAKE} 给支付宝进程，
+     * 进程内 hook 注册的接收器收到后起 LauncherService / RuntimePowerService，
+     * 全程不跳前台。广播是 fire-and-forget，成没成要看下次心跳——
+     * 心跳恢复时失败计数清零，否则计数 +1；攒够
+     * {@link KeepAlive#BROADCAST_WAKE_FAIL_THRESHOLD} 次后，若无障碍可用，
+     * 改走无障碍拉起（会闪一下前台）并记一行明确日志。
+     * <p>广播只在 hook 已加载、接收器已注册时才有人接。进程已死（冷启动）时
+     * 广播没人接，只能等失败计数攒够后走无障碍兜底；装机后第一次重启
+     * 由 Muse 经 shell 直接 {@code am startservice} 拉起（模块 App 跨进程
+     * 调 startService 会因 exported=false 报 SecurityException，
+     * 详见 hook/AlipayWakeHelper 的类注释）。
+     * <p>不设 Shizuku/用户服务门控（XR 11-29 当天就死在这步门控上）：
+     * 广播直发、失败只记日志、不静默跳过。
      */
     private void doWakeCheck() {
         try {
             long now = System.currentTimeMillis();
             long lastSeen = KeepAliveStore.getLastAlipaySeen(this);
             if (now - lastSeen <= KeepAlive.WAKE_STALE_MILLIS) {
+                // 心跳新鲜：说明上次唤醒已生效，广播失败计数清零
+                KeepAliveStore.setBroadcastWakeFailCount(this, 0);
                 return;
             }
             long lastWake = KeepAliveStore.getLastWakeAttempt(this);
@@ -231,56 +244,55 @@ public class GuardService extends Service {
             }
             // 先记时间再尝试：失败也算尝试过，避免失败循环里反复拉起
             KeepAliveStore.setLastWakeAttempt(this, now);
-            PackageManager pm = getPackageManager();
-            Intent launch = pm == null ? null : pm.getLaunchIntentForPackage(KeepAlive.HOST_PACKAGE_NAME);
-            if (launch == null) {
-                Log.other("保活#唤醒失败：找不到支付宝启动入口");
-                return;
-            }
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            if (snap.effectiveWake == KeepAliveStatus.WakeMethod.ACCESSIBILITY) {
-                try {
-                    startActivity(launch);
-                    Log.other("保活#唤醒支付宝[无障碍]已发起（上次心跳 "
-                            + (lastSeen == 0 ? "从未收到" : TimeUtil.getTimeStr(lastSeen)) + "）");
+            int failCount = KeepAliveStore.getBroadcastWakeFailCount(this);
+            boolean accessibilityAvailable = snap.wakeAccessibilityOn
+                    && Boolean.TRUE.equals(snap.accessibilityEnabled);
+            if (failCount >= KeepAlive.BROADCAST_WAKE_FAIL_THRESHOLD) {
+                if (accessibilityAvailable) {
+                    // 后台路连续失败 N 次：进程可能已死、广播没人接，改走最后兜底
+                    Log.other("保活#后台唤醒连续失败 " + failCount
+                            + " 次，改走无障碍拉起（会闪一下前台）");
+                    wakeByAccessibility();
                     return;
-                } catch (Throwable t) {
-                    Log.err(TAG, "保活#无障碍唤醒失败:", t);
-                    if (!snap.wakeAlarmOn) {
-                        Log.other("保活#无障碍唤醒失败，闹钟唤醒已关闭，不兜底");
-                        return;
-                    }
-                    Log.other("保活#无障碍唤醒失败，转闹钟兜底");
                 }
-            } else if (snap.wakeAccessibilityOn) {
-                Log.other("保活#无障碍未启用，唤醒走闹钟兜底");
-            } else {
-                Log.other("保活#无障碍唤醒已关闭，唤醒走闹钟兜底");
+                Log.other("保活#后台唤醒连续失败 " + failCount
+                        + " 次，无障碍不可用，继续广播唤醒");
             }
-            fallbackWakeByAlarm(launch, now);
+            wakeByBroadcast();
+            // 广播发没发出去不等于唤醒成功：下次心跳新鲜时计数清零，
+            // 否则下次检查时再 +1，攒够阈值就走无障碍兜底
+            KeepAliveStore.setBroadcastWakeFailCount(this, failCount + 1);
         } catch (Throwable t) {
             Log.err(TAG, "保活#唤醒检查失败:", t);
         }
     }
 
-    /** 兜底：1 秒后的 exact alarm，用系统下发的 getActivity PendingIntent 拉起支付宝 */
-    private void fallbackWakeByAlarm(Intent launch, long now) {
+    /** 主路：发唤醒广播给支付宝进程（显式定向到宿主包，不跳前台）。 */
+    private void wakeByBroadcast() {
         try {
-            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
-            if (am == null) {
-                Log.other("保活#唤醒失败[闹钟兜底]：取不到 AlarmManager");
+            Intent wake = new Intent(KeepAlive.ACTION_WAKE);
+            wake.setPackage(KeepAlive.HOST_PACKAGE_NAME);
+            sendBroadcast(wake);
+            Log.other("保活#唤醒广播已发（不跳前台）");
+        } catch (Throwable t) {
+            Log.err(TAG, "保活#唤醒广播发送失败:", t);
+        }
+    }
+
+    /** 最后兜底：无障碍拉起（会跳前台）。只在后台路连续失败 N 次后走。 */
+    private void wakeByAccessibility() {
+        try {
+            PackageManager pm = getPackageManager();
+            Intent launch = pm == null ? null : pm.getLaunchIntentForPackage(KeepAlive.HOST_PACKAGE_NAME);
+            if (launch == null) {
+                Log.other("保活#无障碍兜底失败：找不到支付宝启动入口");
                 return;
             }
-            PendingIntent pi = PendingIntent.getActivity(this, KeepAlive.REQUEST_CODE_FALLBACK_WAKE,
-                    launch, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, now + KeepAlive.FALLBACK_WAKE_DELAY_MILLIS, pi);
-            } else {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, now + KeepAlive.FALLBACK_WAKE_DELAY_MILLIS, pi);
-            }
-            Log.other("保活#唤醒支付宝[闹钟兜底]已排期");
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(launch);
+            Log.other("保活#无障碍兜底已发起（会闪一下前台）");
         } catch (Throwable t) {
-            Log.err(TAG, "保活#唤醒失败[闹钟兜底]:", t);
+            Log.err(TAG, "保活#无障碍兜底失败:", t);
         }
     }
 

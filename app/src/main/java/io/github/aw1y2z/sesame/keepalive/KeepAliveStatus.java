@@ -22,13 +22,17 @@ public final class KeepAliveStatus {
     /** 守护服务视为存活的最长静默：30 分钟（两倍心跳间隔） */
     public static final long GUARD_ALIVE_MILLIS = 2 * KeepAlive.HEARTBEAT_INTERVAL_MILLIS;
 
-    /** 实际生效的唤醒方式 */
+    /**
+     * 实际生效的唤醒能力（0.1943 起：主路一律是广播唤醒，见 GuardService；
+     * 这里只区分“有没有无障碍兜底”——无障碍只是后台路连续失败后的最后手段，
+     * 不再是首选唤醒方式）。
+     */
     public enum WakeMethod {
         /** 不唤醒（总开关关了，或两个唤醒开关都关了/都不可用） */
         NONE,
-        /** 无障碍拉起 */
+        /** 广播唤醒为主，无障碍兜底可用（无障碍开关开且服务已启用） */
         ACCESSIBILITY,
-        /** 闹钟直拉兜底 */
+        /** 只有广播唤醒（无障碍开关关了或服务未启用，无兜底） */
         ALARM
     }
 
@@ -111,9 +115,9 @@ public final class KeepAliveStatus {
     public static String wakeMethodLabel(Snapshot snapshot) {
         switch (snapshot.effectiveWake) {
             case ACCESSIBILITY:
-                return "无障碍";
+                return "广播唤醒（无障碍兜底）";
             case ALARM:
-                return Boolean.FALSE.equals(snapshot.exactAlarmAllowed) ? "闹钟兜底（非精确）" : "闹钟兜底";
+                return "广播唤醒";
             default:
                 return "未启用";
         }

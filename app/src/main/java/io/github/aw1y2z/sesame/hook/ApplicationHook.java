@@ -2104,6 +2104,17 @@ public class ApplicationHook extends XposedModule {
                         Log.record("受控通道拒绝#" + op + ":" + rejected);
                     }
                     return;
+                case KeepAlive.ACTION_WAKE:
+                    // 唤醒广播：守护服务发来，收到后在进程内起服务（不跳前台）。
+                    // 与受控通道同一份发送方校验；唤醒本身只是起支付宝自己的服务，
+                    // 不带任何敏感动作。广播只在 hook 已加载时才有人接，
+                    // 进程已死时没人接，守护服务那边靠失败计数走无障碍兜底。
+                    if (!isTrustedBroadcastSender(context, this)) {
+                        Log.record("唤醒广播来源不可信，已忽略");
+                        return;
+                    }
+                    AlipayWakeHelper.wake(context);
+                    return;
                 default:
                     Log.i("sesame broadcast ignored action:" + action);
             }
@@ -2199,13 +2210,15 @@ public class ApplicationHook extends XposedModule {
                 }
             }
 
-            // 只留三条：配对（无令牌可用，回包定向）、闹钟（nonce 校验）、受控通道（令牌 + 定向）。
+            // 只留四条：配对（无令牌可用，回包定向）、闹钟（nonce 校验）、受控通道（令牌 + 定向）、
+            // 唤醒（发送方 uid 校验，见 onReceive）。
             // 原来的 restart/execute/reLogin/status/rpctest/reloadConfig/openProfile 七条全部并入
             // control，任意应用注册同名 action 也拿不到令牌，触发不了任何动作。
             IntentFilter intentFilter = new IntentFilter();
             intentFilter.addAction(ACTION_PAIR_REQUEST);
             intentFilter.addAction(ACTION_ALARM_EXECUTE);
             intentFilter.addAction(ACTION_CONTROL);
+            intentFilter.addAction(KeepAlive.ACTION_WAKE);
 
             broadcastReceiver = new AlipayBroadcastReceiver();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
