@@ -606,6 +606,11 @@ public final class AccountSwitchController {
 
     /** 轮次等待：保持账号继续跑自己的任务，时间到且任务跑完后提交轮换 */
     private static void tickRoundWait(Host currentHost, long now) {
+        // 0.1950：手动轮次不等轮次间隔——每 tick 都把 resumeAt 归零，让下面
+        // 的 now >= resumeAt 直接成立（仍等任务跑完才切，安全门不动）。
+        if (isManualRound()) {
+            resumeAt = 0;
+        }
         if (now - lastWatchdogAt >= WATCHDOG_INTERVAL_MILLIS) {
             lastWatchdogAt = now;
             watchdogReconcile(currentHost, now);
@@ -980,7 +985,10 @@ public final class AccountSwitchController {
              * 时间到了之后由 tick 提交新的轮换流程切走。
              */
             long roundIntervalMinutes = config.getAccountSwitchRoundIntervalMinutes();
-            if (holdRoundEnd && roundIntervalMinutes > 0) {
+            // 0.1950：手动轮次不被轮次间隔限制——跳过这段轮次等待，直接往下走去切换。
+            // （不加这行时，requestManualRound 置的 resumeAt=0 会被这里按 holdEnteredAt
+            // 重新算出的等待覆盖，手动轮次又回到轮次等待。）
+            if (holdRoundEnd && roundIntervalMinutes > 0 && !isManualRound()) {
                 long waitRemainMillis = st.getHoldEnteredAt() + roundIntervalMinutes * 60_000L - now;
                 if (waitRemainMillis > 0) {
                     phase = Phase.ROUND_WAIT;
