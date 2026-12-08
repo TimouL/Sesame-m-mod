@@ -357,24 +357,95 @@ public class UnsupportedTaskCollector {
             if (json == null || json.trim().isEmpty()) {
                 return new Store();
             }
-            Store store = JsonUtil.parseObject(json, Store.class);
-            if (store == null) {
+            // 0.1939：不用 JsonUtil.parseObject(json, Store.class) 回读。
+            // 原因：Store.tasks/resolved 是 List<Entry>，Jackson 靠字段泛型签名
+            // 认元素类型；0.1938 没给 Store/Entry 加 keep 规则，R8 抹掉泛型
+            // 签名后元素被当成 LinkedHashMap，flush 里强转 Entry 抛
+            // ClassCastException（08:44 轮实证），第二轮写盘直接失败。
+            // 这里先读通用 Map 再手动转 Entry，不依赖 Jackson 泛型解析；
+            // keep 规则（proguard-rules.pro §5）同时把字段名固定成真实名，
+            // 以后写盘不再是单字母键，格式跨版本稳定。
+            Object root = JsonUtil.parseObject(json, Object.class);
+            if (!(root instanceof Map)) {
                 return new Store();
             }
-            if (store.tasks == null) {
-                store.tasks = new ArrayList<>();
+            Map<?, ?> map = (Map<?, ?>) root;
+            // 旧格式（0.1938 单字母键：根 a/b/c，条目 a~j）直接丢弃重记。
+            // 旧文件只有 2 项、都是一轮的，且两项每轮都会失败重记；丢了只丢
+            // firstSeen，下一轮 flush 即补回来。不能靠 keep 规则读它：
+            // FAIL_ON_UNKNOWN_PROPERTIES=false 时 Jackson 会把单字母键静默
+            // 忽略，读出一堆空字段的垃圾条目。
+            if (!map.containsKey("tasks") && map.containsKey("a")) {
+                Log.i(TAG, "旧格式 unsupported-tasks.json（0.1938 单字母键），丢弃重记");
+                return new Store();
             }
-            if (store.resolved == null) {
-                store.resolved = new ArrayList<>();
-            }
-            if (store.moduleUpdatedAt == null) {
-                store.moduleUpdatedAt = new LinkedHashMap<>();
-            }
+            Store store = new Store();
+            store.tasks = parseEntries(map.get("tasks"));
+            store.resolved = parseEntries(map.get("resolved"));
+            store.moduleUpdatedAt = parseModuleUpdatedAt(map.get("moduleUpdatedAt"));
             return store;
         } catch (Throwable t) {
             Log.printStackTrace(TAG + ".readStore", t);
             return new Store();
         }
+    }
+
+    /** 手动解析：从通用 Map 里按真实字段名读一条 Entry；字段缺失/类型不对就取默认值，不抛异常。 */
+    private static Entry parseEntry(Object o) {
+        Entry e = new Entry();
+        if (!(o instanceof Map)) {
+            return e;
+        }
+        Map<?, ?> m = (Map<?, ?>) o;
+        e.key = asString(m.get("key"), "");
+        e.title = asString(m.get("title"), "");
+        e.module = asString(m.get("module"), "");
+        e.subModule = asString(m.get("subModule"), "");
+        e.reason = asString(m.get("reason"), REASON_OTHER);
+        e.detail = asString(m.get("detail"), "");
+        e.firstSeen = asLong(m.get("firstSeen"), 0L);
+        e.lastSeen = asLong(m.get("lastSeen"), 0L);
+        e.newThisRound = asBoolean(m.get("newThisRound"), false);
+        e.resolvedAt = asLong(m.get("resolvedAt"), 0L);
+        return e;
+    }
+
+    /** key 为空的条目是旧格式/损坏数据的残留，丢掉（不要让空 key 进清单）。 */
+    private static List<Entry> parseEntries(Object o) {
+        List<Entry> list = new ArrayList<>();
+        if (o instanceof List) {
+            for (Object item : (List<?>) o) {
+                Entry e = parseEntry(item);
+                if (e.key != null && !e.key.isEmpty()) {
+                    list.add(e);
+                }
+            }
+        }
+        return list;
+    }
+
+    private static Map<String, Long> parseModuleUpdatedAt(Object o) {
+        Map<String, Long> map = new LinkedHashMap<>();
+        if (o instanceof Map) {
+            for (Map.Entry<?, ?> kv : ((Map<?, ?>) o).entrySet()) {
+                if (kv.getKey() instanceof String) {
+                    map.put((String) kv.getKey(), asLong(kv.getValue(), 0L));
+                }
+            }
+        }
+        return map;
+    }
+
+    private static String asString(Object v, String def) {
+        return v instanceof String ? (String) v : def;
+    }
+
+    private static long asLong(Object v, long def) {
+        return v instanceof Number ? ((Number) v).longValue() : def;
+    }
+
+    private static boolean asBoolean(Object v, boolean def) {
+        return v instanceof Boolean ? (Boolean) v : def;
     }
 
     private static boolean writeStore(String userId, Store store) {

@@ -36,10 +36,15 @@
 # ---------- 5. Jackson 持久化状态：类名同样决定泛型签名能否保留（ConfigV2 的
 #            Map<String,ModelFields> 降级后 Jackson 只能造出 LinkedHashMap），
 #            属性名即 JSON 键，故类名 + 构造器 + 访问器都要保留 ----------
+#            0.1939 补：UnsupportedTaskCollector$Store/$Entry 当初漏了这一条，
+#            R8 把字段名改成单字母、List<Entry> 的泛型签名丢了，flush 第二轮
+#            回读时元素是 LinkedHashMap、强转 Entry 抛 ClassCastException。
 -keep class io.github.aw1y2z.sesame.util.Status,
            io.github.aw1y2z.sesame.util.Status$*,
            io.github.aw1y2z.sesame.util.Statistics,
            io.github.aw1y2z.sesame.util.Statistics$*,
+           io.github.aw1y2z.sesame.util.UnsupportedTaskCollector$Store,
+           io.github.aw1y2z.sesame.util.UnsupportedTaskCollector$Entry,
            io.github.aw1y2z.sesame.data.ConfigV2,
            io.github.aw1y2z.sesame.data.ConfigPreload,
            io.github.aw1y2z.sesame.data.AppConfig,
