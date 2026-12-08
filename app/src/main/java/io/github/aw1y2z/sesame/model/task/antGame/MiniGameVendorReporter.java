@@ -1113,7 +1113,7 @@ public final class MiniGameVendorReporter {
      * 无会话时先建会话（enterGame + 首帧）再登录；提交失败清会话，下一轮重建会话再登录；
      * 提交成功复用会话与登录。首轮会话也在这里建（调用方 MiniGameReporter 不再预建）。
      * <p>0.1854③：一次登录、多次提交——登录只做一次，会话复用；提交失败清会话、下次循环重登；
-     * 0.1854④：提交间隔 2100ms（0.1954 由 1200ms 改，XR 实包约 2.1 秒，验证厂商去重假设）；0.1854⑤：失败不立即 break，计次后继续循环，循环结束按 done 数返回，
+     * 0.1854④：提交间隔 1200ms；0.1854⑤：失败不立即 break，计次后继续循环，循环结束按 done 数返回，
      * 调用方按现有 DONE/RETRY/UNABLE 映射。
      */
     public static int report(String appId, String title, String channel, String action, int times,
@@ -1241,9 +1241,7 @@ public final class MiniGameVendorReporter {
                     Log.i(progressMessage);
                 }
                 if (i + 1 < n) {
-                    // 0.1954 验证：XR 实包提交间隔约 2.1 秒，mod 原 1200ms 疑似被厂商去重
-                    // （回成功但不计数，支付宝查不到进度报 400000004）；改到 2100ms 验证
-                    Thread.sleep(2100);
+                    Thread.sleep(1200);
                 }
             }
             // F-2：整单循环结束、且成功数 > 0、且提交失败数 < 2、且中途无登录失败时写当日标记；
