@@ -847,6 +847,14 @@ public final class AccountSwitchConfig {
             copy.accountSwitchAccounts = list;
             copy.autoSlideCaptchaEnabled = autoSlideCaptchaEnabled;
             copy.unlockAccountLimitEnabled = unlockAccountLimitEnabled;
+            // 0.1942：之前漏拷这 6 个字段，read() 读到的永远是默认值
+            //（保活开关永远开、Gitee 库/路径/令牌永远空）；load()/write() 本身都齐全。
+            copy.keepAliveEnabled = keepAliveEnabled;
+            copy.keepAliveWakeAccessibilityEnabled = keepAliveWakeAccessibilityEnabled;
+            copy.keepAliveWakeAlarmEnabled = keepAliveWakeAlarmEnabled;
+            copy.giteeTeamRepo = giteeTeamRepo;
+            copy.giteeTeamPath = giteeTeamPath;
+            copy.giteeTeamToken = giteeTeamToken;
             return copy;
         }
     }

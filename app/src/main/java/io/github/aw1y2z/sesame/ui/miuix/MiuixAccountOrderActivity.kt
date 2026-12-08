@@ -89,7 +89,7 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
             } else {
                 SmallTitle(text = "切号顺序（第 1 个先执行，循环执行）")
                 Text(
-                    text = "行末开关：参与切号；关掉的账号不切过去，一轮里也不算它",
+                    text = "行末开关决定这个账号参不参与切号：关掉的账号不切过去，一轮里也不算它；开关中途改了，下一次切号时生效",
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp)

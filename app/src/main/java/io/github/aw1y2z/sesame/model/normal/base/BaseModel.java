@@ -76,7 +76,7 @@ public class BaseModel extends Model {
     @Getter
     private static final AccountSwitchBooleanModelField accountSwitchEnabled =
             new AccountSwitchBooleanModelField("accountSwitchEnabled", "自动切换登录账号", false)
-                    .setDescription("开启后按下面的顺序循环切换支付宝登录账号；账号列表在模块启动时自动读取");
+                    .setDescription("开启后按下面的顺序循环切换支付宝登录账号，关掉就停在当前账号上不再切号");
     @Getter
     private static final AccountSwitchDryRunModelField accountSwitchDryRun =
             new AccountSwitchDryRunModelField("accountSwitchDryRun", "切号演练模式(只记计划不真切)", false)
@@ -86,30 +86,30 @@ public class BaseModel extends Model {
             new AccountSwitchIntervalModelField("accountSwitchIntervalMinutes",
                     "切号等待间隔(分钟,0任务完成立即切)", 0, 0, 24 * 60,
                     AccountSwitchIntervalModelField.KIND_SWITCH)
-                    .setDescription("当前账号的任务全部跑完后，再等这么久才切到下一个账号");
+                    .setDescription("上一个账号任务跑完后，等多久再切下一个账号，0 就是跑完马上切");
     @Getter
     private static final AccountSwitchIntervalModelField accountSwitchRoundIntervalMinutes =
             new AccountSwitchIntervalModelField("accountSwitchRoundIntervalMinutes",
                     "切号轮次间隔(分钟,0不等待)", 0, 0, 24 * 60,
                     AccountSwitchIntervalModelField.KIND_ROUND)
-                    .setDescription("所有账号轮完一圈后，等待这么久才开始下一轮");
+                    .setDescription("一轮跑完回到常态账号后，等多久再开始下一轮，0 就是轮完马上开始下一轮，等待期间常态账号照常跑自己的任务");
     @Getter
     private static final AccountSwitchDailyRoundLimitModelField accountSwitchDailyRoundLimit =
             new AccountSwitchDailyRoundLimitModelField("accountSwitchDailyRoundLimit",
                     "全天切号轮次上限(轮/天,0不限)", 0, 0, AccountSwitchConfig.MAX_DAILY_ROUND_LIMIT)
-                    .setDescription("一天内最多完成多少轮切号，到上限后停在轮收尾账号上等到午夜 00:00 再开始下一轮；定时切号照常执行（定时那一轮也计入上限）");
+                    .setDescription("一天最多切几轮，0 就是不限；到了上限就停在这一轮最后的账号上等到午夜恢复，定时切号照常执行、定时那一轮也算进上限");
     @Getter
     private static final AccountSwitchListModelField accountSwitchAccounts =
             new AccountSwitchListModelField("accountSwitchAccounts", "账号切换顺序列表", new ArrayList<>())
-                    .setDescription("点击进入可上下移动调整切号顺序");
+                    .setDescription("点进去排切号顺序，从上往下一个一个切、切完一圈再从头开始；行末的开关可以单独停掉某个账号");
     @Getter
     private static final AccountSwitchFinalAccountModelField accountSwitchFinalAccountUid =
             new AccountSwitchFinalAccountModelField("accountSwitchFinalAccountUid", "常态保持账号(轮完切入)")
-                    .setDescription("一轮账号轮完后切到该账号，等待「切号轮次间隔」再开始下一轮；不选则回到列表第一个账号");
+                    .setDescription("一轮切完后回到这个账号，等「切号轮次间隔」再开始下一轮，不选就回到列表第一个账号；这个账号关掉切号开关时，改由列表里第一个能切的账号收尾");
     @Getter
     private static final AccountSwitchTimesModelField accountSwitchScheduleTimes =
             new AccountSwitchTimesModelField("accountSwitchScheduleTimes", "切换账号定时执行(如0800,2000)", new ArrayList<>())
-                    .setDescription("到点后立即终止当前账号任务，20 秒后切到常态保持账号执行一轮；支持 HH、HHmm、HHmmss，逗号分隔");
+                    .setDescription("每天到固定时间就停掉当前账号的任务，20 秒后切回常态账号跑一轮，就算全天轮次上限到了也照常执行；时间写 0800、2000 这样，多个用逗号隔开");
     // Kotlin 看不到 Lombok 生成的静态 getter（Kotlin 编译器读的是未经 Lombok 处理的源码），
     // 专页（MiuixAccountSwitchActivity）要拿这 7 个字段对象，显式手写一遍；
     // Lombok 见到已存在同名方法会跳过生成，不会重复。
