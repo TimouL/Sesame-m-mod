@@ -536,6 +536,17 @@ public class AntOrchard extends ModelTask {
                 orchardListTask();
             }
 
+            // 0.1953：金蛋（Da）与乐园（Ea）——XR ra [14] 顺序：za → Da → Ea。
+            // Da：queryGameCenter 查机会 → mb 玩游戏赚机会（赚不满老路农场上车车补足）
+            // → 重查 → smashedGoldenEgg 砸蛋；Ea：乐园领奖（含砸金蛋10次 +3000g）。
+            // 之前在 checkOrchardOpen 里、主清单之前跑是顺序倒置；现移到主清单之后、
+            // Fa/Ga/Ha 之前。兜底保持老路，不改文字秀。开关仍是 drawGameCenterAward。
+            if (drawGameCenterAward.getValue()) {
+                earnGoldenEggChancesAndSmash(orchardIndexRespThisRound == null ? null
+                        : orchardIndexRespThisRound.optJSONObject("goldenEggInfo"));
+                queryOptionalPlay();
+            }
+
             // 0.1882 P2-4：Ga/Ha/Fa 三入口（主清单外的独有任务，午夜抓包证实）——
             // Fa 懒加载清单（营销弹窗任务走 U）、Ga 快递/配送入口（走 kb）、Ha 信息流（走 kb）。
             // 与主清单共用 orchardListTask 开关（同属农场任务执行），无新增开关。
@@ -1618,11 +1629,9 @@ public class AntOrchard extends ModelTask {
             // 调 adtask task.finish（ra 顺序第 3 步，在拉主清单之前）。
             orchardAdTaskFinish(jo);
 
-            // 处理金蛋（XR Da [73]：queryGameCenter → mb 玩游戏赚机会 → smashedGoldenEgg；0.1898）
-            if (drawGameCenterAward.getValue()) {
-                earnGoldenEggChancesAndSmash(jo.optJSONObject("goldenEggInfo"));
-                queryOptionalPlay();
-            }
+            // 0.1953：金蛋（Da）与乐园（Ea）已移出 checkOrchardOpen，改到 run() 里主清单
+            // 之后跑（XR ra [14] 顺序：za → Da → Ea；之前在清单之前跑是顺序倒置）。
+            // 兜底保持老路（农场上车车），不改文字秀。
             // 0.1916 P0-9：回访奖励不在这里调——XR 的 jb 只在 za（主清单）内调，
             // 门控参数 signTaskInfo.currentSignItem 只能从清单响应取；见 orchardListTask()。
 
@@ -2074,7 +2083,12 @@ public class AntOrchard extends ModelTask {
             }
             JSONObject joReceived = new JSONObject(resp);
             if (!MessageUtil.checkSuccess(TAG, joReceived)) {
-                Log.farm("农场乐园[" + title + "]领奖响应异常，下遍重查");
+                // 0.1953：领奖响应异常改首遍记（每轮每任务只记一次，治 84 次刷屏），
+                // 并带服务端码/描述，下次失败直接看得到根因线索；判定不动（仍不算成功）。
+                logFarmOncePerRound("claimfail:" + title,
+                        "农场乐园[" + title + "]领奖响应异常#code=" + joReceived.optString("resultCode", "")
+                                + "#desc=" + joReceived.optString("resultDesc", "")
+                                + "#memo=" + joReceived.optString("memo", "") + "，下遍重查");
                 return true;
             }
             if (awardCount > 0) {
@@ -3399,11 +3413,15 @@ public class AntOrchard extends ModelTask {
                 String use20 = spreadUsed20ThisRound ? "20倍已用" : "20倍未用";
                 String tree = (spreadLastStageLevel >= 0 && spreadLastStagePercent >= 0)
                         ? "|树" + spreadLastStageLevel + "级" + spreadLastStagePercent + "%" : "";
+                // 0.1953：汇总行补“用肥量”——本次施肥次数 × 单次成本（g）。
+                String usedGrams = (spreadWateringCost > 0)
+                        ? "|用肥" + (spreadUsedThisRound * spreadWateringCost) + "g"
+                        : "";
                 if (spreadShortageThisRound) {
                     String remain = (spreadHappyPoint >= 0 && spreadWateringCost > 0)
                             ? "|剩余肥料" + spreadHappyPoint + "g/单次" + spreadWateringCost + "g" : "";
                     Log.farm("农场施肥⏭️肥料不足提前结束[配置" + target + "|已施" + spreadUsedThisRound
-                            + "|" + use20 + remain + tree + "]");
+                            + "次" + usedGrams + "|" + use20 + remain + tree + "]");
                 } else {
                     // 剩 N 次：重拉 orchardIndex 取服务端 wateringLeftTimes（到 0 封顶）；
                     // 失败时按配置-已用估算。
@@ -3420,7 +3438,7 @@ public class AntOrchard extends ModelTask {
                         leftTimes = Math.max(0, target - spreadUsedThisRound);
                     }
                     Log.farm("农场施肥✅本轮完成[配置" + target + "|实际" + spreadUsedThisRound
-                            + "|" + use20 + "|肥料充足" + tree + "|剩" + leftTimes + "次]");
+                            + "次" + usedGrams + "|" + use20 + "|肥料充足" + tree + "|剩" + leftTimes + "次]");
                 }
             }
         } catch (Throwable t) {
@@ -3754,6 +3772,23 @@ public class AntOrchard extends ModelTask {
         Log.farm("农场施肥💩20次道具不可用，改用普通批次");
     }
 
+    /**
+     * 0.1953（用户 2026-12-08 17:56 定）：20 次失败后，跟兑换失败一样——
+     * 在 tb 上重决策到普通批次（5 或 1）再试一次，不直接回 INTERFACE_FAILED 切 ap 单次。
+     * 调用前已置 item20Disabled（Ua 已假），所以重决策永不回 20；防御性兜底仍保留。
+     * 返回重决策的次数；调用方用该次数调一次 wateringMtop。
+     */
+    private int redecideSpreadCountAfter20() {
+        int retryCount = decideSpreadCount("tb", false, spreadLeftTimesThisTime,
+                isWateringCount20(), spreadHappyPoint, spreadWateringCost);
+        if (retryCount == SPREAD_COUNT_20) {
+            retryCount = 1; // 防御：重决策不应再回 20（Ua 已假）
+        }
+        spreadCount20ThisTime = false;
+        spreadUseBatchThisTime = (retryCount == BATCH_SPREAD_SIZE);
+        return retryCount;
+    }
+
     /** 0.1917 P0-10：20 次道具是否不可用（XR A['tb'].item20Disabled；会话级内存，不进 TaskRecord，不每轮重置，收获时随统计表清空）。 */
     private static boolean isItem20Disabled() {
         return spreadStatsFor("tb").item20Disabled;
@@ -3780,6 +3815,8 @@ public class AntOrchard extends ModelTask {
                 // 再用 wateringMtopWithItem(itemId) 一次浇 20 次；Qa 失败或响应无数据时
                 // 按 XR va 置 item20Disabled、改用普通批次（返回 INTERFACE_FAILED 换 ap 单次）。
                 String mtopResp;
+                // 0.1953：20 倍本次用的 itemId，失败诊断行里带上（看是哪个道具被拒）。
+                String itemIdForLog = "";
                 if (count == 20) {
                     String itemId = exchangeWateringTimes20();
                     if (itemId == null) {
@@ -3790,16 +3827,10 @@ public class AntOrchard extends ModelTask {
                         // 用重决策的次数继续走 tb wateringMtop，不换接口、不返回 FAILED。
                         // probe 传 false：这是同一次浇水的重决策，不是新的采样探针。
                         markItem20Disabled();
-                        int retryCount = decideSpreadCount("tb", false, spreadLeftTimesThisTime,
-                                isWateringCount20(), spreadHappyPoint, spreadWateringCost);
-                        if (retryCount == SPREAD_COUNT_20) {
-                            retryCount = 1; // 防御：重决策不应再回 20（Ua 已假）
-                        }
-                        count = retryCount;
-                        spreadCount20ThisTime = false;
-                        spreadUseBatchThisTime = (count == BATCH_SPREAD_SIZE);
+                        count = redecideSpreadCountAfter20();
                         mtopResp = AntOrchardRpcCall.wateringMtop(count);
                     } else {
+                        itemIdForLog = itemId;
                         mtopResp = AntOrchardRpcCall.wateringMtopWithItem(itemId);
                     }
                 } else {
@@ -3807,41 +3838,91 @@ public class AntOrchard extends ModelTask {
                     // 无响应/解析失败/明确失败 → 本轮停用 tb（调用方换 ap）。
                     mtopResp = AntOrchardRpcCall.wateringMtop(count);
                 }
-                if (mtopResp == null || mtopResp.isEmpty()) {
-                    if (count == 20) {
-                        markItem20Disabled();
+                // 0.1953（用户 2026-12-08 17:56 定）：20 次浇水失败后，跟兑换失败一样——
+                // 在 tb 上重决策到普通批次再试一次，不直接回 INTERFACE_FAILED 切 ap 单次。
+                // 重试只发生一次（重决策的次数永不为 20）；重试的响应重新走下面的校验。
+                boolean retried20 = false;
+                JSONObject data = null;
+                JSONObject tbStage = null;
+                while (true) {
+                    if (mtopResp == null || mtopResp.isEmpty()) {
+                        if (count == 20) {
+                            markItem20Disabled();
+                            // 0.1953：20 倍浇水无响应时记原因，方便定位是网络/桥问题还是服务端拒。
+                            Log.farm("农场施肥💩20次浇水无响应#itemId=" + itemIdForLog);
+                            if (!retried20) {
+                                retried20 = true;
+                                count = redecideSpreadCountAfter20();
+                                itemIdForLog = "";
+                                mtopResp = AntOrchardRpcCall.wateringMtop(count);
+                                continue;
+                            }
+                        }
+                        Log.record("农场施肥⏭️[tb]无响应");
+                        return SPREAD_INTERFACE_FAILED;
                     }
-                    Log.record("农场施肥⏭️[tb]无响应");
-                    return SPREAD_INTERFACE_FAILED;
-                }
-                JSONObject data = AntOrchardRpcCall.parseMtopData(mtopResp);
-                if (data == null) {
-                    if (count == 20) {
-                        markItem20Disabled();
+                    data = AntOrchardRpcCall.parseMtopData(mtopResp);
+                    if (data == null) {
+                        if (count == 20) {
+                            markItem20Disabled();
+                            Log.farm("农场施肥💩20次浇水响应解析失败#itemId=" + itemIdForLog);
+                            if (!retried20) {
+                                retried20 = true;
+                                count = redecideSpreadCountAfter20();
+                                itemIdForLog = "";
+                                mtopResp = AntOrchardRpcCall.wateringMtop(count);
+                                continue;
+                            }
+                        }
+                        Log.record("农场施肥⏭️[tb]响应解析失败");
+                        return SPREAD_INTERFACE_FAILED;
                     }
-                    Log.record("农场施肥⏭️[tb]响应解析失败");
-                    return SPREAD_INTERFACE_FAILED;
-                }
-                if (data.has("success") && !data.optBoolean("success", true)) {
-                    if (count == 20) {
-                        markItem20Disabled();
+                    if (data.has("success") && !data.optBoolean("success", true)) {
+                        if (count == 20) {
+                            markItem20Disabled();
+                            // 0.1953：20 倍被服务端拒时记码/描述，下次就知道是道具问题还是次数问题。
+                            Log.farm("农场施肥💩20次浇水被拒#itemId=" + itemIdForLog
+                                    + "#code=" + data.optString("resultCode", "")
+                                    + "#desc=" + data.optString("resultDesc", "")
+                                    + "#memo=" + data.optString("memo", ""));
+                            if (!retried20) {
+                                retried20 = true;
+                                count = redecideSpreadCountAfter20();
+                                itemIdForLog = "";
+                                mtopResp = AntOrchardRpcCall.wateringMtop(count);
+                                continue;
+                            }
+                        }
+                        Log.record("农场施肥⏭️[tb]被拒");
+                        return SPREAD_INTERFACE_FAILED;
                     }
-                    Log.record("农场施肥⏭️[tb]被拒");
-                    return SPREAD_INTERFACE_FAILED;
+                    tbStage = data.optJSONObject("currentStage");
+                    if (tbStage == null && count == 20) {
+                        // XR va：20 次调用无 currentStage 即道具不可用，改用普通批次。
+                        // 0.1953：记一行带 itemId 和服务端码，下次就知道是道具本身被拒还是响应缺字段。
+                        markItem20Disabled();
+                        Log.farm("农场施肥💩20次浇水无阶段信息#itemId=" + itemIdForLog
+                                + "#code=" + data.optString("resultCode", "")
+                                + "#desc=" + data.optString("resultDesc", ""));
+                        if (!retried20) {
+                            retried20 = true;
+                            count = redecideSpreadCountAfter20();
+                            itemIdForLog = "";
+                            mtopResp = AntOrchardRpcCall.wateringMtop(count);
+                            continue;
+                        }
+                        return SPREAD_INTERFACE_FAILED;
+                    }
+                    break;
                 }
                 // totalValue / 阶段信息若在响应里，取来做低增益判定与日志；没有则跳过（不猜）。
                 // canExchange 读不到：lastSpreadCanExchange 保持上次 ap 值
                 //（浇后复查用；纯 tb 轮次可能漏一次收获判定，下一轮 ap 会补上）。
                 newTotalValue = spreadTotalValueFrom(data);
                 happyPoint = data.optInt("leftHappyPoint", -1);
-                JSONObject tbStage = data.optJSONObject("currentStage");
                 if (tbStage != null) {
                     spreadLastStageLevel = tbStage.optInt("stageLevel", spreadLastStageLevel);
                     spreadLastStagePercent = tbStage.optInt("currentLevelProgressPercentage", spreadLastStagePercent);
-                } else if (count == 20) {
-                    // XR va：20 次调用无 currentStage 即道具不可用，改用普通批次。
-                    markItem20Disabled();
-                    return SPREAD_INTERFACE_FAILED;
                 }
             } else {
                 String wua = getWua();
