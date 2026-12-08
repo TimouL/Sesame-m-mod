@@ -262,14 +262,15 @@ private fun orchardTeamModeSummary(): String? {
 }
 
 /**
- * 0.1944：活动肥料当日得肥摘要（500/1000 各显示各档；无收集时「今天暂无」）。
- * 面额按字段编码取（activityFertilizer=500，activityFertilizer1000=1000），
- * 次数读 ActivityFertilizerDailyStats（收集器成功时记的当日累计，按账号分）。
+ * 0.1956：活动肥料当日得肥摘要（500/1000 合并为一个开关后，合计显示）。
+ * 500 和 1000 的次数/克数加在一起；无收集时「今天暂无」。
  */
 private fun fertilizerStatsSummary(userId: String?, fieldCode: String): String {
-    val denom = if (fieldCode == "activityFertilizer") 500 else 1000
-    val count = ActivityFertilizerDailyStats.getCountToday(userId, denom)
-    return if (count > 0) "今天已得 ${count} 次，共 ${count * denom}g" else "今天暂无"
+    val count500 = ActivityFertilizerDailyStats.getCountToday(userId, 500)
+    val count1000 = ActivityFertilizerDailyStats.getCountToday(userId, 1000)
+    val totalCount = count500 + count1000
+    val totalGrams = count500 * 500 + count1000 * 1000
+    return if (totalCount > 0) "今天已得 ${totalCount} 次，共 ${totalGrams}g（500g×${count500}，1000g×${count1000}）" else "今天暂无"
 }
 
 /**
@@ -835,8 +836,8 @@ private fun GroupFieldRow(
                         }
                     }
                 }
-                // 0.1944：活动肥料 500/1000 开关带当日得肥摘要（各显示各档），读统计文件，每 3 秒刷新
-                val isFertilizerStatsRow = field.code == "activityFertilizer" || field.code == "activityFertilizer1000"
+                // 0.1956：活动肥料开关带当日得肥摘要（500/1000 已合并为一个开关，合计显示），读统计文件，每 3 秒刷新
+                val isFertilizerStatsRow = field.code == "activityFertilizer"
                 var fertilizerSummary by remember(field.code) {
                     mutableStateOf(if (isFertilizerStatsRow) fertilizerStatsSummary(userId, field.code) else null)
                 }

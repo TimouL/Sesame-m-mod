@@ -73,7 +73,6 @@ public class AntOrchard extends ModelTask {
     private SelectModelField orchardSpreadManureSceneList;
     private IntegerModelField orchardSpreadManureCount;
     private BooleanModelField activityFertilizer;
-    private BooleanModelField activityFertilizer1000;
     private BooleanModelField activityFertilizerExpand;
 
     // 0.1909：单开关 orchardAutoPlant 替代 orchardHarvest + orchardPlantNew（已删）。
@@ -407,8 +406,7 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(orchardSpreadManureCount = new IntegerModelField("orchardSpreadManureCount", "农场施肥 | 每日次数", 3, 1, MAIN_SPREAD_BURST_LIMIT)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("目标次数（上限 204）：设 200 时实际到 204（先单次采样、再 5 次批量，剩 1 次仍浇 5 次）；设 201–204 时剩最后 1 次且肥料够 20 次的量会走 20 倍道具施肥（XR Qa 兑换 watering_times_20，一次浇 20 次）到 219；背包无道具或兑换失败时自动改回普通批次（199+5=204）。批量全自动，与「一键施肥5次」开关无关。"));
-        modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "500", true));
-        modelFields.addField(activityFertilizer1000 = new BooleanModelField("activityFertilizer1000", "1000", true));
+        modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "活动肥料", true));
         modelFields.addField(activityFertilizerExpand = new BooleanModelField("activityFertilizerExpand", "丰收扩展", true));
         // 0.1909 单开关“自动种树”替代 orchardHarvest + orchardPlantNew（0.1908 删）。
         // 开时每轮按顺序：有树可收获 → 先收（sa）再种（Ya）；没树 → 直接种（Ya）；
@@ -586,19 +584,10 @@ public class AntOrchard extends ModelTask {
                 AntOrchardGameStayTask.execute();
             }
 
-            // 0.1902 P0-2：Ca [67] taskInfo 分支——广告清单里的任务型广告当场做掉
-            // （XR ra 顺序里 Ca 在 xlight 拿卡之前；mod 的 Ca 任务分支与
-            // xlightFertilizerUnified 各自独立，0.1927 起两方法合并为统一执行器；
-            // 与主清单同一 orchardListTask 开关，无新增开关）。
-            if (orchardListTask.getValue()) {
-                executeXlightTaskInfoTasks();
-            }
-
-            // 活动肥料（500/1000 任务）：0.1927 起统一 Ca 形执行器——refinedOperation
-            // 返回的所有无 taskInfo 广告各试一次，按面额 finish 回来的卡；XR 的 Ca
-            // 是单一执行器、无按家族分的开关，mod 的 500/1000 两个开关现为联合门控
-            //（任一开即跑、都关才跳过）。
-            if (activityFertilizer.getValue() || activityFertilizer1000.getValue()) {
+            // 活动肥料（500/1000 任务）：0.1956 起 Ca [67] 形状统一执行器——每轮只拉一次
+            // refinedOperation 清单，两分支同一批处理，有新处理才重拉；XR 的 Ca 是单一执行器，
+            // mod 的 500/1000 两开关已合并为一个（0.1956，2026-12-08 21:00 定）。
+            if (activityFertilizer.getValue()) {
                 xlightFertilizerUnified();
             }
 
@@ -690,96 +679,170 @@ public class AntOrchard extends ModelTask {
                 + (repeatErrors > 0 ? "#重复报错" + repeatErrors : ""));
     }
 
-    /**
-     * 活动肥料（500/1000 任务）：统一 Ca 形执行器，xlight facade + interaction.finish，纯 RPC，无 UI。
-     * <p>0.1927（D4，去家族过滤）：XR 的 Ca [67] 对 refinedOperation 返回的每条无 taskInfo
-     * 广告都取 spaceCodeFeeds 调 lb，spaceCode 无关；mod 原来的两方法只认 70000 / SFLBQFDC
-     * 两个家族、其余全部跳过，且清单外直调家族 spaceCode 兜底（mod 自加，XR 的 Ca 只遍历
-     * 清单里的广告）。本方法一次拉清单（3 actionId × 2 迭代 = 6 次 refinedOperation，
-     * 与 XR 一轮 6 次一致），对所有无 taskInfo 广告各试一次，按面额 finish 回来的卡。
+        /**
+     * 活动肥料（500/1000 任务）：XR Ca [67] 形状的统一执行器，xlight facade + interaction.finish，纯 RPC，无 UI。
+     * <p>0.1956：按 Ca [67] 直译（JS 转 Java，不自创）：
+     * 每个 actionId 最多 2 轮；每轮只拉一次 refinedOperation 清单，两分支同一批处理，
+     * 边扫边执行；只有本轮处理了新条目（hasNew）才重拉，否则停。
+     * <ul>
+     * <li>有 taskInfo：H [115] 解析任务，取 taskId，本轮没处理过就调 U(task, false)
+     * （finishOrchardTaskInner，不走内联领奖）；成功记进本轮已处理集合 + hasNew = 真。</li>
+     * <li>没 taskInfo：jumpUrl 里抠 spaceCodeFeeds（urlParamDeep），存在且不在今天失败
+     * 清单里就调 lb(K, "", K)（xlightProcessAd：场景码空、任务类型即编号本身）；
+     * lb 尝试了（调前未 verifiedToday）就 hasNew = 真；lb 被去重则不置（xlightProcessAd
+     * 内部已把编号记进 Ca 级失败清单）。</li>
+     * <li>收尾：失败清单由 isXlightFailed / markXlightFailed 按天存（XR Ca 的 TaskRecord
+     * description），Status 按自然日清，无需另存。</li>
+     * </ul>
      * <p>finish 参数只映射、不决定试不试：70000 家族用实证过的 (BABA_FARM_TASK, "70000")；
-     * 其余用 XR lb(K, "", K) 的形状（sceneCode 空、taskType 即 spaceCode 本身），
-     * SFLBQFDC 的实证值正是这一形状。
-     * <p>计数口径（0.1927 变化 3）：成功只计 grams &gt; 0 的广告；grams == 0（已做过或无卡）
+     * 其余用 XR lb(K, "", K) 的形状（sceneCode 空、taskType 即 spaceCode 本身）。
+     * <p>计数口径：成功只计 grams &gt; 0 的广告；grams == 0（已做过或无卡）
      * 既不算成功也不算失败。
      * 日志：每轮只打一条汇总（本轮广告 N 条，成功 S 条，失败 F 条）+ 有克数时一条得奖行，
      * 中间过程不逐会话打。
      */
     private void xlightFertilizerUnified() {
-        // 0.1927：500/1000 两方法合并。单广告位去重由 xlightProcessAd 里的
-        // "xlight::"+spaceCode 守卫负责（XR lb 的 hasToday）；Ca 级失败列表
-        // 由 isXlightFailed / markXlightFailed 管（XR Ca 的 description）。
         final LinkedHashMap<Integer, Integer> denomCount = new LinkedHashMap<>();
         String stopReason = null;
-        // 0.1892：广告计数（修完要能说清一轮里 facade 调了几次、每条广告
-        // 什么结果、为什么停）。adsTried = 调过 xlightProcessAd 的条数；
-        // adsFailed = 返回 -1/-2 的条数；adsSucceeded = 真正 finish 到卡
-        // （grams > 0）的条数。放 try 外，汇总日志在 try 外也要用。
         int adsTried = 0;
         int adsSucceeded = 0;
         int adsFailed = 0;
         try {
-            List<String[]> ads = new ArrayList<>();
             for (String actionId : XLIGHT_REFINED_ACTION_IDS) {
-                ads.addAll(xlightAdsViaRefinedOperation(actionId));
-            }
-            Set<String> tried = new HashSet<>();
-            for (String[] ad : ads) {
-                String spaceCode = ad[0];
-                String pageUrl = ad[1];
-                if (spaceCode == null || spaceCode.isEmpty() || !tried.add(spaceCode)) {
-                    continue;
-                }
-                // 0.1892 D1：Ca 级失败列表（XR Ca 的 !f.includes(K)）——
-                // 今天已失败过的 spaceCode 整段跳过，连 facade 都不调。
-                // 0.1944 D 类：今天首轮记 1 次，之后静默（Status 每日标记，按账号）。
-                if (TaskAlternative.isXlightFailed(spaceCode)) {
-                    logFarmOncePerDay("LOG_CA_SKIP_" + spaceCode,
-                            "活动肥料⏭️" + spaceCode + " Ca 级失败列表已记，今天跳过");
-                    continue;
-                }
-                // 0.1927：finish 参数按广告映射。70000 家族用实证过的
-                // (BABA_FARM_TASK, "70000")；其余用 XR lb(K, "", K) 的形状。
-                final String finishSceneCode = spaceCode.contains("70000")
-                        ? XLIGHT_SCENE_CODE_70000 : "";
-                final String finishTaskType = spaceCode.contains("70000")
-                        ? XLIGHT_TASK_TYPE_70000 : spaceCode;
-                XlightAdHandler handler = result -> {
-                    int grams = 0;
-                    for (JSONObject card : result.cards) {
-                        int rewardNumber = card.optInt("rewardNumber", 0);
-                        if (rewardNumber <= 0) {
-                            continue; // 非肥料卡不 finish
-                        }
-                        if (!finishXlightCard(card, result.playingBizId, finishSceneCode, finishTaskType, true)) {
-                            return -2; // finish 失败，停本条广告
-                        }
-                        grams += rewardNumber;
-                        denomCount.merge(rewardNumber, 1, Integer::sum);
+                // Ca [67]：每个 actionId 最多 2 轮；每轮拉一次清单，立即处理，有新处理才重拉。
+                for (int iter = 0; iter < 2; iter++) {
+                    String res = AntOrchardRpcCall.refinedOperation(actionId);
+                    if (res == null || res.isEmpty()) {
+                        break;
                     }
-                    return grams == 0 ? -1 : grams; // 一张都没 finish 到 → -1
-                };
-                adsTried++;
-                int grams = xlightProcessAd(spaceCode, pageUrl, handler);
-                if (grams > 0) {
-                    adsSucceeded++;
-                } else if (grams == -1) {
-                    stopReason = "本轮无匹配卡";
-                    adsFailed++;
-                    // 0.1892 D2：XR 的 Ca 是单条广告失败只记 description 并
-                    // continue 下一条（只有整轮迭代什么都没成功才停）；旧的
-                    // break 会丢掉后面有卡的广告。
-                    continue;
-                } else if (grams == -2) {
-                    stopReason = "finish 失败";
-                    adsFailed++;
-                    continue;
+                    JSONObject jo = new JSONObject(res);
+                    JSONArray contentList = jo.optJSONArray("contentList");
+                    if (contentList == null) {
+                        JSONObject data = jo.optJSONObject("data");
+                        if (data != null) {
+                            contentList = data.optJSONArray("contentList");
+                        }
+                    }
+                    if (contentList == null || contentList.length() == 0) {
+                        break;
+                    }
+                    boolean hasNew = false;
+                    Set<String> processedTaskIds = new HashSet<>();
+                    for (int i = 0; i < contentList.length(); i++) {
+                        JSONObject item = contentList.optJSONObject(i);
+                        if (item == null) {
+                            continue;
+                        }
+                        JSONObject bizExtInfo = item.optJSONObject("bizExtInfo");
+                        if (bizExtInfo == null) {
+                            String bizExtStr = item.optString("bizExtInfo", "");
+                            if (!bizExtStr.isEmpty()) {
+                                try {
+                                    bizExtInfo = new JSONObject(bizExtStr);
+                                } catch (Throwable ignored) {
+                                    continue;
+                                }
+                            }
+                        }
+                        if (bizExtInfo == null) {
+                            continue;
+                        }
+                        if (bizExtInfo.has("taskInfo")) {
+                            // Ca taskInfo 分支：H [115] 解析任务，U(task, false)。
+                            JSONObject task = parseXlightTaskInfo(bizExtInfo);
+                            if (task == null) {
+                                continue;
+                            }
+                            String taskId = task.optString("taskId", "");
+                            if (taskId.isEmpty() || processedTaskIds.contains(taskId)) {
+                                continue;
+                            }
+                            String title = resolveXlightTaskTitle(task);
+                            if (AntOrchardTaskList.getValue().contains(title)) {
+                                Log.farm("肥料任务⏭️跳过[" + title + "]#黑名单任务，Ca taskInfo 分支不做");
+                                continue;
+                            }
+                            roundTasks++;
+                            boolean ok = finishOrchardTaskInner(task, title, taskId);
+                            pendingVerifyTasks.remove(taskId);
+                            gameReportedThisRound.remove(taskId);
+                            if (ok) {
+                                processedTaskIds.add(taskId);
+                                hasNew = true;
+                                int awardCount = task.has("confAwardCount")
+                                        ? task.optInt("confAwardCount", 0) : task.optInt("awardCount", 0);
+                                TaskAlternative.markVerifiedToday(taskId);
+                                if (awardCount > 0) {
+                                    Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "g");
+                                    roundManure += awardCount;
+                                } else {
+                                    JSONObject tdc = task.optJSONObject("taskDisplayConfig");
+                                    String desc = tdc != null ? tdc.optString("desc", "") : "";
+                                    Log.farm("肥料任务🎖️完成[" + title + desc + "]");
+                                }
+                                roundSuccess++;
+                            }
+                        } else {
+                            // Ca 广告分支：取 spaceCodeFeeds，调 lb(K, "", K)。
+                            String jumpUrl = bizExtInfo.optString("jumpUrl", "");
+                            if (jumpUrl.isEmpty()) {
+                                continue;
+                            }
+                            String spaceCode = HandleTaskCall.urlParamDeep(jumpUrl, "spaceCodeFeeds");
+                            if (spaceCode == null || spaceCode.isEmpty()) {
+                                continue;
+                            }
+                            // Ca 级失败列表（XR Ca 的 !f.includes(K)）。
+                            // 0.1944 D 类：今天首轮记 1 次，之后静默（Status 每日标记，按账号）。
+                            if (TaskAlternative.isXlightFailed(spaceCode)) {
+                                logFarmOncePerDay("LOG_CA_SKIP_" + spaceCode,
+                                        "活动肥料⏭️" + spaceCode + " Ca 级失败列表已记，今天跳过");
+                                continue;
+                            }
+                            final String finishSceneCode = spaceCode.contains("70000")
+                                    ? XLIGHT_SCENE_CODE_70000 : "";
+                            final String finishTaskType = spaceCode.contains("70000")
+                                    ? XLIGHT_TASK_TYPE_70000 : spaceCode;
+                            XlightAdHandler handler = result -> {
+                                int grams = 0;
+                                for (JSONObject card : result.cards) {
+                                    int rewardNumber = card.optInt("rewardNumber", 0);
+                                    if (rewardNumber <= 0) {
+                                        continue; // 非肥料卡不 finish
+                                    }
+                                    if (!finishXlightCard(card, result.playingBizId, finishSceneCode, finishTaskType, true)) {
+                                        return -2; // finish 失败，停本条广告
+                                    }
+                                    grams += rewardNumber;
+                                    denomCount.merge(rewardNumber, 1, Integer::sum);
+                                }
+                                return grams == 0 ? -1 : grams; // 一张都没 finish 到 → -1
+                            };
+                            // lb 语义：已处理（verifiedToday）返回 false；否则尝试后返回 true。
+                            boolean wasVerifiedBefore = TaskAlternative.verifiedToday("xlight::" + spaceCode);
+                            adsTried++;
+                            int grams = xlightProcessAd(spaceCode, jumpUrl, handler);
+                            if (!wasVerifiedBefore) {
+                                hasNew = true;
+                            }
+                            if (grams > 0) {
+                                adsSucceeded++;
+                            } else if (grams == -1) {
+                                stopReason = "本轮无匹配卡";
+                                adsFailed++;
+                            } else if (grams == -2) {
+                                stopReason = "finish 失败";
+                                adsFailed++;
+                            }
+                            // grams == 0：今天已做过或无卡，不算成功也不算失败。
+                            TimeUtil.sleep(1000);
+                        }
+                    }
+                    if (!hasNew) {
+                        break;
+                    }
                 }
-                // grams == 0：今天已做过或无卡，不算成功也不算失败（0.1927）。
-                TimeUtil.sleep(1000);
             }
-            // 0.1927：删清单外直调家族 spaceCode 的 fallback（mod 自加；
-            // XR 的 Ca 只遍历清单里的广告，且它产出克数无实证）。
         } catch (Throwable t) {
             Log.err(TAG, "xlightFertilizerUnified err:", t);
         }
@@ -787,8 +850,7 @@ public class AntOrchard extends ModelTask {
         for (Map.Entry<Integer, Integer> e : denomCount.entrySet()) {
             totalGrams += e.getKey() * e.getValue();
         }
-        // 0.1927：汇总里“成功”只计真正 finish 到卡的（grams > 0）；
-        // early-return 0 不算成功（02:32 轮 0 克报“成功 1 条”是错的）。
+        // 汇总里“成功”只计真正 finish 到卡的（grams > 0）。
         // 0.1944：0 广告时不打汇总行（0 条无信息），与丰收扩展行合并省 1–2 行/空轮。
         if (adsTried > 0) {
             Log.farm("活动肥料📊本轮广告 " + adsTried + " 条，成功 " + adsSucceeded + " 条，失败 " + adsFailed + " 条");
@@ -820,155 +882,35 @@ public class AntOrchard extends ModelTask {
         // Ca 级失败列表仍由 isXlightFailed / markXlightFailed 管。
     }
 
+    /**
+     * H [115] 式解析 taskInfo：字符串 → JSON.parse，非字符串原样，空值/解析失败返回 null。
+     * （原 xlightTaskInfoViaRefinedOperation 里的解析逻辑，Ca 直译后只做解析，不拉清单。）
+     */
+    private static JSONObject parseXlightTaskInfo(JSONObject bizExtInfo) {
+        Object taskInfo = bizExtInfo.opt("taskInfo");
+        if (taskInfo instanceof JSONObject) {
+            return (JSONObject) taskInfo;
+        }
+        if (taskInfo instanceof String) {
+            String s = ((String) taskInfo).trim();
+            if (!s.isEmpty()) {
+                try {
+                    return new JSONObject(s);
+                } catch (Throwable ignored) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+
     /** 单广告的卡片处理：对一次 facade 返回做 finish。返回领到的克数；-1 无匹配卡，-2 finish 失败（均停本家族）。 */
     private interface XlightAdHandler {
         int finish(XlightRpcCall.FacadeResult result);
     }
 
-    /**
-     * 0.1888：XR Ca [67] 的 refinedOperation 取广告清单。
-     * 每个 actionId 最多 2 次迭代；响应 contentList[].bizExtInfo：有 taskInfo 的是
-     * 任务型广告（跳过），无 taskInfo 的取 jumpUrl 里的 spaceCodeFeeds。
-     * 返回去重后的 (spaceCode, jumpUrl) 对。
-     */
-    private List<String[]> xlightAdsViaRefinedOperation(String actionId) {
-        List<String[]> ads = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        try {
-            for (int iter = 0; iter < 2; iter++) {
-                String res = AntOrchardRpcCall.refinedOperation(actionId);
-                if (res == null || res.isEmpty()) {
-                    break;
-                }
-                JSONObject jo = new JSONObject(res);
-                JSONArray contentList = jo.optJSONArray("contentList");
-                if (contentList == null) {
-                    JSONObject data = jo.optJSONObject("data");
-                    if (data != null) {
-                        contentList = data.optJSONArray("contentList");
-                    }
-                }
-                if (contentList == null || contentList.length() == 0) {
-                    break;
-                }
-                for (int i = 0; i < contentList.length(); i++) {
-                    JSONObject item = contentList.optJSONObject(i);
-                    if (item == null) {
-                        continue;
-                    }
-                    JSONObject bizExtInfo = item.optJSONObject("bizExtInfo");
-                    if (bizExtInfo == null) {
-                        String bizExtStr = item.optString("bizExtInfo", "");
-                        if (!bizExtStr.isEmpty()) {
-                            try {
-                                bizExtInfo = new JSONObject(bizExtStr);
-                            } catch (Throwable ignored) {
-                                continue;
-                            }
-                        }
-                    }
-                    if (bizExtInfo == null) {
-                        continue;
-                    }
-                    // 有 taskInfo 的是任务型广告，不是 xlight 广告
-                    if (bizExtInfo.has("taskInfo")) {
-                        continue;
-                    }
-                    String jumpUrl = bizExtInfo.optString("jumpUrl", "");
-                    if (jumpUrl.isEmpty()) {
-                        continue;
-                    }
-                    // 0.1930：jumpUrl 是双层编码，spaceCodeFeeds 藏在 percent-encoded 的 url= 参数值里，
-                    // 普通 urlParam 按顶层 & 切分永远取不到（返回 null → 广告被丢，三轮 0 收集）。
-                    // 改 urlParamDeep（钻 url/targetUrl/query 嵌套，最多 3 层；外层有 key 时行为不变）。
-                    // 实测：真实 SFLBQFDC jumpUrl 上普通 urlParam → null，urlParamDeep →
-                    // 'SFLBQFDC_FEEDS_20250221144710'。
-                    String spaceCode = HandleTaskCall.urlParamDeep(jumpUrl, "spaceCodeFeeds");
-                    if (spaceCode == null || spaceCode.isEmpty() || !seen.add(spaceCode)) {
-                        continue;
-                    }
-                    ads.add(new String[]{spaceCode, jumpUrl});
-                }
-            }
-        } catch (Throwable t) {
-            Log.err(TAG, "xlightAdsViaRefinedOperation err:", t);
-        }
-        return ads;
-    }
-
-    /**
-     * 0.1902 P0-2：XR Ca [67] 的 taskInfo 分支——refinedOperation 取任务型广告。
-     * 与 {@link #xlightAdsViaRefinedOperation} 同形状（每 actionId 最多 2 次迭代，
-     * contentList 顶层或 data 下，bizExtInfo 对象或 JSON 串），但收集的是
-     * bizExtInfo.taskInfo（H [115] 式解析：字符串 → JSON.parse，非字符串原样，
-     * 空值/解析失败跳过），返回解析后的任务对象列表（不去重——去重由调用方按 XR 的 h
-     * 集合在执行时做，成功才记入）。
-     */
-    private List<JSONObject> xlightTaskInfoViaRefinedOperation(String actionId) {
-        List<JSONObject> tasks = new ArrayList<>();
-        try {
-            for (int iter = 0; iter < 2; iter++) {
-                String res = AntOrchardRpcCall.refinedOperation(actionId);
-                if (res == null || res.isEmpty()) {
-                    break;
-                }
-                JSONObject jo = new JSONObject(res);
-                JSONArray contentList = jo.optJSONArray("contentList");
-                if (contentList == null) {
-                    JSONObject data = jo.optJSONObject("data");
-                    if (data != null) {
-                        contentList = data.optJSONArray("contentList");
-                    }
-                }
-                if (contentList == null || contentList.length() == 0) {
-                    break;
-                }
-                for (int i = 0; i < contentList.length(); i++) {
-                    JSONObject item = contentList.optJSONObject(i);
-                    if (item == null) {
-                        continue;
-                    }
-                    JSONObject bizExtInfo = item.optJSONObject("bizExtInfo");
-                    if (bizExtInfo == null) {
-                        String bizExtStr = item.optString("bizExtInfo", "");
-                        if (!bizExtStr.isEmpty()) {
-                            try {
-                                bizExtInfo = new JSONObject(bizExtStr);
-                            } catch (Throwable ignored) {
-                                continue;
-                            }
-                        }
-                    }
-                    if (bizExtInfo == null || !bizExtInfo.has("taskInfo")) {
-                        continue;
-                    }
-                    // H [115]：taskInfo 是 JSON 字符串（抓包证实）；非字符串原样返回；空值 → null。
-                    Object taskInfo = bizExtInfo.opt("taskInfo");
-                    JSONObject task = null;
-                    if (taskInfo instanceof JSONObject) {
-                        task = (JSONObject) taskInfo;
-                    } else if (taskInfo instanceof String) {
-                        String s = ((String) taskInfo).trim();
-                        if (!s.isEmpty()) {
-                            try {
-                                task = new JSONObject(s);
-                            } catch (Throwable ignored) {
-                                task = null;
-                            }
-                        }
-                    }
-                    if (task != null) {
-                        tasks.add(task);
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            Log.err(TAG, "xlightTaskInfoViaRefinedOperation err:", t);
-        }
-        return tasks;
-    }
-
-    /**
+            /**
      * 0.1902 P0-2：XR U [61] 的标题回落链（日志标题用）。
      * tdc.title → task.gameTitle → tdc.floatBallConfig.floatBallText
      * → bizInfo.floatBallConfig.floatBallText → tdc.completeBtn → "任务"。
@@ -1015,67 +957,7 @@ public class AntOrchard extends ModelTask {
         return "任务";
     }
 
-    /**
-     * 0.1902 P0-2：XR Ca [67] 的 taskInfo 分支——广告清单里的任务型广告当场做掉。
-     * <p>每 actionId 一个 h 集合（成功才记入，与 XR 一致）；任务对象直接调
-     * {@link #finishOrchardTaskInner}，不走 {@link #finishOrchardTask}——
-     * Ca 调 U 传的是 false（反汇编 Ca 偏移 336–338：push_1; lnot; call2，
-     * 即 U(n, false)），U 跳过 triggerTbTask 内联领奖（抓包佐证：SFLB 两任务
-     * 只有 finishTask，0 条 triggerTbTask；完成行与 finishTask 同毫秒）。
-     * 奖金来自 finishTask 自身的 finishAwardResultVO（deltaAwardCount 1000g）。
-     * <p>计数：每尝试一个任务计 roundTasks++；成功计 roundSuccess++、
-     * roundManure += confAwardCount（回落 awardCount），并打 XR U 式完成行
-     * 「完成[标题]+Ng」（无克数时后缀为 tdc.desc）。成功打当日标记。
-     * 失败：从 pendingVerifyTasks / gameReportedThisRound 里摘掉——这些任务从不
-     * 在主清单出现，verifyDetailed 会把“不在列表”当成已完成而误确认；失败在 XR
-     * 里就是什么也不做（不拉黑、不待核对），下轮清单里还在就再试。
-     * <p>不经过 xlightFertilizerUnified 的入口守卫——XR 的 Ca 没有整方法守卫，任务分支每轮都跑。
-     */
-    private void executeXlightTaskInfoTasks() {
-        try {
-            for (String actionId : XLIGHT_REFINED_ACTION_IDS) {
-                List<JSONObject> tasks = xlightTaskInfoViaRefinedOperation(actionId);
-                if (tasks.isEmpty()) {
-                    continue;
-                }
-                Set<String> done = new HashSet<>();
-                for (JSONObject task : tasks) {
-                    String taskId = task.optString("taskId", "");
-                    if (taskId.isEmpty() || done.contains(taskId)) {
-                        continue;
-                    }
-                    String title = resolveXlightTaskTitle(task);
-                    if (AntOrchardTaskList.getValue().contains(title)) {
-                        Log.farm("肥料任务⏭️跳过[" + title + "]#黑名单任务，Ca taskInfo 分支不做");
-                        continue;
-                    }
-                    roundTasks++;
-                    boolean ok = finishOrchardTaskInner(task, title, taskId);
-                    pendingVerifyTasks.remove(taskId);
-                    gameReportedThisRound.remove(taskId);
-                    if (ok) {
-                        done.add(taskId);
-                        int awardCount = task.has("confAwardCount")
-                                ? task.optInt("confAwardCount", 0) : task.optInt("awardCount", 0);
-                        TaskAlternative.markVerifiedToday(taskId);
-                        if (awardCount > 0) {
-                            Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "g");
-                            roundManure += awardCount;
-                        } else {
-                            JSONObject tdc = task.optJSONObject("taskDisplayConfig");
-                            String desc = tdc != null ? tdc.optString("desc", "") : "";
-                            Log.farm("肥料任务🎖️完成[" + title + desc + "]");
-                        }
-                        roundSuccess++;
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            Log.err(TAG, "executeXlightTaskInfoTasks err:", t);
-        }
-    }
-
-    /**
+        /**
      * 0.1888：处理单个 xlight 广告位（XR lb [64] 形状）：hasToday 守卫 + facade
      * 未返回卡时最多 3 次重试，成败都记 verified（今天不再碰这个广告位）。
      * 返回领到的克数（0 = 今天已做过或无卡）；-1 无匹配卡、-2 finish 失败
