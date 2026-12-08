@@ -53,7 +53,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.aw1y2z.sesame.util.FileUtil
@@ -765,11 +769,23 @@ fun RunEntryCard(
         }
         if (expanded) {
             Spacer(Modifier.height(6.dp))
-            val text = shown.joinToString("\n") { e ->
-                buildString {
-                    if (e.time != null) append(e.time).append(" ")
-                    if (e.tag != null) append(e.tag).append(": ")
-                    append(e.body)
+            // 0.1952：含【需手动】标记的行染成红色（需用户手动处理，如种下/收获要授权地址），其余行保持默认色。
+            val manualColor = MiuixTheme.colorScheme.error
+            val text: AnnotatedString = buildAnnotatedString {
+                shown.forEachIndexed { idx, e ->
+                    val line = buildString {
+                        if (e.time != null) append(e.time).append(" ")
+                        if (e.tag != null) append(e.tag).append(": ")
+                        append(e.body)
+                    }
+                    if (idx > 0) append("\n")
+                    if (line.contains("【需手动】")) {
+                        withStyle(SpanStyle(color = manualColor, fontWeight = FontWeight.Medium)) {
+                            append(line)
+                        }
+                    } else {
+                        append(line)
+                    }
                 }
             }
             SelectionContainer {

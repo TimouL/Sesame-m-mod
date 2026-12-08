@@ -225,6 +225,13 @@ public class AntOrchard extends ModelTask {
     /** 兑换页无可兑换商品时的默认 petId（XR sa [35] 写死）。 */
     private static final String EXCHANGE_DEFAULT_PET_ID = "111235894000";
 
+    /**
+     * 0.1952：需手动操作的日志标记。种下/收获因需授权地址失败时，记一行带此标记的
+     * 提示；日志查看器把含此标记的行染成红色，提醒用户手动处理（用户自己去支付宝
+     * 农场里设置/授权地址，mod 不自动跳授权页）。
+     */
+    private static final String MANUAL_MARK = "⚠️【需手动】";
+
     /* ============ P2P 互助框架（0.1905，XR AntOrchard.js [0]–[6] + AssistTask.js D/F） ============ */
 
     /** XR ma [6] 注册的适配器 key（D 的 TaskRecord tag 前缀）。 */
@@ -2794,6 +2801,12 @@ public class AntOrchard extends ModelTask {
             }
             JSONObject addressInfo = extra.optJSONObject("addressInfo");
             String areaId = addressInfo == null ? "" : addressInfo.optString("areaId", "");
+            // 0.1952：没配收货地址时兑换走不下去——直接记一行需手动提示（查看器染红），
+            // 不再拿空 areaId 去调 exchangePart、白白报“提交兑换失败”。
+            if (addressInfo == null || areaId.isEmpty()) {
+                Log.farm(MANUAL_MARK + "农场收获需要授权地址：该账号未设置收货地址，请在支付宝农场里手动设置/授权收货地址后重试");
+                return false;
+            }
             // 2. 初始化兑换页
             String initResp = AntOrchardRpcCall.exchangePageInit();
             JSONObject init = AntOrchardRpcCall.parseMtopData(initResp);
@@ -2836,6 +2849,50 @@ public class AntOrchard extends ModelTask {
     }
 
     /**
+     * 0.1952：种下失败时看服务端回包里有没有“需授权”的信号（授权地址/链接字段，
+     * 或 resultCode/resultDesc/memo 里含 授权/auth）。有则记一行带标记的需手动
+     * 提示（查看器染红），返回 true；没有则返回 false（调用方记普通失败行）。
+     * 未证实的点：服务端“需授权”的确切字段/码还没拿到真包，先按这几个常见信号
+     * 认；认不到时只记失败码，不误报需手动。
+     */
+    private boolean logPlantNeedManualAuth(String seedTitle, JSONObject plantResp) {
+        if (plantResp == null) {
+            return false;
+        }
+        String authUrl = "";
+        for (String key : new String[]{"authUrl", "authAddress", "authorizeUrl", "jumpUrl", "url"}) {
+            String v = plantResp.optString(key, "");
+            if (!v.isEmpty()) {
+                authUrl = v;
+                break;
+            }
+        }
+        String code = plantResp.optString("resultCode", "");
+        String desc = plantResp.optString("resultDesc", "");
+        String memo = plantResp.optString("memo", "");
+        String joined = (code + " " + desc + " " + memo).toLowerCase();
+        boolean authHint = joined.contains("auth") || joined.contains("授权") || !authUrl.isEmpty();
+        if (!authHint) {
+            return false;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(MANUAL_MARK).append("农场种下需要授权地址：");
+        if (!seedTitle.isEmpty()) {
+            sb.append("[").append(seedTitle).append("] ");
+        }
+        sb.append("请在支付宝农场里手动打开授权地址完成授权后重试");
+        if (!authUrl.isEmpty()) {
+            sb.append("，授权地址：").append(authUrl);
+        } else if (!desc.isEmpty()) {
+            sb.append("（服务端：").append(desc).append("）");
+        } else if (!code.isEmpty()) {
+            sb.append("（服务端码：").append(code).append("）");
+        }
+        Log.farm(sb.toString());
+        return true;
+    }
+
+    /**
      * 0.1884 G2 种下 Ya [37]：ia（自动换种开关）真走新路、假走老路，二选一，不是先后。
      * 新路：seedListV2 → model.seedList 里第一个 goodsStatus=='OK' → plantTree.plant。
      * 老路：orchardSeedList → 取 [0] 的 seedCode → orchardSelectSeed。
@@ -2859,7 +2916,12 @@ public class AntOrchard extends ModelTask {
                 String plantResp = AntOrchardRpcCall.plantTreePlant(seedCode);
                 JSONObject plant = AntOrchardRpcCall.parseMtopData(plantResp);
                 if (plant == null || !plant.optBoolean("succeed", false)) {
-                    Log.farm("农场种下⏭️失败#新路种下");
+                    // 0.1952：先看是不是需授权地址（是则记需手动红字提示），不是再记普通失败行并带服务端码。
+                    if (!logPlantNeedManualAuth(title, plant)) {
+                        String code = plant == null ? "" : plant.optString("resultCode", "");
+                        String desc = plant == null ? "" : plant.optString("resultDesc", "");
+                        Log.farm("农场种下⏭️失败#新路种下" + (code.isEmpty() ? "" : "[" + code + "]") + (desc.isEmpty() ? "" : desc));
+                    }
                     return false;
                 }
                 Log.farm("农场种下[" + title + "]");
@@ -2895,7 +2957,10 @@ public class AntOrchard extends ModelTask {
             }
             JSONObject selectJo = new JSONObject(selectResp);
             if (!MessageUtil.checkResultCode(TAG, selectJo)) {
-                Log.farm("农场种下⏭️失败#老路选种");
+                // 0.1952：老路选种失败也看一眼是不是需授权地址（是则记需手动红字提示）。
+                if (!logPlantNeedManualAuth(subTitle + title, selectJo)) {
+                    Log.farm("农场种下⏭️失败#老路选种");
+                }
                 return false;
             }
             Log.farm("农场种下[" + subTitle + title + "]");
