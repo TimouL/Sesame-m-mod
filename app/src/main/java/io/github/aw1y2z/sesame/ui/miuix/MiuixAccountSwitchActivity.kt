@@ -29,7 +29,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 自动切号配置页（设置页重构第 1 项）。
  * <p>原来放在基础设置页里的 7 个切号字段搬到这里；总开关不重复放（只在配置页
  * 「模块功能」卡里的「自动切号」入口行上）。本页放：演练模式、两个间隔、
- * 常态账号、定时 +「账号切换顺序」行（进现有顺序页）。
+ * 全天轮次上限、常态账号、定时 +「账号切换顺序」行（进现有顺序页）。
  * <p>字段全是全局配置（值在 config_common.json），改动即时写盘，不走账号配置
  * 的落盘流程；退出时只提示一句「全局配置已保存」（与三级页同款）。
  */
@@ -130,6 +130,11 @@ private fun AccountSwitchContent(activity: MiuixAccountSwitchActivity) {
                     // 切号轮次间隔
                     FieldItem(
                         field = BaseModel.getAccountSwitchRoundIntervalMinutes(),
+                        onGlobalChanged = { activity.globalChanged = true }
+                    )
+                    // 全天切号轮次上限
+                    FieldItem(
+                        field = BaseModel.getAccountSwitchDailyRoundLimit(),
                         onGlobalChanged = { activity.globalChanged = true }
                     )
                     // 常态保持账号

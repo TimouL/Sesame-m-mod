@@ -4,9 +4,12 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -29,6 +32,8 @@ import io.github.aw1y2z.sesame.util.StringUtil;
  * globalFailures       全局连续失败次数（任意一次切换成功后清零）
  * switchDisabledUntil  全局熔断截止时刻：失败预算耗尽后在此之前不再尝试切换
  * lastSwitch           最近一次切换记录 {from, to, at, result}，供日志与状态展示
+ * roundCountDate       轮次计数归属的日期（yyyyMMdd，如 "20261208"）
+ * roundCount           当天已完成的切号轮次数（应用全局一个数，不按账号；跨天自动清零）
  *
  * 读写都在类锁内串行，写入走 {@link FileUtil#write2File} 的临时文件替换，进程被杀不会写坏。
  */
@@ -57,6 +62,9 @@ public final class AccountSwitchState {
     private String lastSwitchTo = "";
     private long lastSwitchAt;
     private String lastSwitchResult = "";
+    // 全天切号轮次计数：按天归属，跨天自动清零；应用全局一个数，不按账号
+    private String roundCountDate = "";
+    private int roundCount;
     // 演练模式的虚拟当前账号：规划从它出发推进，真实登录账号不动；空串表示未启用/未推进
     private String dryRunVirtualUid = "";
     // 状态卡片展示用：调度器发布的当前状态（阶段/当前账号/下一目标/最近事件/更新时间）
@@ -221,6 +229,39 @@ public final class AccountSwitchState {
     }
 
     // ------------------------------------------------------------------
+    // 全天切号轮次计数：进入轮收尾账号时记一轮完成；按天归属，跨天自动清零。
+    // 演练模式不调这里（演练分支提前返回），所以记的都是真实轮次。
+    // ------------------------------------------------------------------
+
+    /** 当天日期键（yyyyMMdd），轮次计数按天归属 */
+    public static String todayKey(long now) {
+        return new SimpleDateFormat("yyyyMMdd", Locale.getDefault()).format(new Date(now));
+    }
+
+    /** 当天已完成的切号轮次数；日期变化时返回 0（跨天自动清零） */
+    public synchronized int getRoundsToday(String today) {
+        if (today == null || !today.equals(roundCountDate)) {
+            return 0;
+        }
+        return roundCount;
+    }
+
+    /**
+     * 记一轮完成：跨天先清零再计。只改内存，调用方随即 persist()（进入轮收尾账号的
+     * 两条成功路径 loadAccount / flowScheduled 本来就会立即落盘）。
+     */
+    public synchronized void recordRoundCompleted(String today) {
+        if (today == null) {
+            return;
+        }
+        if (!today.equals(roundCountDate)) {
+            roundCountDate = today;
+            roundCount = 0;
+        }
+        roundCount++;
+    }
+
+    // ------------------------------------------------------------------
     // 状态发布（状态卡片）：调度器在阶段迁移时调用，UI 进程用 readFresh 读
     // ------------------------------------------------------------------
 
@@ -326,6 +367,8 @@ public final class AccountSwitchState {
             last.put("at", lastSwitchAt);
             last.put("result", lastSwitchResult);
             json.put("lastSwitch", last);
+            json.put("roundCountDate", roundCountDate);
+            json.put("roundCount", roundCount);
             json.put("dryRunVirtualUid", dryRunVirtualUid);
             JSONObject status = new JSONObject();
             status.put("phase", statusPhase);
@@ -396,6 +439,8 @@ public final class AccountSwitchState {
                 state.lastSwitchAt = last.optLong("at", 0L);
                 state.lastSwitchResult = last.optString("result", "");
             }
+            state.roundCountDate = json.optString("roundCountDate", "");
+            state.roundCount = json.optInt("roundCount", 0);
             state.dryRunVirtualUid = json.optString("dryRunVirtualUid", "");
             JSONObject status = json.optJSONObject("status");
             if (status != null) {

@@ -12,7 +12,8 @@ import java.util.Set;
  *   - 常态保持账号可用时，把它挪到列表末尾，一轮必然以它收尾，之后从第一个账号开始下一轮；
  *   - 保持账号不可用（未配置、不在列表里、没有登录记录或被隔离）时退化为原始顺序，
  *     一轮以「列表走完回到开头」结束；
- *   - 没有登录记录或被隔离的账号直接跳过，不作为目标。
+ *   - 没有登录记录、被隔离或关掉了切号开关的账号直接跳过，不作为目标；
+ *     保持账号关掉切号开关时同样视为不可用，走上面的退化分支。
  *
  * 本类只依赖 java.util，可在普通 JDK 上单测。
  */
@@ -79,7 +80,8 @@ public final class SwitchPlanner {
     }
 
     /**
-     * 保持账号是否可用：已配置、在生效顺序里、且在合格集合中（有登录记录且未被隔离）。
+     * 保持账号是否可用：已配置、在生效顺序里、且在合格集合中
+     * （有登录记录、未被隔离、且开启了切号开关）。
      */
     public static boolean isHoldUsable(List<String> effective, String holdUid, Set<String> eligible) {
         return !isEmpty(holdUid)
@@ -94,7 +96,8 @@ public final class SwitchPlanner {
      * @param currentUid        当前登录账号 uid；不在列表里时从第一个开始找
      * @param startFromBeginning true 表示从列表第一个账号开始找
      *                          （用在「当前正坐在作为一轮收尾进入的常态保持账号上」时）
-     * @param eligible          合格账号集合：有登录记录且未被隔离；不在集合里的账号跳过
+     * @param eligible          合格账号集合：有登录记录、未被隔离、且开启了切号开关；
+     *                          不在集合里的账号跳过
      * @param holdUid           常态保持账号 uid，可为空
      * @param holdUsable        保持账号是否可用（{@link #isHoldUsable}）
      * @return 目标；没有可切换的账号时返回 null

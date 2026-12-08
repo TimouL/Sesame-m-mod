@@ -17,10 +17,12 @@ import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.CaptchaHook;
 import lombok.Getter;
 
+import io.github.aw1y2z.sesame.data.AccountSwitchConfig;
 import io.github.aw1y2z.sesame.data.Model;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.modelFieldExt.AccountSwitchBooleanModelField;
+import io.github.aw1y2z.sesame.data.modelFieldExt.AccountSwitchDailyRoundLimitModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.AccountSwitchDryRunModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.AccountSwitchFinalAccountModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.AccountSwitchIntervalModelField;
@@ -92,6 +94,11 @@ public class BaseModel extends Model {
                     AccountSwitchIntervalModelField.KIND_ROUND)
                     .setDescription("所有账号轮完一圈后，等待这么久才开始下一轮");
     @Getter
+    private static final AccountSwitchDailyRoundLimitModelField accountSwitchDailyRoundLimit =
+            new AccountSwitchDailyRoundLimitModelField("accountSwitchDailyRoundLimit",
+                    "全天切号轮次上限(轮/天,0不限)", 0, 0, AccountSwitchConfig.MAX_DAILY_ROUND_LIMIT)
+                    .setDescription("一天内最多完成多少轮切号，到上限后停在轮收尾账号上等到午夜 00:00 再开始下一轮；定时切号照常执行（定时那一轮也计入上限）");
+    @Getter
     private static final AccountSwitchListModelField accountSwitchAccounts =
             new AccountSwitchListModelField("accountSwitchAccounts", "账号切换顺序列表", new ArrayList<>())
                     .setDescription("点击进入可上下移动调整切号顺序");
@@ -104,7 +111,7 @@ public class BaseModel extends Model {
             new AccountSwitchTimesModelField("accountSwitchScheduleTimes", "切换账号定时执行(如0800,2000)", new ArrayList<>())
                     .setDescription("到点后立即终止当前账号任务，20 秒后切到常态保持账号执行一轮；支持 HH、HHmm、HHmmss，逗号分隔");
     // Kotlin 看不到 Lombok 生成的静态 getter（Kotlin 编译器读的是未经 Lombok 处理的源码），
-    // 专页（MiuixAccountSwitchActivity）要拿这 6 个字段对象，显式手写一遍；
+    // 专页（MiuixAccountSwitchActivity）要拿这 7 个字段对象，显式手写一遍；
     // Lombok 见到已存在同名方法会跳过生成，不会重复。
     public static AccountSwitchDryRunModelField getAccountSwitchDryRun() {
         return accountSwitchDryRun;
@@ -116,6 +123,10 @@ public class BaseModel extends Model {
 
     public static AccountSwitchIntervalModelField getAccountSwitchRoundIntervalMinutes() {
         return accountSwitchRoundIntervalMinutes;
+    }
+
+    public static AccountSwitchDailyRoundLimitModelField getAccountSwitchDailyRoundLimit() {
+        return accountSwitchDailyRoundLimit;
     }
 
     public static AccountSwitchListModelField getAccountSwitchAccounts() {

@@ -22,6 +22,9 @@ import io.github.aw1y2z.sesame.util.StringUtil;
  * accountSwitchAccounts             账号列表，顺序即切号顺序，循环执行
  * accountSwitchFinalAccountUid      常态保持账号(一轮走完后切入该账号，再等轮次间隔)
  * accountSwitchScheduleTimes        切换账号定时执行时间点，如 ["0800","2000"]
+ * accountSwitchDailyRoundLimit      全天切号轮次上限(轮/天，0=不限)；到上限后停在轮收尾账号上等到午夜
+ * 账号列表里每个账号还有一个 switchEnabled 开关（默认开）：关掉的账号不参与轮换，
+ * 不切过去，一轮里也不算它；常态账号关掉时走「保持账号不可用」的兜底。
  * autoSlideCaptchaEnabled           自动处理滑动/拼图验证
  * unlockAccountLimitEnabled         解除登录账号数量限制
  * keepAliveEnabled                  保活服务（守护服务 + 开机重建 + 唤醒）
@@ -39,6 +42,8 @@ public final class AccountSwitchConfig {
 
     private static final String TAG = AccountSwitchConfig.class.getSimpleName();
     private static final int MAX_INTERVAL_MINUTES = 24 * 60;
+    /** 全天切号轮次上限的最大值（0 = 不限）；一轮最快也要几分钟，1000 远超实际可达值 */
+    public static final int MAX_DAILY_ROUND_LIMIT = 1000;
     /** 读缓存有效期：任务与界面都会高频读取，过期后重新读盘 */
     private static final long CACHE_TTL_MILLIS = 1000L;
 
@@ -129,6 +134,15 @@ public final class AccountSwitchConfig {
         }
     }
 
+    /** 全天切号轮次上限（轮/天，0 = 不限） */
+    public static int getAccountSwitchDailyRoundLimit() {
+        try {
+            return read().getAccountSwitchDailyRoundLimit();
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     public static List<Account> getAccountSwitchAccounts() {
         try {
             return read().getAccountSwitchAccounts();
@@ -168,6 +182,12 @@ public final class AccountSwitchConfig {
     public static synchronized boolean setAccountSwitchRoundIntervalMinutes(int minutes) {
         Snapshot snapshot = readFresh();
         snapshot.setAccountSwitchRoundIntervalMinutes(clampMinutes(minutes));
+        return write(snapshot);
+    }
+
+    public static synchronized boolean setAccountSwitchDailyRoundLimit(int limit) {
+        Snapshot snapshot = readFresh();
+        snapshot.setAccountSwitchDailyRoundLimit(clampDailyRoundLimit(limit));
         return write(snapshot);
     }
 
@@ -379,6 +399,8 @@ public final class AccountSwitchConfig {
                     clampMinutes(json.optInt("accountSwitchIntervalMinutes", 0)));
             snapshot.setAccountSwitchRoundIntervalMinutes(
                     clampMinutes(json.optInt("accountSwitchRoundIntervalMinutes", 0)));
+            snapshot.setAccountSwitchDailyRoundLimit(
+                    clampDailyRoundLimit(json.optInt("accountSwitchDailyRoundLimit", 0)));
             snapshot.setAccountSwitchFinalAccountUid(
                     json.optString("accountSwitchFinalAccountUid", ""));
             List<String> scheduleTimes = new ArrayList<>();
@@ -407,10 +429,12 @@ public final class AccountSwitchConfig {
                     Object item = array.opt(i);
                     if (item instanceof JSONObject) {
                         JSONObject object = (JSONObject) item;
+                        // 老数据没有 switchEnabled 字段时默认 true（参与切号），不静默排除已有账号
                         accounts.add(new Account(
                                 object.optString("uid", null),
                                 object.optString("loginId", null),
-                                object.optString("name", null)));
+                                object.optString("name", null),
+                                object.optBoolean("switchEnabled", true)));
                     } else if (item != null) {
                         accounts.add(new Account(String.valueOf(item), null, null));
                     }
@@ -433,6 +457,8 @@ public final class AccountSwitchConfig {
                     clampMinutes(snapshot.getAccountSwitchIntervalMinutes()));
             json.put("accountSwitchRoundIntervalMinutes",
                     clampMinutes(snapshot.getAccountSwitchRoundIntervalMinutes()));
+            json.put("accountSwitchDailyRoundLimit",
+                    clampDailyRoundLimit(snapshot.getAccountSwitchDailyRoundLimit()));
             json.put("accountSwitchFinalAccountUid",
                     snapshot.getAccountSwitchFinalAccountUid());
             JSONArray scheduleArray = new JSONArray();
@@ -458,6 +484,7 @@ public final class AccountSwitchConfig {
                 if (!StringUtil.isEmpty(account.getName())) {
                     object.put("name", account.getName());
                 }
+                object.put("switchEnabled", account.isSwitchEnabled());
                 array.put(object);
             }
             json.put("accountSwitchAccounts", array);
@@ -531,7 +558,7 @@ public final class AccountSwitchConfig {
                         ? null : account.getLoginId().trim();
                 String name = StringUtil.isEmpty(account.getName())
                         ? null : account.getName().trim();
-                unique.put(uid, new Account(uid, loginId, name));
+                unique.put(uid, new Account(uid, loginId, name, account.isSwitchEnabled()));
             }
         }
         return new ArrayList<>(unique.values());
@@ -561,20 +588,36 @@ public final class AccountSwitchConfig {
         return Math.min(minutes, MAX_INTERVAL_MINUTES);
     }
 
-    /** 一个支付宝登录账号：uid 为账号唯一标识，loginId 为登录名（界面显示用） */
+    private static int clampDailyRoundLimit(int limit) {
+        if (limit < 0) {
+            return 0;
+        }
+        return Math.min(limit, MAX_DAILY_ROUND_LIMIT);
+    }
+
+    /**
+     * 一个支付宝登录账号：uid 为账号唯一标识，loginId 为登录名（界面显示用），
+     * switchEnabled 为是否参与自动切号（默认开；关掉的账号不切过去，一轮里也不算它）。
+     */
     public static final class Account {
 
         private String uid;
         private String loginId;
         private String name;
+        private boolean switchEnabled = true;
 
         public Account() {
         }
 
         public Account(String uid, String loginId, String name) {
+            this(uid, loginId, name, true);
+        }
+
+        public Account(String uid, String loginId, String name, boolean switchEnabled) {
             this.uid = uid;
             this.loginId = loginId;
             this.name = name;
+            this.switchEnabled = switchEnabled;
         }
 
         public String getUid() {
@@ -601,6 +644,14 @@ public final class AccountSwitchConfig {
             this.name = name;
         }
 
+        public boolean isSwitchEnabled() {
+            return switchEnabled;
+        }
+
+        public void setSwitchEnabled(boolean switchEnabled) {
+            this.switchEnabled = switchEnabled;
+        }
+
         /** 界面统一显示登录名，其次显示昵称，最后退回 uid */
         public String getDisplayName() {
             if (!StringUtil.isEmpty(loginId)) {
@@ -613,7 +664,7 @@ public final class AccountSwitchConfig {
         }
 
         public Account copy() {
-            return new Account(uid, loginId, name);
+            return new Account(uid, loginId, name, switchEnabled);
         }
     }
 
@@ -625,6 +676,8 @@ public final class AccountSwitchConfig {
         private boolean accountSwitchDryRun;
         private int accountSwitchIntervalMinutes;
         private int accountSwitchRoundIntervalMinutes;
+        /** 全天切号轮次上限（轮/天，0 = 不限） */
+        private int accountSwitchDailyRoundLimit;
         private String accountSwitchFinalAccountUid = "";
         private List<String> accountSwitchScheduleTimes = new ArrayList<>();
         private List<Account> accountSwitchAccounts = new ArrayList<>();
@@ -741,6 +794,14 @@ public final class AccountSwitchConfig {
             this.accountSwitchRoundIntervalMinutes = clampMinutes(accountSwitchRoundIntervalMinutes);
         }
 
+        public int getAccountSwitchDailyRoundLimit() {
+            return accountSwitchDailyRoundLimit;
+        }
+
+        public void setAccountSwitchDailyRoundLimit(int accountSwitchDailyRoundLimit) {
+            this.accountSwitchDailyRoundLimit = clampDailyRoundLimit(accountSwitchDailyRoundLimit);
+        }
+
         public List<Account> getAccountSwitchAccounts() {
             return accountSwitchAccounts;
         }
@@ -774,6 +835,7 @@ public final class AccountSwitchConfig {
             copy.accountSwitchDryRun = accountSwitchDryRun;
             copy.accountSwitchIntervalMinutes = accountSwitchIntervalMinutes;
             copy.accountSwitchRoundIntervalMinutes = accountSwitchRoundIntervalMinutes;
+            copy.accountSwitchDailyRoundLimit = accountSwitchDailyRoundLimit;
             copy.accountSwitchFinalAccountUid = accountSwitchFinalAccountUid;
             copy.accountSwitchScheduleTimes = new ArrayList<>(accountSwitchScheduleTimes);
             List<Account> list = new ArrayList<>();

@@ -88,6 +88,12 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                 Spacer(Modifier.height(12.dp))
             } else {
                 SmallTitle(text = "切号顺序（第 1 个先执行，循环执行）")
+                Text(
+                    text = "行末开关：参与切号；关掉的账号不切过去，一轮里也不算它",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
+                )
                 CardColumn {
                     accounts.forEachIndexed { index, account ->
                         Row(
@@ -102,6 +108,16 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                                 color = MiuixTheme.colorScheme.onBackground,
                                 modifier = Modifier.weight(1f)
                             )
+                            // 单账号切号开关：只改本地快照，点「保存」才整体写回
+                            CustomSmallSwitch(
+                                checked = account.isSwitchEnabled(),
+                                onCheckedChange = { checked ->
+                                    val updated = account.copy()
+                                    updated.setSwitchEnabled(checked)
+                                    accounts = accounts.toMutableList().also { it[index] = updated }
+                                }
+                            )
+                            Spacer(Modifier.width(8.dp))
                             TextButton(text = "↑", onClick = {
                                 if (index <= 0) return@TextButton
                                 val tmp = accounts[index - 1]
@@ -206,6 +222,7 @@ fun AccountSwitchStatusCard() {
                 "SWITCHING" -> "切换中"
                 "CONFIRMING" -> "等待切换落地（对账中）"
                 "ROUND_WAIT" -> "轮次等待中"
+                "CAP_WAIT" -> "今日轮次已达上限，等午夜恢复"
                 else -> "未知"
             }
             val ageSec = if (state.statusUpdatedAt > 0) (now - state.statusUpdatedAt) / 1000 else -1L
@@ -229,6 +246,14 @@ fun AccountSwitchStatusCard() {
                     SwitchStatusRow("轮次等待", "保持账号等待中，还剩约 ${(remain + 59_999) / 60_000} 分钟")
                 }
             }
+            // 全天轮次计数（应用全局一个数，按天归属）：上限 0 表示不限
+            val dailyLimit = config.accountSwitchDailyRoundLimit
+            val roundsToday = state.getRoundsToday(AccountSwitchState.todayKey(now))
+            SwitchStatusRow(
+                "今日轮次",
+                if (dailyLimit > 0) "已完成 $roundsToday/$dailyLimit 轮"
+                else "已完成 $roundsToday 轮（不限）"
+            )
             if (state.switchDisabledUntil > now) {
                 SwitchStatusRow("切号熔断", "连续失败熔断中，${formatClockTime(state.switchDisabledUntil)} 后恢复")
             }
@@ -243,6 +268,14 @@ fun AccountSwitchStatusCard() {
                         }
                     SwitchStatusRow("已隔离", "${account.displayName}（$reasonText）")
                 }
+            // 关掉了切号开关的账号：不参与轮换
+            val switchOffAccounts = config.accountSwitchAccounts.filter { !it.isSwitchEnabled() }
+            if (switchOffAccounts.isNotEmpty()) {
+                SwitchStatusRow(
+                    "不参与切号",
+                    switchOffAccounts.joinToString("、") { it.displayName }
+                )
+            }
             if (state.lastSwitchAt > 0) {
                 val resultText = when {
                     state.lastSwitchResult == "ok" -> "成功"
