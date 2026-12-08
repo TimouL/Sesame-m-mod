@@ -379,6 +379,10 @@ public class AntOrchard extends ModelTask {
     }
     /** xlight 兜底 lb [70] 的最多重试次数。 */
     private static final int XLIGHT_FALLBACK_MAX_TRIES = 3;
+    /** 0.1959：lb 内循环的安全上限（总 facade 调用次数）。XR 实包 SFLBQFDC
+     * 51 次/4 分钟；0.1855 写死版上限 60 会话。facade 到日额度后自然不给卡，
+     * 连续 3 次失败即停，上限只是防无限循环的兜底。 */
+    private static final int XLIGHT_LOOP_MAX_ATTEMPTS = 60;
     /** Ha [113] indexFeeds 的递归深度上限（XR 默认 8）。 */
     private static final int INDEX_FEEDS_MAX_DEPTH = 8;
 
@@ -971,6 +975,11 @@ public class AntOrchard extends ModelTask {
      * <p>0.1927：Ca 级失败列表只按 XR 的 lb-false 语义记——入口 verifiedToday
      * 时才 markXlightFailed；handler -1/-2 与 facade 已尝试但 0 克不再记
      * （同一广告位一天只调一次 facade 已由 finally 的 markVerifiedToday 保证）。
+     * <p>0.1959：按 XR lb [70] 的内循环直译——facade 只要给卡就继续调（累计克数），
+     * 连续 3 次没卡才停（对应 lb 的 b=3 重试、仅 false 时递减）；60 次安全上限
+     * 防死循环。0.1957 的“取到卡即停”与 lb 不符，是 0.1957 只做 2 条的原因。
+     * 入口仍不读 verifiedToday（0.1957 已去掉），终止靠循环自身的 3 次失败 +
+     * Ca 的 hasNew 与每 actionId 最多 2 轮。
      */
     private int xlightProcessAd(String spaceCode, String pageUrl, XlightAdHandler handler) {
         // 0.1957：去掉入口 verifiedToday 去重。XR lb 的 hasToday 在反汇编里有，
@@ -979,9 +988,10 @@ public class AntOrchard extends ModelTask {
         // 就停（主号 0.1956 实测：广告 2 条、成功 1 条即停）。Ca 的终止靠
         // hasNew + 每 actionId 最多 2 轮，不靠这道闸。空编号仍由调用方跳过。
         String marker = "xlight::" + spaceCode;
-        int grams = 0;
+        int totalGrams = 0;
+        int consecutiveFails = 0;
         try {
-            for (int attempt = 0; attempt < XLIGHT_FALLBACK_MAX_TRIES; attempt++) {
+            for (int attempt = 0; attempt < XLIGHT_LOOP_MAX_ATTEMPTS; attempt++) {
                 String resp;
                 try {
                     resp = XlightRpcCall.facade(spaceCode, pageUrl);
@@ -990,34 +1000,47 @@ public class AntOrchard extends ModelTask {
                     break;
                 }
                 if (resp == null || resp.isEmpty()) {
-                    // 0.1892：XR lb 的重试只针对「facade 返回 false」——空响应
-                    // 也是 facade 失败，最多重试 3 次（0.1888 的立即 break 是错的）。
-                    if (attempt < XLIGHT_FALLBACK_MAX_TRIES - 1) {
-                        TimeUtil.sleep(500);
-                        continue;
+                    // XR lb：facade 返回 false 才递减重试（b=3）。空响应即
+                    // 一次失败，连续 3 次才停；单次失败不退出。
+                    if (++consecutiveFails >= XLIGHT_FALLBACK_MAX_TRIES) {
+                        break;
                     }
-                    break;
+                    TimeUtil.sleep(500);
+                    continue;
                 }
                 XlightRpcCall.FacadeResult result = XlightRpcCall.parseFacade(resp);
                 if (result == null || result.playingBizId == null || result.playingBizId.isEmpty()
                         || result.cards == null || result.cards.isEmpty()) {
-                    // facade 未返回卡：再试一次（最多 3 次）
-                    if (attempt < XLIGHT_FALLBACK_MAX_TRIES - 1) {
-                        TimeUtil.sleep(500);
-                        continue;
+                    // facade 未返回卡：一次失败，连续 3 次才停。
+                    if (++consecutiveFails >= XLIGHT_FALLBACK_MAX_TRIES) {
+                        break;
                     }
-                    break;
+                    TimeUtil.sleep(500);
+                    continue;
                 }
                 int g = handler.finish(result);
-                if (g < 0) {
-                    // 0.1927：XR 的 lb 返回 true 不代表 facade 成功，只代表“已处理过”；
-                    // Ca 只在 lb 返回 false 时才把 K 推进 description。handler -1/-2
-                    // （无匹配卡 / finish 失败）不再记 Ca 级失败——同一广告位一天
-                    // 只调一次 facade 已由 finally 的 markVerifiedToday 保证。
-                    return g;
+                if (g == -2) {
+                    // finish 失败：XR 语义里这是非 boolean 返回，循环立即退出。
+                    // 返回 -2 让调用方计失败；已累计的克数保留在 totalGrams 里，
+                    // 调用方按 -2 处理时不再重复计（见 xlightFertilizerUnified）。
+                    if (totalGrams > 0) {
+                        return totalGrams;
+                    }
+                    return -2;
                 }
-                grams = g;
-                break; // 取到卡即停（重试只针对取卡失败）
+                if (g < 0) {
+                    // -1 无匹配卡：一次失败，连续 3 次才停。
+                    if (++consecutiveFails >= XLIGHT_FALLBACK_MAX_TRIES) {
+                        break;
+                    }
+                    TimeUtil.sleep(500);
+                    continue;
+                }
+                // 拿到卡：累计克数、失败计数清零、继续循环（XR lb 的
+                // “返回 true 就继续调”，直到 facade 不再给卡）。
+                totalGrams += g;
+                consecutiveFails = 0;
+                TimeUtil.sleep(1000);
             }
         } catch (Throwable t) {
             Log.err(TAG, "xlightProcessAd err:", t);
@@ -1026,7 +1049,7 @@ public class AntOrchard extends ModelTask {
             // 形状）。0.1957 起不再有入口读它（去重已去掉），只留记录。
             TaskAlternative.markVerifiedToday(marker);
         }
-        return grams;
+        return totalGrams;
     }
 
     /**

@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1959" to listOf(
+        "修活动肥料只做 2 条：按 XR lb [70] 的内循环直译 xlightProcessAd——facade 只要给卡就继续调（累计克数），连续 3 次没卡才停，60 次安全上限。0.1957 的“取到卡即停”与 lb 的 while 循环不符，是只做 2 条的原因。依据：Ca/lb 审计（ra 顺序调 Ca 三次、Ca 最多 2 轮、一次清单 0–1 条、分身 51 次 facade 全 1000g）"
+    ),
     "0.1958" to listOf(
         "修活动肥料 0.1957 反而 0 克：每轮开头清掉 Ca 级失败列表——0.1956 的去重 bug 把 SFLBQFDC 误记进失败列表，0.1957 全天跳过它。只清这条脏数据，别的不动；lb 的循环等彻底抠清再说"
     ),
