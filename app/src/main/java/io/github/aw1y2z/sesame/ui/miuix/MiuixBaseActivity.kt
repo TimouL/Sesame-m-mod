@@ -270,15 +270,11 @@ color = MiuixTheme.colorScheme.onSurface,
 modifier = Modifier.weight(1f)
 )
 if (isPending && onMergeRefresh!= null) {
-TextButton(onClick = onMergeRefresh) {
-Text("合并刷新")
+TextButton(text = "合并刷新", onClick = onMergeRefresh)
 }
-}
-TextButton(onClick = {
+TextButton(text = "×", onClick = {
 if (isPending) activity.pendingConfigSync = null else activity.configSyncBanner = null
-}) {
-Text("×")
-}
+})
 }
 if (isPending) {
 Text(

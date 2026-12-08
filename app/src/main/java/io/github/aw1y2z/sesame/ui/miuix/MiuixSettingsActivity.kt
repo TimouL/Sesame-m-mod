@@ -217,7 +217,7 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 // save() 内部自带备份（即时快照 + 每日滚动备份），不再这里单独备份。
                 // 注意：导入文件里缺失的字段保持当前值（readerForUpdating 只更新已有的键）；
                 // 导出的完整 config_v2 本来就含全部字段，不影响正常导入。
-                JsonUtil.copyMapper().readerForUpdating(ConfigV2.INSTANCE).readValue(text)
+                JsonUtil.copyMapper().readerForUpdating(ConfigV2.INSTANCE).readValue<ConfigV2>(text)
                 if (!ConfigV2.save(userId, true)) throw IllegalStateException("save config failed")
                 if (!StringUtil.isEmpty(userId)) {
                     HostBridge.send(context, "restart", userId, null, false)
