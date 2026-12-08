@@ -75,6 +75,7 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.SelectOneModelField
 import io.github.aw1y2z.sesame.util.Log
 import io.github.aw1y2z.sesame.util.StringUtil
 import io.github.aw1y2z.sesame.util.ToastUtil
+import io.github.aw1y2z.sesame.util.UnsupportedTaskCollector
 import io.github.aw1y2z.sesame.util.idMap.SesameTreePrizeMap
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
@@ -690,6 +691,22 @@ private fun GroupFieldRow(
                                 putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, groupCode)
                                 putExtra(MiuixSelectionEditActivity.EXTRA_FIELD_CODE, field.code)
                                 putExtra(MiuixSelectionEditActivity.EXTRA_MODEL_CODE, row.modelCode)
+                            }
+                        )
+                    }
+                )
+            }
+            "UNSUPPORTED_TASKS" -> {
+                // 0.1938：不支持的任务清单入口（只读页）。总数实时读文件 + 黑名单算，
+                // 不在 remember 里缓存（文件很小；与上面黑名单「N 条」同款做法）。
+                // 点开新页，带当前账号 userId（页面读该账号的文件）。
+                ArrowPreference(
+                    title = field.name ?: "",
+                    summary = "共 ${UnsupportedTaskCollector.count(userId)} 项",
+                    onClick = {
+                        activity.startActivity(
+                            Intent(activity, MiuixUnsupportedTasksActivity::class.java).apply {
+                                putExtra(MiuixUnsupportedTasksActivity.EXTRA_USER_ID, userId)
                             }
                         )
                     }

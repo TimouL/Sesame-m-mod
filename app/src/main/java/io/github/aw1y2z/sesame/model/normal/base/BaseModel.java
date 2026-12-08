@@ -9,6 +9,7 @@ import java.util.Map;
 
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectAndCountModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
+import io.github.aw1y2z.sesame.data.modelFieldExt.UnsupportedTasksModelField;
 import io.github.aw1y2z.sesame.entity.AlipayAntMemberAdTaskList;
 import io.github.aw1y2z.sesame.entity.AlipayAntMemberTaskList;
 import io.github.aw1y2z.sesame.entity.AlipayrpcRequest;
@@ -58,6 +59,13 @@ public class BaseModel extends Model {
     private static final IntegerModelField.MultiplyIntegerModelField waitWhenException = new IntegerModelField.MultiplyIntegerModelField("waitWhenException", "异常等待时间(分钟)", 60, 0, 24 * 60, 60_000);
     @Getter
     public static final IntegerModelField backupConfigDays = new IntegerModelField("backupConfigDays", "按天和修改备份配置保存数(滚动覆盖)", 5);
+    /**
+     * 0.1938：不支持的任务清单入口（只读页，不存值）。总数由分组字段页实时读文件算，
+     * 渲染见 MiuixGroupFieldsActivity.GroupFieldRow 的 UNSUPPORTED_TASKS 分支。
+     */
+    @Getter
+    private static final UnsupportedTasksModelField unsupportedTasks =
+            new UnsupportedTasksModelField("unsupportedTasks", "不支持的任务");
     @Getter
     private static final SelectAndCountModelField rpcRequestList = new SelectAndCountModelField("rpcRequestList", "RPC请求列表及每日执行数(慎用)", new LinkedHashMap<>(), AlipayrpcRequest::getList, "请填写每日执行次数", 1, 100);
     @Getter
@@ -170,6 +178,8 @@ public class BaseModel extends Model {
         // 字段早已声明并被 AntForestV2 / OldRpcBridge 读取，但漏了注册，导致界面无法修改、恒为默认 60 分钟
         modelFields.addField(waitWhenException);
         modelFields.addField(backupConfigDays);
+        // 0.1938：不支持的任务清单入口（只读页；不存值，不参与配置回写）。
+        modelFields.addField(unsupportedTasks);
         modelFields.addField(rpcRequestList);
         modelFields.addField(rpcRequestTaskList);
         // 自动切换登录账号：全部是全局配置，值存在公共配置文件里。

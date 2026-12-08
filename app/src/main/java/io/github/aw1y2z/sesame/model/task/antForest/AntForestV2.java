@@ -50,6 +50,7 @@ import io.github.aw1y2z.sesame.util.Statistics;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.StringUtil;
 import io.github.aw1y2z.sesame.util.TimeUtil;
+import io.github.aw1y2z.sesame.util.UnsupportedTaskCollector;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 import lombok.Getter;
 
@@ -708,6 +709,9 @@ public class AntForestV2 extends ModelTask {
                     Log.record("组队优先：切回个人模式失败，下次运行重试");
                 }
             }
+            // 0.1938：不支持的任务清单轮末写盘（森林模块；本版只 flush，无已证实的
+            // 森林 record 点——森林没有标题级手动黑名单字段，页面合并也不覆盖森林）。
+            UnsupportedTaskCollector.flush(selfId, ModelGroup.FOREST.getCode());
         }
     }
 

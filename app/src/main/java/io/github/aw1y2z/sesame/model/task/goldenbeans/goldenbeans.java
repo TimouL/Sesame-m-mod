@@ -17,6 +17,8 @@ import io.github.aw1y2z.sesame.entity.AlipayGoldenBeansMallItem;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
+import io.github.aw1y2z.sesame.util.UnsupportedTaskCollector;
+import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 
 /**
  * 金豆夺宝任务模块：只管理配置项与执行编排。
@@ -157,6 +159,10 @@ public class goldenbeans extends ModelTask {
             if (!(taskResolved && gameResolved)) {
                 Log.markUnresolved();
             }
+
+            // 0.1938：不支持的任务清单轮末写盘（金豆模块；本版只 flush，record 点
+            // 在农场代码里——金豆 3000 由农场 finishOrchardTask 记）。
+            UnsupportedTaskCollector.flush(UserIdMap.getCurrentUid(), ModelGroup.GOLDENBEANS.getCode());
         } catch (Throwable th) {
             Log.i(GoldenBeansSupport.TAG, "run err:");
             Log.printStackTrace(GoldenBeansSupport.TAG, th);

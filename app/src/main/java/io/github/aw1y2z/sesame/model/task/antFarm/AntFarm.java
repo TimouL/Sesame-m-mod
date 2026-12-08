@@ -550,6 +550,11 @@ public class AntFarm extends ModelTask {
             // 小鸡睡觉&起床
             animalSleepAndWake();
 
+            // 0.1938：不支持的任务清单轮末写盘（庄园模块；本版只 flush——
+            // 庄园抽奖机失败已走自动黑名单（页面读时实时合并），农场记的 ANTFARM_*/
+            // 喂鸡也归属庄园，见 AntOrchard.finishOrchardTask）。
+            UnsupportedTaskCollector.flush(UserIdMap.getCurrentUid(), ModelGroup.FARM.getCode());
+
         } catch (Throwable t) {
             Log.err(TAG, "AntFarm.start.run err:", t);
         }

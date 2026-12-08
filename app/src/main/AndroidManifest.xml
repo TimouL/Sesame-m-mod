@@ -98,6 +98,13 @@
             android:resizeableActivity="true"
             tools:targetApi="n" />
 
+        <!-- 0.1938：不支持的任务清单页（只读），入口在基础分组 -->
+        <activity
+            android:name=".ui.miuix.MiuixUnsupportedTasksActivity"
+            android:exported="false"
+            android:resizeableActivity="true"
+            tools:targetApi="n" />
+
         <activity
             android:name=".ui.miuix.MiuixFriendStatsActivity"
             android:exported="false"

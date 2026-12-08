@@ -571,6 +571,10 @@ public class AntOrchard extends ModelTask {
                 logRoundSummary();
             }
 
+            // 0.1938：不支持的任务清单轮末写盘（只在跑完一轮时；checkOrchardOpen
+            // 失败提前 return 时不写——那一轮没跑，没有可对账的内容）。
+            UnsupportedTaskCollector.flush(userId, ModelGroup.ORCHARD.getCode());
+
         } catch (Throwable t) {
             Log.err(TAG, "start.run err:", t);
         }
@@ -2001,9 +2005,11 @@ public class AntOrchard extends ModelTask {
             vTdc.put("type", "nongchangleyuan");
         } catch (Throwable ignored) {
         }
-        MiniGameReporter.Result gr = reportGameByType(vTdc, targetUrl, title);
+        MiniGameReporter.Result gr = reportGameByType(vTdc, targetUrl, title, ModelGroup.ORCHARD.getCode());
         if (gr != null && gr.ok) {
             Log.farm("农场乐园🎮上报[" + title + "]#厂商进度已上报 " + gr.done + "/" + gr.need + "，结果以任务列表为准");
+            // 0.1938：不支持的任务清单——上报成功即完成，轮末从清单里摘掉。
+            UnsupportedTaskCollector.markDone(UnsupportedTaskCollector.keyForGame(appIdFromUrl(targetUrl)));
             return true;
         }
         return false;
@@ -2152,9 +2158,11 @@ public class AntOrchard extends ModelTask {
                         vTdc.put("type", "nongchangleyuan");
                     } catch (Throwable ignored) {
                     }
-                    MiniGameReporter.Result gr = reportGameByType(vTdc, targetUrl, title);
+                    MiniGameReporter.Result gr = reportGameByType(vTdc, targetUrl, title, ModelGroup.ORCHARD.getCode());
                     if (gr != null && gr.ok) {
                         Log.farm("农场抽抽乐🎮上报[" + taskName + "]#厂商进度已上报 " + gr.done + "/" + gr.need + "，领奖");
+                        // 0.1938：不支持的任务清单——上报成功即完成，轮末从清单里摘掉。
+                        UnsupportedTaskCollector.markDone(UnsupportedTaskCollector.keyForGame(appIdFromUrl(targetUrl)));
                         return claimSecondListTask(taskSceneCode, taskType, taskName);
                     }
                 }
@@ -4199,6 +4207,13 @@ public class AntOrchard extends ModelTask {
         String title;
         String taskId;
         try {
+            // 0.1938：清单用的展示标题（正式 title 在 GKQDRW 检查后才取，
+            // 这里先用 opt 安全读一次；取不到就用 taskId 兜底）。
+            String displayTitle = task.optString("taskId");
+            JSONObject displayConfig0 = task.optJSONObject("taskDisplayConfig");
+            if (displayConfig0 != null && !displayConfig0.optString("title", "").isEmpty()) {
+                displayTitle = displayConfig0.optString("title");
+            }
             // 0.1886：ANTFARM_* 是庄园任务（漏进农场清单，如 ANTFARM_COLLECT_MANURE
             // 收集肥料），农场不处理，静默跳过不记日志不计数；庄园模块另行处理。
             // 0.1895 修正：农场任务自己的 taskId 也可以是 ANTFARM_ORCHARD_*
@@ -4208,6 +4223,11 @@ public class AntOrchard extends ModelTask {
             // 不含 ORCHARD 的 ANTFARM_*（即真正的庄园漏网任务，如 ANTFARM_COLLECT_MANURE）。
             if (task.optString("taskId").startsWith("ANTFARM_")
                     && !task.optString("taskId").contains("ORCHARD")) {
+                // 0.1938：不支持的任务清单——庄园任务漏进农场清单（其他，归属庄园）。
+                UnsupportedTaskCollector.record(ModelGroup.FARM.getCode(), "饲料任务",
+                        UnsupportedTaskCollector.keyForTask(task.optString("taskId")),
+                        displayTitle, UnsupportedTaskCollector.REASON_OTHER,
+                        "庄园任务漏进农场清单，农场不处理（庄园模块处理）");
                 return false;
             }
             // 0.1890：去庄园喂鸡（ORCHARD_NORMAL_MYZY_ZHRW）是庄园任务漏进农场清单，
@@ -4215,6 +4235,11 @@ public class AntOrchard extends ModelTask {
             // 庄园模块另行处理。注意：同家族的「逛一逛蚂蚁庄园」（MYZY_FWRW 等）是
             // 浏览任务，正常做，只跳过喂鸡这一个 taskId。
             if ("ORCHARD_NORMAL_MYZY_ZHRW".equals(task.optString("taskId"))) {
+                // 0.1938：不支持的任务清单——喂鸡（其他，归属庄园）。
+                UnsupportedTaskCollector.record(ModelGroup.FARM.getCode(), "饲料任务",
+                        UnsupportedTaskCollector.keyForTask(task.optString("taskId")),
+                        displayTitle, UnsupportedTaskCollector.REASON_OTHER,
+                        "庄园任务漏进农场清单，农场不做（庄园模块处理）");
                 return false;
             }
             // 0.1890：合种/帮帮种多人施肥（groupId ORCHARD_TEAM_SPREAD_PERSON，
@@ -4229,6 +4254,11 @@ public class AntOrchard extends ModelTask {
             // 每轮都看一眼，翻了就领。
             if ("ORCHARD_TEAM_SPREAD_PERSON".equals(task.optString("groupId"))
                     || task.optString("taskId").startsWith("ORCHARD_TEAM_SPREAD_PERSON_")) {
+                // 0.1938：不支持的任务清单——合种多人（待定：等队友施肥满 N 人后领奖）。
+                UnsupportedTaskCollector.record(ModelGroup.ORCHARD.getCode(), "合种",
+                        UnsupportedTaskCollector.keyForTask(task.optString("taskId")),
+                        displayTitle, UnsupportedTaskCollector.REASON_PENDING,
+                        "等队友施肥满 N 人后领奖；TODO 时不做");
                 return false;
             }
             // 0.1894：金豆任务去金豆夺宝攒3000豆（goldenbean_receive3000bean）是 ob side
@@ -4245,6 +4275,11 @@ public class AntOrchard extends ModelTask {
             // 普通 VISIT 任务、无进度字段，side effect 不翻它们，改走
             // KB_VISIT_FINISH_TASK_IDS 直调 finishTask（见 finishOrchardTaskInner）。
             if (GOLDENBEAN_SIDE_EFFECT_TASK_IDS.contains(task.optString("taskId"))) {
+                // 0.1938：不支持的任务清单——金豆 3000（待定：等服务端翻 FINISHED 后领奖）。
+                UnsupportedTaskCollector.record(ModelGroup.GOLDENBEANS.getCode(), "任务",
+                        UnsupportedTaskCollector.keyForTask(task.optString("taskId")),
+                        displayTitle, UnsupportedTaskCollector.REASON_PENDING,
+                        "进度任务，等服务端翻 FINISHED 后领奖");
                 return false;
             }
             // 0.1897：砸蛋2次得500肥料（ORCHARD_NCLY_ZADAN2_500）是 Da 砸蛋 side effect
@@ -4443,12 +4478,14 @@ public class AntOrchard extends ModelTask {
                 pendingVerifyTasks.put(taskId, title);
                 return true;
             }
-            MiniGameReporter.Result gr = reportGameByType(tdc, targetUrl, title);
+            MiniGameReporter.Result gr = reportGameByType(tdc, targetUrl, title, ModelGroup.ORCHARD.getCode());
             if (gr != null) {
                 if (gr.ok) {
                     Log.farm("肥料任务🎮上报[" + title + "]#厂商进度已上报 "
                             + gr.done + "/" + gr.need + "，结果以任务列表为准，下轮清单核对");
                     gameReportedThisRound.put(taskId, title);
+                    // 0.1938：不支持的任务清单——上报成功即完成，轮末从清单里摘掉。
+                    UnsupportedTaskCollector.markDone(UnsupportedTaskCollector.keyForGame(appIdFromUrl(targetUrl)));
                     return true;
                 }
                 Log.farm("肥料任务🎮跳过[" + title + "]#上报失败（" + gr.reason + "），走原有流程");
@@ -4473,6 +4510,12 @@ public class AntOrchard extends ModelTask {
             String spaceCodeFeeds = HandleTaskCall.urlParam(targetUrl, "spaceCodeFeeds");
             xlightFallback(spaceCodeFeeds, sceneCode, taskId, title);
             Log.farm("肥料任务⏭️跳过[" + title + "]#四段回落均未完成，结果以任务列表为准");
+            // 0.1938：不支持的任务清单——四段回落均未完成，进待核对（待定）。
+            // 失败详情带 handleTask 的原因（补充⑤）。browse 在本方法内已声明（上文）。
+            UnsupportedTaskCollector.record(ModelGroup.ORCHARD.getCode(), "主清单",
+                    UnsupportedTaskCollector.keyForTask(taskId), title,
+                    UnsupportedTaskCollector.REASON_PENDING,
+                    "四段回落均未完成（handleTask：" + browse.reason + "）");
             pendingVerifyTasks.put(taskId, title);
             return false;
         } catch (Throwable t) {
@@ -4548,7 +4591,7 @@ public class AntOrchard extends ModelTask {
      * 0.1885：不再传 {@code format}——登录与上报的格式由各厂商的适配器各自决定
      * （见 MiniGameVendorReporter 顶部注册表与 spec-0.1885 §1）。
      */
-    private MiniGameReporter.Result reportGameByType(JSONObject tdc, String targetUrl, String title) {
+    private MiniGameReporter.Result reportGameByType(JSONObject tdc, String targetUrl, String title, String module) {
         String type = tdc == null ? "" : tdc.optString("type", "");
         if ("zmxy_jdrwlb".equals(type)) {
             int done = MiniGameReporter.queryGameComponentTask(targetUrl);
@@ -4565,6 +4608,13 @@ public class AntOrchard extends ModelTask {
         if (appId.isEmpty() || MiniGameTaskTable.get(appId) == null) {
             if (!appId.isEmpty() && !"20002133".equals(appId)) {
                 Log.farm("肥料任务🎮跳过[" + title + "]#游戏不在表里，走原有流程");
+                // 0.1938：不支持的任务清单——游戏不在表里（没有动作表）。
+                // module 由调用方传：主清单/抽抽乐第二清单/农场乐园走 ORCHARD，
+                // tb（金豆任务）走 GOLDENBEANS。
+                UnsupportedTaskCollector.record(module, "游戏厂商",
+                        UnsupportedTaskCollector.keyForGame(appId), title,
+                        UnsupportedTaskCollector.REASON_NOACTION,
+                        "游戏不在表里（appId=" + appId + "）");
             }
             return null;
         }
@@ -4773,7 +4823,8 @@ public class AntOrchard extends ModelTask {
                 vTdc.put("type", "ZHIMA".equals(bizType) ? "zmxy_jdrwlb" : "goldenbean");
                 vTdc.put("title", vTdc.optString("title", "") + vTdc.optString("desc", ""));
                 floatingBall(targetUrl, 1, title);
-                reportGameByType(vTdc, targetUrl, title);
+                // 0.1938：tb 是金豆任务流，无表游戏记到金豆模块（结果丢弃、列表重拉定论）。
+                reportGameByType(vTdc, targetUrl, title, ModelGroup.GOLDENBEANS.getCode());
                 return TB_FALSE;
             }
 
@@ -5531,6 +5582,8 @@ public class AntOrchard extends ModelTask {
                 claimOkThisPass = true;
                 // 已领到：打当日标记，后续轮次不再逐个核对
                 Status.flagToday("orchard::tbAward::" + taskId, userId);
+                // 0.1938：不支持的任务清单——领到奖即完成，轮末从清单里摘掉。
+                UnsupportedTaskCollector.markDone(UnsupportedTaskCollector.keyForTask(taskId));
                 return true;
             }
             if (alreadyFinished) {

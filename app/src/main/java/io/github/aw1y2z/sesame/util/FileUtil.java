@@ -599,6 +599,14 @@ public class FileUtil {
     public static File getStatusFile(String userId) {
         return getFile(getUserDataDirectoryFile(userId), "status.json");
     }
+
+    /**
+     * 不支持的任务清单（0.1938）：每个账号一个 JSON 文件，跟 config_v2.json 放一起。
+     * 由 UnsupportedTaskCollector 轮末写盘、页面读盘；黑名单实时合并，不进这个文件。
+     */
+    public static File getUnsupportedTasksFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "unsupported-tasks.json");
+    }
     
     /**
      * 账号维度的统计文件；userId 为空时回退主目录。
