@@ -142,6 +142,16 @@ public final class TaskAlternative {
     }
 
     /**
+     * 0.1958：清掉 Ca 级失败列表里的全部 spaceCode。0.1956 的入口去重 bug
+     * 把 SFLBQFDC（及可能同轮的其它广告位）误记进列表，使 0.1957 全天跳过、
+     * 0 克；0.1957 起 markXlightFailed 无人调用，列表里只剩脏数据。
+     * 由 xlightFertilizerUnified 每轮开头调用。
+     */
+    public static void clearAllXlightFailed() {
+        Status.clearFlagsByPrefix("TaskAlternative::xlightFailed::");
+    }
+
+    /**
      * 兜底伪申报的默认场景码（庄园）。**其它模组必须传自己的**：农场 {@code ORCHARD}、森林 {@code ANTFOREST}…
      * 冒用别的模组的场景会被服务端判"场景不合法"。
      */

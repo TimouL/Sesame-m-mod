@@ -145,6 +145,16 @@ public class Status {
             save(); // 清除后需保存状态，避免下次加载时恢复
         }
     }
+
+    // 0.1958：清掉所有指定前缀的当日标记并保存。清 0.1956 去重 bug 误记的
+    // Ca 失败列表（TaskAlternative::xlightFailed::…）用；0.1957 起
+    // markXlightFailed 无人调用，列表里只剩脏数据。
+    public static synchronized void clearFlagsByPrefix(String prefix) {
+        boolean changed = INSTANCE.flagLogList.removeIf(tag -> tag.startsWith(prefix));
+        if (changed) {
+            save();
+        }
+    }
     
     //根据助力场景记录助力次数
     public static synchronized void forestHuntHelpToday(String taskType, int count, String taskUid) {

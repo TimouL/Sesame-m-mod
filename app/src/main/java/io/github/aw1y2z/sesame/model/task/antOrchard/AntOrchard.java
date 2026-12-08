@@ -702,6 +702,10 @@ public class AntOrchard extends ModelTask {
      * 中间过程不逐会话打。
      */
     private void xlightFertilizerUnified() {
+        // 0.1958：清掉 0.1956 去重 bug 误记的 Ca 失败列表（SFLBQFDC 等），
+        // 否则 0.1957 全天跳过、0 克。0.1957 起 markXlightFailed 无人调用，
+        // 列表里只剩脏数据；每轮开头清一次。门本身不动。
+        TaskAlternative.clearAllXlightFailed();
         final LinkedHashMap<Integer, Integer> denomCount = new LinkedHashMap<>();
         String stopReason = null;
         int adsTried = 0;

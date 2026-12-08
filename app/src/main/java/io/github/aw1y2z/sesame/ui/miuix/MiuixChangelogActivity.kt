@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1958" to listOf(
+        "修活动肥料 0.1957 反而 0 克：每轮开头清掉 Ca 级失败列表——0.1956 的去重 bug 把 SFLBQFDC 误记进失败列表，0.1957 全天跳过它。只清这条脏数据，别的不动；lb 的循环等彻底抠清再说"
+    ),
     "0.1957" to listOf(
         "修活动肥料只做 1 次就停：去掉 xlight 的按天去重。XR 实测对 SFLBQFDC 连调 12 次、每次 1000g，说明它不拦重复；旧的去重是 mod 自加的、过严的。现在清单里有就做，做完重拉接着做，直到清单空了或两轮跑满"
     ),
