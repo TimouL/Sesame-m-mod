@@ -81,7 +81,8 @@ public class MessageUtil {
             }
             if (text.contains("已领取") || text.contains("已完结")
                     || text.contains("无法重复领取") || text.contains("重复领取")
-                    || text.contains("已经领取") || text.contains("已领完")) {
+                    || text.contains("已经领取") || text.contains("已领完")
+                    || text.contains("重复签到") || text.contains("已签到")) {
                 return true;
             }
         }
@@ -123,20 +124,42 @@ public class MessageUtil {
                 Log.error(tag + ", " + jo.toString());
                 return;
             }
-            recordFailure(tag, memo);
+            // 0.1944：memo 前缀结果码（如 [4007]），否则 farm.log 里 4007/400000040
+            // 全无踪迹，失败原因没法按码归类；resultCode 是字符串字段（见 isServerBusy 的 "102" 判定）。
+            String resultCode = jo.optString("resultCode", "").trim();
+            String memoWithCode = resultCode.isEmpty() ? memo : "[" + resultCode + "]" + memo;
+            recordFailure(tag, memoWithCode);
             Log.error(memo + ", " + jo.toString());
         } catch (Throwable t) {
             Log.err(TAG, "printErrorMessage err:", t);
         }
     }
 
+    /** 0.1944：tag → 本轮已打过 error 行的 memo 集合（进程内内存，每轮由农场 resetFailureDedup 清）。 */
+    private static final Map<String, Set<String>> FAILURE_LOGGED_MEMOS = new ConcurrentHashMap<>();
+    /** 0.1944：tag → 本轮被静默的重复 error 行数（轮末汇总用）。 */
+    private static final Map<String, int[]> FAILURE_REPEAT_COUNT = new ConcurrentHashMap<>();
+
     /**
      * 失败应答属「结果」，按模块 tag 落到对应分类文件（与 {@code Log.forest/farm/...} 一样会同时写一份运行日志）。
      * <p>未登记的 tag 落到「其他记录」：宁可走兜底分类，也不要让结果停在没有模块归属的运行日志里。
+     * <p>0.1944：只对 AntOrchard 做本轮去重——同一码+同一文案的 error 行一轮只记一次，
+     * 重复的静默只计数（轮末汇总用）；其他模块不动。memo 已带 [结果码] 前缀（见 printErrorMessage）。
      */
     private static void recordFailure(String tag, String memo) {
+        String key = StringUtil.isEmpty(tag) ? UNKNOWN_TAG : tag;
+        if ("AntOrchard".equals(key)) {
+            Set<String> logged = FAILURE_LOGGED_MEMOS.computeIfAbsent(key, k -> new HashSet<>());
+            synchronized (logged) {
+                if (!logged.add(memo)) {
+                    int[] n = FAILURE_REPEAT_COUNT.computeIfAbsent(key, k -> new int[]{0});
+                    n[0]++;
+                    return; // 重复行静默，只计数
+                }
+            }
+        }
         String s = tag + " error:" + memo;
-        switch (StringUtil.isEmpty(tag) ? UNKNOWN_TAG : tag) {
+        switch (key) {
             case "AntForestV2":
             case "AntDodo":
             case "ProtectEcology":
@@ -154,6 +177,20 @@ public class MessageUtil {
             default:
                 Log.other(s);
         }
+    }
+
+    /** 0.1944：重置某 tag 的 error 去重（农场每轮开头调，见 AntOrchard.resetRoundCounters）。 */
+    public static void resetFailureDedup(String tag) {
+        String key = StringUtil.isEmpty(tag) ? UNKNOWN_TAG : tag;
+        FAILURE_LOGGED_MEMOS.remove(key);
+        FAILURE_REPEAT_COUNT.remove(key);
+    }
+
+    /** 0.1944：取某 tag 本轮被静默的重复 error 行数（轮末汇总用，不清零）。 */
+    public static int getFailureRepeatCount(String tag) {
+        String key = StringUtil.isEmpty(tag) ? UNKNOWN_TAG : tag;
+        int[] n = FAILURE_REPEAT_COUNT.get(key);
+        return n == null ? 0 : n[0];
     }
 
     /**

@@ -54,6 +54,7 @@ import androidx.compose.ui.window.DialogProperties
 import io.github.aw1y2z.sesame.data.ConfigPreload
 import io.github.aw1y2z.sesame.data.ConfigV2
 import io.github.aw1y2z.sesame.data.AccountSwitchConfig
+import io.github.aw1y2z.sesame.data.ActivityFertilizerDailyStats
 import io.github.aw1y2z.sesame.data.MagicBoxP2eStats
 import io.github.aw1y2z.sesame.data.SesameTreeStats
 import io.github.aw1y2z.sesame.entity.SesameTreeExchangeStrategy
@@ -252,6 +253,17 @@ private fun orchardTeamModeSummary(): String? {
     } catch (e: Exception) {
         "关"
     }
+}
+
+/**
+ * 0.1944：活动肥料当日得肥摘要（500/1000 各显示各档；无收集时「今天暂无」）。
+ * 面额按字段编码取（activityFertilizer=500，activityFertilizer1000=1000），
+ * 次数读 ActivityFertilizerDailyStats（收集器成功时记的当日累计，按账号分）。
+ */
+private fun fertilizerStatsSummary(userId: String?, fieldCode: String): String {
+    val denom = if (fieldCode == "activityFertilizer") 500 else 1000
+    val count = ActivityFertilizerDailyStats.getCountToday(userId, denom)
+    return if (count > 0) "今天已得 ${count} 次，共 ${count * denom}g" else "今天暂无"
 }
 
 /**
@@ -805,13 +817,26 @@ private fun GroupFieldRow(
                         }
                     }
                 }
+                // 0.1944：活动肥料 500/1000 开关带当日得肥摘要（各显示各档），读统计文件，每 3 秒刷新
+                val isFertilizerStatsRow = field.code == "activityFertilizer" || field.code == "activityFertilizer1000"
+                var fertilizerSummary by remember(field.code) {
+                    mutableStateOf(if (isFertilizerStatsRow) fertilizerStatsSummary(userId, field.code) else null)
+                }
+                if (isFertilizerStatsRow) {
+                    LaunchedEffect(field.code) {
+                        while (true) {
+                            delay(3000)
+                            fertilizerSummary = fertilizerStatsSummary(userId, field.code)
+                        }
+                    }
+                }
                 // 只写内存，落盘统一在 saveAndFinish() / onBackPressed() 完成
                 FieldItem(
                     field = field,
                     onFieldChanged = onDependencyChanged,
                     onGlobalChanged = { activity.globalChanged = true },
                     jumpUrl = FIELD_JUMP_URLS[field.code],
-                    summaryOverride = statsSummary ?: treeSummary,
+                    summaryOverride = statsSummary ?: treeSummary ?: fertilizerSummary,
                     disabled = row.disabled,
                     disabledReason = row.disabledReason
                 )
