@@ -65,6 +65,9 @@ public final class AccountSwitchState {
     // 全天切号轮次计数：按天归属，跨天自动清零；应用全局一个数，不按账号
     private String roundCountDate = "";
     private int roundCount;
+    // 0.1950 手动切号轮次进行中：调试页「手动执行切号任务」点下后置 true，本轮跑完置 false。
+    // UI 进程轮询它判断按钮何时恢复可用；手动轮不计入 roundCount、不受上限与间隔限制。
+    private boolean manualRoundActive;
     // 演练模式的虚拟当前账号：规划从它出发推进，真实登录账号不动；空串表示未启用/未推进
     private String dryRunVirtualUid = "";
     // 状态卡片展示用：调度器发布的当前状态（阶段/当前账号/下一目标/最近事件/更新时间）
@@ -261,6 +264,16 @@ public final class AccountSwitchState {
         roundCount++;
     }
 
+    /** 0.1950：手动切号轮次是否进行中（调试页按钮轮询它恢复可用） */
+    public synchronized boolean isManualRoundActive() {
+        return manualRoundActive;
+    }
+
+    /** 0.1950：置手动切号轮次进行标志。只改内存，调用方随即 persist()。 */
+    public synchronized void setManualRoundActive(boolean active) {
+        manualRoundActive = active;
+    }
+
     // ------------------------------------------------------------------
     // 状态发布（状态卡片）：调度器在阶段迁移时调用，UI 进程用 readFresh 读
     // ------------------------------------------------------------------
@@ -369,6 +382,7 @@ public final class AccountSwitchState {
             json.put("lastSwitch", last);
             json.put("roundCountDate", roundCountDate);
             json.put("roundCount", roundCount);
+            json.put("manualRoundActive", manualRoundActive);
             json.put("dryRunVirtualUid", dryRunVirtualUid);
             JSONObject status = new JSONObject();
             status.put("phase", statusPhase);
@@ -441,6 +455,7 @@ public final class AccountSwitchState {
             }
             state.roundCountDate = json.optString("roundCountDate", "");
             state.roundCount = json.optInt("roundCount", 0);
+            state.manualRoundActive = json.optBoolean("manualRoundActive", false);
             state.dryRunVirtualUid = json.optString("dryRunVirtualUid", "");
             JSONObject status = json.optJSONObject("status");
             if (status != null) {

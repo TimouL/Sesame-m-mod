@@ -2688,21 +2688,36 @@ public class AntOrchard extends ModelTask {
      * 0.1909 种子生命周期（XR oa [12] 的 canExchange 分支；va [32] 的浇后复查由施肥循环负责）。
      * 位置：run() 里任务清单跑完之后、施肥之前（0.1908 之前在 checkOrchardOpen 内、任务之前，
      * 是顺序倒置，parity 审计 [12] 注 (b)）。
-     * 顺序：组队（ta/db）→ 收获（sa）→ 种下（Ya）/ 自动换种（ua）。
+     * 顺序：种下/收获（自动种树）→ 组队（ta/db）。0.1950 起自动种树先于自动合种
+     * （队长发起合种的前提是有种树；XR 是组队在任务流里先跑，mod 为满足该前提改了顺序）。
      * 单开关 orchardAutoPlant（默认关）：开时可收获 → 先收再种，没树 → 直接种，
      * 有树未熟 → 不种、走施肥；关时不收不种（0.1908 行为保持）。
      * “有没有树”用 treeSeedPlanted（seedName 非空），不用 treeHasSeed
      * （0.1907 已证实：没树时服务端照样返回空 seedStage {}，treeHasSeed 恒 true）。
-     * 收获失败 → 置 harvestFailedThisRound 并立即返回（不种、不换种、不浇水；但组队已在收获
-     * 之前跑完——它读的是同一份 orchardIndex，与 sa 结果无关）。
+     * 收获失败 → 置 harvestFailedThisRound 并立即返回（不种、不换种、不浇水、不组队）。
      */
     private void runSeedLifecycle() {
         try {
-            // 组队（只在不在队里、且模式开时跑；已在队里时队长按需补写 JSON）。
-            runTeamFlow();
+            // 0.1950：自动种树先于自动合种。
+            runAutoPlantPhase();
             if (harvestFailedThisRound) {
                 return;
             }
+            // 组队（只在不在队里、且模式开时跑；已在队里时队长按需补写 JSON）。
+            runTeamFlow();
+        } catch (Throwable t) {
+            Log.err(TAG, "runSeedLifecycle err:", t);
+        }
+    }
+
+    /**
+     * 0.1950：自动种树阶段（先于合种）。单开关 orchardAutoPlant：
+     * 开时没树 → 直接种下；可收获 → sa 收获 + Ya 种下原子执行；有树未熟 → 自动换种检查。
+     * 关时不收不种（0.1908 行为保持），只记一行。返回不代表种树成功，调用方只看
+     * harvestFailedThisRound 与 treeSeedPlanted。
+     */
+    private void runAutoPlantPhase() {
+        try {
             // 0.1909：单开关“自动种树”。关时不收不种（0.1908 行为保持），只记一行。
             if (orchardAutoPlant == null || !orchardAutoPlant.getValue()) {
                 if (!treeSeedPlanted) {
@@ -2742,7 +2757,7 @@ public class AntOrchard extends ModelTask {
             // 有树未熟：自动换种检查（XR oa 的 !canExchange 分支 ta+ua）。
             checkAutoChangeSeed();
         } catch (Throwable t) {
-            Log.err(TAG, "runSeedLifecycle err:", t);
+            Log.err(TAG, "runAutoPlantPhase err:", t);
         }
     }
 
@@ -3040,9 +3055,36 @@ public class AntOrchard extends ModelTask {
         }
     }
 
+    /**
+     * 0.1950：合种保险。当前有树直接返回 true；没树先种一棵，再重拉 orchardIndex 查实。
+     * 查实有树才返回 true，否则返回 false（调用方跳过合种）。不查 orchardAutoPlant 开关——
+     * 合种的前提就是要有树，保险为合种种一棵。
+     */
+    private boolean ensureTreePlanted() {
+        try {
+            if (treeSeedPlanted) {
+                return true;
+            }
+            Log.farm("合种#当前未种树，尝试种树");
+            if (!plantNewSeed()) {
+                return false;
+            }
+            refreshSeedSnapshotAfterPlant();
+            return treeSeedPlanted;
+        } catch (Throwable t) {
+            Log.err(TAG, "ensureTreePlanted err:", t);
+            return false;
+        }
+    }
+
     /** 0.1884 G4 队长分支：建队 → orchardIndex 验证 → StartInvite → 写 Gitee JSON。 */
     private void runCaptainFlow() {
         try {
+            // 0.1950：队长发起合种的前提是有种树。没树先种，查实有树再建队。
+            if (!ensureTreePlanted()) {
+                Log.farm("合种⏭️未种树#队长不建队");
+                return;
+            }
             String name = orchardTeamName == null ? "" : orchardTeamName.getValue();
             if (name == null || name.trim().isEmpty()) {
                 name = "相亲相爱一家人";
@@ -3121,6 +3163,11 @@ public class AntOrchard extends ModelTask {
             boolean stale = team == null || updatedAt <= 0
                     || System.currentTimeMillis() - updatedAt > TEAM_INVITE_REFRESH_MILLIS;
             if (!stale) {
+                return;
+            }
+            // 0.1950：已在队里但树没了也不重发邀请。先保险种树，查实有树再重邀。
+            if (!ensureTreePlanted()) {
+                Log.farm("合种⏭️未种树#不重发邀请");
                 return;
             }
             Log.farm("合种队长#邀请码过期或缺失，重新邀请");

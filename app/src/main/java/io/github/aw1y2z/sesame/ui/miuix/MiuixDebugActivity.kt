@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import io.github.aw1y2z.sesame.data.AccountSwitchState
 import io.github.aw1y2z.sesame.model.task.antGame.HotConfig
 import io.github.aw1y2z.sesame.ui.HostBridge
 import io.github.aw1y2z.sesame.util.ToastUtil
@@ -168,6 +169,85 @@ private fun DebugPage(activity: MiuixDebugActivity) {
                 )
                 Text(
                     text = testResult,
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onBackground,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            SmallTitle(text = "切号")
+            // 0.1950：手动执行切号任务。点一下立刻跑一轮切号，不计入当天轮次、
+            // 不受轮次上限与间隔限制；按钮在该轮跑完前一直不可用，跑完自动恢复。
+            // 走受控通道发 manualSwitch，支付宝进程内跑；这里轮询
+            // AccountSwitchState 的 manualRoundActive 标志判断轮次何时结束。
+            // 先等标志变 true（确认轮次已启动），再等它变 false（本轮跑完）。
+            var manualSwitching by remember { mutableStateOf(false) }
+            var manualSwitchResult by remember { mutableStateOf("") }
+            CardColumn {
+                ArrowPreference(
+                    title = "手动执行切号任务",
+                    summary = if (manualSwitching) "手动切号进行中，本轮跑完前不可用" else "立刻跑一轮切号（不计数、不受轮次上限与间隔限制），本轮跑完前按钮不可用",
+                    onClick = {
+                        if (manualSwitching) return@ArrowPreference
+                        manualSwitching = true
+                        manualSwitchResult = "手动切号进行中…"
+                        HostBridge.send(context, "manualSwitch", null, null, false)
+                        Thread {
+                            var started = false
+                            val startDeadline = System.currentTimeMillis() + 15_000L
+                            while (System.currentTimeMillis() < startDeadline) {
+                                try {
+                                    if (AccountSwitchState.readFresh().isManualRoundActive()) {
+                                        started = true
+                                        break
+                                    }
+                                } catch (e: Exception) {
+                                }
+                                try {
+                                    Thread.sleep(1000L)
+                                } catch (e: InterruptedException) {
+                                    break
+                                }
+                            }
+                            var done = false
+                            var timedOut = false
+                            if (started) {
+                                val doneDeadline = System.currentTimeMillis() + 2 * 60 * 60 * 1000L
+                                while (System.currentTimeMillis() < doneDeadline) {
+                                    try {
+                                        if (!AccountSwitchState.readFresh().isManualRoundActive()) {
+                                            done = true
+                                            break
+                                        }
+                                    } catch (e: Exception) {
+                                    }
+                                    try {
+                                        Thread.sleep(2000L)
+                                    } catch (e: InterruptedException) {
+                                        break
+                                    }
+                                }
+                                if (!done) {
+                                    timedOut = true
+                                }
+                            }
+                            val stamp = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                                .format(Date())
+                            Handler(Looper.getMainLooper()).post {
+                                manualSwitchResult = when {
+                                    !started -> "$stamp\n未启动（可能切号未开启或支付宝进程未响应），请查看运行日志"
+                                    timedOut -> "$stamp\n等待超时（超过 2 小时），请查看运行日志确认轮次状态"
+                                    else -> "$stamp\n手动切号本轮完成（未计数）"
+                                }
+                                manualSwitching = false
+                            }
+                        }.start()
+                    }
+                )
+                Text(
+                    text = manualSwitchResult,
                     style = MiuixTheme.textStyles.body2,
                     color = MiuixTheme.colorScheme.onBackground,
                     modifier = Modifier

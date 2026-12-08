@@ -316,6 +316,42 @@ public final class AccountSwitchController {
         }
     }
 
+    /**
+     * 0.1950：调试页「手动执行切号任务」。手动轮不计数、不受设置限制（轮次上限、
+     * 轮次间隔、切号间隔全 bypass，只保留任务跑完/60 秒硬底线/熔断等安全门），
+     * 跑完本轮清标志（UI 轮询它恢复按钮可用）。
+     * 正在轮次等待/上限等待时立即放行（resumeAt 归零，下个 tick 即开始轮换）；
+     * 轮次进行中时本轮直接转为手动轮（不计数）。
+     */
+    public static void requestManualRound() {
+        try {
+            AccountSwitchState st = state();
+            if (st.isManualRoundActive()) {
+                Log.accountSwitch("手动切号⏭️已有手动轮次在跑，本次忽略");
+                return;
+            }
+            st.setManualRoundActive(true);
+            st.persist();
+            if (phase == Phase.ROUND_WAIT || phase == Phase.CAP_WAIT) {
+                resumeAt = 0;
+                Log.accountSwitch("手动切号🔄️手动轮次开始（不计数、不受限制），立即结束等待");
+            } else {
+                Log.accountSwitch("手动切号🔄️手动轮次开始（不计数、不受限制），本轮转为手动轮");
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG + "#手动切号请求失败", t);
+        }
+    }
+
+    /** 0.1950：当前是否手动轮次（不计数、不受限制） */
+    private static boolean isManualRound() {
+        try {
+            return state().isManualRoundActive();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** 定期维护用的账号同步：走后台线程，不阻塞 tick */
     private static void submitAccountSync() {
         ExecutorService executor = syncExecutor;
@@ -458,7 +494,8 @@ public final class AccountSwitchController {
             if (lastSwitchEndAt > 0 && now - lastSwitchEndAt < MIN_SWITCH_GAP_MILLIS) {
                 return;
             }
-            long intervalMillis = config.getAccountSwitchIntervalMinutes() * 60_000L;
+            // 0.1950：手动轮次 bypass 切号间隔（只保留 60 秒硬底线与其它安全门）。
+            long intervalMillis = isManualRound() ? 0 : config.getAccountSwitchIntervalMinutes() * 60_000L;
             /*
              * 「切号等待间隔」从任务跑完那一刻（idleSince）起算，而不是从账号开始运行起算：
              * 语义是「这个账号的任务跑完，再等 N 分钟才切走」，与配置项说明一致。
@@ -980,7 +1017,8 @@ public final class AccountSwitchController {
                     }
                 }
             }
-            if (leavingRoundEnd && isDailyRoundLimitReached(config, st)) {
+            // 0.1950：手动轮次 bypass 全天轮次上限（不等午夜）。
+            if (leavingRoundEnd && !isManualRound() && isDailyRoundLimitReached(config, st)) {
                 int limit = config.getAccountSwitchDailyRoundLimit();
                 int done = st.getRoundsToday(AccountSwitchState.todayKey(now));
                 phase = Phase.CAP_WAIT;
@@ -1193,7 +1231,13 @@ public final class AccountSwitchController {
                 if (!sameAccount) {
                     // 定时切到轮收尾账号：这一轮计入全天上限；同账号只是「重开一轮」，
                     // 没有完成一轮，不计（否则同一轮会被重复计数）。
-                    st.recordRoundCompleted(AccountSwitchState.todayKey(System.currentTimeMillis()));
+                    // 0.1950：手动轮次不计数，跑完清标志。
+                    if (isManualRound()) {
+                        st.setManualRoundActive(false);
+                        Log.accountSwitch("手动切号✅ 本轮完成（未计数）");
+                    } else {
+                        st.recordRoundCompleted(AccountSwitchState.todayKey(System.currentTimeMillis()));
+                    }
                 }
                 st.clearFailures(targetUid);
                 st.clearGlobalFailures();
@@ -1316,11 +1360,17 @@ public final class AccountSwitchController {
                 if (!arrivingHold) {
                     st.setHoldEnteredAt(now);
                 }
-                st.recordRoundCompleted(AccountSwitchState.todayKey(now));
-                int limit = AccountSwitchConfig.getAccountSwitchDailyRoundLimit();
-                int done = st.getRoundsToday(AccountSwitchState.todayKey(now));
-                Log.accountSwitch("自动切号🔄️ 本轮完成，今日已完成 " + done + " 轮"
-                        + (limit > 0 ? "（上限 " + limit + " 轮）" : ""));
+                // 0.1950：手动轮次不计数，跑完清标志（UI 轮询它恢复按钮可用）。
+                if (isManualRound()) {
+                    st.setManualRoundActive(false);
+                    Log.accountSwitch("手动切号✅ 本轮完成（未计数）");
+                } else {
+                    st.recordRoundCompleted(AccountSwitchState.todayKey(now));
+                    int limit = AccountSwitchConfig.getAccountSwitchDailyRoundLimit();
+                    int done = st.getRoundsToday(AccountSwitchState.todayKey(now));
+                    Log.accountSwitch("自动切号🔄️ 本轮完成，今日已完成 " + done + " 轮"
+                            + (limit > 0 ? "（上限 " + limit + " 轮）" : ""));
+                }
             }
             st.recordSwitch(fromUid, targetUid, now, "ok");
             st.persist();
