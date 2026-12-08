@@ -689,8 +689,8 @@ public class AntOrchard extends ModelTask {
      * （finishOrchardTaskInner，不走内联领奖）；成功记进本轮已处理集合 + hasNew = 真。</li>
      * <li>没 taskInfo：jumpUrl 里抠 spaceCodeFeeds（urlParamDeep），存在且不在今天失败
      * 清单里就调 lb(K, "", K)（xlightProcessAd：场景码空、任务类型即编号本身）；
-     * lb 尝试了（调前未 verifiedToday）就 hasNew = 真；lb 被去重则不置（xlightProcessAd
-     * 内部已把编号记进 Ca 级失败清单）。</li>
+     * lb 尝试即 hasNew = 真（0.1957：XR 实测 SFLBQFDC 可重复，facade 12 次
+     * 各 1000g，入口去重已去掉；只有空编号才跳过）。</li>
      * <li>收尾：失败清单由 isXlightFailed / markXlightFailed 按天存（XR Ca 的 TaskRecord
      * description），Status 按自然日清，无需另存。</li>
      * </ul>
@@ -818,13 +818,14 @@ public class AntOrchard extends ModelTask {
                                 }
                                 return grams == 0 ? -1 : grams; // 一张都没 finish 到 → -1
                             };
-                            // lb 语义：已处理（verifiedToday）返回 false；否则尝试后返回 true。
-                            boolean wasVerifiedBefore = TaskAlternative.verifiedToday("xlight::" + spaceCode);
+                            // 0.1957：lb 语义——尝试即返回 true（Ca 置 hasNew），只有空编号
+                            // 才返回 false。XR 实测：2026-12-08 02:33:30–02:34:20 分身 XR
+                            // 对 SFLBQFDC 连调 facade 12 次、每次 1000g，lb 的 hasToday
+                            // 并没有拦住重复；mod 旧的 verifiedToday 入口去重是自加的、
+                            // 过严的，0.1956 因此只做 1 次就停。现去掉，尝试即 hasNew。
                             adsTried++;
                             int grams = xlightProcessAd(spaceCode, jumpUrl, handler);
-                            if (!wasVerifiedBefore) {
-                                hasNew = true;
-                            }
+                            hasNew = true;
                             if (grams > 0) {
                                 adsSucceeded++;
                             } else if (grams == -1) {
@@ -880,6 +881,7 @@ public class AntOrchard extends ModelTask {
         // 0.1924：末尾不再 markVerifiedToday。单广告位的 verified 由
         // xlightProcessAd 内部记（"xlight::"+spaceCode），粒度与 XR lb 一致；
         // Ca 级失败列表仍由 isXlightFailed / markXlightFailed 管。
+        // 0.1957：verifiedToday 不再作入口去重（见 xlightProcessAd），只留记录。
     }
 
     /**
@@ -967,12 +969,12 @@ public class AntOrchard extends ModelTask {
      * （同一广告位一天只调一次 facade 已由 finally 的 markVerifiedToday 保证）。
      */
     private int xlightProcessAd(String spaceCode, String pageUrl, XlightAdHandler handler) {
+        // 0.1957：去掉入口 verifiedToday 去重。XR lb 的 hasToday 在反汇编里有，
+        // 但实测不拦重复——2026-12-08 分身 XR 对 SFLBQFDC 连调 facade 12 次
+        // （02:33:30–02:34:20，每次 1000g）；mod 旧的入口去重使 Ca 只做 1 次
+        // 就停（主号 0.1956 实测：广告 2 条、成功 1 条即停）。Ca 的终止靠
+        // hasNew + 每 actionId 最多 2 轮，不靠这道闸。空编号仍由调用方跳过。
         String marker = "xlight::" + spaceCode;
-        if (TaskAlternative.verifiedToday(marker)) {
-            // XR lb 返回 false（今天已处理，hasToday 已记）→ Ca 把 K 推进 description。
-            TaskAlternative.markXlightFailed(spaceCode);
-            return 0;
-        }
         int grams = 0;
         try {
             for (int attempt = 0; attempt < XLIGHT_FALLBACK_MAX_TRIES; attempt++) {
@@ -1016,7 +1018,8 @@ public class AntOrchard extends ModelTask {
         } catch (Throwable t) {
             Log.err(TAG, "xlightProcessAd err:", t);
         } finally {
-            // lb：循环结束后无论成败都记 verified，今天不再碰这个广告位。
+            // lb：循环结束后无论成败都记 verified（XR lb 末尾 TaskRecord.save 的
+            // 形状）。0.1957 起不再有入口读它（去重已去掉），只留记录。
             TaskAlternative.markVerifiedToday(marker);
         }
         return grams;

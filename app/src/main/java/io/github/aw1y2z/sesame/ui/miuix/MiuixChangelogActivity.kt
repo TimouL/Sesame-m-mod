@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1957" to listOf(
+        "修活动肥料只做 1 次就停：去掉 xlight 的按天去重。XR 实测对 SFLBQFDC 连调 12 次、每次 1000g，说明它不拦重复；旧的去重是 mod 自加的、过严的。现在清单里有就做，做完重拉接着做，直到清单空了或两轮跑满"
+    ),
     "0.1956" to listOf(
         "活动肥料按 XR 的清单驱动重写：原来任务分支和广告分支各拉各的清单（一次最多拉 12 次），现在一个 actionId 每轮只拉一次，两分支同一批清单处理，边做边拉，只有本轮处理了新条目才拉第二轮（XR 就是这么写的）。500 和 1000 两个开关合并成一个「活动肥料」，小字改成合计显示。另含 0.1953 的全部内容，装 0.1956 即可"
     ),
