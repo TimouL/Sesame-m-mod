@@ -289,6 +289,10 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
     var searchQuery by remember { mutableStateOf("") }
     // Runtime 页面额外支持 tag 过滤
     var selectedTag by remember { mutableStateOf<String?>(null) }
+    // 账号筛选：选项与默认项在首帧 IO 加载后确定；选择持久化（SharedPreferences），各日志页共用
+    var accountOptions by remember { mutableStateOf<List<LogAccountOption>>(emptyList()) }
+    var selectedAccountUid by remember { mutableStateOf<String?>(null) } // null = 全部
+    var showAccountPicker by remember { mutableStateOf(false) }
     // 设置"日志查看方式切换"开启时,所有类目日志都按轮次聚合(每轮一格);
     // 轮次边界取自运行日志的"开始执行"时间(全局锚点),使森林/庄园/金豆/其他记录也按统一执行周期显示
     var viewMode by remember(logType) {
@@ -312,12 +316,18 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
     val runEntries = remember(entries, runtimeAnchors) {
         aggregateByRun(entries, runtimeAnchors.runStarts, runtimeAnchors.initStarts)
     }
-    val filteredRuns = remember(runEntries, searchQuery) {
-        if (searchQuery.isBlank()) runEntries
-        else runEntries.filter { run ->
-            run.entries.any {
-                (it.tag?.contains(searchQuery, ignoreCase = true) == true) ||
-                        it.body.contains(searchQuery, ignoreCase = true)
+    // 当前账号筛选对应的 [账号N] 标签；null = 不筛（全部）
+    val selectedAccountLabel = accountOptions.firstOrNull { it.uid == selectedAccountUid }?.label
+    // 账号筛选与搜索叠加：轮次内任一条同时命中搜索与账号才保留该轮
+    val filteredRuns = remember(runEntries, searchQuery, selectedAccountLabel) {
+        runEntries.filter { run ->
+            run.entries.any { e ->
+                val matchSearch = searchQuery.isBlank() ||
+                        (e.tag?.contains(searchQuery, ignoreCase = true) == true) ||
+                        e.body.contains(searchQuery, ignoreCase = true)
+                val matchAccount = selectedAccountLabel == null ||
+                        e.body.startsWith("[$selectedAccountLabel]")
+                matchSearch && matchAccount
             }
         }
     }
@@ -335,6 +345,19 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
         entries = first
         runtimeAnchors = anchors
         loaded = true
+        // 账号筛选初始化（IO 线程读盘）：序号表 + self.json 显示名 + 切号状态；
+        // 默认项按“显式选择 > 当前账号 > 全部”确定
+        val (opts, defUid) = withContext(Dispatchers.IO) {
+            val o = LogAccountFilter.loadAccountOptions()
+            val (persistedUid, explicit) = LogAccountFilter.readPersistedSelection(context)
+            val d = when {
+                explicit -> persistedUid?.takeIf { pu -> o.any { it.uid == pu } }
+                else -> LogAccountFilter.resolveCurrentAccountUid(o, first)
+            }
+            o to d
+        }
+        accountOptions = opts
+        selectedAccountUid = defUid
         while (true) {
             delay(LOG_REFRESH_INTERVAL_MS)
             if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
@@ -389,18 +412,22 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
         revealIndex = null
     }
 
-    // 计算可见条目:根据搜索文本和 tag 过滤
+    // 计算可见条目:搜索文本、tag 与账号筛选三者叠加
     val filteredEntries = entries.filter { e ->
         val matchSearch = searchQuery.isBlank() ||
                 (e.tag?.contains(searchQuery, ignoreCase = true) == true) ||
                 e.body.contains(searchQuery, ignoreCase = true)
         val matchTag = selectedTag == null || e.tag == selectedTag
-        matchSearch && matchTag
+        val matchAccount = selectedAccountLabel == null ||
+                e.body.startsWith("[$selectedAccountLabel]")
+        matchSearch && matchTag && matchAccount
     }
 
-    // Runtime 页面:统计各 tag 出现次数,用于 Chip 显示
-    val tagCounts = remember(entries) {
-        entries.mapNotNull { it.tag }.groupBy { it }.mapValues { it.value.size }
+    // Runtime 页面:统计各 tag 出现次数,用于 Chip 显示；账号筛选开启时只统计该账号的行
+    val tagCounts = remember(entries, selectedAccountLabel) {
+        entries.filter { e ->
+            selectedAccountLabel == null || e.body.startsWith("[$selectedAccountLabel]")
+        }.mapNotNull { it.tag }.groupBy { it }.mapValues { it.value.size }
     }
 
     Scaffold(
@@ -408,6 +435,16 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
             LogTopBar(
                 title = logType.displayName,
                 actions = {
+                    // 账号筛选：右上角下拉，点开选账号；默认当前账号（首帧初始化时确定）
+                    Text(
+                        text = (accountOptions.firstOrNull { it.uid == selectedAccountUid }?.displayName ?: "全部") + " ▾",
+                        fontSize = 14.sp,
+                        color = MiuixTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showAccountPicker = true }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
                     // 按轮查看时提供一键收拢/展开:折叠后只剩各轮标题行,便于快速定位轮次
                     if (viewMode == LogViewMode.BY_RUN) {
                         Text(
@@ -528,7 +565,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                     Text(
                         text = when {
                             !loaded -> "加载中…"
-                            searchQuery.isNotEmpty() || selectedTag != null -> "无匹配日志"
+                            searchQuery.isNotEmpty() || selectedTag != null || selectedAccountUid != null -> "无匹配日志"
                             else -> "(空)"
                         },
                         fontSize = 14.sp,
@@ -567,6 +604,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                                 run = item,
                                 selectedTag = selectedTag,
                                 searchQuery = searchQuery,
+                                accountLabel = selectedAccountLabel,
                                 collapseAll = collapseAll,
                                 itemIndex = index,
                                 onExpand = { idx ->
@@ -581,6 +619,19 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                     }
                 }
             }
+        }
+        // 账号筛选弹窗：选项「全部」+ 各账号，选后持久化，各日志页共用
+        if (showAccountPicker) {
+            AccountFilterDialog(
+                options = accountOptions,
+                selectedUid = selectedAccountUid,
+                onSelect = { uid ->
+                    selectedAccountUid = uid
+                    LogAccountFilter.persistSelection(context, uid)
+                    showAccountPicker = false
+                },
+                onDismiss = { showAccountPicker = false }
+            )
         }
     }
 }
@@ -654,24 +705,28 @@ fun LogEntryCard(entry: LogEntry) {
 
 /**
  * 一轮执行卡片:头部显示轮次序号与起止时间,点击展开/折叠本轮日志。
- * 默认展开;搜索时仅渲染匹配行(精确定位);选中 tag 时仅显示本轮内该 tag 的日志。
+ * 默认展开;搜索时仅渲染匹配行(精确定位);选中 tag 时仅显示本轮内该 tag 的日志;
+ * 账号筛选开启时三者叠加（仅显示该账号的行）。
  */
 @Composable
 fun RunEntryCard(
     run: LogRunEntry,
     selectedTag: String? = null,
     searchQuery: String = "",
+    accountLabel: String? = null,
     collapseAll: Boolean = false,
     itemIndex: Int = -1,
     onExpand: (Int) -> Unit = {}
 ) {
-    val shown = when {
-        searchQuery.isNotBlank() -> run.entries.filter {
-            (it.tag?.contains(searchQuery, ignoreCase = true) == true) ||
-                    it.body.contains(searchQuery, ignoreCase = true)
+    val shown = run.entries.filter { e ->
+        val matchAccount = accountLabel == null || e.body.startsWith("[$accountLabel]")
+        if (!matchAccount) return@filter false
+        when {
+            searchQuery.isNotBlank() -> (e.tag?.contains(searchQuery, ignoreCase = true) == true) ||
+                    e.body.contains(searchQuery, ignoreCase = true)
+            selectedTag != null -> e.tag == selectedTag
+            else -> true
         }
-        selectedTag != null -> run.entries.filter { it.tag == selectedTag }
-        else -> run.entries
     }
     // 单卡手动展开与全局收拢互不干扰:全局切换时统一重置,之后仍可单独点开某一轮
     var expanded by remember { mutableStateOf(!collapseAll) }
