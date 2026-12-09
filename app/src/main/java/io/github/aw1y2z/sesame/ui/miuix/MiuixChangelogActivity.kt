@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1960" to listOf(
+        "补农场趣找茺（d3games）：包里抠出厂商与接口，实抓登录包验出 gameId 10153 与 appKey（签名验算与包里 sign 完全一致），按 d3games 规律补表。动作码与上报端点是按同族规律推的候选，装上后看分身实测回不回成功"
+    ),
     "0.1959" to listOf(
         "修活动肥料只做 2 条：按 XR lb [70] 的内循环直译 xlightProcessAd——facade 只要给卡就继续调（累计克数），连续 3 次没卡才停，60 次安全上限。0.1957 的“取到卡即停”与 lb 的 while 循环不符，是只做 2 条的原因。依据：Ca/lb 审计（ra 顺序调 Ca 三次、Ca 最多 2 轮、一次清单 0–1 条、分身 51 次 facade 全 1000g）"
     ),
