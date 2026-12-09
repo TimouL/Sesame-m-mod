@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1976" to listOf(
+        "修农场设置页施肥行跑错卡：分块按字段顺序归组，施肥 5 行原来排在种树行之后、落进了种树卡。把它挪到农场任务行之后、种树行之前，第一卡才是农场任务 + 施肥"
+    ),
     "0.1975" to listOf(
         "修在线更新查不到新版：界面进程一直没申请 INTERNET 权限，GitHub 请求直接被系统拒绝（日志：Permission denied）。清单里补上 INTERNET 权限，只给更新检测用"
     ),

@@ -404,6 +404,18 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(orchardListTask = new BooleanModelField("orchardListTask", "农场任务", false));
         modelFields.addField(AutoAntOrchardTaskList = new BooleanModelField("AutoAntOrchardTaskList", "农场任务 | 自动黑名单", true).setDependsOn("orchardListTask"));
         modelFields.addField(AntOrchardTaskList = new SelectModelField("AntOrchardTaskList", "农场任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntOrchardTaskList::getList).setDependsOn("AutoAntOrchardTaskList"));
+        // 0.1976：施肥 5 行挪到农场任务行之后、种树行之前——分块按字段顺序归组，
+        // 不在块表里的字段跟进当前分区；原来施肥行在种树行之后，落进了种树卡。
+        // 挪后第一卡 = 农场任务行 + 施肥行（无标题），种树卡 = 种树行 + 合种设置。
+        modelFields.addField(orchardSpreadManure = new BooleanModelField("orchardSpreadManure", "农场施肥 | 开启", false));
+        modelFields.addField(orchardSpreadManureSceneList = new SelectModelField("orchardSpreadManureSceneList", "农场施肥 | 场景列表", new LinkedHashSet<>(), AlipayPlantScene::getList)
+                .setDependsOn("orchardSpreadManure")
+                .setDescription("只对勾选且服务端已下发的场景施肥"));
+        modelFields.addField(orchardSpreadManureCount = new IntegerModelField("orchardSpreadManureCount", "农场施肥 | 每日次数", 3, 1, MAIN_SPREAD_BURST_LIMIT)
+                .setDependsOn("orchardSpreadManure")
+                .setDescription("目标次数（上限 204）：设 200 时实际到 204（先单次采样、再 5 次批量，剩 1 次仍浇 5 次）；设 201–204 时剩最后 1 次且肥料够 20 次的量会走 20 倍道具施肥（XR Qa 兑换 watering_times_20，一次浇 20 次）到 219；背包无道具或兑换失败时自动改回普通批次（199+5=204）。批量全自动，与「一键施肥5次」开关无关。"));
+        modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "活动肥料", true));
+        modelFields.addField(activityFertilizerExpand = new BooleanModelField("activityFertilizerExpand", "丰收扩展", true));
         // 0.1909 单开关“自动种树”替代 orchardHarvest + orchardPlantNew（0.1908 删）。
         // 开时每轮按顺序：有树可收获 → 先收（sa）再种（Ya）；没树 → 直接种（Ya）；
         // 有树未熟 → 不种，走现有施肥流程。默认关。
@@ -422,16 +434,6 @@ public class AntOrchard extends ModelTask {
         // 默认开（此前 yeb 施肥走场景列表、无独立开关；XR 50004 的缺省值未证实）。
         modelFields.addField(orchardYebTree = new BooleanModelField("orchardYebTree", "余额宝种树 | 开启", true)
                 .setDescription("对应 XR 开关 50004：余额宝（金钱树）施肥 + 收益领取。07:00 后、每天只跑一次。"));
-
-        modelFields.addField(orchardSpreadManure = new BooleanModelField("orchardSpreadManure", "农场施肥 | 开启", false));
-        modelFields.addField(orchardSpreadManureSceneList = new SelectModelField("orchardSpreadManureSceneList", "农场施肥 | 场景列表", new LinkedHashSet<>(), AlipayPlantScene::getList)
-                .setDependsOn("orchardSpreadManure")
-                .setDescription("只对勾选且服务端已下发的场景施肥"));
-        modelFields.addField(orchardSpreadManureCount = new IntegerModelField("orchardSpreadManureCount", "农场施肥 | 每日次数", 3, 1, MAIN_SPREAD_BURST_LIMIT)
-                .setDependsOn("orchardSpreadManure")
-                .setDescription("目标次数（上限 204）：设 200 时实际到 204（先单次采样、再 5 次批量，剩 1 次仍浇 5 次）；设 201–204 时剩最后 1 次且肥料够 20 次的量会走 20 倍道具施肥（XR Qa 兑换 watering_times_20，一次浇 20 次）到 219；背包无道具或兑换失败时自动改回普通批次（199+5=204）。批量全自动，与「一键施肥5次」开关无关。"));
-        modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "活动肥料", true));
-        modelFields.addField(activityFertilizerExpand = new BooleanModelField("activityFertilizerExpand", "丰收扩展", true));
         // 0.1940：合种 5 个字段 + 3 个 Gitee 字段下沉到「合种设置」二级页，
         // 农场一级页只留一行入口。5 个字段的定义本身不动（队长/队员分支读的就是它们），
         // 只是主页面过滤掉它们（见 MiuixGroupFieldsActivity.ORCHARD_TEAM_FIELD_CODES）。
