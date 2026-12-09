@@ -165,6 +165,11 @@ public class AntOrchard extends ModelTask {
     private static boolean spreadShortageThisRound = false;
     /** 0.1944：服务端剩余施肥次数（canSpreadManure 读盘时缓存；20 倍回退重决策用，见 trySpreadWithInterface）。 */
     private static int spreadLeftTimesThisTime = -1;
+    /** 0.1981：本轮施肥计划——批量上限（正常批量浇到的已用上限）与收尾步。 */
+    /** 批量上限：配置目标<200 时=目标；配置目标>=200 时=199（剩 1 次时收尾）。 */
+    private static int spreadPlanBatchLimit = -1;
+    /** 收尾步：0=无收尾（目标<200，直接浇到目标）；5=一键 5 次（目标=200 或 201~204，得 204）；20=20 次道具（目标 205~219，得 219，失败回退 5 次得 204）。 */
+    private static int spreadPlanFinalStep = 0;
     /** 0.1944：乐园上轮任务数（查询行只在任务数变化时打，见 queryOptionalPlayPass）。 */
     private static int lastOrchardGameTaskCount = -1;
 
@@ -3355,6 +3360,49 @@ public class AntOrchard extends ModelTask {
             // 0.1944：20 倍用过标志与肥料不足标志每轮清（汇总行用）。
             spreadUsed20ThisRound = false;
             spreadShortageThisRound = false;
+            // 0.1981：轮首先算施肥计划（只由配置目标定）+ 拉一次服务端剩余次数与肥料。
+            // 计划：目标<200 → 批量上限=目标、无收尾；目标=200 → 批量上限 199、收尾一键 5 次（得 204）；
+            // 目标 201~204 → 批量上限 199、收尾一键 5 次（得 204）；目标 205~219 → 批量上限 199、
+            // 收尾 20 次（得 219，失败回退 5 次得 204）。199 是分水岭：正常批量只浇到 199，
+            // 剩 1 次时才收尾；浇到 200（剩 0）就没法收尾了。
+            // 剩 0 次时整轮跳过（不进循环）；肥料不足只记标志、进循环由 canSpreadManure
+            // 拦下来，轮末“肥料不足提前结束”汇总才能正常打出来。拉取失败不拦轮
+            // （canSpreadManure 每轮现查，剩 0 即停）。
+            Integer cfgCount = orchardSpreadManureCount.getValue();
+            int cfgTarget = cfgCount == null ? 0 : Math.max(cfgCount, 0);
+            if (cfgTarget < MAIN_SPREAD_DAILY_LIMIT) {
+                spreadPlanBatchLimit = cfgTarget;
+                spreadPlanFinalStep = 0;
+            } else if (cfgTarget <= MAIN_SPREAD_BURST_LIMIT) { // 200~204
+                spreadPlanBatchLimit = MAIN_SPREAD_DAILY_LIMIT - 1; // 199
+                spreadPlanFinalStep = BATCH_SPREAD_SIZE; // 5
+            } else { // 205~219
+                spreadPlanBatchLimit = MAIN_SPREAD_DAILY_LIMIT - 1; // 199
+                spreadPlanFinalStep = SPREAD_COUNT_20; // 20
+            }
+            if (cfgTarget > 0) {
+                try {
+                    JSONObject planIdx = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
+                    if (MessageUtil.checkResultCode(TAG, planIdx)) {
+                        JSONObject planInfo = planIdx.getJSONObject("farmMainAccountInfo");
+                        int planLeft = planInfo.getInt("wateringLeftTimes");
+                        int planHappy = Integer.parseInt(planInfo.getString("happyPoint"));
+                        int planCost = planInfo.getInt("wateringCost");
+                        if (planLeft <= 0) {
+                            Log.record("农场施肥⏭️剩0次跳过[已达上限]");
+                            return;
+                        }
+                        if (planHappy < planCost) {
+                            // 肥料不足不直接 return：只记标志，让循环走一遍、canSpreadManure
+                            // 拦下来，轮末“肥料不足提前结束”汇总才能正常打出来。
+                            logSpreadShortage(planHappy, planCost);
+                            spreadShortageThisRound = true;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // 轮首拉取失败不拦轮
+                }
+            }
             // 轮次上限兜底：每轮最多施肥一次，按「上限/批量步长 + 余量」估算并留足两场景的量
             final int MAX_SPREAD_ROUND = (MAIN_SPREAD_DAILY_LIMIT / BATCH_SPREAD_SIZE + 10) * 8;
             int round = 0;
@@ -3629,10 +3677,20 @@ public class AntOrchard extends ModelTask {
         if (probe) {
             return 1;
         }
-        if (spreadUaEligible(iface, leftTimes, count20, happyPoint, wateringCost)) {
+        // 0.1981：20 次只在收尾步就是 20 时才出（配置 205~219）。配置 201~204 的收尾是
+        // 一键 5 次，不试 20；配置=200 的收尾也是一键 5 次（Ua 要求配置>200，200 本来
+        // 就不命中，这里是双保险）。
+        if (spreadPlanFinalStep == SPREAD_COUNT_20
+                && spreadUaEligible(iface, leftTimes, count20, happyPoint, wateringCost)) {
             return SPREAD_COUNT_20;
         }
-        if ((leftTimes > BATCH_SPREAD_SIZE || leftTimes == 1)
+        // 0.1981：5 批只在不超批量上限时才出（已用+5<=批量上限），或剩 1 次时收尾
+        // （配置>=200 的一键 5 次）。不拦上限会超目标（配置 100、已用 98 时旧逻辑
+        // 仍出 5 批，浇成 103）。
+        int usedToday = MAIN_SPREAD_DAILY_LIMIT - leftTimes;
+        boolean fitsBatchLimit = spreadPlanBatchLimit >= 0
+                && usedToday + BATCH_SPREAD_SIZE <= spreadPlanBatchLimit;
+        if ((fitsBatchLimit || leftTimes == 1)
                 && happyPoint >= wateringCost * BATCH_SPREAD_SIZE) {
             return BATCH_SPREAD_SIZE;
         }
@@ -3815,10 +3873,8 @@ public class AntOrchard extends ModelTask {
                 // 防御：20 次只走 tb（XR 只有 tb 的 batchSizes 含 20）；ap 收到 20 标志是状态残留，退回单次。
                 count = 1;
             }
-            // 0.1979：浇水开始打一行（目标/已用/这次浇几次/接口）——浇水过程长（20 次要先查背包、
-            // 领道具、复查再浇水），没这行会以为应用卡住。
-            Log.farm("农场施肥💩开始浇水[" + iface + "]#" + count + "次#目标" + targetSpreadTimes()
-                    + "#已用" + spreadUsedThisRound + "#剩" + Math.max(0, targetSpreadTimes() - spreadUsedThisRound) + "次");
+            // 0.1981：删逐次“开始浇水”行（用户 2026-12-09：浇水过程中的日志不用输出，
+            // 一轮 224 行刷屏）。只留轮末汇总与 20 次道具行。
             int newTotalValue = -1;
             int happyPoint = -1;
             if ("tb".equals(iface)) {
@@ -4132,6 +4188,17 @@ public class AntOrchard extends ModelTask {
                     // 0.1944：缓存服务端剩余次数，供 20 倍回退重决策用（见 trySpreadWithInterface）。
                     spreadLeftTimesThisTime = leftTimes;
 
+                    // 0.1981：剩 0 次即停——服务端已无剩余，继续浇只会空转（0.1980 主应用实测：
+                    // 剩 0 后 1 次浇水服务端回成功但不扣肥料、不记数，mod 却当成功累计，
+                    // 直到 400 上限）。目标>200 时 usedTimes 最大只到 200，永远到不了 204，
+                    // 所以「已用>=目标」拦不住，必须以剩 0 为准。
+                    if (leftTimes <= 0) {
+                        if (!spreadLimitLoggedThisRun) {
+                            spreadLimitLoggedThisRun = true;
+                            Log.record("农场施肥⏭️剩0次停止[已用" + usedTimes + "/目标" + limit + "]");
+                        }
+                        return false;
+                    }
                     // 0.1917 P0-10：XR va [32] 入口门控——肥料不够单次、或已用>=目标时停
                     // （va off 8–25，门控在 Va 之前）。目标取配置上限 204 的 burst 目标（§4 偏差）。
                     if (happyPoint < wateringCost) {
