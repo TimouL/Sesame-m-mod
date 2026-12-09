@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1964" to listOf(
+        "授权码取码参数 JS 探针：找茺登录 1002，游戏码尾 WX69、mod 码尾 OX69，d3games 只认前者。本版加探针机制（取码只返回尾 4 位，不泄漏码本身），逐个试 fromSystem、pageUrl、channel 哪个参数决定码尾；找到后才按游戏改表，本版行为无变化"
+    ),
     "0.1963" to listOf(
         "d3games 授权 scope 按游戏取：找茺登录被服务端拒 1002，JS 探针证实不是参数问题——游戏侧登录走 auth_user scope，mod 只取 auth_base。本版加 scope 机制（表 authScope 参数，缺省 auth_base），找茺的 auth_user 只在 JS 验证通过后才写表，行为暂无变化"
     ),

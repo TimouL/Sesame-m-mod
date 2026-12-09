@@ -40,6 +40,24 @@ public class AuthCodeHelper {
 
     /** 按指定 scope 取授权码（0.1963：d3games 找茺游戏侧用 auth_user，见 spec-0.1963）。 */
     public static String getAuthCode(String appId, String scope) {
+        return getAuthCodeInternal(appId, scope, "mobilegw_android", null, "tinyapp");
+    }
+
+    /**
+     * JS 验证用（0.1964）：按指定参数取码，只返回码尾 4 位与长度，不返回码本身。
+     * 用于找 WX69 型码是哪个请求参数决定的（fromSystem / pageUrl / channel / scope）。
+     */
+    public static String getAuthCodeTail(String appId, String scope, String fromSystem,
+                                         String pageUrl, String channel) {
+        String code = getAuthCodeInternal(appId, scope, fromSystem, pageUrl, channel);
+        if (code == null || code.isEmpty()) {
+            return "";
+        }
+        return code.length() + ":" + code.substring(Math.max(0, code.length() - 4));
+    }
+
+    private static String getAuthCodeInternal(String appId, String scope, String fromSystem,
+                                              String pageUrl, String channel) {
         try {
             if (classLoader == null) {
                 Log.error("Oauth2AuthCodeHelper 未初始化，请先调用 init 方法");
@@ -64,9 +82,11 @@ public class AuthCodeHelper {
             XHelpers.callMethod(
                     authSkipRequestModel,
                     "setCurrentPageUrl",
-                    "https://" + appId + ".hybrid.alipay-eco.com/index.html"
+                    pageUrl == null || pageUrl.isEmpty()
+                            ? "https://" + appId + ".hybrid.alipay-eco.com/index.html" : pageUrl
             );
-            XHelpers.callMethod(authSkipRequestModel, "setFromSystem", "mobilegw_android");
+            XHelpers.callMethod(authSkipRequestModel, "setFromSystem",
+                    fromSystem == null || fromSystem.isEmpty() ? "mobilegw_android" : fromSystem);
             // Java 中 List.of 是不可变列表，对应 Kotlin 的 listOf
             XHelpers.callMethod(authSkipRequestModel, "setScopeNicks",
                     Collections.singletonList(scope == null || scope.isEmpty() ? "auth_base" : scope));
@@ -83,7 +103,7 @@ public class AuthCodeHelper {
             
             // 构建并设置 appExtInfo 参数
             HashMap<String, String> appExtInfo = new HashMap<>();
-            appExtInfo.put("channel", "tinyapp");
+            appExtInfo.put("channel", channel == null || channel.isEmpty() ? "tinyapp" : channel);
             appExtInfo.put("clientAppId", appId);
             XHelpers.callMethod(authSkipRequestModel, "setAppExtInfo", appExtInfo);
             // 4. 调用 getAuthSkipResult 方法获取授权结果

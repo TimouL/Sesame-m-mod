@@ -84,6 +84,25 @@ public class JsBridge {
     }
 
     /**
+     * JS 验证用（0.1964）：按指定参数取码，只返回“长度:尾4位”，不返回码本身。
+     * 用于找 WX69 型码是哪个请求参数决定的。
+     */
+    @JavascriptInterface
+    public String getAuthCodeTail(String appId, String scope, String fromSystem,
+                                  String pageUrl, String channel) {
+        try {
+            if (appId == null || appId.isEmpty()) {
+                return "";
+            }
+            String tail = AuthCodeHelper.getAuthCodeTail(appId, scope, fromSystem, pageUrl, channel);
+            return tail == null ? "" : tail;
+        } catch (Throwable t) {
+            Log.i("[JS] getAuthCodeTail 异常: " + t);
+            return "";
+        }
+    }
+
+    /**
      * 对指定游戏跑一次厂商登录（gamesapi2），登录体按热配置参数组装（与生产
      * 同一套 gamesapi2LoginBody，只差 hot 参数），复用 testGamesapi2Login，
      * 不重复拼登录体。返回结果文本（只写成败与厂商报错，不含敏感值）。
