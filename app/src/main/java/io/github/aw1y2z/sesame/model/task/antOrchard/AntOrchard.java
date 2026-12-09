@@ -3815,6 +3815,10 @@ public class AntOrchard extends ModelTask {
                 // 防御：20 次只走 tb（XR 只有 tb 的 batchSizes 含 20）；ap 收到 20 标志是状态残留，退回单次。
                 count = 1;
             }
+            // 0.1979：浇水开始打一行（目标/已用/这次浇几次/接口）——浇水过程长（20 次要先查背包、
+            // 领道具、复查再浇水），没这行会以为应用卡住。
+            Log.farm("农场施肥💩开始浇水[" + iface + "]#" + count + "次#目标" + targetSpreadTimes()
+                    + "#已用" + spreadUsedThisRound + "#剩" + Math.max(0, targetSpreadTimes() - spreadUsedThisRound) + "次");
             int newTotalValue = -1;
             int happyPoint = -1;
             if ("tb".equals(iface)) {
@@ -3905,13 +3909,18 @@ public class AntOrchard extends ModelTask {
                     }
                     tbStage = data.optJSONObject("currentStage");
                     if (tbStage == null && count == 20) {
-                        // 0.1978（D1，对齐 XR va [32]）：有数据、成功、但缺 currentStage 时，
-                        // XR 只结束本轮，不标道具不可用、不重试——响应缺阶段信息不等于浇水失败，
-                        // 服务端可能已经记了 20 次；标禁用再补 5 次会多浇成 224 次还浪费肥料。
-                        // 只记一行诊断（itemId + 服务端码/描述），然后落到下面的 break 走正常结束流程。
+                        // 0.1979（D1 更正，对齐 XR va [32] off 746-748/889-926）：
+                        // 有数据、成功、但缺 currentStage 时，XR 的 va 是直接 return——
+                        // 整个 va 结束，本轮不再施肥（oa 只调一次 va，va 一 return 施肥就停了）。
+                        // 0.1978 把它对成“落到 break 走 SPREAD_OK”是错的：SPREAD_OK 会让外层
+                        // 循环下一轮又读到服务端剩 1 次、又调 20 次道具，无限循环（2026-12-09 主号
+                        // 17:31–17:40 实证，251 次）。正确对齐是停下：回 SPREAD_SCENE_DEAD，
+                        // doSpreadManure 直接回 false，外层循环 hasSpread=false 就 break，
+                        // 不标禁用、不重试、不换接口。只记一行诊断（itemId + 服务端码/描述）。
                         Log.farm("农场施肥💩20次浇水无阶段信息#itemId=" + itemIdForLog
                                 + "#code=" + data.optString("resultCode", "")
                                 + "#desc=" + data.optString("resultDesc", ""));
+                        return SPREAD_SCENE_DEAD;
                     }
                     break;
                 }
