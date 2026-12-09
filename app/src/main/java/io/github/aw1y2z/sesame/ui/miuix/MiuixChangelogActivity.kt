@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1966" to listOf(
+        "带 App 的取码探针：0.1965 扫参 24 组合全 1002。反编译证实 getAuthSkipResult 里 tinyAppId = app 为空则空串；mod 传 App=null，服务端发的通用码 d3games 不认，小游戏传真实 App 才按游戏发码。本版加 App 代理取码探针（getAppId 返回目标 appId），JS 验证有效后才按游戏改；行为无变化"
+    ),
     "0.1965" to listOf(
         "授权码取码参数登录扫参：0.1964 已证实码尾是随机的（WX69/OX69 只是随机尾，不是码类型）。本版加按指定参数取完整码的探针，24 个 fromSystem×channel 组合各取码实调 d3games 登录，找 d3games 认的码；行为无变化"
     ),

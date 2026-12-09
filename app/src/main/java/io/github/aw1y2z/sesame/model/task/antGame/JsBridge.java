@@ -84,6 +84,24 @@ public class JsBridge {
     }
 
     /**
+     * JS 验证用（0.1966）：带 App 的取码（getAppId() 返回目标 appId，服务端按小游戏发码）。
+     * 只供脚本验证，脚本只回登录 code/msg，绝不把码 return 或 log 出来。
+     */
+    @JavascriptInterface
+    public String getAuthCodeApp(String appId, String scope) {
+        try {
+            if (appId == null || appId.isEmpty()) {
+                return "";
+            }
+            String code = AuthCodeHelper.getAuthCodeWithApp(appId, scope);
+            return code == null ? "" : code;
+        } catch (Throwable t) {
+            Log.i("[JS] getAuthCodeApp 异常: " + t);
+            return "";
+        }
+    }
+
+    /**
      * JS 验证用（0.1965）：按指定参数取完整码，用于 d3games 登录扫参验证。
      * 只供脚本验证，脚本只回登录 code/msg，绝不把码 return 或 log 出来。
      */

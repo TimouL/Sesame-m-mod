@@ -40,7 +40,7 @@ public class AuthCodeHelper {
 
     /** 按指定 scope 取授权码（0.1963：d3games 找茺游戏侧用 auth_user，见 spec-0.1963）。 */
     public static String getAuthCode(String appId, String scope) {
-        return getAuthCodeInternal(appId, scope, "mobilegw_android", null, "tinyapp");
+        return getAuthCodeInternal(appId, scope, "mobilegw_android", null, "tinyapp", false);
     }
 
     /**
@@ -49,7 +49,7 @@ public class AuthCodeHelper {
      */
     public static String getAuthCodeTail(String appId, String scope, String fromSystem,
                                          String pageUrl, String channel) {
-        String code = getAuthCodeInternal(appId, scope, fromSystem, pageUrl, channel);
+        String code = getAuthCodeInternal(appId, scope, fromSystem, pageUrl, channel, false);
         if (code == null || code.isEmpty()) {
             return "";
         }
@@ -59,11 +59,77 @@ public class AuthCodeHelper {
     /** JS 验证用（0.1965）：按指定参数取完整码。 */
     public static String getAuthCodeFull(String appId, String scope, String fromSystem,
                                          String pageUrl, String channel) {
-        return getAuthCodeInternal(appId, scope, fromSystem, pageUrl, channel);
+        return getAuthCodeInternal(appId, scope, fromSystem, pageUrl, channel, false);
+    }
+
+    /**
+     * 0.1966：带 App 的取码。反编译证实 `getAuthSkipResult` 里
+     * `tinyAppId = app == null ? "" : app.getAppId()`，mod 传 null 导致 tinyAppId 为空，
+     * 服务端发的码是通用码，d3games 不认。传一个 getAppId() 返回目标 appId 的代理 App，
+     * 服务端按小游戏发码。JS 验证有效后才按游戏接入。
+     */
+    public static String getAuthCodeWithApp(String appId, String scope) {
+        return getAuthCodeInternal(appId, scope, "mobilegw_android", null, "tinyapp", true);
+    }
+
+    /**
+     * 造一个只实现 getAppId() 的 App 代理：getAppId() 返回目标 appId，其余方法返回缺省值。
+     * getAuthSkipResult 只读 app.getAppId()（见反编译），其余方法不会被调到。
+     */
+    private static Object makeAppProxy(final String appId) {
+        try {
+            Class<?> appClass = XHelpers.findClass(
+                    "com.alibaba.ariver.app.api.App", classLoader);
+            return java.lang.reflect.Proxy.newProxyInstance(
+                    classLoader,
+                    new Class<?>[]{appClass},
+                    new java.lang.reflect.InvocationHandler() {
+                        @Override
+                        public Object invoke(Object proxy, java.lang.reflect.Method method,
+                                             Object[] args) {
+                            String name = method.getName();
+                            if ("getAppId".equals(name)) {
+                                return appId;
+                            }
+                            Class<?> ret = method.getReturnType();
+                            if (!ret.isPrimitive()) {
+                                return null;
+                            }
+                            if (ret == boolean.class) {
+                                return false;
+                            }
+                            if (ret == int.class) {
+                                return 0;
+                            }
+                            if (ret == long.class) {
+                                return 0L;
+                            }
+                            if (ret == float.class) {
+                                return 0f;
+                            }
+                            if (ret == double.class) {
+                                return 0d;
+                            }
+                            if (ret == byte.class) {
+                                return (byte) 0;
+                            }
+                            if (ret == short.class) {
+                                return (short) 0;
+                            }
+                            if (ret == char.class) {
+                                return (char) 0;
+                            }
+                            return null;
+                        }
+                    });
+        } catch (Throwable t) {
+            Log.error(TAG + " 造 App 代理失败: " + t);
+            return null;
+        }
     }
 
     private static String getAuthCodeInternal(String appId, String scope, String fromSystem,
-                                              String pageUrl, String channel) {
+                                              String pageUrl, String channel, boolean withApp) {
         try {
             if (classLoader == null) {
                 Log.error("Oauth2AuthCodeHelper 未初始化，请先调用 init 方法");
@@ -113,11 +179,14 @@ public class AuthCodeHelper {
             appExtInfo.put("clientAppId", appId);
             XHelpers.callMethod(authSkipRequestModel, "setAppExtInfo", appExtInfo);
             // 4. 调用 getAuthSkipResult 方法获取授权结果
+            // 0.1966：withApp 时传 App 代理（getAppId() 返回目标 appId），使服务端按小游戏发码；
+            // 否则沿用 null（原行为，tinyAppId 为空）。
+            Object appArg = withApp ? makeAppProxy(appId) : null;
             Object authSkipResult = XHelpers.callMethod(
                     oauth2AuthCodeServiceImpl,
                     "getAuthSkipResult",
                     "AP",
-                    null,
+                    appArg,
                     authSkipRequestModel
             );
             
