@@ -215,6 +215,8 @@ public class AntOrchard extends ModelTask {
     private static final String[] TEAM_TYPE_VALUES = {"family", "friend"};
     /** 队长邀请队员名单上限（队容量 5 = 1 队长 + 4 队员）；接受邀请名单不限。 */
     private static final int TEAM_INVITE_LIST_MAX = 4;
+    /** 队伍满员人数（1 队长 + 4 队员）。注意：TEAM_INVITE_LIST_MAX=4 是最多邀请人数，不是队容量，别混用。 */
+    private static final int TEAM_SIZE_MAX = 5;
     /** 队长补充写 JSON 的间隔：邀请码约 2.5 小时后仍可用，2 小时重发一次。 */
     private static final long TEAM_INVITE_REFRESH_MILLIS = 2L * 60 * 60 * 1000;
     /** 自动换种阈值（XR ua [105]）：110000 = 12 级 0%，113000 = 12 级 30%（10000/级）。 */
@@ -2585,7 +2587,9 @@ public class AntOrchard extends ModelTask {
      * 恒为 false（天天2 明明在队里）。mod 的 inTeam 改用响应里实际有的信号：
      * teamId 非空 或 plantMode=='team' 或 plantInfo.teamPlant==true。
      * D 门照 XR bb 原样：teamMembers 非数组 → true；是数组 → 本人在列表里才真。
-     * memberCount：teamMembers 在时用其实长；不在时用 partnerList 长度 + 1（自己）。
+     * memberCount：优先读 teamPlantInfo.teamSize（服务端给的当前人数；2026-12-09
+     * 实测 teamSize=4，teamMembers 不存在、partnerList 只有 1 条，老算法算出 2 是错的）；
+     * teamSize 缺失或为 0 时才回退到 teamMembers 计数 / partnerList+1。
      */
     private void computeTeamPresence(JSONObject gameInfo) {
         teamInTeam = false;
@@ -2611,31 +2615,40 @@ public class AntOrchard extends ModelTask {
             String plantMode = teamPlantInfo.optString("plantMode", "");
             // inTeam：响应里实际有的信号（见上文偏差说明）。
             teamInTeam = !teamId.isEmpty() || "team".equals(plantMode) || teamPlant;
-            // D 门 + memberCount：teamMembers 在时按 XR [47]/bb 原样算。
-            JSONArray members = teamPlantInfo.optJSONArray("teamMembers");
-            if (members != null) {
-                teamD = false;
-                int count = 0;
-                for (int i = 0; i < members.length(); i++) {
-                    JSONObject m = members.optJSONObject(i);
-                    if (m == null) {
-                        continue;
-                    }
-                    String alipayId = m.optString("alipayId", "");
-                    if (alipayId.isEmpty()) {
-                        continue;
-                    }
-                    count++;
-                    if (alipayId.equals(userId)) {
-                        teamD = true;
-                    }
-                }
-                teamMemberCount = count;
+            // 0.1978：人数优先读 teamPlantInfo.teamSize——服务端给的当前人数。
+            // 2026-12-09 主号实测：teamSize=4（队里 4 人），teamMembers 字段不存在，
+            // partnerList 只有 1 条且无账号（不是全队名单），老算法算出 2 是错的。
+            // teamSize>0 才用；为 0 或缺失时回退到下面的老逻辑。
+            int teamSize = teamPlantInfo.optInt("teamSize", 0);
+            if (teamSize > 0) {
+                teamMemberCount = teamSize;
             } else {
-                // teamMembers 非数组 → D=true（XR bb）；人数用 partnerList + 自己估算。
-                teamD = true;
-                JSONArray partners = teamPlantInfo.optJSONArray("partnerList");
-                teamMemberCount = teamInTeam ? (partners == null ? 1 : partners.length() + 1) : 0;
+                // D 门 + memberCount：teamMembers 在时按 XR [47]/bb 原样算。
+                JSONArray members = teamPlantInfo.optJSONArray("teamMembers");
+                if (members != null) {
+                    teamD = false;
+                    int count = 0;
+                    for (int i = 0; i < members.length(); i++) {
+                        JSONObject m = members.optJSONObject(i);
+                        if (m == null) {
+                            continue;
+                        }
+                        String alipayId = m.optString("alipayId", "");
+                        if (alipayId.isEmpty()) {
+                            continue;
+                        }
+                        count++;
+                        if (alipayId.equals(userId)) {
+                            teamD = true;
+                        }
+                    }
+                    teamMemberCount = count;
+                } else {
+                    // teamMembers 非数组 → D=true（XR bb）；人数用 partnerList + 自己估算。
+                    teamD = true;
+                    JSONArray partners = teamPlantInfo.optJSONArray("partnerList");
+                    teamMemberCount = teamInTeam ? (partners == null ? 1 : partners.length() + 1) : 0;
+                }
             }
         } catch (Throwable t) {
             Log.err(TAG, "computeTeamPresence err:", t);
@@ -3143,6 +3156,13 @@ public class AntOrchard extends ModelTask {
             String type = (typeIdx != null && typeIdx == 1) ? TEAM_TYPE_VALUES[1] : TEAM_TYPE_VALUES[0];
             // 邀请名单（最多 4 人，运行时只取前 4；StartInvite 本身没有好友参数，名单是固定成员记录）。
             Set<String> inviteList = orchardTeamInviteList == null ? null : orchardTeamInviteList.getValue();
+            // 0.1978：邀请名单里排除自己——队长不用邀请自己。建新集合过滤，不原地改
+            // getValue() 返回的集合（不知道它是不是配置的 live 引用，改了可能脏写回配置）。
+            if (inviteList != null && userId != null && inviteList.contains(userId)) {
+                Set<String> filtered = new LinkedHashSet<>(inviteList);
+                filtered.remove(userId);
+                inviteList = filtered;
+            }
             int inviteCount = inviteList == null ? 0 : Math.min(inviteList.size(), TEAM_INVITE_LIST_MAX);
             if (inviteList != null && inviteList.size() > TEAM_INVITE_LIST_MAX) {
                 Log.farm("合种⏭️邀请名单超 4 人#只取前 4 人");
@@ -3218,6 +3238,13 @@ public class AntOrchard extends ModelTask {
             if (!stale) {
                 return;
             }
+            // 0.1978：队满了就没必要重发邀请（没空位，没人能进）。满队判断放保险种树之前——
+            // 反正不重邀，也就不用为重邀去种树。人数是 computeTeamPresence 算好的
+            // teamMemberCount（优先读 teamSize，见该函数注释）。
+            if (teamMemberCount >= TEAM_SIZE_MAX) {
+                Log.farm("合种⏭️队伍已满#不重发邀请");
+                return;
+            }
             // 0.1950：已在队里但树没了也不重发邀请。先保险种树，查实有树再重邀。
             if (!ensureTreePlanted()) {
                 Log.farm("合种⏭️未种树#不重发邀请");
@@ -3249,6 +3276,12 @@ public class AntOrchard extends ModelTask {
             Set<String> acceptList = orchardTeamAcceptList == null ? null : orchardTeamAcceptList.getValue();
             if (acceptList == null || acceptList.isEmpty()) {
                 Log.farm("合种⏭️接受邀请名单为空#不加入");
+                return;
+            }
+            // 0.1978：邀请人是自己时不加入——自己不能接受自己的邀请。接受名单里有自己
+            // 也不影响这道判断，只看邀请人是不是自己；这道放接受名单校验之前。
+            if (userId != null && userId.equals(inviterId)) {
+                Log.farm("合种⏭️邀请人是自己#不加入");
                 return;
             }
             if (!acceptList.contains(inviterId)) {
@@ -3872,20 +3905,13 @@ public class AntOrchard extends ModelTask {
                     }
                     tbStage = data.optJSONObject("currentStage");
                     if (tbStage == null && count == 20) {
-                        // XR va：20 次调用无 currentStage 即道具不可用，改用普通批次。
-                        // 0.1953：记一行带 itemId 和服务端码，下次就知道是道具本身被拒还是响应缺字段。
-                        markItem20Disabled();
+                        // 0.1978（D1，对齐 XR va [32]）：有数据、成功、但缺 currentStage 时，
+                        // XR 只结束本轮，不标道具不可用、不重试——响应缺阶段信息不等于浇水失败，
+                        // 服务端可能已经记了 20 次；标禁用再补 5 次会多浇成 224 次还浪费肥料。
+                        // 只记一行诊断（itemId + 服务端码/描述），然后落到下面的 break 走正常结束流程。
                         Log.farm("农场施肥💩20次浇水无阶段信息#itemId=" + itemIdForLog
                                 + "#code=" + data.optString("resultCode", "")
                                 + "#desc=" + data.optString("resultDesc", ""));
-                        if (!retried20) {
-                            retried20 = true;
-                            count = redecideSpreadCountAfter20();
-                            itemIdForLog = "";
-                            mtopResp = AntOrchardRpcCall.wateringMtop(count);
-                            continue;
-                        }
-                        return SPREAD_INTERFACE_FAILED;
                     }
                     break;
                 }
