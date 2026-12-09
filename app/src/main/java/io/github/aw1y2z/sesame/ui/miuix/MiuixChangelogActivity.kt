@@ -80,8 +80,11 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
-    "0.1968" to listOf(
-        "回退到 0.1961：移除找茺调查期间加的全部调试代码（authScope、取码尾探针、全码扫参、App 代理、代理状态诊断）与 0.1962 同轮重查领奖，代码与 0.1961 完全一致。找茺及同类 d3games 游戏厂商登录走不通，已归入不能完成清单"
+    "0.1969" to listOf(
+        "回退到 0.1962：撤回 0.1963–0.1968（找茺调试代码与 0.1968 的 0.1961 回退），代码与 0.1962 完全一致——保留乐园 channel 修复与同轮重查领奖。找茺及同类 d3games 游戏厂商登录走不通，已归入不能完成清单"
+    ),
+    "0.1962" to listOf(
+        "乐园上报后同轮重查领奖：厂商上报成功就触发下遍重查，不必等下一轮。之前上报成功不算进展，服务端状态更新一滞后领奖就拖到下一轮（花园世界 10:55 上报、10:57 才领），浪漫餐厅首领失败也是同因"
     ),
     "0.1961" to listOf(
         "修花园世界/浪漫餐厅领奖失败：厂商上报 10/10 但支付宝不认、领奖报任务未完成。根因是 channel 传错了——XR 发 nongchangleyuan，mod 发写死的 P2E_GAME_TRAN_CHANNEL，服务端按 channel 归属进度所以不认。现在按 XR 把 bizInfo 的 type 当 channel 传，乐园走 nongchangleyuan、金豆走 goldenbean"
