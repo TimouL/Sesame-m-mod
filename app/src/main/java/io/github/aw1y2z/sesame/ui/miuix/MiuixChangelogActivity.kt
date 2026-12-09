@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1961" to listOf(
+        "修花园世界/浪漫餐厅领奖失败：厂商上报 10/10 但支付宝不认、领奖报任务未完成。根因是 channel 传错了——XR 发 nongchangleyuan，mod 发写死的 P2E_GAME_TRAN_CHANNEL，服务端按 channel 归属进度所以不认。现在按 XR 把 bizInfo 的 type 当 channel 传，乐园走 nongchangleyuan、金豆走 goldenbean"
+    ),
     "0.1960" to listOf(
         "补农场趣找茺（d3games）：包里抠出厂商与接口，实抓登录包验出 gameId 10153 与 appKey（签名验算与包里 sign 完全一致），按 d3games 规律补表。动作码与上报端点是按同族规律推的候选，装上后看分身实测回不回成功"
     ),

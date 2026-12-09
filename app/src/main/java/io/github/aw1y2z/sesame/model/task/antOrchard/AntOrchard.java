@@ -4881,7 +4881,11 @@ public class AntOrchard extends ModelTask {
             }
             return null;
         }
-        return MiniGameReporter.reportMiniGameByJumpUrl(targetUrl, title, null);
+        // XR：bizInfo type 即厂商 channel（nongchangleyuan / goldenbean）。
+        // 之前传 null，reportMiniGame 兜底成写死的 P2E_GAME_TRAN_CHANNEL，
+        // 导致 hnyc/microfun 登录 scene 与上报 channel 全错，服务端不认进度、
+        // 领奖报 400000004。实包证实：XR 发 nongchangleyuan，mod 发 P2E_GAME_TRAN_CHANNEL。
+        return MiniGameReporter.reportMiniGameByJumpUrl(targetUrl, title, type);
     }
 
     /**
