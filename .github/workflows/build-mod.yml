@@ -18,7 +18,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,7 +57,20 @@ jobs:
           done
           ls -la mod-apk/
 
-      - name: Upload APK artifacts
+      # Actions artifact 下载恒为 zip，手机端还得解压；改把 APK 直接传到
+      # Release 做附件，手机经 7890 代理拿直链就能下 APK，不用解压、不用 scp。
+      - name: Upload APK to Release (direct download)
+        uses: softprops/action-gh-release@v3
+        with:
+          name: ${{ steps.resolve_version.outputs.VERSION }}
+          tag_name: ${{ steps.resolve_version.outputs.VERSION }}
+          files: mod-apk/*.apk
+          draft: false
+          generate_release_notes: false
+          body: |
+            手动构建 ${{ steps.resolve_version.outputs.VERSION }}（${{ inputs.build_type }}），APK 直链下载，无需解压。
+
+      - name: Upload APK artifacts (backup)
         uses: actions/upload-artifact@v4
         with:
           name: Sesame-M-Mod-${{ inputs.build_type }}-${{ steps.resolve_version.outputs.VERSION }}-${{ github.run_number }}
