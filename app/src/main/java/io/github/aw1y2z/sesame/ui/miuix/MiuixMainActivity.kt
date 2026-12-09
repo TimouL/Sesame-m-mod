@@ -37,12 +37,16 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.pullrefresh.PullRefreshIndicator
+import androidx.compose.material.pullrefresh.pullRefresh
+import androidx.compose.material.pullrefresh.rememberPullRefreshState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
@@ -396,10 +400,38 @@ class MiuixMainActivity : MiuixBaseActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterialApi::class)
 @Composable
 fun MainScreen(activity: MiuixMainActivity) {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
+    // 0.1982：首页下拉刷新——触发更新检查（GitHubUpdateChecker）。
+    // 只在首页 tab 生效；检查结果无论有无新版都会回调，好让转圈停下来。
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    val pullRefreshState = rememberPullRefreshState(
+        refreshing = isCheckingUpdate,
+        onRefresh = {
+            if (selectedTab != 0 || isCheckingUpdate) return@rememberPullRefreshState
+            isCheckingUpdate = true
+            GitHubUpdateChecker.checkUpdateWithResult { result ->
+                activity.runOnUiThread {
+                    when (result) {
+                        GitHubUpdateChecker.UpdateCheckResult.FOUND -> {
+                            activity.hasUpdate = true
+                            ToastUtil.show(context, "发现新版，点横幅查看")
+                        }
+                        GitHubUpdateChecker.UpdateCheckResult.UP_TO_DATE -> {
+                            ToastUtil.show(context, "已是最新版")
+                        }
+                        GitHubUpdateChecker.UpdateCheckResult.FAILED -> {
+                            ToastUtil.show(context, "检查失败，请稍后再试")
+                        }
+                    }
+                    isCheckingUpdate = false
+                }
+            }
+        }
+    )
 
     Scaffold(
         bottomBar = {
@@ -436,18 +468,34 @@ fun MainScreen(activity: MiuixMainActivity) {
         },
         containerColor = MiuixTheme.colorScheme.surface
     ) { padding ->
-        Column(
+        Box(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .then(if (selectedTab == 0) Modifier.pullRefresh(pullRefreshState) else Modifier)
                 .padding(padding)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            when (selectedTab) {
-                0 -> HomeTab(activity)
-                1 -> LogsTab(activity)
-                2 -> ConfigTab(activity)
-                3 -> SettingsTab(activity)
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                when (selectedTab) {
+                    0 -> HomeTab(activity)
+                    1 -> LogsTab(activity)
+                    2 -> ConfigTab(activity)
+                    3 -> SettingsTab(activity)
+                }
+            }
+            // 下拉刷新指示器（只在首页显示）
+            if (selectedTab == 0) {
+                PullRefreshIndicator(
+                    refreshing = isCheckingUpdate,
+                    state = pullRefreshState,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    backgroundColor = MiuixTheme.colorScheme.surface,
+                    contentColor = Color(0xFF2E7D32)
+                )
             }
         }
     }

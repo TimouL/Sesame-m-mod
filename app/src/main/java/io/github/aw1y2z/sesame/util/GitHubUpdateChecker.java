@@ -50,55 +50,93 @@ public final class GitHubUpdateChecker {
         return latestApkUrl;
     }
 
+    /** 更新检查结果。 */
+    public enum UpdateCheckResult {
+        /** 有新版 */
+        FOUND,
+        /** 已是最新版 */
+        UP_TO_DATE,
+        /** 检测失败（网络异常、解析失败等） */
+        FAILED
+    }
+
+    /** 更新检查回调：无论结果如何都回调一次（后台线程，调用方负责切到主线程）。 */
+    public interface UpdateCheckCallback {
+        void onResult(UpdateCheckResult result);
+    }
+
+    /**
+     * 后台线程检测更新；无论结果如何都回调一次，调用方负责切到主线程刷新界面。
+     * （首页下拉刷新用：没新版、检测失败时也要回调，好让转圈停下来。）
+     *
+     * @param callback 检测结果回调；可为空
+     */
+    public static void checkUpdateWithResult(final UpdateCheckCallback callback) {
+        final String currentVersion = ViewAppInfo.getAppVersion();
+        if (currentVersion == null || currentVersion.isEmpty()) {
+            if (callback != null) {
+                callback.onResult(UpdateCheckResult.FAILED);
+            }
+            return;
+        }
+        new Thread(() -> {
+            UpdateCheckResult result = UpdateCheckResult.FAILED;
+            try {
+                String json = httpGet(RELEASES_API);
+                if (json != null) {
+                    JSONArray releases = new JSONArray(json);
+                    JSONObject newestRelease = null;
+                    String newestVersion = null;
+                    for (int i = 0; i < releases.length(); i++) {
+                        JSONObject candidate = releases.optJSONObject(i);
+                        if (candidate == null || candidate.optBoolean("draft", false)
+                                || candidate.optBoolean("prerelease", false)) {
+                            continue;
+                        }
+                        String tag = candidate.optString("tag_name", "");
+                        String version = stripV(tag);
+                        if (version.isEmpty() || parseVersion(version) == null) {
+                            continue;
+                        }
+                        // 不能依赖接口返回顺序：按版本号取最大的。
+                        if (newestRelease == null || compareVersions(version, newestVersion) > 0) {
+                            newestRelease = candidate;
+                            newestVersion = version;
+                        }
+                    }
+                    if (newestRelease == null) {
+                        result = UpdateCheckResult.FAILED;
+                    } else if (isUpdateAvailable(currentVersion, newestVersion)) {
+                        String url = newestRelease.optString("html_url", "");
+                        latestReleaseUrl = url.isEmpty() ? FALLBACK_RELEASES_URL : url;
+                        latestApkUrl = findNormalApkUrl(newestRelease.optJSONArray("assets"));
+                        result = UpdateCheckResult.FOUND;
+                    } else {
+                        result = UpdateCheckResult.UP_TO_DATE;
+                    }
+                }
+            } catch (Throwable t) {
+                Log.error("check update failed: " + t.getMessage());
+                result = UpdateCheckResult.FAILED;
+            }
+            if (callback != null) {
+                callback.onResult(result);
+            }
+        }, "check-update").start();
+    }
+
     /**
      * 后台线程检测更新；发现新版时回调，调用方负责切到主线程刷新界面。
+     * （onCreate 用；检测失败或已是最新时不回调。）
      *
      * @param onUpdated 检测到新版后的回调；检测失败不回调
      */
     public static void checkUpdate(final Runnable onUpdated) {
-        final String currentVersion = ViewAppInfo.getAppVersion();
-        if (currentVersion == null || currentVersion.isEmpty()) {
-            return;
-        }
-        new Thread(() -> {
-            try {
-                String json = httpGet(RELEASES_API);
-                if (json == null) {
-                    return;
-                }
-                JSONArray releases = new JSONArray(json);
-                JSONObject newestRelease = null;
-                String newestVersion = null;
-                for (int i = 0; i < releases.length(); i++) {
-                    JSONObject candidate = releases.optJSONObject(i);
-                    if (candidate == null || candidate.optBoolean("draft", false)
-                            || candidate.optBoolean("prerelease", false)) {
-                        continue;
-                    }
-                    String tag = candidate.optString("tag_name", "");
-                    String version = stripV(tag);
-                    if (version.isEmpty() || parseVersion(version) == null) {
-                        continue;
-                    }
-                    // 不能依赖接口返回顺序：按版本号取最大的。
-                    if (newestRelease == null || compareVersions(version, newestVersion) > 0) {
-                        newestRelease = candidate;
-                        newestVersion = version;
-                    }
-                }
-                if (newestRelease == null || !isUpdateAvailable(currentVersion, newestVersion)) {
-                    return;
-                }
-                String url = newestRelease.optString("html_url", "");
-                latestReleaseUrl = url.isEmpty() ? FALLBACK_RELEASES_URL : url;
-                latestApkUrl = findNormalApkUrl(newestRelease.optJSONArray("assets"));
-                if (onUpdated != null) {
-                    onUpdated.run();
-                }
-            } catch (Throwable t) {
-                Log.error("check update failed: " + t.getMessage());
+        checkUpdateWithResult(result -> {
+            if (result == UpdateCheckResult.FOUND && onUpdated != null) {
+                onUpdated.run();
             }
-        }, "check-update").start();
+        });
     }
 
     /**
