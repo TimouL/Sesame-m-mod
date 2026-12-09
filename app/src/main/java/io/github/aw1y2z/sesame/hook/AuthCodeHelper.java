@@ -76,11 +76,18 @@ public class AuthCodeHelper {
      * 造一个只实现 getAppId() 的 App 代理：getAppId() 返回目标 appId，其余方法返回缺省值。
      * getAuthSkipResult 只读 app.getAppId()（见反编译），其余方法不会被调到。
      */
+    private static volatile String lastAppProxyStatus = "not_called";
+
+    /** JS 诊断用（0.1967）：上次 makeAppProxy 的结果，ok / fail:<原因> / not_called。 */
+    public static String getAppProxyStatus() {
+        return lastAppProxyStatus;
+    }
+
     private static Object makeAppProxy(final String appId) {
         try {
             Class<?> appClass = XHelpers.findClass(
                     "com.alibaba.ariver.app.api.App", classLoader);
-            return java.lang.reflect.Proxy.newProxyInstance(
+            Object proxy = java.lang.reflect.Proxy.newProxyInstance(
                     classLoader,
                     new Class<?>[]{appClass},
                     new java.lang.reflect.InvocationHandler() {
@@ -122,7 +129,10 @@ public class AuthCodeHelper {
                             return null;
                         }
                     });
+            lastAppProxyStatus = "ok";
+            return proxy;
         } catch (Throwable t) {
+            lastAppProxyStatus = "fail:" + String.valueOf(t).substring(0, Math.min(120, String.valueOf(t).length()));
             Log.error(TAG + " 造 App 代理失败: " + t);
             return null;
         }

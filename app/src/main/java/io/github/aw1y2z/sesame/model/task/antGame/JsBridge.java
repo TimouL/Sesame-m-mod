@@ -84,6 +84,18 @@ public class JsBridge {
     }
 
     /**
+     * JS 诊断用（0.1967）：上次 makeAppProxy 的结果。
+     */
+    @JavascriptInterface
+    public String getAppProxyStatus() {
+        try {
+            return AuthCodeHelper.getAppProxyStatus();
+        } catch (Throwable t) {
+            return "err";
+        }
+    }
+
+    /**
      * JS 验证用（0.1966）：带 App 的取码（getAppId() 返回目标 appId，服务端按小游戏发码）。
      * 只供脚本验证，脚本只回登录 code/msg，绝不把码 return 或 log 出来。
      */
