@@ -35,6 +35,11 @@ public class AuthCodeHelper {
      * @return code，失败返回null
      */
     public static String getAuthCode(String appId) {
+        return getAuthCode(appId, "auth_base");
+    }
+
+    /** 按指定 scope 取授权码（0.1963：d3games 找茺游戏侧用 auth_user，见 spec-0.1963）。 */
+    public static String getAuthCode(String appId, String scope) {
         try {
             if (classLoader == null) {
                 Log.error("Oauth2AuthCodeHelper 未初始化，请先调用 init 方法");
@@ -63,7 +68,8 @@ public class AuthCodeHelper {
             );
             XHelpers.callMethod(authSkipRequestModel, "setFromSystem", "mobilegw_android");
             // Java 中 List.of 是不可变列表，对应 Kotlin 的 listOf
-            XHelpers.callMethod(authSkipRequestModel, "setScopeNicks", Collections.singletonList("auth_base"));
+            XHelpers.callMethod(authSkipRequestModel, "setScopeNicks",
+                    Collections.singletonList(scope == null || scope.isEmpty() ? "auth_base" : scope));
             // state 必须是这个写死常量：0.1837 改成每次随机 UUID 后上机直接拿不到码
             //（getAuthCode 干净返回 null、无异常，说明 OAuth 服务认这个固定 state 值）；
             // 随机 state 这条路已证伪，不要再试

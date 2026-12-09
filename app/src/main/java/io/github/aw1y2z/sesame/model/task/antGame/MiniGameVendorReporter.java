@@ -5849,7 +5849,13 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
      */
     private static Session loginD3games(Meta meta, String appId, String action,
                                        Map<String, String> headers) throws Exception {
-        String authCode = AuthCodeHelper.getAuthCode(appId);
+        // 0.1963：授权 scope 按游戏取（表 authScope，缺省 auth_base）。找茺游戏侧
+        // _.I.login("auth_user")，auth_base 码被服务端拒 1002，见 spec-0.1963。
+        String authScope = MiniGameTaskTable.param(appId, "authScope");
+        if (authScope.isEmpty()) {
+            authScope = "auth_base";
+        }
+        String authCode = AuthCodeHelper.getAuthCode(appId, authScope);
         if (authCode == null || authCode.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;

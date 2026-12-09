@@ -66,6 +66,24 @@ public class JsBridge {
     }
 
     /**
+     * 按指定 scope 取授权码（0.1963，JS 验证用）：d3games 找茺游戏侧用 auth_user。
+     * 只供脚本验证，绝不要把返回值 return 或 log 出来。
+     */
+    @JavascriptInterface
+    public String getAuthCodeScope(String appId, String scope) {
+        try {
+            if (appId == null || appId.isEmpty()) {
+                return "";
+            }
+            String code = AuthCodeHelper.getAuthCode(appId, scope);
+            return code == null ? "" : code;
+        } catch (Throwable t) {
+            Log.i("[JS] getAuthCodeScope 异常: " + t);
+            return "";
+        }
+    }
+
+    /**
      * 对指定游戏跑一次厂商登录（gamesapi2），登录体按热配置参数组装（与生产
      * 同一套 gamesapi2LoginBody，只差 hot 参数），复用 testGamesapi2Login，
      * 不重复拼登录体。返回结果文本（只写成败与厂商报错，不含敏感值）。

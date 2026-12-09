@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1963" to listOf(
+        "d3games 授权 scope 按游戏取：找茺登录被服务端拒 1002，JS 探针证实不是参数问题——游戏侧登录走 auth_user scope，mod 只取 auth_base。本版加 scope 机制（表 authScope 参数，缺省 auth_base），找茺的 auth_user 只在 JS 验证通过后才写表，行为暂无变化"
+    ),
     "0.1962" to listOf(
         "乐园上报后同轮重查领奖：厂商上报成功就触发下遍重查，不必等下一轮。之前上报成功不算进展，服务端状态更新一滞后领奖就拖到下一轮（花园世界 10:55 上报、10:57 才领），浪漫餐厅首领失败也是同因"
     ),
