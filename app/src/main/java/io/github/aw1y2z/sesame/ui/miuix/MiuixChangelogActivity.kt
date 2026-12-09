@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1962" to listOf(
+        "乐园上报后同轮重查领奖：厂商上报成功就触发下遍重查，不必等下一轮。之前上报成功不算进展，服务端状态更新一滞后领奖就拖到下一轮（花园世界 10:55 上报、10:57 才领），浪漫餐厅首领失败也是同因"
+    ),
     "0.1961" to listOf(
         "修花园世界/浪漫餐厅领奖失败：厂商上报 10/10 但支付宝不认、领奖报任务未完成。根因是 channel 传错了——XR 发 nongchangleyuan，mod 发写死的 P2E_GAME_TRAN_CHANNEL，服务端按 channel 归属进度所以不认。现在按 XR 把 bizInfo 的 type 当 channel 传，乐园走 nongchangleyuan、金豆走 goldenbean"
     ),
