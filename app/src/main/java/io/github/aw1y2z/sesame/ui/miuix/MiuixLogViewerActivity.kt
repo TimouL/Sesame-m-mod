@@ -603,7 +603,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                         }
                     ) { index, item ->
                         when (item) {
-                            is LogEntry -> LogEntryCard(item)
+                            is LogEntry -> LogEntryCard(item, searchQuery)
                             is LogRunEntry -> RunEntryCard(
                                 run = item,
                                 selectedTag = selectedTag,
@@ -666,9 +666,34 @@ private fun TagChip(label: String, count: Int, selected: Boolean, onClick: () ->
     }
 }
 
+/**
+ * 0.1977：日志搜索关键字高亮。在文本里找 keyword 的全部出现（不区分大小写），
+ * 用主题色 primaryContainer 打底色；keyword 为空返回原文。
+ * 返回 AnnotatedString，可与 withStyle 叠加（高亮底色 + 需手动红字共存）。
+ */
+fun highlightKeyword(text: String, keyword: String, highlightColor: Color): AnnotatedString {
+    if (keyword.isBlank()) return AnnotatedString(text)
+    return buildAnnotatedString {
+        var start = 0
+        while (true) {
+            val idx = text.indexOf(keyword, start, ignoreCase = true)
+            if (idx < 0) {
+                append(text.substring(start))
+                break
+            }
+            if (idx > start) append(text.substring(start, idx))
+            withStyle(SpanStyle(background = highlightColor)) {
+                append(text.substring(idx, idx + keyword.length))
+            }
+            start = idx + keyword.length
+        }
+    }
+}
+
 /** 单条日志卡片:标题(TAG)+ 右上时间戳 + 下方正文 */
 @Composable
-fun LogEntryCard(entry: LogEntry) {
+fun LogEntryCard(entry: LogEntry, searchQuery: String = "") {
+    val highlightColor = MiuixTheme.colorScheme.primaryContainer
     Column(
         Modifier
             .fillMaxWidth()
@@ -682,7 +707,7 @@ fun LogEntryCard(entry: LogEntry) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = entry.tag ?: "日志",
+                text = highlightKeyword(entry.tag ?: "日志", searchQuery, highlightColor),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 color = MiuixTheme.colorScheme.primary
@@ -698,7 +723,7 @@ fun LogEntryCard(entry: LogEntry) {
             // 正文可长按选择/复制：排查问题时能把原文带走，而不是只能截图
             SelectionContainer {
                 Text(
-                    text = entry.body,
+                    text = highlightKeyword(entry.body, searchQuery, highlightColor),
                     fontSize = 13.sp,
                     color = MiuixTheme.colorScheme.onBackground
                 )
@@ -770,7 +795,9 @@ fun RunEntryCard(
         if (expanded) {
             Spacer(Modifier.height(6.dp))
             // 0.1952：含【需手动】标记的行染成红色（需用户手动处理，如种下/收获要授权地址），其余行保持默认色。
+            // 0.1977：搜索关键字再叠一层 primaryContainer 底色高亮（红字行里的关键字同样打底色）。
             val manualColor = MiuixTheme.colorScheme.error
+            val highlightColor = MiuixTheme.colorScheme.primaryContainer
             val text: AnnotatedString = buildAnnotatedString {
                 shown.forEachIndexed { idx, e ->
                     val line = buildString {
@@ -781,10 +808,10 @@ fun RunEntryCard(
                     if (idx > 0) append("\n")
                     if (line.contains("【需手动】")) {
                         withStyle(SpanStyle(color = manualColor, fontWeight = FontWeight.Medium)) {
-                            append(line)
+                            append(highlightKeyword(line, searchQuery, highlightColor))
                         }
                     } else {
-                        append(line)
+                        append(highlightKeyword(line, searchQuery, highlightColor))
                     }
                 }
             }

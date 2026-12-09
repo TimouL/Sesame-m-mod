@@ -796,8 +796,9 @@ fun FieldItem(
         Column(modifier = Modifier.fillMaxWidth().alpha(if (disabled) 0.45f else 1f)) {
             FieldItemBody(field, onFieldChanged, onGlobalChanged, jumpUrl, summaryOverride, disabled, configVersion)
             // 字段说明统一在这里渲染；BOOLEAN 的说明由 SwitchPreference(summary) 承载，不重复
+            // 0.1977：施肥次数的说明由 SliderPreference(summary) 承载，不重复
             val description = field.description
-            if (field.type != "BOOLEAN" && !description.isNullOrBlank()) {
+            if (field.type != "BOOLEAN" && field.code != "orchardSpreadManureCount" && !description.isNullOrBlank()) {
                 Text(
                     text = description,
                     style = MiuixTheme.textStyles.body2,
@@ -884,6 +885,41 @@ private fun FieldItemBody(
             val maxLimit = imf?.maxLimit
             val lowerLimit = imf?.minLimit
             val current = (field as? IntegerModelField.MultiplyIntegerModelField)?.getConfigValue()?.toInt() ?: (field.value as? Int ?: 0)
+            // 0.1977：施肥次数改滑条（Sesame-F 式 SliderPreference），其余 INTEGER 字段仍走文本框。
+            // 0–199 无极步进 1；200/219 两档位（轨道小圆点 + 磁吸）。
+            // stock 的 magnetThreshold 按量程比例吸会拉走 196–199，故关掉（0f），
+            // 吸附由 onValueChange 里的 209.5 中点二分换算做主，201–218 永不出现。
+            if (field.code == "orchardSpreadManureCount") {
+                var sliderValue by remember(field.code, configVersion) {
+                    mutableFloatStateOf(current.coerceIn(0, 219).toFloat())
+                }
+                SliderPreference(
+                    title = field.name ?: "",
+                    summary = field.description,
+                    value = sliderValue,
+                    valueRange = 0f..219f,
+                    valueText = sliderValue.roundToInt().toString(),
+                    showKeyPoints = true,
+                    keyPoints = listOf(200f, 219f),
+                    magnetThreshold = 0f,
+                    steps = 0,
+                    enabled = !disabled,
+                    onValueChange = {
+                        sliderValue = if (it < 200f) {
+                            it.roundToInt().coerceIn(0, 199).toFloat()
+                        } else if (it < 209.5f) {
+                            200f
+                        } else {
+                            219f
+                        }
+                    },
+                    onValueChangeFinished = {
+                        if (disabled) return@SliderPreference
+                        field.setConfigValue(sliderValue.roundToInt().toString())
+                        onFieldChanged?.invoke()
+                    }
+                )
+            } else {
             val limitHint = when {
                 lowerLimit == null && maxLimit == null -> ""
                 lowerLimit != null && lowerLimit < 0 -> "（-1 表示按最大额度）"
@@ -927,6 +963,7 @@ private fun FieldItemBody(
                         label = "",
                     )
                 }
+            }
             }
         }
 
