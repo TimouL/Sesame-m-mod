@@ -56,6 +56,12 @@ public class AuthCodeHelper {
         return code.length() + ":" + code.substring(Math.max(0, code.length() - 4));
     }
 
+    /** JS 验证用（0.1965）：按指定参数取完整码。 */
+    public static String getAuthCodeFull(String appId, String scope, String fromSystem,
+                                         String pageUrl, String channel) {
+        return getAuthCodeInternal(appId, scope, fromSystem, pageUrl, channel);
+    }
+
     private static String getAuthCodeInternal(String appId, String scope, String fromSystem,
                                               String pageUrl, String channel) {
         try {

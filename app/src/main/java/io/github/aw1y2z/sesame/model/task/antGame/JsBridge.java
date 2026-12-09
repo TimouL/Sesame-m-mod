@@ -84,6 +84,25 @@ public class JsBridge {
     }
 
     /**
+     * JS 验证用（0.1965）：按指定参数取完整码，用于 d3games 登录扫参验证。
+     * 只供脚本验证，脚本只回登录 code/msg，绝不把码 return 或 log 出来。
+     */
+    @JavascriptInterface
+    public String getAuthCodeFull(String appId, String scope, String fromSystem,
+                                  String pageUrl, String channel) {
+        try {
+            if (appId == null || appId.isEmpty()) {
+                return "";
+            }
+            String code = AuthCodeHelper.getAuthCodeFull(appId, scope, fromSystem, pageUrl, channel);
+            return code == null ? "" : code;
+        } catch (Throwable t) {
+            Log.i("[JS] getAuthCodeFull 异常: " + t);
+            return "";
+        }
+    }
+
+    /**
      * JS 验证用（0.1964）：按指定参数取码，只返回“长度:尾4位”，不返回码本身。
      * 用于找 WX69 型码是哪个请求参数决定的。
      */

@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1965" to listOf(
+        "授权码取码参数登录扫参：0.1964 已证实码尾是随机的（WX69/OX69 只是随机尾，不是码类型）。本版加按指定参数取完整码的探针，24 个 fromSystem×channel 组合各取码实调 d3games 登录，找 d3games 认的码；行为无变化"
+    ),
     "0.1964" to listOf(
         "授权码取码参数 JS 探针：找茺登录 1002，游戏码尾 WX69、mod 码尾 OX69，d3games 只认前者。本版加探针机制（取码只返回尾 4 位，不泄漏码本身），逐个试 fromSystem、pageUrl、channel 哪个参数决定码尾；找到后才按游戏改表，本版行为无变化"
     ),
