@@ -105,6 +105,8 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField orchardYebTree;
     private BooleanModelField AutoOrchardChouChouLeTaskList;
     private SelectModelField OrchardChouChouLeTaskList;
+    /** 助农刮刮乐独立开关（0.1971，Sesame-F 移植的最小集）：与抽抽乐开关解耦，单独跑助农专线。 */
+    private BooleanModelField supportAgriDraw;
     private static int fertilizerProgress = 0;
 
     /** 本次施肥响应的 canExchange（新鲜值，供浇后复查 afterSpreadCheck 用）。 */
@@ -424,6 +426,12 @@ public class AntOrchard extends ModelTask {
                 .setDescription("树熟了自动收获再种新树；没树时自动种下。默认关。兑换只清树、不发货。"));
         modelFields.addField(orchardAutoChangeSeed = new BooleanModelField("orchardAutoChangeSeed", "自动换种 | 开启", false)
                 .setDescription("对应 XR 开关 50019：先种 30 档到 12 级 30% 时自动换种成 20 档（代码比描述低一档，按代码实现，档位以实测为准）；也控制种下走新路还是老路。"));
+        // 0.1922 P0-15：XR aa = baseHook.getBoolean(50004)（余额宝种树）。
+        // 开时跑 Ia 全流程（切 yeb → totalSpreadChance 单次施肥 → 切回 main →
+        // 有未领收益直接 trigger）；关时只在已是 yeb 场景时切回 main，其余不做。
+        // 默认开（此前 yeb 施肥走场景列表、无独立开关；XR 50004 的缺省值未证实）。
+        modelFields.addField(orchardYebTree = new BooleanModelField("orchardYebTree", "余额宝种树 | 开启", true)
+                .setDescription("对应 XR 开关 50004：余额宝（金钱树）施肥 + 收益领取。07:00 后、每天只跑一次。"));
         // 0.1940：合种 5 个字段 + 3 个 Gitee 字段下沉到「合种设置」二级页，
         // 农场一级页只留一行入口。5 个字段的定义本身不动（队长/队员分支读的就是它们），
         // 只是主页面过滤掉它们（见 MiuixGroupFieldsActivity.ORCHARD_TEAM_FIELD_CODES）。
@@ -466,6 +474,14 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(assistFriend = new BooleanModelField("assistFriend", "分享助力 | 开启", false));
         modelFields.addField(assistFriendList = new SelectModelField("assistFriendList", "分享助力 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("assistFriend"));
         modelFields.addField(orchardChouChouLe = new BooleanModelField("orchardChouChouLe", "抽抽乐(阿肥寻宝记)", false));
+        modelFields.addField(AutoOrchardChouChouLeTaskList = new BooleanModelField("AutoOrchardChouChouLeTaskList", "抽抽乐任务 | 自动黑名单", true).setDependsOn("orchardChouChouLe"));
+        modelFields.addField(OrchardChouChouLeTaskList = new SelectModelField("OrchardChouChouLeTaskList", "抽抽乐任务 | 黑名单列表", new LinkedHashSet<>(), AlipayOrchardChouChouLeTaskList::getList).setDependsOn("AutoOrchardChouChouLeTaskList"));
+        // 0.1971：助农刮刮乐独立开关（Sesame-F 移植的最小集）。与抽抽乐开关解耦：
+        // 开时单独跑助农专线（领阶段奖励 + 抽奖）；关时助农只跟抽抽乐开关走 GOODS_DRAW 分支。
+        // 抽奖本体继续走 mod 现有的 orchardChouChouLeScene（XR qa [108]/Ab 验证过的 RPC 体），
+        // 不搬 Sesame-F 的 NORMAL 体 enter/draw/batch 与单抽逻辑。
+        modelFields.addField(supportAgriDraw = new BooleanModelField("supportAgriDraw", "助农刮刮乐 | 开启", false)
+                .setDescription("自动领取助农成就奖励（各阶段肥料）并刮刮乐，与「抽抽乐(阿肥寻宝记)」是两个不同活动。"));
         // 0.1919 P0-12：XR na [11] 的 50013 对应项——农场内金豆总入口 pa 的总开关。
         // 开时每轮按 XR 顺序跑 index→签到→兑换→farmTaskList U→ob，尾部接矿工与乐园；
         // 关则整个 pa 不跑（金豆 ob/miner/乐园也都不从农场触发）。默认开（与 0.1918
@@ -475,14 +491,6 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(orchardGoldenbean = new BooleanModelField("orchardGoldenbean", "金豆夺宝 | 开启", true)
                 .setDependsOn("orchardListTask")
                 .setDescription("对应 XR 开关 50013：农场内金豆总入口（主页/签到/肥料换豆/金豆任务/矿工/乐园）。默认开。"));
-        // 0.1922 P0-15：XR aa = baseHook.getBoolean(50004)（余额宝种树）。
-        // 开时跑 Ia 全流程（切 yeb → totalSpreadChance 单次施肥 → 切回 main →
-        // 有未领收益直接 trigger）；关时只在已是 yeb 场景时切回 main，其余不做。
-        // 默认开（此前 yeb 施肥走场景列表、无独立开关；XR 50004 的缺省值未证实）。
-        modelFields.addField(orchardYebTree = new BooleanModelField("orchardYebTree", "余额宝种树 | 开启", true)
-                .setDescription("对应 XR 开关 50004：余额宝（金钱树）施肥 + 收益领取。07:00 后、每天只跑一次。"));
-        modelFields.addField(AutoOrchardChouChouLeTaskList = new BooleanModelField("AutoOrchardChouChouLeTaskList", "抽抽乐任务 | 自动黑名单", true).setDependsOn("orchardChouChouLe"));
-        modelFields.addField(OrchardChouChouLeTaskList = new SelectModelField("OrchardChouChouLeTaskList", "抽抽乐任务 | 黑名单列表", new LinkedHashSet<>(), AlipayOrchardChouChouLeTaskList::getList).setDependsOn("AutoOrchardChouChouLeTaskList"));
         return modelFields;
     }
 
@@ -581,6 +589,14 @@ public class AntOrchard extends ModelTask {
             // 农场抽抽乐
             if (orchardChouChouLe.getValue()) {
                 orchardChouChouLe();
+            }
+
+            // 助农刮刮乐（独立开关，0.1971 Sesame-F 最小集）：与抽抽乐开关解耦，
+            // 单独跑助农专线（领阶段奖励 + 抽奖）。顺序照 Sesame-F：抽抽乐 → 助农 → 游戏时长。
+            // 与抽抽乐同时开时 GOODS_DRAW 会跑两遍，但领奖（claimable 翻 false）与抽奖
+            //（drawSync 取 blance，抽完为 0）都是幂等的，第二遍自然空转。
+            if (supportAgriDraw.getValue()) {
+                orchardSupportAgriDraw();
             }
 
             // 完成游戏时长任务: 极速模拟游玩悬浮球游戏领肥料
@@ -1263,7 +1279,55 @@ public class AntOrchard extends ModelTask {
             if (res == null || res.isEmpty()) {
                 return;
             }
+            orchardSupportAgriStages(new JSONObject(res));
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardSupportAgriStages err:", t);
+        }
+    }
+
+    /**
+     * 助农刮刮乐独立入口（0.1971，Sesame-F 移植的最小集）：
+     * query → 活动进行中判定（status=="COUNTING" 且 drawActivityId 非空）→
+     * 领阶段奖励 → 抽奖。抽奖走 mod 现有的 orchardChouChouLeScene
+     *（XR qa [108]/Ab 验证过的 RPC 体 + drawSync 取次数），不搬 Sesame-F 的
+     * NORMAL 体 enter/draw/batch 与单抽逻辑。
+     */
+    private void orchardSupportAgriDraw() {
+        try {
+            String res = AntOrchardRpcCall.querySupportAgriActivity();
+            if (res == null || res.isEmpty()) {
+                return;
+            }
             JSONObject jo = new JSONObject(res);
+            JSONObject activity = jo.optJSONObject("activity");
+            if (activity == null) {
+                return;
+            }
+            // 活动进行中判定：status 有值且不是 COUNTING 时跳过；status 缺失时照旧跑
+            //（mod 原有逻辑不看 status，缺失不拦截）。
+            String status = activity.optString("status", null);
+            if (status != null && !"COUNTING".equals(status)) {
+                return;
+            }
+            String activityId = activity.optString("drawActivityId");
+            if (activityId == null || activityId.isEmpty()) {
+                return;
+            }
+            orchardSupportAgriStages(jo);
+            orchardChouChouLeScene(activityId, "助农刮刮乐", "ORCHARD_GOODS_DRAW");
+        } catch (Throwable t) {
+            Log.err(TAG, "orchardSupportAgriDraw err:", t);
+        }
+    }
+
+    /**
+     * XR qa [108] 第 7 步：助农刮刮乐领阶段奖励（已解析的 query 响应）。
+     * personal.stages[]，claimable 的逐个 claimSupportAgriReward，
+     * 成功记「领取[奖牌名]+Xg」。
+     * 完成标准是“阶段奖励已领 + 抽奖已做”，不因任务未翻 FINISHED 拉黑。
+     */
+    private void orchardSupportAgriStages(JSONObject jo) {
+        try {
             JSONObject personal = jo.optJSONObject("personal");
             if (personal == null) {
                 return;

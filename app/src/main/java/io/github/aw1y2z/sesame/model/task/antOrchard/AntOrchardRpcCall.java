@@ -497,6 +497,12 @@ public class AntOrchardRpcCall {
     }
 
     /**
+     * 0.1971：助农活动期常量（Sesame-F 移植，照抄其 SUPPORT_AGRI_PERIOD_ID）。
+     * 当前是昭通苹果；换活动只改这里。
+     */
+    public static final String SUPPORT_AGRI_PERIOD_ID = "ZHAOTONG_APPLE";
+
+    /**
      * 0.1888：助农刮刮乐专线（XR qa [108]）。
      * 查助农活动：体 periodId ZHAOTONG_APPLE + F() 默认字段（requestType NORMAL /
      * sceneCode ORCHARD / source ch_appcenter__chsub_commonapp / version 20261022.01）。
@@ -504,7 +510,7 @@ public class AntOrchardRpcCall {
      */
     public static String querySupportAgriActivity() {
         return ApplicationHook.requestString("com.alipay.antorchard.querySupportAgriActivity",
-                "[{" + F_FIELDS + ",\"periodId\":\"ZHAOTONG_APPLE\"}]");
+                "[{" + F_FIELDS + ",\"periodId\":\"" + SUPPORT_AGRI_PERIOD_ID + "\"}]");
     }
 
     /**
@@ -512,7 +518,7 @@ public class AntOrchardRpcCall {
      */
     public static String claimSupportAgriReward(String stageId) {
         return ApplicationHook.requestString("com.alipay.antorchard.claimSupportAgriReward",
-                "[{" + F_FIELDS + ",\"periodId\":\"ZHAOTONG_APPLE\",\"stageId\":\"" + stageId + "\"}]");
+                "[{" + F_FIELDS + ",\"periodId\":\"" + SUPPORT_AGRI_PERIOD_ID + "\",\"stageId\":\"" + stageId + "\"}]");
     }
 
     /**

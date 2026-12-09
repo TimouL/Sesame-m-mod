@@ -242,6 +242,42 @@ private val SESAME_CREDIT_BLOCKS: Map<String, String> = mapOf(
     "pointTreasureBox" to "芝麻积分"
 )
 
+// 农场分块（0.1971，照芝麻分组的样板）：字段编码→块名。块表必须覆盖全部字段，
+// 否则漏掉的字段会悄悄落进上一块（芝麻分组 sesameTreeMiniGame 不在表里的教训）。
+// 合种 8 字段也进表（一级页过滤掉、只在合种二级页显示，块名统一是“合种”）。
+private val ORCHARD_BLOCKS: Map<String, String> = mapOf(
+    "executeInterval" to "农场任务",
+    "orchardListTask" to "农场任务",
+    "AutoAntOrchardTaskList" to "农场任务",
+    "AntOrchardTaskList" to "农场任务",
+    "orchardSpreadManure" to "农场施肥",
+    "orchardSpreadManureSceneList" to "农场施肥",
+    "orchardSpreadManureCount" to "农场施肥",
+    "activityFertilizer" to "活动肥料",
+    "activityFertilizerExpand" to "活动肥料",
+    "orchardAutoPlant" to "种树换种",
+    "orchardAutoChangeSeed" to "种树换种",
+    "orchardYebTree" to "种树换种",
+    "orchardTeamEntry" to "合种",
+    "orchardTeamMode" to "合种",
+    "orchardTeamInviteList" to "合种",
+    "orchardTeamAcceptList" to "合种",
+    "orchardTeamName" to "合种",
+    "orchardTeamType" to "合种",
+    "giteeTeamToken" to "合种",
+    "giteeTeamRepo" to "合种",
+    "giteeTeamPath" to "合种",
+    "drawGameCenterAward" to "农场乐园",
+    "receiveOrchardGameStay" to "农场乐园",
+    "assistFriend" to "分享助力",
+    "assistFriendList" to "分享助力",
+    "orchardChouChouLe" to "抽抽乐",
+    "AutoOrchardChouChouLeTaskList" to "抽抽乐",
+    "OrchardChouChouLeTaskList" to "抽抽乐",
+    "supportAgriDraw" to "助农刮刮乐",
+    "orchardGoldenbean" to "金豆夺宝"
+)
+
 /**
  * 合种设置入口行的动态摘要（0.1940，0.1947 改取值+订阅）：当前自动合种模式（关/队长/队员）。
  * 取值与业务代码同源：模式读字段自身的 getValue()，标签取字段自身的 Choice 选项
@@ -413,11 +449,17 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 }
             }
             visibleFields.forEachIndexed { index, field ->
-                // 芝麻信用分块（C2）：块变了就插一个块标题行；子项（dependsOn 的）仍跟在父项下面
-                if (group == ModelGroup.SESAME_CREDIT) {
-                    val block = SESAME_CREDIT_BLOCKS[field.code]
+                // 分块（芝麻信用 C2 + 农场 0.1971）：块变了就插一个块标题行；子项（dependsOn 的）仍跟在父项下面。
+                // 块表按分组取：芝麻用 SESAME_CREDIT_BLOCKS，农场用 ORCHARD_BLOCKS。
+                val blocksForGroup = when (group) {
+                    ModelGroup.SESAME_CREDIT -> SESAME_CREDIT_BLOCKS
+                    ModelGroup.ORCHARD -> ORCHARD_BLOCKS
+                    else -> null
+                }
+                if (blocksForGroup != null) {
+                    val block = blocksForGroup[field.code]
                     if (block != null && block != currentBlock) {
-                        list.add(GroupFieldsRow.Header(key = "header:sesame:$block", title = block))
+                        list.add(GroupFieldsRow.Header(key = "header:block:$block", title = block))
                         currentBlock = block
                     }
                 }
@@ -624,9 +666,9 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                     title?.let { SmallTitle(text = it) }
                     CardColumn {
                         fields.forEachIndexed { fieldIndex, fieldRow ->
-                            // 芝麻信用分块内各行之间加分隔线（C2，照 XR 的做法；只做芝麻分组）。
+                            // 分块内各行之间加分隔线（芝麻信用 C2 + 农场 0.1971，照 XR 的做法）。
                             // Miuix 的 Card/行本身不画分隔线，这里用 HorizontalDivider，左端对齐行标题起始（16.dp）。
-                            if (fieldIndex > 0 && group == ModelGroup.SESAME_CREDIT) {
+                            if (fieldIndex > 0 && (group == ModelGroup.SESAME_CREDIT || group == ModelGroup.ORCHARD)) {
                                 HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
                             }
                             key(fieldRow.key) {
