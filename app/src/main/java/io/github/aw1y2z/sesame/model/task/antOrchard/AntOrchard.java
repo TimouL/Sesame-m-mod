@@ -3909,18 +3909,26 @@ public class AntOrchard extends ModelTask {
                     }
                     tbStage = data.optJSONObject("currentStage");
                     if (tbStage == null && count == 20) {
-                        // 0.1979（D1 更正，对齐 XR va [32] off 746-748/889-926）：
-                        // 有数据、成功、但缺 currentStage 时，XR 的 va 是直接 return——
-                        // 整个 va 结束，本轮不再施肥（oa 只调一次 va，va 一 return 施肥就停了）。
-                        // 0.1978 把它对成“落到 break 走 SPREAD_OK”是错的：SPREAD_OK 会让外层
-                        // 循环下一轮又读到服务端剩 1 次、又调 20 次道具，无限循环（2026-12-09 主号
-                        // 17:31–17:40 实证，251 次）。正确对齐是停下：回 SPREAD_SCENE_DEAD，
-                        // doSpreadManure 直接回 false，外层循环 hasSpread=false 就 break，
-                        // 不标禁用、不重试、不换接口。只记一行诊断（itemId + 服务端码/描述）。
+                        // 0.1980（D1 更正，用户 2026-12-09 定，取代 0.1979 的停轮做法）：
+                        // 20 次浇完有数据、成功、但缺 currentStage 就是道具失败——标道具不可用，
+                        // 退回一键 5 次（199+5=204，道具只试一次）。与上面无响应/解析失败/被拒
+                        // 三处同款：重决策永不回 20（redecideSpreadCountAfter20 有兜底），补浇
+                        // 的 5 次走完这轮循环就正常结束，不会再进 20 次分支。0.1979 回
+                        // SPREAD_SCENE_DEAD 停在 199 是错的；0.1978 当成功走 SPREAD_OK
+                        // 无限循环 251 次也是错的。
+                        markItem20Disabled();
                         Log.farm("农场施肥💩20次浇水无阶段信息#itemId=" + itemIdForLog
                                 + "#code=" + data.optString("resultCode", "")
                                 + "#desc=" + data.optString("resultDesc", ""));
-                        return SPREAD_SCENE_DEAD;
+                        if (!retried20) {
+                            retried20 = true;
+                            count = redecideSpreadCountAfter20();
+                            itemIdForLog = "";
+                            mtopResp = AntOrchardRpcCall.wateringMtop(count);
+                            continue;
+                        }
+                        Log.record("农场施肥⏭️[tb]20次无阶段信息");
+                        return SPREAD_INTERFACE_FAILED;
                     }
                     break;
                 }
