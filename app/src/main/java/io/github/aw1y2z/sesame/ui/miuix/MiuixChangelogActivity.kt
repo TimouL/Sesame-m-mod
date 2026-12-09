@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1974" to listOf(
+        "农场设置页按用户要求重排：第一卡去标题（农场任务 + 农场施肥 + 活动肥料 + 丰收扩展），合种设置并进种树卡，抽抽乐 + 助农刮刮乐 + 分享助力并成一卡改叫其他；修无标题卡片贴在一起没间距的问题"
+    ),
     "0.1973" to listOf(
         "加在线更新（照 Sesame-F/GR）：打开首页就去 GitHub 查最新 Release，有新版时横幅正中显示「有新版」，点它打开最新 Release 页面看更新内容、下 APK。只检测不自动装；手机直连 GitHub 慢时可复制链接走 gh-proxy 下"
     ),

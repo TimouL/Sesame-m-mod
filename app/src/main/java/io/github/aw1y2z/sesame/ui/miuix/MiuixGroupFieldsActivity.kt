@@ -242,38 +242,26 @@ private val SESAME_CREDIT_BLOCKS: Map<String, String> = mapOf(
     "pointTreasureBox" to "芝麻积分"
 )
 
-// 农场分块（0.1971 建、0.1972 按 XR 样式收敛）：字段编码→块名。种树相关（种树/施肥/
-// 活动肥料/丰收扩展）同归一卡“种树”；块表只覆盖有标题的字段，漏掉的字段会悄悄落进
-// 上一块（芝麻分组 sesameTreeMiniGame 不在表里的教训），所以无标题的断卡字段不进表、
-// 另见 ORCHARD_CARD_BREAKS。合种 7 字段在二级页，不进表（二级页本身已带“合种设置”标题）。
-// 金豆夺宝已删：上游 aw1y2z 农场代码里没有金豆，金豆跑在金豆分组（见 spec-0.1972）。
+// 农场分块（0.1971 建、0.1972 按 XR 样式收敛、0.1974 按用户 2026-12-09 14:44 要求重排）：
+// 字段编码→块名。第一卡不带标题（农场任务行 + 施肥行）：块表里不写这些字段，
+// 它们自然落进开头的无标题分区；种树相关（自动种树/自动换种/余额宝种树）+ 合种
+// 设置同归一卡“种树”；抽抽乐 + 助农刮刮乐 + 分享助力同归一卡“其他”。
+// 块表只覆盖有标题的字段。金豆夺宝已删：上游 aw1y2z 农场代码里没有金豆，
+// 金豆跑在金豆分组（见 spec-0.1972）。合种 7 字段在二级页，不进表
+// （二级页本身已带“合种设置”标题）。
 private val ORCHARD_BLOCKS: Map<String, String> = mapOf(
-    "executeInterval" to "农场任务",
-    "orchardListTask" to "农场任务",
-    "AutoAntOrchardTaskList" to "农场任务",
-    "AntOrchardTaskList" to "农场任务",
     "orchardAutoPlant" to "种树",
     "orchardAutoChangeSeed" to "种树",
     "orchardYebTree" to "种树",
-    "orchardSpreadManure" to "种树",
-    "orchardSpreadManureSceneList" to "种树",
-    "orchardSpreadManureCount" to "种树",
-    "activityFertilizer" to "种树",
-    "activityFertilizerExpand" to "种树",
+    "orchardTeamEntry" to "种树",
     "drawGameCenterAward" to "农场乐园",
     "receiveOrchardGameStay" to "农场乐园",
-    "orchardChouChouLe" to "抽抽乐",
-    "AutoOrchardChouChouLeTaskList" to "抽抽乐",
-    "OrchardChouChouLeTaskList" to "抽抽乐"
-)
-
-// 农场无标题断卡（0.1972，照 XR：小卡片可以不带标题、归到上一标题下）。
-// 这些字段各开一张新卡（插一个无标题 Header），后面的字段跟进同一卡、
-// 直到下一块标题出现：合种入口（单行卡）、助农刮刮乐（单行卡）、分享助力（开关+好友列表）。
-private val ORCHARD_CARD_BREAKS: Set<String> = setOf(
-    "orchardTeamEntry",
-    "supportAgriDraw",
-    "assistFriend"
+    "orchardChouChouLe" to "其他",
+    "AutoOrchardChouChouLeTaskList" to "其他",
+    "OrchardChouChouLeTaskList" to "其他",
+    "supportAgriDraw" to "其他",
+    "assistFriend" to "其他",
+    "assistFriendList" to "其他"
 )
 
 /**
@@ -447,15 +435,12 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 }
             }
             visibleFields.forEachIndexed { index, field ->
-                // 无标题断卡（0.1972，照 XR）：断卡字段自己开一张新卡（插一个无标题
-                // Header，section 渲染时 title 为 null 就不画 SmallTitle），并清掉
-                // currentBlock，使下一块重新插标题。断卡字段不在块表里，不会另插块标题。
-                if (group == ModelGroup.ORCHARD && field.code in ORCHARD_CARD_BREAKS && list.isNotEmpty()) {
-                    list.add(GroupFieldsRow.Header(key = "header:cardbreak:${field.code}", title = null))
-                    currentBlock = null
-                }
                 // 分块（芝麻信用 C2 + 农场 0.1971）：块变了就插一个块标题行；子项（dependsOn 的）仍跟在父项下面。
                 // 块表按分组取：芝麻用 SESAME_CREDIT_BLOCKS，农场用 ORCHARD_BLOCKS。
+                // 不在块表里的字段（如农场第一卡的农场任务行 + 施肥行）不插标题，落进开头
+                // 的无标题分区、与上一分区同属一张卡；块一变才开新卡。
+                // （0.1974：ORCHARD_CARD_BREAKS 已删——无标题断卡会与上一卡贴在一起
+                // “挤一起”，新布局不再用断卡，合种/助农/分享都并进有标题的卡。）
                 val blocksForGroup = when (group) {
                     ModelGroup.SESAME_CREDIT -> SESAME_CREDIT_BLOCKS
                     ModelGroup.ORCHARD -> ORCHARD_BLOCKS
@@ -669,6 +654,12 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 items(sections.size) { index ->
                     val (title, fields) = sections[index]
                     title?.let { SmallTitle(text = it) }
+                    // 0.1974：无标题分区（如农场第一卡）前面没 SmallTitle 隔开，上一张
+                    // 卡会直接贴上来、“挤一起”（用户 2026-12-09 14:44 照片实证）。
+                    // 非首个无标题分区前补 12dp 间距；有标题的分区靠 SmallTitle 本身隔开。
+                    if (title == null && index > 0) {
+                        Spacer(Modifier.height(12.dp))
+                    }
                     CardColumn {
                         fields.forEachIndexed { fieldIndex, fieldRow ->
                             // 分块内各行之间加分隔线（芝麻信用 C2 + 农场 0.1971，照 XR 的做法）。
