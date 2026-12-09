@@ -35,111 +35,6 @@ public class AuthCodeHelper {
      * @return code，失败返回null
      */
     public static String getAuthCode(String appId) {
-        return getAuthCode(appId, "auth_base");
-    }
-
-    /** 按指定 scope 取授权码（0.1963：d3games 找茺游戏侧用 auth_user，见 spec-0.1963）。 */
-    public static String getAuthCode(String appId, String scope) {
-        return getAuthCodeInternal(appId, scope, "mobilegw_android", null, "tinyapp", false);
-    }
-
-    /**
-     * JS 验证用（0.1964）：按指定参数取码，只返回码尾 4 位与长度，不返回码本身。
-     * 用于找 WX69 型码是哪个请求参数决定的（fromSystem / pageUrl / channel / scope）。
-     */
-    public static String getAuthCodeTail(String appId, String scope, String fromSystem,
-                                         String pageUrl, String channel) {
-        String code = getAuthCodeInternal(appId, scope, fromSystem, pageUrl, channel, false);
-        if (code == null || code.isEmpty()) {
-            return "";
-        }
-        return code.length() + ":" + code.substring(Math.max(0, code.length() - 4));
-    }
-
-    /** JS 验证用（0.1965）：按指定参数取完整码。 */
-    public static String getAuthCodeFull(String appId, String scope, String fromSystem,
-                                         String pageUrl, String channel) {
-        return getAuthCodeInternal(appId, scope, fromSystem, pageUrl, channel, false);
-    }
-
-    /**
-     * 0.1966：带 App 的取码。反编译证实 `getAuthSkipResult` 里
-     * `tinyAppId = app == null ? "" : app.getAppId()`，mod 传 null 导致 tinyAppId 为空，
-     * 服务端发的码是通用码，d3games 不认。传一个 getAppId() 返回目标 appId 的代理 App，
-     * 服务端按小游戏发码。JS 验证有效后才按游戏接入。
-     */
-    public static String getAuthCodeWithApp(String appId, String scope) {
-        return getAuthCodeInternal(appId, scope, "mobilegw_android", null, "tinyapp", true);
-    }
-
-    /**
-     * 造一个只实现 getAppId() 的 App 代理：getAppId() 返回目标 appId，其余方法返回缺省值。
-     * getAuthSkipResult 只读 app.getAppId()（见反编译），其余方法不会被调到。
-     */
-    private static volatile String lastAppProxyStatus = "not_called";
-
-    /** JS 诊断用（0.1967）：上次 makeAppProxy 的结果，ok / fail:<原因> / not_called。 */
-    public static String getAppProxyStatus() {
-        return lastAppProxyStatus;
-    }
-
-    private static Object makeAppProxy(final String appId) {
-        try {
-            Class<?> appClass = XHelpers.findClass(
-                    "com.alibaba.ariver.app.api.App", classLoader);
-            Object proxy = java.lang.reflect.Proxy.newProxyInstance(
-                    classLoader,
-                    new Class<?>[]{appClass},
-                    new java.lang.reflect.InvocationHandler() {
-                        @Override
-                        public Object invoke(Object proxy, java.lang.reflect.Method method,
-                                             Object[] args) {
-                            String name = method.getName();
-                            if ("getAppId".equals(name)) {
-                                return appId;
-                            }
-                            Class<?> ret = method.getReturnType();
-                            if (!ret.isPrimitive()) {
-                                return null;
-                            }
-                            if (ret == boolean.class) {
-                                return false;
-                            }
-                            if (ret == int.class) {
-                                return 0;
-                            }
-                            if (ret == long.class) {
-                                return 0L;
-                            }
-                            if (ret == float.class) {
-                                return 0f;
-                            }
-                            if (ret == double.class) {
-                                return 0d;
-                            }
-                            if (ret == byte.class) {
-                                return (byte) 0;
-                            }
-                            if (ret == short.class) {
-                                return (short) 0;
-                            }
-                            if (ret == char.class) {
-                                return (char) 0;
-                            }
-                            return null;
-                        }
-                    });
-            lastAppProxyStatus = "ok";
-            return proxy;
-        } catch (Throwable t) {
-            lastAppProxyStatus = "fail:" + String.valueOf(t).substring(0, Math.min(120, String.valueOf(t).length()));
-            Log.error(TAG + " 造 App 代理失败: " + t);
-            return null;
-        }
-    }
-
-    private static String getAuthCodeInternal(String appId, String scope, String fromSystem,
-                                              String pageUrl, String channel, boolean withApp) {
         try {
             if (classLoader == null) {
                 Log.error("Oauth2AuthCodeHelper 未初始化，请先调用 init 方法");
@@ -164,14 +59,11 @@ public class AuthCodeHelper {
             XHelpers.callMethod(
                     authSkipRequestModel,
                     "setCurrentPageUrl",
-                    pageUrl == null || pageUrl.isEmpty()
-                            ? "https://" + appId + ".hybrid.alipay-eco.com/index.html" : pageUrl
+                    "https://" + appId + ".hybrid.alipay-eco.com/index.html"
             );
-            XHelpers.callMethod(authSkipRequestModel, "setFromSystem",
-                    fromSystem == null || fromSystem.isEmpty() ? "mobilegw_android" : fromSystem);
+            XHelpers.callMethod(authSkipRequestModel, "setFromSystem", "mobilegw_android");
             // Java 中 List.of 是不可变列表，对应 Kotlin 的 listOf
-            XHelpers.callMethod(authSkipRequestModel, "setScopeNicks",
-                    Collections.singletonList(scope == null || scope.isEmpty() ? "auth_base" : scope));
+            XHelpers.callMethod(authSkipRequestModel, "setScopeNicks", Collections.singletonList("auth_base"));
             // state 必须是这个写死常量：0.1837 改成每次随机 UUID 后上机直接拿不到码
             //（getAuthCode 干净返回 null、无异常，说明 OAuth 服务认这个固定 state 值）；
             // 随机 state 这条路已证伪，不要再试
@@ -185,18 +77,15 @@ public class AuthCodeHelper {
             
             // 构建并设置 appExtInfo 参数
             HashMap<String, String> appExtInfo = new HashMap<>();
-            appExtInfo.put("channel", channel == null || channel.isEmpty() ? "tinyapp" : channel);
+            appExtInfo.put("channel", "tinyapp");
             appExtInfo.put("clientAppId", appId);
             XHelpers.callMethod(authSkipRequestModel, "setAppExtInfo", appExtInfo);
             // 4. 调用 getAuthSkipResult 方法获取授权结果
-            // 0.1966：withApp 时传 App 代理（getAppId() 返回目标 appId），使服务端按小游戏发码；
-            // 否则沿用 null（原行为，tinyAppId 为空）。
-            Object appArg = withApp ? makeAppProxy(appId) : null;
             Object authSkipResult = XHelpers.callMethod(
                     oauth2AuthCodeServiceImpl,
                     "getAuthSkipResult",
                     "AP",
-                    appArg,
+                    null,
                     authSkipRequestModel
             );
             

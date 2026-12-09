@@ -1967,13 +1967,10 @@ public class AntOrchard extends ModelTask {
             }
             // TODO：先走 V；V 真 → 同遍立即领奖（Ea off 222–259）；V 假 → 直接跳过本项，
             // 无 finishTask 回落（Ea off 240–243）。
-            // 0.1962：厂商上报成功即算进展，触发下遍重查列表领奖。服务端任务状态
-            // 更新有滞后，同遍用旧任务对象领奖会报“任务未完成”或空响应（花园世界
-            // 10:55 轮上报后空响应、progressed 假，领奖拖到下一轮）；置 progressed
-            // 保下遍重查用新状态领奖，不必等下一轮。
             if (tryOptionalPlayVendor(task, bizInfo, title)) {
-                progressed = true;
-                claimOptionalPlayAward(task);
+                if (claimOptionalPlayAward(task)) {
+                    progressed = true;
+                }
             }
         }
         // 0.1944：遍数行移出（多遍合 1 行，见 queryOptionalPlay 轮末汇总）。

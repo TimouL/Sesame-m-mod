@@ -80,23 +80,8 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
-    "0.1967" to listOf(
-        "App 代理诊断：0.1966 带 App 码登录仍 1002，需确认代理是否真的生效（若代理创建失败则 tinyAppId 仍为空，等于没测）。本版加 getAppProxyStatus 诊断（ok/fail/not_called），行为无变化"
-    ),
-    "0.1966" to listOf(
-        "带 App 的取码探针：0.1965 扫参 24 组合全 1002。反编译证实 getAuthSkipResult 里 tinyAppId = app 为空则空串；mod 传 App=null，服务端发的通用码 d3games 不认，小游戏传真实 App 才按游戏发码。本版加 App 代理取码探针（getAppId 返回目标 appId），JS 验证有效后才按游戏改；行为无变化"
-    ),
-    "0.1965" to listOf(
-        "授权码取码参数登录扫参：0.1964 已证实码尾是随机的（WX69/OX69 只是随机尾，不是码类型）。本版加按指定参数取完整码的探针，24 个 fromSystem×channel 组合各取码实调 d3games 登录，找 d3games 认的码；行为无变化"
-    ),
-    "0.1964" to listOf(
-        "授权码取码参数 JS 探针：找茺登录 1002，游戏码尾 WX69、mod 码尾 OX69，d3games 只认前者。本版加探针机制（取码只返回尾 4 位，不泄漏码本身），逐个试 fromSystem、pageUrl、channel 哪个参数决定码尾；找到后才按游戏改表，本版行为无变化"
-    ),
-    "0.1963" to listOf(
-        "d3games 授权 scope 按游戏取：找茺登录被服务端拒 1002，JS 探针证实不是参数问题——游戏侧登录走 auth_user scope，mod 只取 auth_base。本版加 scope 机制（表 authScope 参数，缺省 auth_base），找茺的 auth_user 只在 JS 验证通过后才写表，行为暂无变化"
-    ),
-    "0.1962" to listOf(
-        "乐园上报后同轮重查领奖：厂商上报成功就触发下遍重查，不必等下一轮。之前上报成功不算进展，服务端状态更新一滞后领奖就拖到下一轮（花园世界 10:55 上报、10:57 才领），浪漫餐厅首领失败也是同因"
+    "0.1968" to listOf(
+        "回退到 0.1961：移除找茺调查期间加的全部调试代码（authScope、取码尾探针、全码扫参、App 代理、代理状态诊断）与 0.1962 同轮重查领奖，代码与 0.1961 完全一致。找茺及同类 d3games 游戏厂商登录走不通，已归入不能完成清单"
     ),
     "0.1961" to listOf(
         "修花园世界/浪漫餐厅领奖失败：厂商上报 10/10 但支付宝不认、领奖报任务未完成。根因是 channel 传错了——XR 发 nongchangleyuan，mod 发写死的 P2E_GAME_TRAN_CHANNEL，服务端按 channel 归属进度所以不认。现在按 XR 把 bizInfo 的 type 当 channel 传，乐园走 nongchangleyuan、金豆走 goldenbean"
