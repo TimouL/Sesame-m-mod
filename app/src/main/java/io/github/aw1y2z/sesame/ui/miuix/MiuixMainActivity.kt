@@ -79,6 +79,7 @@ import io.github.aw1y2z.sesame.data.ConfigV2
 import io.github.aw1y2z.sesame.data.RunType
 import io.github.aw1y2z.sesame.data.ViewAppInfo
 import io.github.aw1y2z.sesame.util.FileUtil
+import io.github.aw1y2z.sesame.util.GitHubUpdateChecker
 import io.github.aw1y2z.sesame.util.LanguageUtil
 import io.github.aw1y2z.sesame.util.Log
 import io.github.aw1y2z.sesame.util.PermissionUtil
@@ -112,6 +113,9 @@ class MiuixMainActivity : MiuixBaseActivity() {
     /** 可观察的激活状态：HomeTab 等页面订阅它，onServiceBind/广播更新时自动重组刷新 */
     var uiRunType by mutableStateOf<RunType>(RunType.DISABLE)
     var hasPermission by mutableStateOf(false)
+
+    /** GitHub 检测到新版：首页横幅正中显示「有新版」，点它打开最新 Release 页面 */
+    var hasUpdate by mutableStateOf(false)
 
     /** 是否已同意条款：界面与 onResume 共用同一份状态，避免两处判断不一致 */
     private var agreed by mutableStateOf(Agreement.isAccepted())
@@ -233,6 +237,10 @@ class MiuixMainActivity : MiuixBaseActivity() {
                     onExit = { finishAffinity() }
                 )
             }
+        }
+        // GitHub 更新检测（0.1973，照 Sesame-F/GR）：发现新版时首页横幅正中显示「有新版」
+        GitHubUpdateChecker.checkUpdate {
+            runOnUiThread { hasUpdate = true }
         }
     }
 
@@ -501,6 +509,32 @@ fun HomeTab(activity: MiuixMainActivity) {
                     colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color(0xFF2E7D32))
                 )
             }
+        }
+        // 有新版：横幅正中显示，点它打开最新 Release 页面（照 Sesame-F）
+        if (activity.hasUpdate) {
+            Text(
+                text = "🔔 有新版",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xFF2E7D32),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .background(
+                        Color(0xFF2E7D32).copy(alpha = 0.12f),
+                        RoundedCornerShape(percent = 50)
+                    )
+                    .clickable {
+                        val url = GitHubUpdateChecker.getLatestReleaseUrl()
+                        if (!url.isNullOrEmpty()) {
+                            try {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            } catch (e: Exception) {
+                                Log.debug("open release: " + e)
+                            }
+                        }
+                    }
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            )
         }
     }
     Spacer(Modifier.height(16.dp))

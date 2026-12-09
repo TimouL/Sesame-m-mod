@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1973" to listOf(
+        "加在线更新（照 Sesame-F/GR）：打开首页就去 GitHub 查最新 Release，有新版时横幅正中显示「有新版」，点它打开最新 Release 页面看更新内容、下 APK。只检测不自动装；手机直连 GitHub 慢时可复制链接走 gh-proxy 下"
+    ),
     "0.1972" to listOf(
         "农场设置页按 XR 样式重排：4 个标题（农场任务/种树/农场乐园/抽抽乐），种树相关（种树/换种/余额宝/施肥/活动肥料/丰收扩展）同归一卡；合种入口、助农刮刮乐、分享助力三张小卡不带标题。删掉农场里的金豆：上游农场代码里没有金豆，金豆跑在金豆分组，农场内金豆总入口（pa/tb/ob/ub 约 600 行）整段移除，金豆能力由金豆分组自己的开关继续跑。助农刮刮乐独立开关：与抽抽乐解耦，单独跑助农专线（领阶段奖励+抽奖），抽奖本体走 XR 验证过的 RPC 体"
     ),
