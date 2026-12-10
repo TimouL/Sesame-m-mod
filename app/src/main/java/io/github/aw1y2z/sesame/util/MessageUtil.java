@@ -1024,8 +1024,8 @@ public class MessageUtil {
                 "【限时】开宝箱得2次机会", "【限时】开宝箱得3次机会"});
         RELEASED_DEFAULTS.put("AntOrchard|AntOrchardTaskList", new String[]{
                 "逛助农好货得肥料", "钓鱼1次", "逛一逛闪购外卖", "逛好物最高得1500肥料"});
-        // 芝麻粒游戏/浏览/签到类：服务端对 taskFeedback 不校验是否真参与过，未报名任务一发即 success
-        // ⇒ 原先"预置拉黑"的这些条目全部释放，交给任务循环自动完成；
+        // 芝麻粒游戏/浏览/签到类（D-1：taskFeedback 已删，芝麻组走 join→push）：
+        // 这类任务 join 后直接 push 即可完成，不再预置拉黑，交给任务循环自动完成；
         // 保留预置的只剩真实交易/履约类（下单/租赁/订酒店/回收/雇佣/付钱/查车）
         RELEASED_DEFAULTS.put("AntSesameCredit|MemberCreditSesameTaskList", new String[]{
                 "去玩小游戏", "去玩这城有良田", "去玩三国冰河时代", "去玩青云诀之伏魔", "去玩龙迹之城",

@@ -125,17 +125,28 @@ public class AntSesameCreditRpcCall {
     }
 
     /**
-     * 获取芝麻信用任务列表
+     * 获取芝麻信用任务列表。
+     * <p>D-7（XR SesameSeeds.js 函数 L）：主列表 queryListV3 不是空体，XR 发 11 字段满参
+     * （chInfo ch_zhimahome__chsub_zml_doudi、sceneCode DAILY_MUST_DO_CARD、version new，
+     * 另 deliverStatus/supportRewardLJCS/searchGuidePopFlag/searchShareAssistTask/
+     * searchAddToHomeTask/supportJumpAuth/searchSubscribeTask/deliveryTemplateId）。
+     * mod 原先发 [{}] 空体；gr/F 发 9 字段（缺 supportRewardLJCS、supportJumpAuth）。
+     * 本方法只给主列表用（初始化、主列表拉取、回读刷新），炼金拉列表走 alchemyQueryTasks。
      */
     public static String CreditAccumulateStrategyRpcManager() {
-        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.creditaccumulate.CreditAccumulateStrategyRpcManager.queryListV3", "[{}]");
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.creditaccumulate.CreditAccumulateStrategyRpcManager.queryListV3", "[{\"deliverStatus\":\"\",\"supportRewardLJCS\":true,\"searchGuidePopFlag\":true,\"searchShareAssistTask\":true,\"searchAddToHomeTask\":true,\"supportJumpAuth\":true,\"searchSubscribeTask\":true,\"deliveryTemplateId\":\"\",\"chInfo\":\"ch_zhimahome__chsub_zml_doudi\",\"sceneCode\":\"DAILY_MUST_DO_CARD\",\"version\":\"new\"}]");
     }
 
     /**
      * 芝麻信用领取任务
+     * <p>D-5（XR SesameSeeds.js）：XR 的 join 带“炼金”开关——主列表加入不写
+     * sceneCode，炼金页加入追加 ,"sceneCode":"alchemy"。mod 原先两路都写
+     * sceneCode:"zml"，与 XR 两处都不符；gr 无 sceneCode（对），F 写 zml（同错）。</p>
+     *
+     * @param alchemy 炼金页加入时为 true（追加 sceneCode alchemy），主列表加入时为 false（不写 sceneCode）
      */
-    public static String joinSesameTask(String taskTemplateId) {
-        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.promise.PromiseRpcManager.joinActivity", "[{\"chInfo\":\"seasameList\",\"joinFromOuter\":false,\"sceneCode\":\"zml\",\"templateId\":\"" + taskTemplateId + "\"}]");
+    public static String joinSesameTask(String taskTemplateId, boolean alchemy) {
+        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.promise.PromiseRpcManager.joinActivity", "[{\"chInfo\":\"seasameList\",\"joinFromOuter\":false,\"templateId\":\"" + taskTemplateId + "\"" + (alchemy ? ",\"sceneCode\":\"alchemy\"" : "") + "}]");
     }
 
     /**
@@ -168,15 +179,6 @@ public class AntSesameCreditRpcCall {
     }
 
     /**
-     * 芝麻信用任务反馈：受理，不等于完成；报文 bizType 固定为 LIFE_RECORD。
-     */
-    public static String feedBackSesameTaskNew(String taskTemplateId) {
-        String requestData = "[{\"actionType\":\"TO_COMPLETE\",\"bizType\":\"LIFE_RECORD\""
-                + ",\"sceneCode\":\"zml\",\"templateId\":\"" + taskTemplateId + "\",\"version\":\"new\"}]";
-        return ApplicationHook.requestString("com.antgroup.zmxy.zmmemberop.biz.rpc.creditaccumulate.CreditAccumulateStrategyRpcManager.taskFeedback", requestData);
-    }
-
-    /**
      * 查询「最近一次操作任务」：join 被 {@code PROMISE_HAS_PROCESSING_TEMPLATE}（存在进行中的生活记录）拒绝时，
      * 用它取回那条记录的 {@code recordId} 继续推完。
      */
@@ -192,7 +194,7 @@ public class AntSesameCreditRpcCall {
      */
     private static String sesameTreeTrigger(String operation, String extInfoJson) {
         String playInfo = "SwbtxJSo8OOUrymAU%2FHnY2jyFRc%2BkCJ3";
-        String refer = "https://render.alipay.com/p/yuyan/180020010001269849/zmTree.html?caprMode=sync&chInfo=chInfo=ch_zmzltf__chsub_xinyongsyyingxiaowei";
+        String refer = "https://render.alipay.com/p/yuyan/180020010001269849/zmTree.html?caprMode=sync&chInfo=ch_zmzlzms__chsub_zlsy_icon";
         String requestData = String.format("[{\"operation\":\"%s\",\"playInfo\":\"%s\",\"refer\":\"%s\",\"extInfo\":%s}]",
                 operation, playInfo, refer, extInfoJson);
         return ApplicationHook.requestString("alipay.promoprod.play.trigger", requestData);
@@ -226,7 +228,7 @@ public class AntSesameCreditRpcCall {
      * @return RPC响应
      */
     public static String getSesameTreeTaskList() {
-        String extInfo = "{\"batchId\":\"\",\"chInfo\":\"ch_zmzltf__chsub_xinyongsyyingxiaowei\"}";
+        String extInfo = "{\"batchId\":\"\",\"chInfo\":\"ch_zmzlzms__chsub_zlsy_icon\"}";
         return sesameTreeTrigger("RENT_GREEN_TASK_LIST_QUERY", extInfo);
     }
 
@@ -257,7 +259,7 @@ public class AntSesameCreditRpcCall {
      * @return RPC响应
      */
     public static String finishSesameTreeTask(String taskId) {
-        String chInfo = "ch_zmzltf__chsub_xinyongsyyingxiaowei";
+        String chInfo = "ch_zmzlzms__chsub_zlsy_icon";
         String extInfo = String.format(
                 "{\"chInfo\":\"%s\",\"stageCode\":\"send\",\"taskId\":\"%s\"}",
                 chInfo, taskId);
@@ -270,7 +272,7 @@ public class AntSesameCreditRpcCall {
      * @return RPC响应
      */
     public static String receiveSesameTreeTaskReward(String taskId) {
-        String chInfo = "ch_zmzltf__chsub_xinyongsyyingxiaowei";
+        String chInfo = "ch_zmzlzms__chsub_zlsy_icon";
         String extInfo = String.format(
                 "{\"chInfo\":\"%s\",\"stageCode\":\"receive\",\"taskId\":\"%s\"}",
                 chInfo, taskId);

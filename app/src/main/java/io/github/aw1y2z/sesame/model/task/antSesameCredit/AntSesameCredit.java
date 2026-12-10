@@ -1612,17 +1612,46 @@ public class AntSesameCredit extends ModelTask {
                     }
                 }
                 
-                // 视频问答
+                // 视频问答：按 XR（GrowthTask.js）先查题再提交——queryDailyQuiz 从支付宝服务端取真题与正确答案，
+                // 不再写死 question3/A/本地毫秒；与每日问答（meiriwenda）同一套路
                 if ("shipingwenda".equals(behaviorId) && "wait_doing".equals(status)) {
-                    long bizDate = System.currentTimeMillis();
-                    String questionId = "question3";
-                    String answerId = "A";
-                    String answerType = "RIGHT";
-                    
-                    jo = new JSONObject(AntSesameCreditRpcCall.pushDailyQuizAnswer(behaviorId, bizDate, answerId, questionId, answerType));
-                    
+                    // 查询题目
+                    JSONObject quizJo = new JSONObject(AntSesameCreditRpcCall.queryDailyQuiz(behaviorId));
+                    if (!MessageUtil.checkSuccess(TAG, quizJo)) {
+                        continue;
+                    }
+                    JSONObject data = quizJo.optJSONObject("data");
+                    if (data == null) {
+                        continue;
+                    }
+
+                    JSONObject qVo = data.optJSONObject("questionVo");
+                    if (qVo == null) {
+                        continue;
+                    }
+
+                    // 按 XR（GrowthTask.js）：rightAnswer 为空时不跳过，照样提交，
+                    // answerId 填 undefined（JS 里拼进 JSON 后就是字面量 "undefined"），
+                    // 由服务端决定拒不拒绝；先照 XR 的做法，观察服务端回包再定
+                    JSONObject rightAnswer = qVo.optJSONObject("rightAnswer");
+                    String answerId = (rightAnswer == null) ? "undefined" : rightAnswer.optString("answerId", "");
+                    String answerContent = (rightAnswer == null) ? "" : rightAnswer.optString("answerContent", "");
+
+                    long bizDate = data.optLong("bizDate", 0L);
+                    String questionId = qVo.optString("questionId", "");
+                    String questionContent = qVo.optString("questionContent", "");
+
+                    if (bizDate <= 0 || questionId.isEmpty() || answerId.isEmpty()) {
+                        continue;
+                    }
+
+                    // 提交答案
+                    jo = new JSONObject(AntSesameCreditRpcCall.pushDailyQuizAnswer(behaviorId, bizDate, answerId, questionId, "RIGHT"));
+
                     if (MessageUtil.checkResultCode(TAG, jo)) {
-                        Log.other("攒芝麻分🎖️[视频问答提交成功]");
+                        Log.other("攒芝麻分🎖️[视频问答成功] " + StringUtil.truncate(questionContent, 200)
+                                + " | 答案=" + StringUtil.truncate(answerContent, 200) + "(" + answerId + ")"
+                                + (subTitle.isEmpty() ? "" : " | " + subTitle));
                     }
                 }
                 
@@ -1809,7 +1838,7 @@ public class AntSesameCredit extends ModelTask {
                 // 再走原有 join→反馈→完成；会话失败不阻断上报（establishGameSession 内部已容错）。
                 maybeEstablishGameSession(taskTitle);
                 String recordId = activeSesameRecordId(data, taskTemplateId);
-                if (recordId == null || !reportSesameTask(taskTitle, taskTemplateId, recordId)) {
+                if (recordId == null || !reportSesameTask(taskTitle, taskTemplateId, recordId, false)) {
                     continue;
                 }
                 reported.put(taskTemplateId, taskTitle);
@@ -1968,7 +1997,7 @@ public class AntSesameCredit extends ModelTask {
                 attempted++;
                 maybeEstablishGameSession(taskTitle);
                 String recordId = activeSesameRecordId(data, taskTemplateId);
-                if (recordId == null || !reportSesameTask(taskTitle, taskTemplateId, recordId)) {
+                if (recordId == null || !reportSesameTask(taskTitle, taskTemplateId, recordId, true)) {
                     continue;
                 }
                 reported++;
@@ -2045,16 +2074,19 @@ public class AntSesameCredit extends ModelTask {
     }
 
     /**
-     * 芝麻粒任务上报：joinActivity → taskFeedback → pushActivity 须依次全部发送；
+     * 芝麻粒任务上报：joinActivity → pushActivity（D-1：XR/gr/F 的芝麻组都不调
+     * taskFeedback，流程是 join → 跳转/玩游戏 → push；mod 原先多发 taskFeedback
+     * 且反馈不受理就不 push，导致做完的任务不算完成，已删）。
      * join 因"存在进行中的记录"被拒时，刷新列表取本任务那条记录继续推完。
      * <p>返回是否走到 push；未发送 push 的不计失败，也不登记回读。
      *
      * @param recordId 任务列表已给出的进行中记录，为空时才发 join
+     * @param alchemy 炼金页任务为 true（join 追加 sceneCode alchemy），主列表任务为 false（join 不写 sceneCode）；D-5 按 XR
      */
-    private boolean reportSesameTask(String taskTitle, String taskTemplateId, String recordId) {
+    private boolean reportSesameTask(String taskTitle, String taskTemplateId, String recordId, boolean alchemy) {
         try {
             if (StringUtil.isEmpty(recordId)) {
-                JSONObject joinJo = new JSONObject(AntSesameCreditRpcCall.joinSesameTask(taskTemplateId));
+                JSONObject joinJo = new JSONObject(AntSesameCreditRpcCall.joinSesameTask(taskTemplateId, alchemy));
                 TimeUtil.sleep(500);
                 if (MessageUtil.checkResultCode(TAG, joinJo)) {
                     JSONObject joinData = joinJo.optJSONObject("data");
@@ -2080,21 +2112,16 @@ public class AntSesameCredit extends ModelTask {
                 }
             }
             if (StringUtil.isEmpty(recordId)) {
-                Log.other("芝麻信用💳上报[" + taskTitle + "]无可用记录#未发送反馈与push，不计失败");
+                Log.other("芝麻信用💳上报[" + taskTitle + "]无可用记录#未发送push，不计失败");
                 return false;
             }
-            
-            JSONObject feedbackJo = new JSONObject(AntSesameCreditRpcCall.feedBackSesameTaskNew(taskTemplateId));
-            TimeUtil.sleep(500);
-            //检查并标记黑名单任务
-            MessageUtil.checkResultCodeAndMarkTaskBlackList("MemberCreditSesameTaskList", taskTitle, feedbackJo);
-            if (!MessageUtil.checkResultCode(TAG, feedbackJo)) {
-                Log.other("芝麻信用💳上报[" + taskTitle + "]未受理#未发送push");
-                return false;
-            }
-            
+
+            // D-1：不调 taskFeedback（XR/gr/F 的芝麻组都没有这一步），join 后直接 push。
             JSONObject pushJo = new JSONObject(AntSesameCreditRpcCall.finishSesameTask(recordId, ""));
             TimeUtil.sleep(500);
+            // 黑名单检查原来挂在反馈回包上，taskFeedback 删掉后改挂 push 回包：
+            // push 被服务端拒（“不支持rpc调用”等）时仍能拉黑，避免无限重试。
+            MessageUtil.checkResultCodeAndMarkTaskBlackList("MemberCreditSesameTaskList", taskTitle, pushJo);
             if ("ILLEGAL_ARGUMENT".equals(pushJo.optString("resultCode"))) {
                 // 真实跳转类任务不可能自动完成，服务端固定拒 push：一次即永久拉黑，该错误不再打印
                 if (AutoMemberCreditSesameTaskList.getValue()) {
