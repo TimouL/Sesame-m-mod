@@ -33,6 +33,9 @@ import io.github.aw1y2z.sesame.util.StringUtil;
  * giteeTeamRepo                     合种中转 Gitee 私有库（owner/repo）
  * giteeTeamPath                     合种中转 JSON 文件路径（默认 team.json）
  * giteeTeamToken                    合种中转 Gitee Token（队长写、队员读共用；绝不记日志）
+ * githubLogToken                    日志上传 GitHub PAT（细粒度，只给 xr-reverse 的 contents:write + issues:write；绝不记日志）
+ * githubLogLastUpload               日志上传上次成功摘要（如 2026-12-10 21:50 · issue #12）
+ * githubLogLastIssueUrl             日志上传上次成功的 issue 链接
  *
  * 任意一项保存时都会把全部配置一起写回，避免多个字段分别落盘互相覆盖。
  */
@@ -343,6 +346,51 @@ public final class AccountSwitchConfig {
         return write(snapshot);
     }
 
+    /** 日志上传 GitHub PAT，默认空；绝不记日志。 */
+    public static String getGithubLogToken() {
+        try {
+            return read().getGithubLogToken();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static synchronized boolean setGithubLogToken(String token) {
+        Snapshot snapshot = readFresh();
+        snapshot.setGithubLogToken(token);
+        return write(snapshot);
+    }
+
+    /** 日志上传上次成功摘要，默认空。 */
+    public static String getGithubLogLastUpload() {
+        try {
+            return read().getGithubLogLastUpload();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static synchronized boolean setGithubLogLastUpload(String text) {
+        Snapshot snapshot = readFresh();
+        snapshot.setGithubLogLastUpload(text);
+        return write(snapshot);
+    }
+
+    /** 日志上传上次成功的 issue 链接，默认空。 */
+    public static String getGithubLogLastIssueUrl() {
+        try {
+            return read().getGithubLogLastIssueUrl();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    public static synchronized boolean setGithubLogLastIssueUrl(String url) {
+        Snapshot snapshot = readFresh();
+        snapshot.setGithubLogLastIssueUrl(url);
+        return write(snapshot);
+    }
+
     /**
      * 模块启动时把支付宝已登录账号合并进配置：已有账号保持原位置，新账号追加到末尾。
      */
@@ -427,6 +475,9 @@ public final class AccountSwitchConfig {
             snapshot.setGiteeTeamRepo(json.optString("giteeTeamRepo", ""));
             snapshot.setGiteeTeamPath(json.optString("giteeTeamPath", "team.json"));
             snapshot.setGiteeTeamToken(json.optString("giteeTeamToken", ""));
+            snapshot.setGithubLogToken(json.optString("githubLogToken", ""));
+            snapshot.setGithubLogLastUpload(json.optString("githubLogLastUpload", ""));
+            snapshot.setGithubLogLastIssueUrl(json.optString("githubLogLastIssueUrl", ""));
             JSONArray array = json.optJSONArray("accountSwitchAccounts");
             List<Account> accounts = new ArrayList<>();
             if (array != null) {
@@ -479,6 +530,9 @@ public final class AccountSwitchConfig {
             json.put("giteeTeamRepo", snapshot.getGiteeTeamRepo());
             json.put("giteeTeamPath", snapshot.getGiteeTeamPath());
             json.put("giteeTeamToken", snapshot.getGiteeTeamToken());
+            json.put("githubLogToken", snapshot.getGithubLogToken());
+            json.put("githubLogLastUpload", snapshot.getGithubLogLastUpload());
+            json.put("githubLogLastIssueUrl", snapshot.getGithubLogLastIssueUrl());
             JSONArray array = new JSONArray();
             for (Account account : snapshot.getAccountSwitchAccounts()) {
                 JSONObject object = new JSONObject();
@@ -721,6 +775,10 @@ public final class AccountSwitchConfig {
         /** 合种中转 Gitee Token（队长写、队员读共用），默认空；绝不记日志、不进仓库 */
         private String giteeTeamToken = "";
 
+        private String githubLogToken = "";
+        private String githubLogLastUpload = "";
+        private String githubLogLastIssueUrl = "";
+
         public boolean isKeepAliveEnabled() {
             return keepAliveEnabled;
         }
@@ -767,6 +825,30 @@ public final class AccountSwitchConfig {
 
         public void setGiteeTeamToken(String giteeTeamToken) {
             this.giteeTeamToken = giteeTeamToken == null ? "" : giteeTeamToken;
+        }
+
+        public String getGithubLogToken() {
+            return githubLogToken == null ? "" : githubLogToken;
+        }
+
+        public void setGithubLogToken(String githubLogToken) {
+            this.githubLogToken = githubLogToken == null ? "" : githubLogToken;
+        }
+
+        public String getGithubLogLastUpload() {
+            return githubLogLastUpload == null ? "" : githubLogLastUpload;
+        }
+
+        public void setGithubLogLastUpload(String githubLogLastUpload) {
+            this.githubLogLastUpload = githubLogLastUpload == null ? "" : githubLogLastUpload;
+        }
+
+        public String getGithubLogLastIssueUrl() {
+            return githubLogLastIssueUrl == null ? "" : githubLogLastIssueUrl;
+        }
+
+        public void setGithubLogLastIssueUrl(String githubLogLastIssueUrl) {
+            this.githubLogLastIssueUrl = githubLogLastIssueUrl == null ? "" : githubLogLastIssueUrl;
         }
 
         public boolean isAutoSlideCaptchaEnabled() {
