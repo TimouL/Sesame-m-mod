@@ -1302,6 +1302,11 @@ fun ConfigTab(activity: MiuixMainActivity) {
     // 账号列表用它标出当前登录行，下面的切号入口行也共用这份刷新
     var switchConfig by remember { mutableStateOf(AccountSwitchConfig.read()) }
     var switchState by remember { mutableStateOf(AccountSwitchState.readFresh()) }
+    // 轮次运行状态与下次执行时间：与首页「执行中」徽标同款文件来源，每 3 秒刷新；
+    // 必须放在 LaunchedEffect 前面声明，lambda 里用到的局部变量不能先引用后声明
+    var scriptState by remember { mutableStateOf(ScriptRunState.readFresh()) }
+    var nextExecState by remember { mutableStateOf(NextExecState.readFresh()) }
+    var showExecuteDialog by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(3000)
@@ -1312,10 +1317,6 @@ fun ConfigTab(activity: MiuixMainActivity) {
         }
     }
     val currentUid = switchState.statusUid.takeIf { it.isNotBlank() }
-    // 轮次运行状态与下次执行时间：与首页「执行中」徽标同款文件来源，每 3 秒刷新
-    var scriptState by remember { mutableStateOf(ScriptRunState.readFresh()) }
-    var nextExecState by remember { mutableStateOf(NextExecState.readFresh()) }
-    var showExecuteDialog by remember { mutableStateOf(false) }
     // 手动执行上次发送时间：宿主侧 execute 频控 60 秒，60 秒内连点直接提示，不发无效请求
     var lastExecuteAt by remember { mutableLongStateOf(0L) }
     // 删除账号后自增，触发重新扫描账号目录
