@@ -150,7 +150,7 @@ public class ApplicationHook extends XposedModule {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "manualSwitch"));
+            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "manualSwitch"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",

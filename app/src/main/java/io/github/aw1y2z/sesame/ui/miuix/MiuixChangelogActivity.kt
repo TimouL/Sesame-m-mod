@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1986" to listOf(
+        "修复：临时调试入口 debugTravelogueCityList 补进控制白名单（0.1985 只加了 case 没加白名单，op 被挡）"
+    ),
     "0.1985" to listOf(
         "临时调试入口：查乐游记 queryaward 回包，看城市列表里有没有未开通城市（用完就删）"
     ),
