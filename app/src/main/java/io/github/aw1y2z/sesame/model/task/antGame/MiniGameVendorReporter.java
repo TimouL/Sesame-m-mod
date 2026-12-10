@@ -6,6 +6,12 @@ import android.util.Base64;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -1128,9 +1134,10 @@ public final class MiniGameVendorReporter {
      * 整单循环结束、且成功数 &gt; 0、且提交失败数 &lt; 2 时写盘 {@code Status.flagToday(key)}。
      * 去重键的后缀默认用动作码（lb [405] 的动作码路，如组件任务的 !isTask 分支）。
      * <p>核心循环 db [110] 对齐点：循环条件含失败上限（表无 maxErr 时默认 2，失败达 2 次停轮）；
-     * 登录失败即停（XR 是直接返回 false，mod 是 break 后返回已成功数——保留已成功进度，
-     * 属有意偏差，见循环内注释）；提交间隔 XR 用运行期全局 {@code executeIntervalInt}，
-     * 反汇编里无取值，mod 固定 1200ms 未动（未证实，待运行复核）。
+     * 登录失败即返回 0（XR 直接返回 false，已成功数也丢掉——原样照抄，错也是 XR 的错）；
+     * 写盘在成功数 > 0 且失败数 < 2 时做，不看去重标志（查才看去重标志）；
+     * 提交间隔 XR 用运行期全局 {@code executeIntervalInt}，反汇编里无取值，
+     * mod 固定 1200ms 未动（未证实，待运行复核）。
      *
      * @param dedup 是否走当日去重门控（XR nb [410] 的 rb）
      */
@@ -1166,15 +1173,14 @@ public final class MiniGameVendorReporter {
             Log.i("游戏任务 厂商上报[" + meta.name + "] 跳过：任务标题无法确定动作码，title=" + title);
             return 0;
         }
-        // F-2 当日去重门控：门控在登录与会话建立之前，已记则整单跳过。
-        String dedupKey = null;
-        if (dedup) {
-            dedupKey = "gameTask::" + appId + "::" + meta.channel + "-"
-                    + (dedupByTitle ? title : action);
-            if (Status.hasFlagToday(dedupKey)) {
-                Log.i("游戏任务 厂商上报[" + meta.name + "]当日已上报，跳过：key=" + dedupKey);
-                return 0;
-            }
+        // XR db [110]：去重键恒定（gb [401] 取任务名、lb [405] 取动作码），查当日记录只在
+        // w（调用方传的去重标志，即本方法的 dedup）为真时做，写盘则不看 w——成功就写。
+        // 所以键总是算出来，查只在 dedup 时查，写在成功时写（见循环后）。
+        String dedupKey = "gameTask::" + appId + "::" + meta.channel + "-"
+                + (dedupByTitle ? title : action);
+        if (dedup && Status.hasFlagToday(dedupKey)) {
+            Log.i("游戏任务 厂商上报[" + meta.name + "]当日已上报，跳过：key=" + dedupKey);
+            return 0;
         }
         Log.i("游戏任务 厂商上报[" + meta.name + "]#vendor=" + meta.vendor
                 + "，channel=" + meta.channel + "，action=" + action + "，times=" + times
@@ -1197,8 +1203,8 @@ public final class MiniGameVendorReporter {
                 boolean ok = meta.vendor == Vendor.TUYOO
                         ? loginTuyoo(meta, appId, authCode, headers)
                         : loginYxmys(meta, appId, authCode, headers);
-                // F-2：只登录即上报的族，登录成功即整单成功，写当日标记。
-                if (ok && dedup && dedupKey != null) {
+                // 只登录即上报的族，登录成功即整单成功；XR db [110] 写盘不看去重标志，成功就写。
+                if (ok) {
                     Status.flagToday(dedupKey);
                 }
                 return ok ? n : 0;
@@ -1207,7 +1213,7 @@ public final class MiniGameVendorReporter {
                     + MessageUtil.getTaskListName(listTitle) + "]，厂商=" + meta.vendor + "，次数=" + n
                     + (every > 1 ? "（每次上报=" + every + "次游戏行为）" : "") + "，开始登录并提交");
             int done = 0;
-            // F-2 写盘条件用的提交失败次数（只用于写盘条件，不改循环本身、不加停轮门）。
+            // XR db [110] maxErr：提交失败计数，达 2 次停轮（见循环条件），也是写盘条件。
             int submitFailed = 0;
             // XR db [110] 里登录失败直接返回 false、不写盘；循环中途登录失败同样不写。
             boolean loginFailed = false;
@@ -1253,12 +1259,14 @@ public final class MiniGameVendorReporter {
                     Thread.sleep(1200);
                 }
             }
-            // F-2：整单循环结束、且成功数 > 0、且提交失败数 < 2、且中途无登录失败时写当日标记；
-            // 全失败或失败数达上限不写。
-            if (dedup && dedupKey != null && done > 0 && submitFailed < 2 && !loginFailed) {
+            // XR db [110] 写盘：成功数 > 0 且失败数 < maxErr(2) 时写当日记录，不看去重标志；
+            // 登录失败直接返回 false（见下），走不到写盘。全失败或失败数达上限不写。
+            if (done > 0 && submitFailed < 2 && !loginFailed) {
                 Status.flagToday(dedupKey);
             }
-            return done;
+            // XR db [110]：循环中登录失败直接返回 false，已成功数也丢掉——原样照抄，
+            // 错也是 XR 的错，不由移植走形背锅。
+            return loginFailed ? 0 : done;
         } catch (Throwable t) {
             Log.i("游戏任务 厂商上报异常[" + meta.name + "]: " + t);
             Log.i("游戏任务🎮厂商上报[" + meta.name + "] 异常: " + t);
@@ -1949,7 +1957,15 @@ public final class MiniGameVendorReporter {
         String openIdResp = request("GET", loginUrl + sep + "auth_code="
                 + URLEncoder.encode(authCode, "UTF-8"), null, headers);
         String openId = findString(openIdResp, "open_id", "openid", "openId");
-        if (openId.isEmpty() || !isCodeZero(openIdResp)) {
+        // XR [283]：code === 0 严格数字判定（push_0 + strict_eq），字符串 "0" 不算。
+        // 不要用 isCodeZero（它认字符串 "0"）；复用 jingyouCodeZero 的严格判定。
+        boolean codeZero = false;
+        try {
+            codeZero = jingyouCodeZero(new JSONObject(openIdResp));
+        } catch (Throwable t) {
+            codeZero = false;
+        }
+        if (openId.isEmpty() || !codeZero) {
             Log.i("游戏任务⏭️[" + meta.name + "]#haligame 未取到 open_id，响应=" + openIdResp);
             return null;
         }
@@ -6496,8 +6512,10 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         systemInfo.put("windowWidth", 411);
         systemInfo.put("windowHeight", 914);
         systemInfo.put("pixelRatio", 2.625);
-        systemInfo.put("model", Build.MODEL);
-        systemInfo.put("system", Build.VERSION.RELEASE);
+        // XR [145]：model 与 system 是写死值（XR 全脚本 7 处同款指纹），不是真机取值。
+        // mod 原来用 Build.MODEL / Build.VERSION.RELEASE，是移植走形；原样照抄 XR。
+        systemInfo.put("model", "Xiaomi 2210132C");
+        systemInfo.put("system", "16");
         // XR [145]：systemInfo 有 platform:'Android'（mod 曾缺这一项）。
         systemInfo.put("platform", "Android");
         systemInfo.put("version", alipayVersion());
@@ -7406,14 +7424,26 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             userType = "31";
         }
         String base = "https://" + host + "/MiniGameServer";
-        // XR [212]：登录方法 GET，体 {userType:'31', appId, code}。
-        // XR 的 Http.get 带 JSON 体；HttpURLConnection 不支持 GET 带体，改把同字段放查询串
-        // （字段与取值不变；运行中复核服务端是否接受查询串形态）。
+        // XR [208]/[212]：登录方法 GET，体 {userType:'31', appId, code}，JSON 串发在 GET 体里。
+        // HttpURLConnection 不支持 GET 带体，改用 OkHttp（mod 已有依赖，见 ReadForestRpcCall），
+        // 方法、字段、取值、体形态全部原样照 XR，不再走查询串近似。
         String loginUrl = tableUrl(appId, "login", 0, base + "/minigame/login.do");
-        // 与游戏中心同口径：GET 查询串（见 raiyantwayLoginQuery）。
-        String loginResp = request("GET", loginUrl + "?" + raiyantwayLoginQuery(appId, userType, authCode), null, headers);
-        String openId = findString(loginResp, "openId");
-        if (!loginResp.contains("\"code\":\"0\"") || openId.isEmpty()) {
+        JSONObject body = new JSONObject();
+        body.put("userType", userType);
+        body.put("appId", appId);
+        body.put("code", authCode);
+        String loginResp = requestGetWithBody(loginUrl, body.toString(), headers);
+        // XR [209]：String(code)==='0' 才取 openId，否则 null。
+        String openId = "";
+        try {
+            JSONObject jo = new JSONObject(loginResp);
+            if ("0".equals(String.valueOf(jo.opt("code")))) {
+                openId = jo.optString("openId");
+            }
+        } catch (Throwable t) {
+            // 非 JSON 响应：openId 留空，下方统一判失败。
+        }
+        if (openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#raiyantway 登录未取到 openId，响应=" + loginResp);
             return null;
         }
@@ -8221,5 +8251,38 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         conn.disconnect();
         Log.i("厂商响应 " + method + " " + url + " HTTP " + code + "\n数据: " + sb);
         return sb.toString();
+    }
+
+    private static final OkHttpClient OK_HTTP = new OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .build();
+    private static final MediaType JSON_MEDIA = MediaType.get("application/json; charset=utf-8");
+
+    /**
+     * GET 带 JSON 体（XR 的 Http.get(url, JSON.stringify(body), headers) 原样形态）。
+     * HttpURLConnection 做不到 GET 带体，所以 raiyantway 登录走 OkHttp；
+     * 日志口径与 {@link #request(String, String, String, Map)} 一致。
+     */
+    private static String requestGetWithBody(String url, String jsonBody,
+                                             Map<String, String> headers) throws Exception {
+        Log.i("厂商请求 GET " + url
+                + "\n请求头: " + maskedHeaders(headers)
+                + "\n参数: " + jsonBody);
+        Request.Builder builder = new Request.Builder().url(url);
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getValue() != null && !entry.getValue().isEmpty()) {
+                builder.addHeader(entry.getKey(), entry.getValue());
+            }
+        }
+        builder.method("GET", RequestBody.create(jsonBody, JSON_MEDIA));
+        String respBody;
+        int httpCode;
+        try (Response response = OK_HTTP.newCall(builder.build()).execute()) {
+            httpCode = response.code();
+            respBody = response.body() == null ? "" : response.body().string();
+        }
+        Log.i("厂商响应 GET " + url + " HTTP " + httpCode + "\n数据: " + respBody);
+        return respBody;
     }
 }
