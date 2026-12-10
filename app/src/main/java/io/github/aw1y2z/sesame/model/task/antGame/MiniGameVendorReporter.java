@@ -4386,7 +4386,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
         loginHeaders.put("content-type", "application/json; charset=utf-8");
         loginHeaders.put("appid", appId);
-        loginHeaders.put("app-id", appId);
+        // XR [217]：app-id 取 bgid（不是应用编号）；bgid 即 meta.companyId。
+        loginHeaders.put("app-id", meta.companyId);
         loginHeaders.put("bgid", meta.companyId);
         String loginResp = post(tableUrl(appId, "login", 0,
                         "https://platformv2.dianwanshidai.com/api_v2/v1/user/login"),
@@ -4412,7 +4413,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         Map<String, String> submitHeaders = new LinkedHashMap<>(headers);
         submitHeaders.put("content-type", "application/json; charset=utf-8");
         submitHeaders.put("appid", appId);
-        submitHeaders.put("app-id", appId);
+        // XR [217]：app-id 取 bgid（不是应用编号）；bgid 即 meta.companyId。
+        submitHeaders.put("app-id", meta.companyId);
         submitHeaders.put("bgid", meta.companyId);
         String resp = post(tableUrl(appId, "submit", 0,
                         "https://platformv2.dianwanshidai.com/api_v2/v1/ZfbSop/behavior"),
@@ -5335,9 +5337,11 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         JSONObject biu = new JSONObject();
         biu.put("auth_code", authCode);
         String biuResp = post(biuTarget, biu.toString(), jsonHeaders);
+        // XR [117]：code===0 且 data.token、data.biu_uid 均为非空字符串才算成功。
         String token = findString(biuResp, "token", "biuToken");
-        if (token.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#trueplay biu-ccb 未取到 token，响应=" + biuResp);
+        String biuUid = findString(biuResp, "biu_uid", "biuUid");
+        if (!isCodeZero(biuResp) || token.isEmpty() || biuUid.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#trueplay biu-ccb 未取到 token/biu_uid，响应=" + biuResp);
             return null;
         }
 
@@ -5347,8 +5351,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         login.put("js_code", token);
         login.put("aid", aid);
         login.put("code", "");
-        login.put("channel", meta.channel);
-        login.put("channel_parame", "{\"channel\":\"other\"}");
+        // XR [119]：无顶层 channel 字段；channel_parame 取传入渠道，空则 'other'。
+        String channel = meta.channel == null || meta.channel.isEmpty() ? "other" : meta.channel;
+        login.put("channel_parame", new JSONObject().put("channel", channel).toString());
         long seconds = System.currentTimeMillis() / 1000;
         login.put("time", String.valueOf(seconds));
         login.put("sign", trueplaySign(login, site, siteKey));
@@ -5357,7 +5362,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 : "https://center.trueplay.cn/mGame/login/" + channelId;
         String loginResp = post(loginUrl2, new JSONObject(login).toString(), jsonHeaders);
         String uid = findString(loginResp, "uid", "userId", "user_id");
-        if (uid.isEmpty()) {
+        // XR [120]：result===0 且 data.uid 非空才算成功。
+        if (!"0".equals(findString(loginResp, "result")) || uid.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#trueplay 未取到 uid，响应=" + loginResp);
             return null;
         }
@@ -5367,6 +5373,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         session.extra.put("siteKey", siteKey);
         session.extra.put("aid", aid);
         session.extra.put("channelId", channelId);
+        session.extra.put("biuUid", biuUid);
         return session;
     }
 
@@ -5380,9 +5387,16 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         query.put("site", site);
         query.put("aid", aid);
         query.put("uid", session.userId);
-        query.put("device", java.util.UUID.randomUUID().toString().replace("-", ""));
+        // XR [121]：device 取步骤 1 返回的 biu_uid，不是随机 UUID。
+        String device = session.extra("biuUid");
+        if (device.isEmpty()) {
+            device = java.util.UUID.randomUUID().toString().replace("-", "");
+        }
+        query.put("device", device);
         query.put("action_code", action);
-        query.put("action_finish_channel", meta.channel);
+        // XR [123]：action_finish_channel 取传入渠道，空则 'other'。
+        String channel = meta.channel == null || meta.channel.isEmpty() ? "other" : meta.channel;
+        query.put("action_finish_channel", channel);
         query.put("time", String.valueOf(System.currentTimeMillis() / 1000));
         query.put("sign", trueplaySign(query, site, siteKey));
         StringBuilder qs = new StringBuilder();
@@ -5396,12 +5410,37 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String submitUrl = channelId.isEmpty()
                 ? tableUrl(appId, "submit", 0, "https://center.trueplay.cn/mGame/userAction/")
                 : "https://center.trueplay.cn/mGame/userAction/" + channelId;
-        String resp = post(submitUrl + "?" + qs, "", headers);
-        boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
+        // XR 注册表 submit method='GET'（mod 曾用 POST 发查询串）；[114] 段头 accept-charset。
+        Map<String, String> getHeaders = new LinkedHashMap<>(headers);
+        getHeaders.put("accept-charset", "UTF-8");
+        String resp = request("GET", submitUrl + "?" + qs, null, getHeaders);
+        // XR [124]：result===0 且 data.result===0 且 data.data.code==='10000' 才算成功。
+        boolean ok = isTrueplaySubmitOk(resp);
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
         return ok;
+    }
+
+    /** XR [124]：顶层 result、data.result 均为数字 0，且 data.data.code 为字符串 '10000'。 */
+    private static boolean isTrueplaySubmitOk(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return false;
+        }
+        try {
+            JSONObject r = new JSONObject(resp);
+            if (r.optInt("result", -1) != 0) {
+                return false;
+            }
+            JSONObject d = r.optJSONObject("data");
+            if (d == null || d.optInt("result", -1) != 0) {
+                return false;
+            }
+            JSONObject dd = d.optJSONObject("data");
+            return dd != null && "10000".equals(dd.optString("code", ""));
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     /** trueplay 签名：排序 k=v&amp; 拼接，md5(site + 串 + siteKey) 小写。 */
@@ -5434,15 +5473,20 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             return null;
         }
         String umid = MiniGameTaskTable.param(appId, "umid");
-        StringBuilder query = new StringBuilder("?code=")
-                .append(URLEncoder.encode(authCode, "UTF-8"))
-                .append("&channel=zhifubao&platform=0");
+        // XR [177]：channel/platform/umid 是请求头（channel 固定 zhifubao、platform 固定字符串 '1'、
+        // umid 取登录时表里的值），不是 URL 查询串；查询串只有 code。
+        Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
+        loginHeaders.put("channel", "zhifubao");
+        loginHeaders.put("platform", "1");
         if (!umid.isEmpty()) {
-            query.append("&umid=").append(URLEncoder.encode(umid, "UTF-8"));
+            loginHeaders.put("umid", umid);
         }
-        String loginResp = post(loginUrl + query, "", headers);
-        String openId = findString(loginResp, "openId", "openid", "open_id", "data");
-        if (openId.isEmpty()) {
+        String query = "?code=" + URLEncoder.encode(authCode, "UTF-8");
+        // XR 注册表 login method='GET'（mod 曾用 POST 发查询串）。
+        String loginResp = request("GET", loginUrl + query, null, loginHeaders);
+        // XR [179]：code===200（数字）才取 data.open_id。
+        String openId = findString(loginResp, "open_id", "openid", "openId");
+        if (!isCode200(loginResp) || openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#igame58 未取到 openid，响应=" + loginResp);
             return null;
         }
@@ -5461,13 +5505,17 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
+        // XR [181]：device 为空对象（发 "{}"）、openid 取登录标识、usertag 空串、uuid 为标准带连字符
+        // UUID、versioncode 固定字符串 '20'。
         jsonHeaders.put("device", "{}");
         jsonHeaders.put("openid", session.openId);
         jsonHeaders.put("usertag", "");
-        jsonHeaders.put("uuid", java.util.UUID.randomUUID().toString().replace("-", ""));
-        jsonHeaders.put("versioncode", "0");
-        String resp = post(submitUrl, igame58SubmitBody(action, meta.channel, true, session.extra("umid")), jsonHeaders);
-        boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
+        jsonHeaders.put("uuid", java.util.UUID.randomUUID().toString());
+        jsonHeaders.put("versioncode", "20");
+        // XR [180]：上报体只有 actionCode 与 actionFinishChannel（与游戏中心同口径，false）。
+        String resp = post(submitUrl, igame58SubmitBody(action, meta.channel, false, session.extra("umid")), jsonHeaders);
+        // XR [182]：code===200（数字）才算成功。
+        boolean ok = isCode200(resp);
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
                 + (ok ? "" : "，响应=" + resp));
         logReportResult(meta, ok);
@@ -5629,7 +5677,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         JSONObject report = new JSONObject();
         report.put("action_finish_date", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss",
                 Locale.CHINA).format(new Date()));
-        report.put("uuid", session.userId);
+        // XR [198]：uuid 每次新随机（uuid()），不是登录取回的 userId。
+        report.put("uuid", java.util.UUID.randomUUID().toString());
         report.put("alipay_user_id", alipayUserId == null ? "" : alipayUserId);
         report.put("action_code", action);
         report.put("channel", meta.channel);
@@ -5859,10 +5908,15 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         Map<String, String> formHeaders = new LinkedHashMap<>(headers);
         formHeaders.put("content-type", "application/x-www-form-urlencoded");
         // 登录：body 是 JSON 字符串，但 content-type 为 form-urlencoded
+        // XR [71] 底座 Ma：ver 取词条 protocolVersion（无则沿用旧值 2.0.1，如表外游戏农场趣找茺）；
+        // appid 仅当 includeAppId 为真才发（美食奇遇记、森林环游记）。
         Map<String, String> loginParams = new LinkedHashMap<>();
-        loginParams.put("ver", "2.0.1");
+        String ver = MiniGameTaskTable.param(appId, "protocolVersion");
+        loginParams.put("ver", ver.isEmpty() ? "2.0.1" : ver);
         loginParams.put("gameid", gameId);
-        loginParams.put("appid", appId);
+        if ("true".equalsIgnoreCase(MiniGameTaskTable.param(appId, "includeAppId"))) {
+            loginParams.put("appid", appId);
+        }
         loginParams.put("sign_type", "md5");
         loginParams.put("time_stamp", String.valueOf(System.currentTimeMillis() / 1000));
         loginParams.put("channel", meta.channel);
@@ -5870,8 +5924,16 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         loginParams.put("version", alipayVersion());
         loginParams.put("system", Build.VERSION.RELEASE);
         loginParams.put("platform", "Android");
-        loginParams.put("shareuid", "0");
-        loginParams.put("scene", "0");
+        // XR [334]：shareuid 取词条 loginShareuid（无则数字 0；农场挪对对为 null），
+        // scene 取词条 loginScene（无则 '0'；农场挪对对为字符串 'undefined'）。
+        // null 不进签名参数（XR 的 ma 过滤掉 null；d3Sign 对 null 也跳过）。
+        String shareuidParam = MiniGameTaskTable.param(appId, "loginShareuid");
+        boolean shareuidNull = "null".equals(shareuidParam);
+        if (!shareuidNull) {
+            loginParams.put("shareuid", shareuidParam.isEmpty() ? "0" : shareuidParam);
+        }
+        String scene = MiniGameTaskTable.param(appId, "loginScene");
+        loginParams.put("scene", scene.isEmpty() ? "0" : scene);
         loginParams.put("sharekey", "");
         loginParams.put("shareid", "0");
         loginParams.put("clue_token", "");
@@ -5879,6 +5941,18 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         loginParams.put("advertister_id", "");
         loginParams.put("request_id", "");
         loginParams.put("code", authCode);
+        // XR [334]：launch_data/sdkversion/ip 按词条开关加。
+        // launch_data 用定序字符串拼（org.json 不保证键序，签名依赖串内容）。
+        if ("true".equalsIgnoreCase(MiniGameTaskTable.param(appId, "includeLaunchData"))) {
+            loginParams.put("launch_data", "{\"query\":{\"channel\":"
+                    + JSONObject.quote(meta.channel) + "},\"referrerInfo\":{}}");
+        }
+        if ("true".equalsIgnoreCase(MiniGameTaskTable.param(appId, "includeSdkVersion"))) {
+            loginParams.put("sdkversion", alipayVersion());
+        }
+        if ("true".equalsIgnoreCase(MiniGameTaskTable.param(appId, "includeIp"))) {
+            loginParams.put("ip", "1");
+        }
         JSONObject login = new JSONObject();
         for (Map.Entry<String, String> entry : loginParams.entrySet()) {
             if ("shareuid".equals(entry.getKey())) {
@@ -5887,8 +5961,16 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 login.put(entry.getKey(), entry.getValue());
             }
         }
+        if (shareuidNull) {
+            login.put("shareuid", JSONObject.NULL);
+        }
         login.put("sign", d3Sign(loginParams, meta.appKey));
         String loginResp = post(loginUrl, login.toString(), formHeaders);
+        // XR [335]：code 严格等于字符串 '0' 才取整个 data。
+        if (!isCodeZero(loginResp)) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#d3games 登录 code 非 0，响应=" + loginResp);
+            return null;
+        }
         String uid = findString(loginResp, "uid");
         String openId = findString(loginResp, "openid");
         String token = findString(loginResp, "token");
@@ -5914,10 +5996,14 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         Map<String, String> formHeaders = new LinkedHashMap<>(headers);
         formHeaders.put("content-type", "application/x-www-form-urlencoded");
         // 上报：uid 是数字，openid 是支付宝 UID，time_stamp 单位秒
+        // XR [71]/[337]：ver 与登录同取词条 protocolVersion；appid 仅当 includeAppId 为真才发。
         Map<String, String> reportParams = new LinkedHashMap<>();
-        reportParams.put("ver", "2.0.1");
+        String ver = MiniGameTaskTable.param(appId, "protocolVersion");
+        reportParams.put("ver", ver.isEmpty() ? "2.0.1" : ver);
         reportParams.put("gameid", gameId);
-        reportParams.put("appid", appId);
+        if ("true".equalsIgnoreCase(MiniGameTaskTable.param(appId, "includeAppId"))) {
+            reportParams.put("appid", appId);
+        }
         reportParams.put("sign_type", "md5");
         reportParams.put("time_stamp", String.valueOf(System.currentTimeMillis() / 1000));
         reportParams.put("action_code", action);
@@ -6241,7 +6327,26 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         }
         login.put("code", authCode);
         login.put("sign", md5(appId + secret + authCode));
+        // XR [326]：方法取应用词条的 requestMethod（智商乐消消 POST、倒水杯 GET）。
+        if ("GET".equalsIgnoreCase(MiniGameTaskTable.param(appId, "requestMethod"))) {
+            return request("GET", loginUrl + "?" + jsonToQuery(login), null, headers);
+        }
         return post(loginUrl, login.toString(), headers);
+    }
+
+    /** JSONObject 各字段 URL 编码后拼成查询串（GET 提交用）。 */
+    private static String jsonToQuery(JSONObject obj) throws Exception {
+        StringBuilder qs = new StringBuilder();
+        java.util.Iterator<String> keys = obj.keys();
+        while (keys.hasNext()) {
+            String k = keys.next();
+            if (qs.length() > 0) {
+                qs.append('&');
+            }
+            qs.append(URLEncoder.encode(k, "UTF-8")).append('=')
+                    .append(URLEncoder.encode(String.valueOf(obj.get(k)), "UTF-8"));
+        }
+        return qs.toString();
     }
 
     /**
@@ -6252,7 +6357,13 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
     public static String devouradSubmit(String appId, String secret, String channel, String action,
                                         String openId, Map<String, String> headers) throws Exception {
         String submitUrl = tableUrl(appId, "submit", 0, "https://api.devourad.com/alipay/gameReport");
-        String outBizNo = md5(UUID.randomUUID().toString());
+        // XR [324]/[325]：智商乐消消流水号 = md5(新随机 UUID)；倒水杯 = open_id + 当前毫秒（不 MD5）。
+        String outBizNo;
+        if ("openIdTime".equals(MiniGameTaskTable.param(appId, "outBizNoMode"))) {
+            outBizNo = openId + System.currentTimeMillis();
+        } else {
+            outBizNo = md5(UUID.randomUUID().toString());
+        }
         JSONObject report = new JSONObject();
         report.put("appid", appId);
         report.put("action_code", action);
@@ -6260,6 +6371,10 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         report.put("open_id", openId);
         report.put("out_biz_no", outBizNo);
         report.put("sign", md5(appId + secret + action + channel + outBizNo + openId));
+        // XR [329]：方法取应用词条的 requestMethod（智商乐消消 POST、倒水杯 GET）。
+        if ("GET".equalsIgnoreCase(MiniGameTaskTable.param(appId, "requestMethod"))) {
+            return request("GET", submitUrl + "?" + jsonToQuery(report), null, headers);
+        }
         return post(submitUrl, report.toString(), headers);
     }
 
@@ -6303,8 +6418,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
     }
 
     /** microfun（浪漫餐厅）：getDeviceInfo 换 openid → uploadActionNew，无签名。
-     *  静态表标注 loginMethod=GET（code 走 query），实测服务端对 POST JSON 体不敏感，
-     *  故按表优先 GET ?code=，未取到 openid 再回退 POST JSON（同一 code，失败的兑换不消耗它）。 */
+     *  XR [190]：登录只有授权码，方法 GET（code 随查询串），无 POST 回退。 */
     private static Session loginMicrofun(Meta meta, String appId, String action,
                                         Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
@@ -6319,8 +6433,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         }
         String loginUrl = tableUrl(appId, "login", 0,
                 "https://xyx-txeo.cliapi.microfun.cn/zhifubao/getDeviceInfo/" + path);
-        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
-        jsonHeaders.put("content-type", "application/json; charset=utf-8");
+        // XR [190]：登录只有授权码，方法 GET（code 随查询串），无 POST 回退。
         String loginResp = "";
         String openId = "";
         if ("GET".equalsIgnoreCase(MiniGameTaskTable.param(appId, "loginMethod"))) {
@@ -6332,12 +6445,6 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             } catch (Throwable t) {
                 Log.i("游戏任务⏭️[" + meta.name + "]#microfun GET 登录异常: " + t);
             }
-        }
-        if (openId.isEmpty()) {
-            JSONObject login = new JSONObject();
-            login.put("code", authCode);
-            loginResp = post(loginUrl, login.toString(), jsonHeaders);
-            openId = findString(loginResp, "openid", "open_id");
         }
         if (openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#microfun 登录未取到 openid，响应=" + loginResp);
@@ -6395,6 +6502,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         systemInfo.put("pixelRatio", 2.625);
         systemInfo.put("model", Build.MODEL);
         systemInfo.put("system", Build.VERSION.RELEASE);
+        // XR [145]：systemInfo 有 platform:'Android'（mod 曾缺这一项）。
+        systemInfo.put("platform", "Android");
         systemInfo.put("version", alipayVersion());
         systemInfo.put("language", "zh-Hans");
         systemInfo.put("isIphoneXSeries", false);
@@ -6489,6 +6598,21 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         Session session = new Session();
         session.userId = uid;
         session.token = token;
+        // XR [146]：serverTimeOffset = 响应 d.server_time − 本地时间（毫秒）；上报 t 与
+        // action_finish_time 都用现在 + 偏移（[147]）。无 server_time 时偏移为 0。
+        long serverTime = 0;
+        try {
+            JSONObject lr = new JSONObject(loginResp);
+            JSONObject d = lr.optJSONObject("d");
+            if (d != null) {
+                serverTime = d.optLong("server_time", 0);
+            }
+            if (serverTime == 0) {
+                serverTime = lr.optLong("server_time", 0);
+            }
+        } catch (Throwable ignored) {
+        }
+        session.serverTimeOffset = serverTime > 0 ? serverTime - System.currentTimeMillis() : 0;
         session.extra.put("reportHost", reportHost);
         session.extra.put("versionApp", versionApp);
         return session;
@@ -6500,7 +6624,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String versionApp = session.extra("versionApp");
         String uid = session.userId;
         String token = session.token;
-        long reportTs = System.currentTimeMillis();
+        // XR [147]：t 与 action_finish_time 都用现在 + serverTimeOffset（登录时算好）。
+        long reportTs = System.currentTimeMillis() + session.serverTimeOffset;
         JSONObject actionMessage = new JSONObject();
         actionMessage.put("action_code", action);
         actionMessage.put("action_finish_channel", meta.channel);
@@ -7285,11 +7410,12 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             userType = "31";
         }
         String base = "https://" + host + "/MiniGameServer";
-        // 实际为 GET + JSON body（HttpURLConnection 不支持 GET 带 body），按同 content-type 的 POST 发送
-        Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
-        jsonHeaders.put("content-type", "application/json; charset=utf-8");
+        // XR [212]：登录方法 GET，体 {userType:'31', appId, code}。
+        // XR 的 Http.get 带 JSON 体；HttpURLConnection 不支持 GET 带体，改把同字段放查询串
+        // （字段与取值不变；运行中复核服务端是否接受查询串形态）。
         String loginUrl = tableUrl(appId, "login", 0, base + "/minigame/login.do");
-        String loginResp = post(loginUrl, raiyantwayLoginBody(appId, userType, authCode), jsonHeaders);
+        // 与游戏中心同口径：GET 查询串（见 raiyantwayLoginQuery）。
+        String loginResp = request("GET", loginUrl + "?" + raiyantwayLoginQuery(appId, userType, authCode), null, headers);
         String openId = findString(loginResp, "openId");
         if (!loginResp.contains("\"code\":\"0\"") || openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#raiyantway 登录未取到 openId，响应=" + loginResp);
@@ -7878,18 +8004,6 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                     body.put("umid", umid);
                 }
             }
-        } catch (Throwable ignored) {
-        }
-        return body.toString();
-    }
-
-    /** raiyantway 登录体（任务列表的 POST JSON 口径）：{userType, appId, code}。 */
-    public static String raiyantwayLoginBody(String appId, String userType, String authCode) {
-        JSONObject body = new JSONObject();
-        try {
-            body.put("userType", userType);
-            body.put("appId", appId);
-            body.put("code", authCode);
         } catch (Throwable ignored) {
         }
         return body.toString();
