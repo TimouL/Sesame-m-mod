@@ -90,7 +90,7 @@ internal fun KeepAliveStatusCard(activated: Boolean) {
     // 90 秒内没更新视为调度器未运行；控制器还没发布过时退回切号顺序第一个账号。
     val publishedUid = switchState.statusUid.takeIf { it.isNotBlank() }
     val displayUid = publishedUid ?: switchConfig.accountSwitchAccounts.firstOrNull()?.uid
-    val accountName = displayUid?.let { accountDisplayLabel(it) } ?: "未登录"
+    val accountName = displayUid?.let { keepAliveAccountLabel(it) } ?: "未登录"
     // 脚本状态徽标：执行中（绿）与非执行中（灰）颜色区分，文字区分具体状态。
     val (scriptBadge, scriptBadgeBg, scriptBadgeText) = when {
         !activated -> Triple(

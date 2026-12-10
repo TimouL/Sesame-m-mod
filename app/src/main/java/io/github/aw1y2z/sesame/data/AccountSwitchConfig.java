@@ -614,6 +614,9 @@ public final class AccountSwitchConfig {
         private String uid;
         private String loginId;
         private String name;
+        // 用户给账号起的短名（如“天天2”）：首页数据统计的分段标签只用它
+        // （0.1990：分段标签太长，用户要求用短名）；没起时统计标签退回“账号N”。
+        private String nickname;
         private boolean switchEnabled = true;
 
         public Account() {
@@ -654,6 +657,14 @@ public final class AccountSwitchConfig {
             this.name = name;
         }
 
+        public String getNickname() {
+            return nickname;
+        }
+
+        public void setNickname(String nickname) {
+            this.nickname = nickname;
+        }
+
         public boolean isSwitchEnabled() {
             return switchEnabled;
         }
@@ -674,7 +685,9 @@ public final class AccountSwitchConfig {
         }
 
         public Account copy() {
-            return new Account(uid, loginId, name, switchEnabled);
+            Account copy = new Account(uid, loginId, name, switchEnabled);
+            copy.setNickname(nickname);
+            return copy;
         }
     }
 

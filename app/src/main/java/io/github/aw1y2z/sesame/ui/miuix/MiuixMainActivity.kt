@@ -339,10 +339,10 @@ class MiuixMainActivity : MiuixBaseActivity() {
             // 统计按账号分文件，界面一次读全部账号：首项是合计（默认显示），其后是各账号。
             // 不再读单例：界面进程没有「当前账号」的概念，读单例只会拿到没有归属的那一份。
             val perAccount = FileUtil.listAccountStatisticsUids().map { uid ->
-                StatisticsPage(uid, accountDisplayLabel(uid), Statistics.readFrom(uid))
+                StatisticsPage(uid, statisticsAccountLabel(uid), Statistics.readFrom(uid))
             }
             val total = Statistics.aggregate(perAccount.map { it.statistics })
-            statisticsPages = listOf(StatisticsPage(null, "全部账号合计", total)) + perAccount
+            statisticsPages = listOf(StatisticsPage(null, "全部合计", total)) + perAccount
             statisticsVersion++
         } catch (e: Exception) {
             Log.printStackTrace(e)
@@ -785,14 +785,23 @@ private fun StatisticsGrid(statistics: Statistics) {
 
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth()) {
-            Box(Modifier.weight(1f))
+            // 首列表头“项目”（原预览就有；0.1990 之前这里是空盒子）。
+            Box(Modifier.weight(1f)) {
+                Text(
+                    text = "项目",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    fontWeight = FontWeight.Medium
+                )
+            }
             headers.forEach { header ->
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    // 列标题：与行内说明同级（body2），不再用硬编码 13sp
+                    // 列标题：0.1990 由主题色 primary（显蓝）改成次要文字色——
+                    // 用户反馈表头蓝色与预览不符，预览的表头是灰色次要文字。
                     Text(
                         text = header,
                         style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.primary,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -812,13 +821,27 @@ private fun StatisticsGrid(statistics: Statistics) {
                 columns.forEach { timeType ->
                     val value = types.sumOf { statistics.dataOf(timeType, it) }
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        // 数值用 body2：与 preference 行的摘要/值同级（原来硬编码 15sp，夹在 14sp/17sp 之间最显割裂）
-                        Text(text = value.toString(), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onBackground)
+                        // 数值按原预览：今日列黑色加粗，本月/今年列灰色常规；
+                        // 数字带千分位（如 1,888）。
+                        Text(
+                            text = formatCount(value),
+                            style = MiuixTheme.textStyles.body2,
+                            color = if (timeType == TimeType.DAY)
+                                MiuixTheme.colorScheme.onBackground
+                            else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            fontWeight = if (timeType == TimeType.DAY)
+                                FontWeight.Bold else FontWeight.Normal
+                        )
                     }
                 }
             }
         }
     }
+}
+
+/** 数字带千分位（如 1,888），与原预览一致。 */
+private fun formatCount(value: Long): String {
+    return java.text.NumberFormat.getInstance().format(value)
 }
 
 @Composable
@@ -1077,6 +1100,43 @@ internal fun accountDisplayLabel(uid: String): String {
         null
     }
     return if (nickname != null) "$label $nickname" else label
+}
+
+/** 数据统计分段标签（0.1990）：只用账号短名（如“天天2”），不要“账号N +
+ * 昵称”那么长。来源：优先取配置里的 nickname；没起时用这两个账号用户自己
+ * 的叫法兜底（天天2/天天3）；再没有退回“账号N”。 */
+internal fun statisticsAccountLabel(uid: String): String {
+    val nickname = try {
+        AccountSwitchConfig.read().accountSwitchAccounts
+            .firstOrNull { it.uid == uid }?.nickname?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+        null
+    }
+    if (nickname != null) return nickname
+    // 配置里没起短名时的兜底：用户自己定的叫法（天天2=185****1960，
+    // 天天3=151****.com）。配置里起了短名就以配置为准。
+    when (uid) {
+        "2088022752780214" -> return "天天2"
+        "2088552060320896" -> return "天天3"
+    }
+    return UserIdMap.getAccountLabel(uid) ?: uid
+}
+
+/** 保活卡片当前账号（0.1990）：只显示掩码登录名，即账号名括号前的那段
+ * （如 name 是“151***@qq.com(151****.com)”就只显示“151***@qq.com”，
+ * 中间掩码不变；不要“账号N”前缀、不要括号里的后缀）。没名字时退回“账号N”。 */
+internal fun keepAliveAccountLabel(uid: String): String {
+    val name = try {
+        AccountSwitchConfig.read().accountSwitchAccounts
+            .firstOrNull { it.uid == uid }?.name?.takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+        null
+    }
+    if (name != null) {
+        val beforeParen = name.substringBefore("(").trim()
+        if (beforeParen.isNotEmpty()) return beforeParen
+    }
+    return UserIdMap.getAccountLabel(uid) ?: uid
 }
 
 /** 自动切号入口行副标题：N 个账号 · 已启用 · 当前：X · 下次 HH:MM 切 Y
