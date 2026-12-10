@@ -840,7 +840,7 @@ private fun StatisticsGrid(statistics: Statistics) {
 }
 
 /** 数字带千分位（如 1,888），与原预览一致。 */
-private fun formatCount(value: Long): String {
+private fun formatCount(value: Int): String {
     return java.text.NumberFormat.getInstance().format(value)
 }
 
