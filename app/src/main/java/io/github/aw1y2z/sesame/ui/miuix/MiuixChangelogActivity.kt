@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1985" to listOf(
+        "临时调试入口：查乐游记 queryaward 回包，看城市列表里有没有未开通城市（用完就删）"
+    ),
     "0.1984" to listOf(
         "修乐游记一次都没跑通过的问题：前进接口的回包是 mtop 信封，playingId 在 data 里，之前只查顶层、每次首轮就退出；现在先解一层信封再往下走（对照 XR 乐游记.js 与 Sesame-F 的做法）"
     ),

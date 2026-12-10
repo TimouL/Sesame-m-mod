@@ -1928,6 +1928,21 @@ public class ApplicationHook extends XposedModule {
                     }
                 }, "Sesame-DebugTestLogin").start();
                 return null;
+            case "debugTravelogueCityList":
+                // 临时调试（2026-12-10，用完删）：查乐游记 queryaward 回包，看 cityList 里有没有未开通城市。
+                // 走 mod 自己的 queryAward（带 alty 请求头）。只记城市结构摘要，不记 token。
+                new Thread(() -> {
+                    try {
+                        String r = io.github.aw1y2z.sesame.model.task.antSesameCredit.SesameTravelogueRpcCall.debugQueryAwardCityList();
+                        io.github.aw1y2z.sesame.util.Log.other(r);
+                        String stamp = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault())
+                                .format(new java.util.Date());
+                        io.github.aw1y2z.sesame.model.task.antGame.HotConfig.writeTestResult(stamp + "\n" + r);
+                    } catch (Throwable th) {
+                        Log.printStackTrace(TAG, th);
+                    }
+                }, "Sesame-DebugTravelogueCityList").start();
+                return null;
             case "debugRunScript":
                 // 0.1876：功能调试页「脚本测试」按钮（学 XR：JS 脚本在支付宝进程内跑，
                 // 调 mod 的功能）。data 为脚本文件名（scripts/ 目录下，不含路径）。

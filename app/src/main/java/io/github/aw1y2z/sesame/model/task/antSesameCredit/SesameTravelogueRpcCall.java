@@ -1,5 +1,6 @@
 package io.github.aw1y2z.sesame.model.task.antSesameCredit;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
@@ -166,6 +167,109 @@ public class SesameTravelogueRpcCall {
     /** 查可兑换奖励（仅提醒用，不自动兑换）。data 为空对象，无 headers。 */
     public static String queryExchangeAward() {
         return MtopCaller.call(loader(), API_QUERY_EXCHANGE_AWARD, "{}", null, false, false, 15000);
+    }
+
+    /**
+     * 临时调试（2026-12-10，用完删）：查乐游记 queryaward 回包，看 cityList 里有没有未开通城市。
+     * 走 mod 自己的 queryAward（带 alty 请求头）。只记城市结构摘要，不记 token。
+     */
+    public static String debugQueryAwardCityList() {
+        try {
+            String authResp = queryAuth();
+            if (authResp == null || authResp.isEmpty()) {
+                return "乐游记城市列表调试：登录取 ssoToken 失败";
+            }
+            String ssoToken = parseSsoToken(authResp);
+            if (ssoToken == null || ssoToken.isEmpty()) {
+                return "乐游记城市列表调试：登录未返回 ssoToken";
+            }
+            String awardResp = queryAward(ssoToken);
+            if (awardResp == null || awardResp.isEmpty()) {
+                return "乐游记城市列表调试：queryaward 无响应";
+            }
+            JSONObject jo = new JSONObject(awardResp);
+            JSONObject data = jo.optJSONObject("data");
+            if (data == null) {
+                String dataStr = jo.optString("data", "");
+                if (!dataStr.isEmpty()) {
+                    try {
+                        data = new JSONObject(dataStr);
+                    } catch (Throwable ignored) {
+                        data = null;
+                    }
+                }
+            }
+            if (data == null) {
+                data = jo;
+            }
+            JSONArray cityList = data.optJSONArray("cityList");
+            StringBuilder sb = new StringBuilder();
+            sb.append("乐游记城市列表调试：cityList共").append(cityList == null ? 0 : cityList.length()).append("个\n");
+            if (cityList != null) {
+                for (int i = 0; i < cityList.length(); i++) {
+                    JSONObject c = cityList.optJSONObject(i);
+                    if (c == null) {
+                        continue;
+                    }
+                    sb.append(i).append(": cityName=").append(c.optString("cityName", ""))
+                            .append(" cityId=").append(c.optString("cityId", ""))
+                            .append(" | 字段[");
+                    java.util.Iterator<String> keys = c.keys();
+                    boolean first = true;
+                    while (keys.hasNext()) {
+                        if (!first) {
+                            sb.append(",");
+                        }
+                        first = false;
+                        sb.append(keys.next());
+                    }
+                    sb.append("] | 状态类=")
+                            .append(c.optString("state", c.optString("status",
+                                    c.optString("nodeState", c.optString("playingState",
+                                            c.optString("openState", ""))))))
+                            .append("\n");
+                }
+            }
+            JSONObject cur = data.optJSONObject("currentCity");
+            sb.append("currentCity: cityName=").append(cur == null ? "" : cur.optString("cityName", ""))
+                    .append(" cityId=").append(cur == null ? "" : cur.optString("cityId", "")).append("\n");
+            JSONArray awardList = data.optJSONArray("awardList");
+            sb.append("awardList: ").append(awardList == null ? 0 : awardList.length()).append("个");
+            return sb.toString();
+        } catch (Throwable t) {
+            return "乐游记城市列表调试异常：" + t;
+        }
+    }
+
+    /** 取 ssoToken：顶层或 data 里都试（与 AntSesameCredit.parseSsoToken 同逻辑）。 */
+    private static String parseSsoToken(String authResp) {
+        try {
+            JSONObject jo = new JSONObject(authResp);
+            String token = jo.optString("ssoToken", "");
+            if (!token.isEmpty()) {
+                return token;
+            }
+            JSONObject data = jo.optJSONObject("data");
+            if (data != null) {
+                token = data.optString("ssoToken", "");
+                if (!token.isEmpty()) {
+                    return token;
+                }
+            }
+            String dataStr = jo.optString("data", "");
+            if (!dataStr.isEmpty()) {
+                try {
+                    JSONObject d = new JSONObject(dataStr);
+                    token = d.optString("ssoToken", "");
+                    if (!token.isEmpty()) {
+                        return token;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     /**
