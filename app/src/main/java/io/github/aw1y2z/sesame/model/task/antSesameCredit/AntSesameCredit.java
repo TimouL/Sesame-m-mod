@@ -21,7 +21,6 @@ import io.github.aw1y2z.sesame.model.base.TaskCommon;
 import io.github.aw1y2z.sesame.model.task.antOrchard.AntOrchard;
 import io.github.aw1y2z.sesame.model.task.antOrchard.AntOrchardRpcCall;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter;
-import io.github.aw1y2z.sesame.model.task.antGame.MiniGameTaskTable;
 import io.github.aw1y2z.sesame.model.task.antMember.AntMemberRpcCall;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
@@ -1777,34 +1776,29 @@ public class AntSesameCredit extends ModelTask {
         return String.valueOf(v);
     }
 
-    private void collectSesame() {
+    /**
+     * 主列表单遍（P1-3，XR SesameSeeds.js L [10] 一遍的本体）：重拉列表、逐条上报。
+     * 返回本遍有无进展（任一 reportSesameTask 返回 true）；拉表失败返回 false。
+     * reported/beforeComplete 跨遍累计，回读校验在全部遍跑完后由调用方做一次。
+     */
+    private boolean collectSesamePass(LinkedHashMap<String, String> reported,
+            LinkedHashMap<String, Integer> beforeComplete) {
         try {
-            JSONObject jo = new JSONObject(AntSesameCreditRpcCall.queryHome());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                return;
-            }
-            JSONObject entrance = jo.getJSONObject("entrance");
-            if (!entrance.optBoolean("openApp")) {
-                Log.other("芝麻信用💌未开通");
-                return;
-            }
-            
+            JSONObject jo;
             jo = new JSONObject(AntSesameCreditRpcCall.CreditAccumulateStrategyRpcManager());
             TimeUtil.sleep(300);
             if (!MessageUtil.checkResultCode(TAG, jo)) {
-                return;
+                return false;
             }
             if (!jo.has("data")) {
-                return;
+                return false;
             }
             JSONObject data = jo.getJSONObject("data");
             if (!data.has("toCompleteVOS")) {
-                return;
+                return false;
             }
             JSONArray toCompleteVOS = data.getJSONArray("toCompleteVOS");
-            // 本轮已上报的任务（templateId → 标题）及上报前完成度，用于回读校验
-            LinkedHashMap<String, String> reported = new LinkedHashMap<>();
-            LinkedHashMap<String, Integer> beforeComplete = new LinkedHashMap<>();
+            boolean passProgress = false;
             for (int i = 0; i < toCompleteVOS.length(); i++) {
                 JSONObject toCompleteVO = toCompleteVOS.getJSONObject(i);
                 String taskTitle = toCompleteVO.has("title") ? toCompleteVO.getString("title") : "未知任务";
@@ -1834,20 +1828,18 @@ public class AntSesameCredit extends ModelTask {
                 }
                 
                 // 上报被受理 ≠ 任务完成：无论走到哪一步都登记回读，真实状态一律以回读为准
-                // 0.1880：游戏类任务先建会话（enterGame + 首帧，与农场同款 0.1879 的数组体），
-                // 再走原有 join→反馈→完成；会话失败不阻断上报（establishGameSession 内部已容错）。
-                maybeEstablishGameSession(taskTitle);
                 String recordId = activeSesameRecordId(data, taskTemplateId);
-                if (recordId == null || !reportSesameTask(taskTitle, taskTemplateId, recordId, false)) {
+                if (recordId == null || !reportSesameTask(toCompleteVO, taskTitle, taskTemplateId, recordId, false)) {
                     continue;
                 }
                 reported.put(taskTemplateId, taskTitle);
+                passProgress = true;
                 beforeComplete.put(taskTemplateId, completedNum);
                 
                 jo = new JSONObject(AntSesameCreditRpcCall.queryCreditFeedback());
                 TimeUtil.sleep(300);
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
-                    return;
+                    return false;
                 }
                 JSONArray ja = jo.getJSONArray("creditFeedbackVOS");
                 for (int j = 0; j < ja.length(); j++) {
@@ -1865,7 +1857,34 @@ public class AntSesameCredit extends ModelTask {
                     }
                 }
             }
+            return passProgress;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+            return false;
+        }
+    }
+
+    private void collectSesame() {
+        try {
+            JSONObject jo = new JSONObject(AntSesameCreditRpcCall.queryHome());
+            if (!MessageUtil.checkResultCode(TAG, jo)) {
+                return;
+            }
+            JSONObject entrance = jo.getJSONObject("entrance");
+            if (!entrance.optBoolean("openApp")) {
+                Log.other("芝麻信用💌未开通");
+                return;
+            }
             
+            // P1-3（XR L [10]）：一遍有进展且深度 <3 即重拉再跑；深度从 0 起
+            LinkedHashMap<String, String> reported = new LinkedHashMap<>();
+            LinkedHashMap<String, Integer> beforeComplete = new LinkedHashMap<>();
+            boolean hasProgress = collectSesamePass(reported, beforeComplete);
+            int depth = 0;
+            while (hasProgress && depth < 3) {
+                depth++;
+                hasProgress = collectSesamePass(reported, beforeComplete);
+            }
             // 回读校验：上报被受理不等于任务完成，按服务端最新完成度判定，日志只写真实结果
             if (!reported.isEmpty()) {
                 TimeUtil.sleep(500);
@@ -1958,24 +1977,28 @@ public class AntSesameCredit extends ModelTask {
     /**
      * 0.1880：炼金页攒粒任务执行（此前只同步标题进黑名单候选、从未执行）。
      * 拉炼金页列表（version=alchemy，与 initSesameTaskListMap 同一个查询），逐条走与主列表
-     * 同一套 join→反馈→完成流程（reportSesameTask）；游戏类任务先建会话。
+     * 同一套 join→游戏引擎→完成流程（reportSesameTask，P1-2）；游戏引擎做完即判完成。
      * 本轮不做回读校验：下轮拉列表时任务消失即完成、仍在即重试（与主列表次日再试一致）。
      */
-    private void collectAlchemyGrainTasks() {
+    /**
+     * 炼金页单遍（P1-3，XR L [10] 一遍的本体）：重拉炼金列表、逐条上报。
+     * 返回本遍有无进展（上报数 > 0）；拉表失败返回 false。reportedTitles 跨遍累计，
+     * 当日停试标志与重拉核对在全部遍跑完后由调用方做一次。
+     */
+    private boolean collectAlchemyGrainTasksPass(List<String> reportedTitles) {
         try {
             JSONObject jo = new JSONObject(AntMemberRpcCall.alchemyQueryTasks());
             TimeUtil.sleep(300);
             if (!MessageUtil.checkResultCode(TAG, jo) || !jo.has("data")) {
-                return;
+                return false;
             }
             JSONObject data = jo.getJSONObject("data");
             if (!data.has("toCompleteVOS")) {
-                return;
+                return false;
             }
             JSONArray toCompleteVOS = data.getJSONArray("toCompleteVOS");
             int attempted = 0;
             int reported = 0;
-            List<String> reportedTitles = new ArrayList<>();
             for (int i = 0; i < toCompleteVOS.length(); i++) {
                 JSONObject toCompleteVO = toCompleteVOS.getJSONObject(i);
                 String taskTitle = toCompleteVO.has("title") ? toCompleteVO.getString("title") : "未知任务";
@@ -1995,17 +2018,36 @@ public class AntSesameCredit extends ModelTask {
                     continue;
                 }
                 attempted++;
-                maybeEstablishGameSession(taskTitle);
                 String recordId = activeSesameRecordId(data, taskTemplateId);
-                if (recordId == null || !reportSesameTask(taskTitle, taskTemplateId, recordId, true)) {
+                if (recordId == null || !reportSesameTask(toCompleteVO, taskTitle, taskTemplateId, recordId, true)) {
                     continue;
                 }
                 reported++;
                 reportedTitles.add(taskTitle);
-                Status.flagToday("AntSesameCredit::alchemy::" + taskTitle);
                 Log.other("芝麻信用💳炼金任务[" + taskTitle + "]已上报#当轮核对");
             }
             Log.other("芝麻信用💳炼金页本轮#待完成" + toCompleteVOS.length() + "#尝试" + attempted + "#上报" + reported);
+            return reported > 0;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+            return false;
+        }
+    }
+
+    private void collectAlchemyGrainTasks() {
+        try {
+            // P1-3（XR L [10]）：一遍有进展且深度 <3 即重拉再跑；深度从 0 起
+            List<String> reportedTitles = new ArrayList<>();
+            boolean progress = collectAlchemyGrainTasksPass(reportedTitles);
+            int depth = 0;
+            while (progress && depth < 3) {
+                depth++;
+                progress = collectAlchemyGrainTasksPass(reportedTitles);
+            }
+            // 当日停试标志改到全部遍跑完后再设（本轮内的遍不被上一遍的标志挡住）
+            for (String title : reportedTitles) {
+                Status.flagToday("AntSesameCredit::alchemy::" + title);
+            }
             // 0.1881：XR 的过关类任务一轮内完成（玩个倒水上报后 4.4 秒翻转、森林挪了个箭 24 秒内开宝箱），
             // 不跨轮。炼金页上报后当轮重拉列表核对（与主列表回读校验同款），当轮定成败。
             if (!reportedTitles.isEmpty()) {
@@ -2038,52 +2080,18 @@ public class AntSesameCredit extends ModelTask {
     }
 
     /**
-     * 0.1880：游戏类任务上报前先建会话（enterGame + GAME_FIRST_FRAME，与农场同款 0.1879）。
-     * 只认标题带游戏标记的任务（去玩/玩30秒/玩任意游戏）；按表查不到 appId（如“玩任意游戏30秒”
-     * 无指定游戏）时跳过会话、只走原有上报流程。会话失败不阻断上报。
-     */
-    private void maybeEstablishGameSession(String taskTitle) {
-        try {
-            if (taskTitle == null || taskTitle.isEmpty()) {
-                return;
-            }
-            boolean isGame = taskTitle.startsWith("去玩") || taskTitle.contains("玩30秒")
-                    || taskTitle.contains("玩任意游戏");
-            if (!isGame) {
-                return;
-            }
-            String name = taskTitle;
-            for (String prefix : new String[]{"去玩", "玩任意游戏30秒", "玩30秒", "玩"}) {
-                if (name.startsWith(prefix)) {
-                    name = name.substring(prefix.length());
-                    break;
-                }
-            }
-            if (name.isEmpty()) {
-                return;
-            }
-            String appId = MiniGameTaskTable.appIdByName(name);
-            if (appId == null || appId.isEmpty()) {
-                Log.other("芝麻信用💳游戏任务[" + taskTitle + "]#表里无此游戏，跳过建会话");
-                return;
-            }
-            MiniGameReporter.establishGameSession(appId, null);
-        } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
-        }
-    }
-
-    /**
-     * 芝麻粒任务上报：joinActivity → pushActivity（D-1：XR/gr/F 的芝麻组都不调
+     * 芝麻粒任务上报：joinActivity → 游戏引擎 → pushActivity（D-1：XR/gr/F 的芝麻组都不调
      * taskFeedback，流程是 join → 跳转/玩游戏 → push；mod 原先多发 taskFeedback
      * 且反馈不受理就不 push，导致做完的任务不算完成，已删）。
+     * P1-2（XR N [12] → Q [17]）：join 后、push 前先走游戏引擎，引擎做完即判完成、不调 push。
      * join 因"存在进行中的记录"被拒时，刷新列表取本任务那条记录继续推完。
-     * <p>返回是否走到 push；未发送 push 的不计失败，也不登记回读。
+     * <p>返回任务是否完成（游戏引擎做完或 push 已发）；未发送 push 且引擎没做成的不计失败，也不登记回读。
      *
+     * @param task 任务原始 JSON（取 actionUrl/gameAppId/needCompleteNum/completedNum/rewardAmount）
      * @param recordId 任务列表已给出的进行中记录，为空时才发 join
      * @param alchemy 炼金页任务为 true（join 追加 sceneCode alchemy），主列表任务为 false（join 不写 sceneCode）；D-5 按 XR
      */
-    private boolean reportSesameTask(String taskTitle, String taskTemplateId, String recordId, boolean alchemy) {
+    private boolean reportSesameTask(JSONObject task, String taskTitle, String taskTemplateId, String recordId, boolean alchemy) {
         try {
             if (StringUtil.isEmpty(recordId)) {
                 JSONObject joinJo = new JSONObject(AntSesameCreditRpcCall.joinSesameTask(taskTemplateId, alchemy));
@@ -2109,6 +2117,21 @@ public class AntSesameCredit extends ModelTask {
                     if (!StringUtil.isEmpty(recordId)) {
                         Log.other("芝麻信用💳[" + taskTitle + "]沿用进行中的记录");
                     }
+                }
+            }
+            // P1-2（XR SesameSeeds.js N [12] → Q [17]）：剩余次数 > 0 时先走游戏引擎；
+            // 引擎做完即判完成、不调 push；引擎没做成（或不是游戏任务）才落到 push。
+            // Q 不用 recordId，所以放在无记录早退之前；actionUrl 缺失时 Q 恒 false，
+            // 行为与原来一致。
+            int remaining = (task == null ? 1 : task.optInt("needCompleteNum", 1))
+                    - (task == null ? 0 : task.optInt("completedNum", 0));
+            if (remaining > 0) {
+                String actionUrl = task == null ? "" : task.optString("actionUrl", "");
+                String gameAppId = task == null ? "" : task.optString("gameAppId", "");
+                String label = "[" + taskTitle + "]+" + (task == null ? "" : task.optString("rewardAmount", ""));
+                if (MiniGameReporter.handleSesameGameTask(actionUrl, label, gameAppId, remaining)) {
+                    Log.other("芝麻信用💳完成任务[" + taskTitle + "]#游戏引擎");
+                    return true;
                 }
             }
             if (StringUtil.isEmpty(recordId)) {

@@ -2,9 +2,11 @@ package io.github.aw1y2z.sesame.model.task.antGame;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.model.task.antMember.GameCenterMiniGameReporter;
+import io.github.aw1y2z.sesame.model.task.antOrchard.AntOrchardRpcCall;
 import io.github.aw1y2z.sesame.model.task.callapp.HandleTaskCall;
 import io.github.aw1y2z.sesame.util.FileUtil;
 import io.github.aw1y2z.sesame.util.Log;
+import io.github.aw1y2z.sesame.util.MessageUtil;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -329,6 +331,9 @@ public class MiniGameReporter {
     /** queryGameComponent 体的 chInfo（jb 写死，与 establishGameSession 的 CH_INFO 同值）。 */
     private static final String GAME_COMPONENT_CH_INFO = "zfbhy_mc_wkenoz66";
 
+    /** 芝麻游戏任务频道（SesameSeeds.js Q [17] 传给 handleGameFloatingBall 的第三参）。 */
+    private static final String SESAME_GAME_CHANNEL = "zmyxzx_XCJNCE";
+
     /** 组件任务解析结果（jb 的 pb [411]：动作码 + 剩余次数 + 是否走任务名上报）。 */
     private static final class ComponentAction {
         final String actionCode;
@@ -383,31 +388,49 @@ public class MiniGameReporter {
         String appId = appIdFromGameUrl(targetUrl);
         String channel = channelFromGameUrl(targetUrl);
         String originalMap = HandleTaskCall.urlParam(targetUrl, "originalMap");
+        // desc 来源（jb [408] 原样）：农场链接的 originalMap 参数；芝麻的 actionUrl
+        // 本身就是 JSON 串（taskId/scene/subScene/appId/channel 都在里面），originalMap
+        // 为空时直接解析它。两路只取其一，农场行为不变。
+        JSONObject desc = null;
+        if (originalMap != null && !originalMap.isEmpty()) {
+            try {
+                desc = new JSONObject(originalMap);
+            } catch (Throwable t) {
+                // originalMap 若是双重编码，一次解码后仍不是 JSON；再解一次解析（只做本地解析，不发包）
+                try {
+                    desc = new JSONObject(URLDecoder.decode(originalMap, "UTF-8"));
+                    Log.i(TAG, "游戏组件任务🎮originalMap 二次解码后解析成功");
+                } catch (Throwable t2) {
+                    Log.i(TAG, "游戏组件任务🎮跳过#originalMap 解析失败");
+                    return 0;
+                }
+            }
+        } else {
+            try {
+                desc = new JSONObject(targetUrl);
+            } catch (Throwable ignored) {
+                // 不是 JSON 串：desc 保持 null，门禁拦下
+            }
+        }
+        if (desc != null) {
+            if (appId == null || appId.isEmpty()) {
+                appId = desc.optString("appId", "");
+            }
+            if (channel == null || channel.isEmpty()) {
+                channel = desc.optString("channel", "");
+            }
+        }
         MiniGameTaskTable.Game game = (appId == null || appId.isEmpty()) ? null : MiniGameTaskTable.get(appId);
-        if (game == null || channel == null || channel.isEmpty()
-                || originalMap == null || originalMap.isEmpty()) {
+        if (game == null || channel == null || channel.isEmpty() || desc == null) {
             Log.i(TAG, "游戏组件任务🎮跳过#门禁未过（appId=" + (appId == null ? "" : appId)
                     + "，表里" + (game == null ? "无" : "有") + "，channel=" + (channel == null ? "空" : channel)
-                    + "，originalMap=" + (originalMap == null || originalMap.isEmpty() ? "空" : "有") + "）");
+                    + "，desc=" + (desc == null ? "空" : "有") + "）");
             return 0;
-        }
-        JSONObject desc;
-        try {
-            desc = new JSONObject(originalMap);
-        } catch (Throwable t) {
-            // originalMap 若是双重编码，一次解码后仍不是 JSON；再解一次解析（只做本地解析，不发包）
-            try {
-                desc = new JSONObject(URLDecoder.decode(originalMap, "UTF-8"));
-                Log.i(TAG, "游戏组件任务🎮originalMap 二次解码后解析成功");
-            } catch (Throwable t2) {
-                Log.i(TAG, "游戏组件任务🎮跳过#originalMap 解析失败");
-                return 0;
-            }
         }
         String taskId = desc.optString("taskId", "");
         String scene = desc.optString("scene", "");
         if (scene == null || scene.isEmpty()) {
-            Log.i(TAG, "游戏组件任务🎮跳过#originalMap 无 scene");
+            Log.i(TAG, "游戏组件任务🎮跳过#无 scene");
             return 0;
         }
         String subScene = desc.optString("subScene", "");
@@ -512,6 +535,129 @@ public class MiniGameReporter {
         }
         return runGameComponentTasks(taskList, appId, channel, taskType, receiveRpc,
                 game.name, mainActivityId, hasReceived);
+    }
+
+    /**
+     * 浮球上报（GameTask.js ib [416] handleGameFloatingBall 原样，芝麻与芝麻树共用入口）。
+     * <p>actionUrl 先当 JSON 解析取参（芝麻的 actionUrl 是 JSON 串），取不到再用
+     * {@link HandleTaskCall#urlParam}（只认 {@code ?k=v}）；taskId 与 channel 都在时
+     * 拼 {@code channelTaskPassThrough={"sceneId":channel,"taskId":taskId}}；无 driverId
+     * 且无 passThrough 返回 false。循环剩余次数：有 driverId 走 ub [417] 直报
+     * （{@link AntOrchardRpcCall#floatingBallDriverComplete}，F-6 已有），否则 consult
+     * 有 floatingBallVO 才 complete；任一步失败立即返回 false，全成返回 true。
+     * 成功判据照农场私有版 {@code AntOrchard.floatingBall}：driver/complete 用
+     * {@code MessageUtil.checkSuccess}，consult 认 {@code data.floatingBallVO}。
+     * 农场版不传 channel、不拼 passThrough；本方法供芝麻 Q [17] 与芝麻树 B() 调用。
+     */
+    public static boolean handleGameFloatingBall(String actionUrl, int remaining, String channel) {
+        if (actionUrl == null || actionUrl.isEmpty() || remaining <= 0) {
+            return false;
+        }
+        try {
+            JSONObject urlJson = null;
+            try {
+                urlJson = new JSONObject(actionUrl);
+            } catch (Throwable ignored) {
+            }
+            String passThrough = floatingBallParam(urlJson, actionUrl, "channelTaskPassThrough");
+            String chInfo = floatingBallParam(urlJson, actionUrl, "chInfo");
+            String driverId = floatingBallParam(urlJson, actionUrl, "trafficDriverId");
+            String taskId = floatingBallParam(urlJson, actionUrl, "taskId");
+            if (taskId != null && !taskId.isEmpty() && channel != null && !channel.isEmpty()) {
+                // ib 行 137–174：taskId 与 channel 都在时，channelTaskPassThrough 由此拼出
+                JSONObject pt = new JSONObject();
+                pt.put("sceneId", channel);
+                pt.put("taskId", taskId);
+                passThrough = pt.toString();
+            }
+            if ((driverId == null || driverId.isEmpty())
+                    && (passThrough == null || passThrough.isEmpty())) {
+                return false;
+            }
+            // ib 行 180–200 与 203–332：无 driverId 且无 passThrough 已在上边拦下；
+            // 循环剩余次数，任一步失败立即返回 false
+            for (int i = 0; i < remaining; i++) {
+                if (driverId != null && !driverId.isEmpty()) {
+                    // ib 行 208–221 → ub [417]：driver 直报
+                    String driverResp = AntOrchardRpcCall.floatingBallDriverComplete(driverId, chInfo);
+                    boolean driverOk = false;
+                    try {
+                        driverOk = driverResp != null && !driverResp.isEmpty()
+                                && MessageUtil.checkSuccess(TAG, new JSONObject(driverResp));
+                    } catch (Throwable ignored) {
+                    }
+                    if (!driverOk) {
+                        return false;
+                    }
+                    continue;
+                }
+                // ib 行 223–320：consult 有 floatingBallVO 才 complete；chInfo 缺失时
+                // XR 拼串结果是字面量 "undefined"，照原样传
+                String source = chInfo == null ? "undefined" : chInfo;
+                String consultResp = AntOrchardRpcCall.floatingBallConsult(passThrough, source);
+                boolean hasBall = false;
+                try {
+                    JSONObject consultJo = new JSONObject(consultResp);
+                    JSONObject data = consultJo.optJSONObject("data");
+                    hasBall = data != null && data.optJSONObject("floatingBallVO") != null;
+                } catch (Throwable ignored) {
+                }
+                if (!hasBall) {
+                    return false;
+                }
+                String completeResp = AntOrchardRpcCall.floatingBallComplete(passThrough, source);
+                boolean completeOk = false;
+                try {
+                    completeOk = completeResp != null && !completeResp.isEmpty()
+                            && MessageUtil.checkSuccess(TAG, new JSONObject(completeResp));
+                } catch (Throwable ignored) {
+                }
+                if (!completeOk) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+            return false;
+        }
+    }
+
+    /** ib [416] 取参：actionUrl 的 JSON 字段优先，取不到再按 URL 参数取。 */
+    private static String floatingBallParam(JSONObject urlJson, String actionUrl, String key) {
+        if (urlJson != null && urlJson.has(key)) {
+            String v = urlJson.optString(key, "");
+            if (v != null && !v.isEmpty()) {
+                return v;
+            }
+        }
+        return HandleTaskCall.urlParam(actionUrl, key);
+    }
+
+    /**
+     * 芝麻游戏任务引擎（SesameSeeds.js Q [17] 原样）。
+     * <p>有 gameAppId 时先调 {@link #queryGameComponentTask(String)}，返回证书数 > 0
+     * 即完成；否则调 {@link #handleGameFloatingBall(String, int, String)}（频道
+     * {@code zmyxzx_XCJNCE}），成功即完成；都不成返回 false，调用方落到 push。
+     */
+    public static boolean handleSesameGameTask(String actionUrl, String label, String gameAppId, int remaining) {
+        try {
+            if (gameAppId != null && !gameAppId.isEmpty()) {
+                int count = queryGameComponentTask(actionUrl);
+                if (count > 0) {
+                    Log.i(TAG, "芝麻游戏任务🎮完成[" + label + "]#组件任务=" + count);
+                    return true;
+                }
+            }
+            if (handleGameFloatingBall(actionUrl, remaining, SESAME_GAME_CHANNEL)) {
+                Log.i(TAG, "芝麻游戏任务🎮完成[" + label + "]#浮球上报");
+                return true;
+            }
+            return false;
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+            return false;
+        }
     }
 
     /**
