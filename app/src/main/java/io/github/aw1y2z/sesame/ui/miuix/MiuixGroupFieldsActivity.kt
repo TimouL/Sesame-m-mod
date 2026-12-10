@@ -356,6 +356,11 @@ internal val MAGICBOX_SUBPAGES = listOf(
         "wanzhuan", "玩赚支付宝", "签到 · 抽卡 · 浏览任务",
         setOf("wanzhuanSignIn", "wanzhuanTask", "AutoWanzhuanTaskList", "WanzhuanTaskList"),
         setOf("wanzhuanSignIn", "wanzhuanTask")
+    ),
+    MagicBoxSubpage(
+        "sports", "体育游乐记", "前进 · 做任务领体力 · 换城市",
+        setOf("sportsPlay", "sportsAutoSupplyPoints", "sportsAutoClaimTaskReward", "sportsAutoDoTasks", "sportsMaxTaskPerRun", "sportsAutoSwitchRecord", "sportsMaxForwardPerRun"),
+        setOf("sportsPlay")
     )
 )
 

@@ -18,6 +18,7 @@ import io.github.aw1y2z.sesame.data.MagicBoxP2eStats;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
+import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.StringModelField;
 import io.github.aw1y2z.sesame.entity.AlipayChongyaTaskList;
@@ -63,6 +64,14 @@ public class MagicBox extends ModelTask {
     private BooleanModelField wanzhuanTask;
     private BooleanModelField AutoWanzhuanTaskList;
     private SelectModelField WanzhuanTaskList;
+    // 体育游乐记（2026-12-10 移植自 F + Lovesky 1.5.38 任务自动完成）
+    private BooleanModelField sportsPlay;
+    private BooleanModelField sportsAutoSupplyPoints;
+    private BooleanModelField sportsAutoClaimTaskReward;
+    private BooleanModelField sportsAutoDoTasks;
+    private IntegerModelField sportsMaxTaskPerRun;
+    private BooleanModelField sportsAutoSwitchRecord;
+    private IntegerModelField sportsMaxForwardPerRun;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
     private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
@@ -99,6 +108,14 @@ public class MagicBox extends ModelTask {
         modelFields.addField(wanzhuanTask = new BooleanModelField("wanzhuanTask", "玩赚 | 浏览任务", false));
         modelFields.addField(AutoWanzhuanTaskList = new BooleanModelField("AutoWanzhuanTaskList", "玩赚 | 自动黑名单", true).setDependsOn("wanzhuanTask"));
         modelFields.addField(WanzhuanTaskList = new SelectModelField("WanzhuanTaskList", "玩赚 | 黑名单列表", new LinkedHashSet<>(), AlipayWanzhuanTaskList::getList).setDependsOn("AutoWanzhuanTaskList"));
+        // 体育游乐记（2026-12-10 移植自 F + Lovesky 1.5.38 任务自动完成）：字段本体在体育游乐记二级页渲染
+        modelFields.addField(sportsPlay = new BooleanModelField("sportsPlay", "体育游乐记", false));
+        modelFields.addField(sportsAutoSupplyPoints = new BooleanModelField("sportsAutoSupplyPoints", "体育游乐记 | 跑前先领体力", true).setDependsOn("sportsPlay"));
+        modelFields.addField(sportsAutoClaimTaskReward = new BooleanModelField("sportsAutoClaimTaskReward", "体育游乐记 | 自动领取任务奖励", true).setDependsOn("sportsPlay"));
+        modelFields.addField(sportsAutoDoTasks = new BooleanModelField("sportsAutoDoTasks", "体育游乐记 | 自动完成浏览商品/点击类任务", true).setDependsOn("sportsPlay"));
+        modelFields.addField(sportsMaxTaskPerRun = new IntegerModelField("sportsMaxTaskPerRun", "体育游乐记 | 单轮最多完成任务数", 20, 1, 40).setDependsOn("sportsPlay"));
+        modelFields.addField(sportsAutoSwitchRecord = new BooleanModelField("sportsAutoSwitchRecord", "体育游乐记 | 体力富余时自动换城市", true).setDependsOn("sportsPlay"));
+        modelFields.addField(sportsMaxForwardPerRun = new IntegerModelField("sportsMaxForwardPerRun", "体育游乐记 | 单轮前进次数上限", 200, 1, 2000).setDependsOn("sportsPlay"));
         return modelFields;
     }
 
@@ -111,6 +128,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("chongyaTask", "冲鸭攒话费任务", "冲鸭攒话费小程序：浏览任务报名与完成"));
         units.add(new ExecUnit("wanzhuanSignIn", "玩赚签到", "玩赚支付宝：每日签到领现金与抽卡"));
         units.add(new ExecUnit("wanzhuanTask", "玩赚任务", "玩赚支付宝：浏览任务报名与完成"));
+        units.add(new ExecUnit("sportsPlay", "体育游乐记", "体育游乐记：前进刷城市进度、做任务领体力"));
         return units;
     }
 
@@ -151,6 +169,12 @@ public class MagicBox extends ModelTask {
             if (wanzhuanTask.getValue() && ExecContext.isSelected("wanzhuanTask")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("玩赚");
                 wanzhuanDoTasks(ExecContext.isForce(), AutoWanzhuanTaskList.getValue());
+            }
+            if (sportsPlay.getValue() && ExecContext.isSelected("sportsPlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("体育游乐记");
+                new SesameSports(sportsAutoSupplyPoints.getValue(), sportsAutoClaimTaskReward.getValue(),
+                        sportsAutoDoTasks.getValue(), sportsMaxTaskPerRun.getValue(),
+                        sportsAutoSwitchRecord.getValue(), sportsMaxForwardPerRun.getValue()).run();
             }
         }
         catch (Throwable t) {

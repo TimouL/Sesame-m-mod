@@ -1,0 +1,667 @@
+package io.github.aw1y2z.sesame.model.task.magicbox;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import io.github.aw1y2z.sesame.hook.ApplicationHook;
+import io.github.aw1y2z.sesame.mtop.bridge.MtopCaller;
+import io.github.aw1y2z.sesame.util.Log;
+import io.github.aw1y2z.sesame.util.StringUtil;
+
+/**
+ * 体育游乐记（alisports「dog」活动，appId=2018073060792690）MTOP 接口封装。
+ * <p>原样移植自 F（Sesame-F）{@code model/task/sesameSports/SesameSportsRpcCall.java}，
+ * 任务自动完成（preDone/done）部分取自 Lovesky 1.5.38（与 F 全量 diff 过，只差这两接口与
+ * TaskItem 的 subHead/browseTime/autoCompletable）。传输层改走 mod 的 {@code MtopCaller}
+ *（乐游记同款，已实测跑通），日志改走 {@code Log.magicBox}。
+ *
+ * <p>参数模板全部对齐真机抓包（F 注释）：
+ * <ul>
+ *   <li>接口前缀是 {@code mtop.alisports.play.dog.common.*}（上一轮芝麻粒游乐记是
+ *       {@code mtop.alisports.play.sesamedog.*}，两者不同，但授权方式一致）；</li>
+ *   <li>请求头必须带 {@code alty_ext=version=2} 与 {@code alty_sso_token=<sso token>}；</li>
+ *   <li>{@code forward} / {@code refreshPoints} 需要 {@code needWua=true}（wua/asac 由宿主安全 SDK 生成）；</li>
+ *   <li>抓包实测这些接口的 data 里**没有** accessToken 字段，鉴权只靠请求头——不要照搬芝麻狗；</li>
+ *   <li>接口版本统一 1.0（授权类接口 2.0）。</li>
+ * </ul>
+ */
+public class SesameSportsRpcCall {
+
+    private SesameSportsRpcCall() {
+    }
+
+    private static final String TAG = "SesameSportsRpcCall";
+    private static final String VERSION = "1.0";
+
+    /** 抓包实测渠道号（请求 extendData.chn）。 */
+    public static final String CHN = "alipay.zfbsy.gg";
+    /** 抓包实测活动任务中心 id（getTaskModuleInfo 参数）。 */
+    public static final String TASK_ACTIVITY_ID = "13278";
+
+    public static final String API_PAGEROUTE = "mtop.alisports.play.common.pageroute";
+    public static final String API_PLAY_STATE = "mtop.alisports.play.dog.common.obtainPlayState";
+    public static final String API_INDEX = "mtop.alisports.play.dog.common.index";
+    public static final String API_FORWARD = "mtop.alisports.play.dog.common.forward";
+    public static final String API_REFRESH_POINTS = "mtop.alisports.play.dog.common.refreshPoints";
+    public static final String API_LIST_RECORD = "mtop.alisports.play.dog.common.listplayingrecord";
+    public static final String API_CHANGE_RECORD = "mtop.alisports.play.dog.common.changeplayingrecord";
+    public static final String API_QUERY_AWARD = "mtop.alisports.play.dog.common.queryAward";
+    public static final String API_CHOOSE_AWARD = "mtop.alisports.play.dog.common.chooseAwardPlay";
+    public static final String API_TASK_MODULE = "mtop.alisports.messi.taskcenter.getTaskModuleInfo";
+    /** 任务开始上报：浏览类任务先报 preDone，停留够 browseTime 后再报 done（Lovesky 1.5.38）。 */
+    public static final String API_TASK_PRE_DONE = "mtop.alisports.messi.taskcenter.preDone";
+    /** 任务完成上报：请求体只有 taskId（Lovesky 1.5.38）。 */
+    public static final String API_TASK_DONE = "mtop.alisports.activity.taskcenter.done";
+
+    /**
+     * 任务奖励（体力/卡币）领取接口。
+     *
+     * <p>2026-10-21 真机抓包实测（F 注释，点活动页「领取」那一刻）：
+     * <ul>
+     *   <li>接口名 {@code mtop.alisports.messi.taskcenter.grant}；</li>
+     *   <li>请求体只有 {@code {"taskId":"37477"}} —— 没有 taskActivityId，也没有 pitId；</li>
+     *   <li>{@code needWua=true}；ret={@code SUCCESS::调用成功}；</li>
+     *   <li>返回 {@code data.grantResult.pointNum / kabiNum}（例：300 体力 + 2 卡币；连续任务按档发，
+     *       单档 300/500/… 与任务卡上显示的 subAddInfo 总和不是一个数）；</li>
+     *   <li>领奖后任务中心该任务 status 由 {@code 1}（已完成待领取）变为 {@code 2}（已领取），
+     *       receiveCount=1、leftReceiveCount=0。</li>
+     * </ul>
+     */
+    public static final String API_CLAIM_TASK = "mtop.alisports.messi.taskcenter.grant";
+
+    /** 需要 token 的调用。 */
+    public interface TokenCall {
+        Result run(String token);
+    }
+
+    // ═══════════════════════════ 结果对象 ═══════════════════════════
+
+    /**
+     * 一次 MTOP 调用的结果（业务 + 排障信息）。
+     * <p>mod 的 {@code MtopCaller} 只回原始响应字符串，这里按 F 的 {@code MtopSender.Result}
+     * 语义包一层：ok 看回包是否含 {@code SUCCESS::}（{@code HandleTaskCall} 同款判定），
+     * {@code body()} 照 F 的规则解 {@code data}。
+     */
+    public static final class Result {
+
+        public final boolean ok;
+        public final String api;
+        public final String retCode;
+        public final String retMsg;
+        public final String retText;
+        public final JSONObject data;
+        public final String failReason;
+        public final String note;
+
+        Result(boolean ok, String api, String retCode, String retMsg, String retText, JSONObject data,
+               String failReason, String note) {
+            this.ok = ok;
+            this.api = api;
+            this.retCode = retCode == null ? "" : retCode;
+            this.retMsg = retMsg == null ? "" : retMsg;
+            this.retText = retText == null ? "" : retText;
+            this.data = data;
+            this.failReason = failReason == null ? "" : failReason;
+            this.note = note == null ? "" : note;
+        }
+
+        /** 业务数据体：兼容 data 为字符串（未走 originaljson）时再解一层。 */
+        public JSONObject body() {
+            if (data == null) {
+                return null;
+            }
+            Object inner = data.opt("data");
+            if (inner instanceof JSONObject) {
+                return (JSONObject) inner;
+            }
+            if (inner instanceof String) {
+                String s = ((String) inner).trim();
+                if (s.startsWith("{")) {
+                    try {
+                        return new JSONObject(s);
+                    } catch (Throwable ignore) {
+                    }
+                }
+            }
+            return data;
+        }
+
+        /** 今日前进次数已达上限（要切城市记录的信号）。 */
+        public boolean isDailyLimit() {
+            return retText.contains("DAILY_LIMIT") || failReason.contains("DAILY_LIMIT");
+        }
+
+        /** 活动积分/余额不足（前进被拒，再刷也无意义）。 */
+        public boolean isPointsNotEnough() {
+            String s = (retText + " " + retCode + " " + failReason).toUpperCase(Locale.ROOT);
+            return s.contains("INSUFFICIENT") || s.contains("NOT_ENOUGH") || s.contains("NOTENOUGH")
+                    || s.contains("POINTS_LIMIT") || s.contains("BALANCE_LIMIT")
+                    || s.contains("积分不足") || s.contains("余额不足");
+        }
+
+        /** 鉴权失效（需要刷 token 后重试）。 */
+        public boolean isAuthExpired() {
+            String s = (retText + " " + retCode + " " + failReason).toUpperCase(Locale.ROOT);
+            return s.contains("TOKEN") || s.contains("NOT_LOGIN") || s.contains("SESSION_EXPIRED")
+                    || s.contains("AUTH_EXPIRED") || s.contains("INVALID_SESSION");
+        }
+
+        public String brief() {
+            if (ok) {
+                return "OK";
+            }
+            return StringUtil.isEmpty(failReason) ? "失败" : failReason;
+        }
+
+        @Override
+        public String toString() {
+            return api + " " + brief();
+        }
+    }
+
+    /** 经 MtopCaller 调一次 mtop，包成 Result。version 如 1.0；headersJson 可为 null。 */
+    public static Result send(String apiName, String version, String dataText, boolean needWua,
+                              String headersJson) {
+        String resp = MtopCaller.call(ApplicationHook.getClassLoader(), apiName, dataText,
+                headersJson, false, needWua, 15000, version);
+        return toResult(apiName, resp);
+    }
+
+    private static Result toResult(String api, String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return new Result(false, api, "", "", "", null, "无响应", "");
+        }
+        boolean ok = resp.contains("SUCCESS::");
+        JSONObject data = null;
+        String retText = "";
+        String retCode = "";
+        String retMsg = "";
+        try {
+            JSONObject jo = new JSONObject(resp);
+            data = jo;
+            JSONArray ret = jo.optJSONArray("ret");
+            if (ret != null && ret.length() > 0) {
+                retText = ret.optString(0, "");
+            } else {
+                retText = jo.optString("ret", "");
+            }
+            int sep = retText.indexOf("::");
+            if (sep >= 0) {
+                retCode = retText.substring(0, sep);
+                retMsg = retText.substring(sep + 2);
+            } else {
+                retCode = retText;
+            }
+        } catch (Throwable t) {
+            // 解析失败时仍按字符串判定 ok，failReason 记原文片段
+            retText = resp.length() > 200 ? resp.substring(0, 200) : resp;
+        }
+        return new Result(ok, api, retCode, retMsg, retText, data, ok ? "" : retText, "");
+    }
+
+    // ═══════════════════════════ 链路接口 ═══════════════════════════
+
+    /** 进入活动页（判定 routeRedirectType，兼作活动可用性探测）。 */
+    public static Result pageroute() {
+        try {
+            JSONObject extra = new JSONObject();
+            extra.put("chn", CHN);
+            extra.put("version", VERSION);
+            extra.put("entranceFlag", true);
+            JSONObject data = new JSONObject();
+            data.put("extraData", extra.toString());
+            // 抓包里 pageroute 也带 alty_ext/alty_sso_token；拿不到 token 也不阻断（该接口本身不校验）
+            String token = SportsAuth.peekToken();
+            return send(API_PAGEROUTE, VERSION, data.toString(), false,
+                    StringUtil.isEmpty(token) ? null : SportsAuth.ssoHeaders(token));
+        } catch (Throwable t) {
+            Log.err(TAG, "pageroute err:", t);
+            return null;
+        }
+    }
+
+    /**
+     * 活动状态：返回 PLAYING 才能前进（体育游乐记特有前置）。
+     * 抓包：data 直接是字符串 {@code "PLAYING"}。
+     */
+    public static Result playState() {
+        try {
+            JSONObject data = new JSONObject();
+            String token = SportsAuth.peekToken();
+            return send(API_PLAY_STATE, VERSION, data.toString(), false,
+                    StringUtil.isEmpty(token) ? null : SportsAuth.ssoHeaders(token));
+        } catch (Throwable t) {
+            Log.err(TAG, "playState err:", t);
+            return null;
+        }
+    }
+
+    /** 活动首页：当前城市/记录/节点状态，体力余额（points）与单次消耗（singleConsumePoints）。 */
+    public static Result index() {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject extend = new JSONObject();
+                    extend.put("exposureNum", 0);
+                    extend.put("chn", CHN);
+                    extend.put("dogVersion", "3.0");
+                    JSONObject data = new JSONObject();
+                    data.put("extendData", extend.toString());
+                    return send(API_INDEX, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "index err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /**
+     * 刷新/结算体力（抓包实测的「领体力」入口：活动页点体力条会打这个接口）。
+     * needWua=true；返回 {@code points}（结算后余额）与 {@code singleConsumePoints}。
+     */
+    public static Result refreshPoints() {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    return send(API_REFRESH_POINTS, VERSION, "{}", true, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "refreshPoints err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 前进一次（消耗 singleConsumePoints 体力，涨站点进度）。 */
+    public static Result forward(final String playingKey) {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject extend = new JSONObject();
+                    extend.put("chn", CHN);
+                    extend.put("dogVersion", "3.1");
+                    extend.put("exposureNum", JSONObject.NULL);
+                    JSONObject data = new JSONObject();
+                    data.put("extendData", extend.toString());
+                    data.put("playingKey", playingKey == null ? "" : playingKey);
+                    return send(API_FORWARD, VERSION, data.toString(), true, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "forward err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 我参与过的城市游玩记录（含 progress / usedPoints / siteConfig）。 */
+    public static Result listRecords() {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    return send(API_LIST_RECORD, VERSION, "{}", false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "listRecords err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 切换当前游玩记录（城市），参数名是 playingRecordId（抓包为数值型）。 */
+    public static Result changeRecord(final String playingRecordId) {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject data = new JSONObject();
+                    data.put("playingRecordId", recordIdValue(playingRecordId));
+                    return send(API_CHANGE_RECORD, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "changeRecord err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 可领奖城市列表（切换城市前的选奖页）。 */
+    public static Result queryAward() {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject extend = new JSONObject();
+                    extend.put("channelSource", "multiPlaying");
+                    JSONObject data = new JSONObject();
+                    data.put("extendData", extend.toString());
+                    data.put("pageSize", 20);
+                    return send(API_QUERY_AWARD, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "queryAward err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 选定某城市的奖励（切城市流程里的最后一步）。 */
+    public static Result chooseAwardPlay(final String awardKey) {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject extend = new JSONObject();
+                    extend.put("chn", CHN);
+                    JSONObject data = new JSONObject();
+                    data.put("awardKey", awardKey == null ? "" : awardKey);
+                    data.put("extendData", extend.toString());
+                    return send(API_CHOOSE_AWARD, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "chooseAwardPlay err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 活动任务中心：任务清单与完成/领取状态（奖励体力 DOG_POINT）。 */
+    public static Result taskModuleInfo() {
+        return taskModuleInfo(TASK_ACTIVITY_ID);
+    }
+
+    public static Result taskModuleInfo(final String activityId) {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject data = new JSONObject();
+                    data.put("taskActivityId", activityId == null ? "" : activityId);
+                    return send(API_TASK_MODULE, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "taskModuleInfo err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /**
+     * 上报「开始做任务」。浏览类任务必须与 {@link #doneTask(String)} 配对，
+     * 两次调用间隔要达到任务要求的浏览秒数（Lovesky 1.5.38）。
+     */
+    public static Result preDoneTask(final String taskId) {
+        return taskStateCall(API_TASK_PRE_DONE, taskId);
+    }
+
+    /** 上报「任务完成」（Lovesky 1.5.38）。 */
+    public static Result doneTask(final String taskId) {
+        return taskStateCall(API_TASK_DONE, taskId);
+    }
+
+    private static Result taskStateCall(final String api, final String taskId) {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject data = new JSONObject();
+                    data.put("taskId", taskId == null ? "" : taskId);
+                    return send(api, VERSION, data.toString(), true, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "taskStateCall err: " + api, t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /**
+     * 领取某个已完成任务的奖励。抓包实测：请求体只有 taskId，且必须带 wua 签名。
+     * token 失效时会自动作废缓存重试一次。
+     */
+    public static Result claimTaskReward(final String taskId) {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject data = new JSONObject();
+                    data.put("taskId", taskId == null ? "" : taskId);
+                    return send(API_CLAIM_TASK, VERSION, data.toString(), true, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "claimTaskReward err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 领奖返回里实际到手的体力（grantResult.pointNum），解析不到返回 -1。 */
+    public static int claimedPoints(Result result) {
+        JSONObject grant = grantResultOf(result);
+        return grant == null ? -1 : toInt(grant.optString("pointNum"), -1);
+    }
+
+    /** 领奖返回里实际到手的卡币（grantResult.kabiNum，部分任务没有），解析不到返回 -1。 */
+    public static int claimedKabi(Result result) {
+        JSONObject grant = grantResultOf(result);
+        return grant == null ? -1 : toInt(grant.optString("kabiNum"), -1);
+    }
+
+    private static JSONObject grantResultOf(Result result) {
+        if (result == null || !result.ok) {
+            return null;
+        }
+        JSONObject body = result.body();
+        return body == null ? null : body.optJSONObject("grantResult");
+    }
+
+    /** 失败的返回其实是「该任务已领过」——属于可忽略的幂等结果，不该当报错记。 */
+    public static boolean isAlreadyClaimed(Result result) {
+        if (result == null || result.ok) {
+            return false;
+        }
+        String s = (result.retText + " " + result.retCode + " " + result.failReason).toUpperCase(Locale.ROOT);
+        return s.contains("已领取") || s.contains("HAVE_RECEIVE") || s.contains("HAS_RECEIVE")
+                || s.contains("HASRECEIVE") || s.contains("ALREADY_RECEIVE") || s.contains("REPEAT");
+    }
+
+    // ═══════════════════════════ 任务中心解析 ═══════════════════════════
+
+    /** 任务中心任务：奖励体力值从 subAddInfo（"1000体力"）里取。 */
+    public static final class TaskItem {
+
+        public final String taskId;
+        public final String pitId;
+        public final String type;
+        public final String title;
+        public final String subHead;
+        public final String status;
+        public final int reward;
+        public final int finishCount;
+        public final int goalFinishCount;
+        public final int browseTime;
+        public final boolean online;
+
+        TaskItem(String taskId, String pitId, String type, String title, String subHead, String status, int reward,
+                 int finishCount, int goalFinishCount, int browseTime, boolean online) {
+            this.taskId = taskId;
+            this.pitId = pitId;
+            this.type = type;
+            this.title = title;
+            this.subHead = subHead;
+            this.status = status;
+            this.reward = reward;
+            this.finishCount = finishCount;
+            this.goalFinishCount = goalFinishCount;
+            this.browseTime = browseTime;
+            this.online = online;
+        }
+
+        /** 任务目标是否已达（regardless of 领取）。 */
+        public boolean done() {
+            return goalFinishCount > 0 && finishCount >= goalFinishCount;
+        }
+
+        /** 抓包实测：status=2 表示已完成并已领取。 */
+        public boolean claimed() {
+            return "2".equals(status);
+        }
+
+        /** 已完成但还没领：需要去活动页点「领取」的那类。 */
+        public boolean claimable() {
+            return done() && !claimed() && online;
+        }
+
+        /**
+         * 是否能靠「preDone → 等浏览秒数 → done」自动完成。
+         *
+         * <p>Lovesky 真机实测：BROWSE_PAGE 与 LINK_CLICK 可以；BROWSE_EXTERNAL_PAGE /
+         * MINI_APP_INDEX_VISIT 必须真实跳到目标页面并让页面自己上报，直接调 done 会返回
+         * {@code NOT_SUPPORT_CURRENT_REQUEST}，因此不在这里硬做。
+         * 下单类和多日游玩类需要真实交易/连续几天，同样不处理。
+         */
+        public boolean autoCompletable() {
+            if (!online || done() || claimed()) {
+                return false;
+            }
+            switch (type) {
+                case "BROWSE_PAGE":
+                case "LINK_CLICK":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /** preDone 到 done 之间需要停留的毫秒数。 */
+        public long browseWaitMs() {
+            int seconds = browseTime > 0 ? browseTime : 3;
+            return seconds * 1000L + 800L;
+        }
+
+        @Override
+        public String toString() {
+            return title + "[" + type + ", " + reward + "体力, 完成 " + finishCount + "/" + goalFinishCount
+                    + ", status=" + status + ", 浏览=" + browseTime + "s]";
+        }
+    }
+
+    /** 解析任务中心返回的任务列表（失败返回空表）。 */
+    public static List<TaskItem> parseTasks(Result result) {
+        List<TaskItem> list = new ArrayList<>();
+        if (result == null || !result.ok) {
+            return list;
+        }
+        JSONObject body = result.body();
+        JSONArray groups = body == null ? null : body.optJSONArray("groups");
+        if (groups == null) {
+            return list;
+        }
+        for (int i = 0; i < groups.length(); i++) {
+            JSONObject group = groups.optJSONObject(i);
+            JSONArray tasks = group == null ? null : group.optJSONArray("tasks");
+            if (tasks == null) {
+                continue;
+            }
+            for (int j = 0; j < tasks.length(); j++) {
+                JSONObject task = tasks.optJSONObject(j);
+                if (task == null) {
+                    continue;
+                }
+                String id = task.optString("taskId");
+                if (StringUtil.isEmpty(id)) {
+                    continue;
+                }
+                String sub = task.optString("subAddInfo");
+                JSONObject taskData = task.optJSONObject("taskData");
+                int browseTime = taskData == null ? 0 : toInt(taskData.optString("browseTime"), 0);
+                list.add(new TaskItem(id, task.optString("pitId"), task.optString("taskType"),
+                        task.optString("taskMainHead"), task.optString("taskSubHead"), task.optString("status"),
+                        rewardOf(sub), toInt(task.optString("finishCount"), 0),
+                        toInt(task.optString("goalFinishCount"), 0), browseTime,
+                        "1".equals(task.optString("taskOnlineStatus"))));
+            }
+        }
+        return list;
+    }
+
+    /** 今日已完成的任务数（任务中心字段 taskFinishedCountToday）。 */
+    public static int finishedToday(Result result) {
+        if (result == null || !result.ok) {
+            return -1;
+        }
+        JSONObject body = result.body();
+        return body == null ? -1 : toInt(body.optString("taskFinishedCountToday"), -1);
+    }
+
+    /** 从 "3000体力" 这类文案里抠出体力数。 */
+    private static int rewardOf(String subAddInfo) {
+        if (StringUtil.isEmpty(subAddInfo)) {
+            return 0;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < subAddInfo.length(); i++) {
+            char c = subAddInfo.charAt(i);
+            if (c >= '0' && c <= '9') {
+                sb.append(c);
+            } else if (sb.length() > 0) {
+                break;
+            }
+        }
+        return toInt(sb.toString(), 0);
+    }
+
+    private static int toInt(String text, int def) {
+        if (StringUtil.isEmpty(text)) {
+            return def;
+        }
+        try {
+            return Integer.parseInt(text.trim());
+        } catch (Throwable ignore) {
+            return def;
+        }
+    }
+
+    // ═══════════════════════════ 公共 ═══════════════════════════
+
+    /** playingRecordId 抓包是数值，能转数值就按数值发，避免服务端类型校验失败。 */
+    private static Object recordIdValue(String id) {
+        if (StringUtil.isEmpty(id)) {
+            return "";
+        }
+        try {
+            return Long.parseLong(id.trim());
+        } catch (Throwable ignore) {
+            return id;
+        }
+    }
+
+    /**
+     * 取 token 调接口；若是 token 失效类失败，作废缓存后强刷一次再试。
+     * 返回 null 表示无法执行（没有任何可用 token）。
+     */
+    private static Result withToken(TokenCall call) {
+        Result last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            String token = SportsAuth.ensureToken(attempt > 0);
+            if (StringUtil.isEmpty(token)) {
+                return last;
+            }
+            last = call.run(token);
+            if (last == null || last.ok || !last.isAuthExpired()) {
+                return last;
+            }
+            Log.magicBox("体育游乐记: 接口返回 " + last.brief() + ", 作废 token 后重试一次");
+            SportsAuth.invalidate();
+        }
+        return last;
+    }
+}
