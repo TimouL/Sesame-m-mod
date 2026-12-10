@@ -384,10 +384,10 @@ internal val MAGICBOX_ENTRY_SWITCH_CODES: Set<String> = MAGICBOX_SUBPAGES.mapNot
 
 /**
  * 魔盒一级页的业务入口行（2026-12-11）：标题 + 摘要 + 跳转图标 + 入口开关。
- * 跳转图标复用 ArrowPreference 同款右箭头（Material KeyboardArrowRight，16dp），
- * 点击只在图标本身生效（36×36dp 可点区，与 JumpToAlipayIcon 同款做法）；
- * 入口开关复用 CustomSmallSwitch（与分组目录入口行总开关同款），点击只在开关本身生效；
- * 行标题/摘要本身不可点。开关绑该入口的总开关字段，只作该入口任务是否执行的逻辑开关，
+ * 整行点击进二级页；跳转图标复用 ArrowPreference 同款右箭头（Material KeyboardArrowRight，16dp），
+ * 本身也可点（与行点击同去向）；入口开关复用 CustomSmallSwitch（与分组目录入口行总开关同款），
+ * 点击只在开关本身生效、不触发进页（开关自身消费触摸，与分组目录卡片同款做法）。
+ * 开关绑该入口的总开关字段，只作该入口任务是否执行的逻辑开关，
  * 改动只写内存，落盘走页面退出流程（与字段行一致）。
  */
 @Composable
@@ -398,8 +398,15 @@ private fun MagicBoxSubpageEntryRow(
     subpage: MagicBoxSubpage,
     switchField: BooleanModelField?
 ) {
+    fun openSubpage() {
+        activity.startActivity(Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
+            putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
+            putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, groupCode)
+            putExtra(MiuixGroupFieldsActivity.EXTRA_SUBPAGE, subpage.id)
+        })
+    }
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().clickable { openSubpage() }.padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -415,19 +422,13 @@ private fun MagicBoxSubpageEntryRow(
                 modifier = Modifier.padding(top = 2.dp)
             )
         }
-        // 跳转图标：36×24dp 盒子、36×36dp 可点区，只点图标进二级页
+        // 跳转图标：36×24dp 盒子、36×36dp 可点区，本身也可点进二级页（与行点击同去向）
         Box(
             modifier = Modifier.size(width = 36.dp, height = 24.dp),
             contentAlignment = Alignment.Center
         ) {
             Box(
-                modifier = Modifier.requiredSize(36.dp).clickable {
-                    activity.startActivity(Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
-                        putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
-                        putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, groupCode)
-                        putExtra(MiuixGroupFieldsActivity.EXTRA_SUBPAGE, subpage.id)
-                    })
-                },
+                modifier = Modifier.requiredSize(36.dp).clickable { openSubpage() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -784,7 +785,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                     }
                 }
                 // 魔盒一级页末尾：各业务入口（一张卡多行）。入口行 = 标题 + 摘要 + 跳转图标 + 入口开关；
-                // 跳转只点图标进二级页（装该业务的全部字段），开关只拨开关，两者互不触发，行本身不可点
+                // 整行点进二级页（装该业务的全部字段），开关只拨开关、不触发进页
                 if (subpage == null && group == ModelGroup.MAGIC_BOX && visibleSubpages.isNotEmpty()) {
                     item {
                         Spacer(Modifier.height(12.dp))
