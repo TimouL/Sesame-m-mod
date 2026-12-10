@@ -20,6 +20,7 @@ import io.github.aw1y2z.sesame.model.task.antStall.AntStall;
 import io.github.aw1y2z.sesame.model.task.greenFinance.GreenFinance;
 import io.github.aw1y2z.sesame.model.task.goldenbeans.goldenbeans;
 import io.github.aw1y2z.sesame.model.task.magicbox.MagicBox;
+import io.github.aw1y2z.sesame.model.task.plantingFlowers.PlantingFlowers;
 import io.github.aw1y2z.sesame.model.task.protectEcology.ProtectEcology;
 import lombok.Getter;
 
@@ -45,6 +46,7 @@ public class ModelOrder {
         clazzList.add(goldenbeans.class);
         clazzList.add(MagicBox.class);
         clazzList.add(AnswerAI.class);
+        clazzList.add(PlantingFlowers.class);
 
         ExtensionsHandle.handleAlphaRequest("ModelOrder", "addExtensionsClass", clazzList);
     }

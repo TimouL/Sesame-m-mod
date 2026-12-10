@@ -39,8 +39,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.pullrefresh.PullRefreshIndicator
@@ -52,6 +54,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1195,6 +1198,20 @@ private fun keepAliveSummary(config: AccountSwitchConfig.Snapshot): String {
 @Composable
 fun ConfigTab(activity: MiuixMainActivity) {
     val context = LocalContext.current
+    // 当前登录账号与切号配置：切号控制器最新发布的状态账号（与保活卡片同款来源），每 3 秒刷新；
+    // 账号列表用它标出当前登录行，下面的切号入口行也共用这份刷新
+    var switchConfig by remember { mutableStateOf(AccountSwitchConfig.read()) }
+    var switchState by remember { mutableStateOf(AccountSwitchState.readFresh()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(3000)
+            switchConfig = AccountSwitchConfig.read()
+            switchState = AccountSwitchState.readFresh()
+        }
+    }
+    val currentUid = switchState.statusUid.takeIf { it.isNotBlank() }
+    // 手动执行上次发送时间：宿主侧 execute 频控 60 秒，60 秒内连点直接提示，不发无效请求
+    var lastExecuteAt by remember { mutableLongStateOf(0L) }
     // 删除账号后自增，触发重新扫描账号目录
     var refreshKey by remember { mutableIntStateOf(0) }
     val items = remember(refreshKey) {
@@ -1229,13 +1246,53 @@ fun ConfigTab(activity: MiuixMainActivity) {
     // 同一时间只允许展开一行
     var revealedUid by remember { mutableStateOf<String?>(null) }
 
-    Text(
-        text = "配置",
-        fontSize = 32.sp,
-        fontWeight = FontWeight.Bold,
-        color = MiuixTheme.colorScheme.onBackground,
-        modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
-    )
+    // 标题行：标题 + 手动执行一轮任务按钮（发 execute 控制广播，整轮、无分组限制）
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "配置",
+            fontSize = 32.sp,
+            fontWeight = FontWeight.Bold,
+            color = MiuixTheme.colorScheme.onBackground
+        )
+        Spacer(Modifier.weight(1f))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .background(Color(0xFF2E7D32), RoundedCornerShape(percent = 50))
+                .clickable {
+                    val now = System.currentTimeMillis()
+                    if (now - lastExecuteAt < 60_000) {
+                        ToastUtil.show(context, "执行请求刚发过，60 秒后再试")
+                        return@clickable
+                    }
+                    if (!FileUtil.isHostRunning()) {
+                        ToastUtil.show(context, "支付宝未运行，请先打开支付宝")
+                        return@clickable
+                    }
+                    lastExecuteAt = now
+                    HostBridge.send(context, "execute", null, null, false)
+                    ToastUtil.show(context, "已发送执行请求")
+                }
+                .padding(horizontal = 12.dp, vertical = 7.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.PlayArrow,
+                contentDescription = "手动执行一轮任务",
+                tint = Color.White,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = "执行一轮",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+        }
+    }
 
     SmallTitle(text = "配置管理")
     CardColumn {
@@ -1263,7 +1320,50 @@ fun ConfigTab(activity: MiuixMainActivity) {
                         }
                     }
                 ) {
-                    ArrowPreference(title = title, summary = summary, onClick = openSettings)
+                    if (userId == currentUid) {
+                        // 当前登录的账号：标题加粗 + 绿色「当前登录」徽标，点整行进配置
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { openSettings() }.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = title,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MiuixTheme.colorScheme.onBackground
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "当前登录",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier
+                                            .background(Color(0xFF2E7D32), RoundedCornerShape(percent = 50))
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                                if (!summary.isNullOrBlank()) {
+                                    Text(
+                                        text = summary,
+                                        fontSize = 13.sp,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = "打开",
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    } else {
+                        ArrowPreference(title = title, summary = summary, onClick = openSettings)
+                    }
                 }
             }
         }
@@ -1288,17 +1388,7 @@ fun ConfigTab(activity: MiuixMainActivity) {
     Spacer(Modifier.height(16.dp))
 
     // 模块功能：全局配置（不分账号），与上面的「按账号配置」并列放在配置页更合理
-    // 自动切号入口行与保活设置入口行的副标题：配置与状态每 3 秒刷新一次
-    // （与赚现金行、切号状态卡同款做法）
-    var switchConfig by remember { mutableStateOf(AccountSwitchConfig.read()) }
-    var switchState by remember { mutableStateOf(AccountSwitchState.readFresh()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(3000)
-            switchConfig = AccountSwitchConfig.read()
-            switchState = AccountSwitchState.readFresh()
-        }
-    }
+    // 自动切号入口行与保活设置入口行的副标题：用页顶每 3 秒刷新的 switchConfig/switchState
     SmallTitle(text = "模块功能")
     CardColumn {
         // 这几项原先是「按账号」存在账号配置里，现改为全局配置 AppConfig（模块级，不分账号）
