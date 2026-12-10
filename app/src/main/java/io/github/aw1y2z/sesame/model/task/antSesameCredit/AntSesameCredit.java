@@ -281,7 +281,8 @@ public class AntSesameCredit extends ModelTask {
     // ================= 芝麻树（直接动作型 + 服务端任务列表型） =================
     //
     // 真实结构已实证（2026-12-01 分身抓包）：
-    // 首页：trees[0] 带 treeLevel/topLevel/availablePrizeList（prizeId/prizeStatus/campId/displayName）；
+    // 首页：trees[last] 带 treeLevel/topLevel/availablePrizeList（prizeId/prizeStatus/campId/displayName）、
+    // remainPurificationClickNum/trashList/treeCode；
     // 任务列表：extInfo.taskDetailList.taskDetailList，状态字段 taskProcessStatus，
     // 标题在 taskMaterial.title，净化值在 taskMaterial.finishOneTaskGetPurificationValue。
     // 兑换不走任务列表：树满 8 级时直接调 ZHIMA_TREE_PLAY_PRIZE_RECEIVE（XR 芝麻树.js 备份）。
@@ -307,21 +308,25 @@ public class AntSesameCredit extends ModelTask {
                 treeComplete = info.treeLevel > 0 && info.treeLevel >= info.topLevel;
                 refreshSesameTreePrizeMap(info.prizeList);
             }
-            // 净化一次（主页字段名未实证：多个候选键都试，找不到就跳过）
-            tryCleanSesameTree(home);
             // 任务列表：逐条处理，可做的 finish、可领的 receive
             doSesameTreeTasks(treeComplete, sesameTreeMiniGame.getValue());
+            // 净化：XR 芝麻树.js [8] 是先任务、后净化（之前先净化后任务，顺序反了）——0.1988 P0-3
+            tryCleanSesameTree(info);
         } catch (Throwable t) {
             Log.err(TAG, "sesameTree err:", t);
         }
     }
 
-    /** 首页 trees[0] 的等级/进度/奖品列表（路径 extInfo.zhimaTreeHomePageQueryResult.trees[0]，防御式）。 */
+    /** 首页 trees[last] 的等级/进度/奖品列表/净化状态（路径 extInfo.zhimaTreeHomePageQueryResult.trees[last]，防御式）。
+     * <p>0.1988（P0-3）：XR 芝麻树.js [8] 取最后一棵树（不是 trees[0]），净化次数/垃圾列表/treeCode 都取自该树对象。 */
     private static class SesameTreeHomeInfo {
         int treeLevel;
         int topLevel;
         double progress;
         JSONArray prizeList;
+        String treeCode;
+        int remainPurificationClickNum;
+        JSONArray trashList;
     }
 
     private SesameTreeHomeInfo parseSesameTreeHome(JSONObject home) {
@@ -338,7 +343,8 @@ public class AntSesameCredit extends ModelTask {
             if (trees == null || trees.length() == 0) {
                 return null;
             }
-            JSONObject tree = trees.optJSONObject(0);
+            // XR [8]：取最后一棵树
+            JSONObject tree = trees.optJSONObject(trees.length() - 1);
             if (tree == null) {
                 return null;
             }
@@ -348,6 +354,9 @@ public class AntSesameCredit extends ModelTask {
             info.progress = tree.optDouble("currentLevelProcessStateWithDecimals",
                     tree.optDouble("currentLevelProcessState", 0));
             info.prizeList = tree.optJSONArray("availablePrizeList");
+            info.treeCode = tree.optString("treeCode", "ZHIMA_TREE");
+            info.remainPurificationClickNum = tree.optInt("remainPurificationClickNum", 0);
+            info.trashList = tree.optJSONArray("trashList");
             return info;
         } catch (Throwable t) {
             Log.err(TAG, "sesameTreeHome parse err:", t);
@@ -744,26 +753,78 @@ public class AntSesameCredit extends ModelTask {
         }
     }
 
-    private void tryCleanSesameTree(JSONObject home) {
+    /**
+     * 芝麻树净化循环（0.1988 P0-3，按 XR 芝麻树.js [8] 偏移 602–968）。
+     * <p>之前猜 6 个键（cleanCount/cleanNum/…），真实响应里都不存在，净化永远不触发。
+     * XR：读树对象的 remainPurificationClickNum；remain>0 且未满级时循环调
+     * ZHIMA_TREE_CLEAN_AND_PUSH（clickNum=1 + 树上取的 treeCode），每轮从 trashList 尾部取一个垃圾带上
+     * （trashCampId=relateCampId，trashCode=trashCode）；回包从
+     * extInfo.zhimaTreeCleanAndPushResult.currentTreeInfo 更新 remain/等级，拿不到就停。
+     */
+    private void tryCleanSesameTree(SesameTreeHomeInfo info) {
         try {
-            int cleanCount = -1;
-            String[] keys = {"cleanCount", "cleanNum", "leftCleanCount", "canCleanCount", "cleanTimes", "remainCleanCount"};
-            for (String k : keys) {
-                if (home.has(k)) {
-                    cleanCount = home.optInt(k, -1);
-                    break;
-                }
-                JSONObject data = home.optJSONObject("data");
-                if (data != null && data.has(k)) {
-                    cleanCount = data.optInt(k, -1);
-                    break;
+            if (info == null) {
+                return;
+            }
+            int remain = info.remainPurificationClickNum;
+            if (remain <= 0) {
+                return;
+            }
+            // trashList 没有时当空列表（XR 的 || []）；pop 从尾部取，取完就不再带 trash 字段
+            java.util.ArrayList<JSONObject> trash = new java.util.ArrayList<>();
+            if (info.trashList != null) {
+                for (int i = 0; i < info.trashList.length(); i++) {
+                    JSONObject t = info.trashList.optJSONObject(i);
+                    if (t != null) {
+                        trash.add(t);
+                    }
                 }
             }
-            if (cleanCount > 0) {
-                String resp = AntSesameCreditRpcCall.cleanSesameTreeByClick();
-                if (resp != null && !resp.isEmpty()) {
-                    Log.other("芝麻树🧹净化1次");
+            int treeLevel = info.treeLevel;
+            int topLevel = info.topLevel;
+            String treeCode = info.treeCode;
+            // 每调一次至少消耗 1 次净化次数，轮数不该超过初始剩余次数；超过就是服务端没递减，直接停防死循环
+            int maxRounds = remain;
+            int rounds = 0;
+            while (remain > 0 && treeLevel != topLevel) {
+                if (++rounds > maxRounds) {
+                    Log.i(TAG, "芝麻树净化：轮数超过初始剩余次数，停（服务端未递减）");
+                    return;
                 }
+                String trashCampId = null;
+                String trashCode = null;
+                if (!trash.isEmpty()) {
+                    JSONObject t = trash.remove(trash.size() - 1);
+                    trashCampId = t.optString("relateCampId", "");
+                    trashCode = t.optString("trashCode", "");
+                    if (trashCampId.isEmpty() || trashCode.isEmpty()) {
+                        trashCampId = null;
+                        trashCode = null;
+                    }
+                }
+                String resp = AntSesameCreditRpcCall.cleanSesameTreeByClick(treeCode, trashCampId, trashCode);
+                if (resp == null || resp.isEmpty()) {
+                    return;
+                }
+                JSONObject current = null;
+                try {
+                    JSONObject jo = new JSONObject(resp);
+                    JSONObject ext = jo.optJSONObject("extInfo");
+                    JSONObject result = ext == null ? null : ext.optJSONObject("zhimaTreeCleanAndPushResult");
+                    current = result == null ? null : result.optJSONObject("currentTreeInfo");
+                } catch (Throwable ignored) {
+                    current = null;
+                }
+                if (current == null) {
+                    // XR：拿不到 currentTreeInfo 就整个函数退出
+                    return;
+                }
+                remain = current.optInt("remainPurificationClickNum", 0);
+                treeLevel = current.optInt("treeLevel", treeLevel);
+                topLevel = current.optInt("topLevel", topLevel);
+                double process = current.optDouble("currentLevelProcessState", 0);
+                Log.other("芝麻树🌳净化[" + treeLevel + "/" + topLevel + "-"
+                        + formatJsNumber(process) + "%]剩" + remain + "次");
             }
         } catch (Throwable t) {
             Log.err(TAG, "sesameTreeClean err:", t);
@@ -1475,8 +1536,10 @@ public class AntSesameCredit extends ModelTask {
                 return;
             }
             
-            // 待处理任务列表
-            JSONArray toDoList = root.optJSONArray("toDoList");
+            // 待处理任务列表：XR GrowthTask.js [7] 读 fulfillmentBehaviorToDoList，不是 toDoList
+            //（实包 clone-1203-1122 #444：两列表都在顶层，toDoList 23 条、fulfillment 22 条，内容不同；
+            // 项结构完全相同，下游读 behaviorId/title/status/subTitle 不受影响）——0.1988 D-8
+            JSONArray toDoList = root.optJSONArray("fulfillmentBehaviorToDoList");
             int toDoCount = toDoList == null ? 0 : toDoList.length();
             if (toDoList == null || toDoCount == 0) {
                 return;
@@ -1604,6 +1667,12 @@ public class AntSesameCredit extends ModelTask {
         }
     }
 
+    /**
+     * 6005 进度球：查 + 收（0.1988 P0-2，按 XR GrowthTask.js [7] 偏移 212–675）。
+     * <p>之前读 totalWaitProcessVO.totalProgressIdList——真实响应里根本没有这个字段，
+     * totalWait==null 直接 return，进度球一次都收不到。XR 读顶层 newProgressBallIds，
+     * 领取体是空 ballIdList + hitExperiment + newProgressBallIds（实包 midnight-1203 #185/#186）。
+     */
     public static void queryAndCollect() {
         try {
             // 1. 查询进度球状态
@@ -1611,35 +1680,43 @@ public class AntSesameCredit extends ModelTask {
             if (queryResp == null || queryResp.isEmpty()) {
                 return;
             }
-            
+
             JSONObject json = new JSONObject(queryResp);
-            
+
             // 检查 success
             if (!MessageUtil.checkSuccess(TAG, json)) {
                 return;
             }
-            
-            JSONObject totalWait = json.optJSONObject("totalWaitProcessVO");
-            if (totalWait == null) {
-                return;
-            }
-            
-            JSONArray idList = totalWait.optJSONArray("totalProgressIdList");
+
+            // XR 读顶层 newProgressBallIds（字符串 ID 数组）；没有就是本轮无球可收
+            JSONArray idList = json.optJSONArray("newProgressBallIds");
             if (idList == null || idList.length() == 0) {
                 return;
             }
-            
-            // 直接传 JSONArray
+
             String collectResp = AntSesameCreditRpcCall.collectProgressBall(idList);
             if (collectResp == null) {
                 return;
             }
-            
+
+            // XR 日志：收取[维度名+进度~百分比%~当前/目标]，社会/经济两个维度用顿号连接
             JSONObject collectJson = new JSONObject(collectResp);
-            int collectedAccelerateProgress = collectJson.optInt("collectedAccelerateProgress", -1);
-            int currentAccelerateValue = collectJson.optInt("currentAccelerateValue", 0);
-            int totalAccelerateProgress = collectJson.optInt("totalAccelerateProgress", 0);
-            Log.other("攒芝麻分🎁领取#本次加速进度:" + collectedAccelerateProgress + "(总" + totalAccelerateProgress + "%)加速倍率:" + currentAccelerateValue);
+            StringBuilder log = new StringBuilder("攒芝麻分🎁收取[");
+            int collectedSocial = collectJson.optInt("collectedSocialProgress", 0);
+            int collectedEconomic = collectJson.optInt("collectedEconomicProgress", 0);
+            if (collectedSocial > 0) {
+                JSONObject social = collectJson.optJSONObject("socialDimension");
+                appendProgressBallLog(log, social, collectedSocial);
+            }
+            if (collectedEconomic > 0) {
+                if (collectedSocial > 0) {
+                    log.append('、');
+                }
+                JSONObject economic = collectJson.optJSONObject("economicDimension");
+                appendProgressBallLog(log, economic, collectedEconomic);
+            }
+            log.append(']');
+            Log.other(log.toString());
         }
         catch (JSONException e) {
             Log.printStackTrace(TAG + "queryAndCollect JSON err", e);
@@ -1647,6 +1724,28 @@ public class AntSesameCredit extends ModelTask {
         catch (Exception e) {
             Log.printStackTrace(TAG + "queryAndCollect err", e);
         }
+    }
+
+    /** 进度球日志一段：维度名+进度~百分比%~当前/目标（XR [7] 的拼法）。 */
+    private static void appendProgressBallLog(StringBuilder log, JSONObject dimension, int collected) {
+        if (dimension == null) {
+            return;
+        }
+        String name = dimension.optString("dimensionName", "");
+        double current = dimension.optDouble("currentProgress", 0);
+        double target = dimension.optDouble("targetProgress", 0);
+        double pct = target > 0 ? current / target * 100 : 0;
+        log.append(name).append('+').append(collected).append('~')
+                .append(String.format(java.util.Locale.US, "%.2f", pct)).append("%~")
+                .append(formatJsNumber(current)).append('/').append(formatJsNumber(target));
+    }
+
+    /** 按 JS 数字转字符串的习惯显示：整数不带 .0。 */
+    private static String formatJsNumber(double v) {
+        if (v == Math.floor(v) && !Double.isInfinite(v)) {
+            return String.valueOf((long) v);
+        }
+        return String.valueOf(v);
     }
 
     private void collectSesame() {

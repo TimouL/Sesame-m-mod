@@ -32,10 +32,13 @@ public class AntSesameCreditRpcCall {
 
     /**
      * 查询芝麻分进度任务列表
+     * <p>0.1988（P0-2 附带 D-8）：体按 XR GrowthTask.js [7] 全量——guideBehaviorId 是 chechan
+     * （不是 yuebao_7d），另补 creditIdentityVersion/growthAiVersion/hitExperiment/jumpSource/
+     * newSpecialRecommend（实包 clone-1203-1122 #444 原样）。
      * @return RPC响应
      */
     public static String queryGrowthBehaviorToDoList() {
-        String requestData = "[{\"guideBehaviorId\":\"yuebao_7d\",\"invokeVersion\":\"1.0.2025.10.27\",\"switchNewPage\":true}]";
+        String requestData = "[{\"creditIdentityVersion\":\"V5\",\"growthAiVersion\":\"V1\",\"guideBehaviorId\":\"chechan\",\"hitExperiment\":true,\"invokeVersion\":\"1.0.2025.10.27\",\"jumpSource\":\"CREDIT_IDENTITY\",\"newSpecialRecommend\":true,\"switchNewPage\":true}]";
         return ApplicationHook.requestString("com.antgroup.zmxy.zmcustprod.biz.rpc.growthbehavior.apiGrowthBehaviorRpcManager.queryToDoList", requestData);
     }
 
@@ -73,23 +76,36 @@ public class AntSesameCreditRpcCall {
 
     /**
      * 查询当前可领取的进度球
+     * <p>0.1988（P0-2）：体按 XR GrowthTask.js [7]——补 channelCode:"" 与 hitExperiment:true
+     * （实包 midnight-1203 #185 原样；线格式 [{...}] 包裹不动）。
      * @return RPC响应
      */
     public static String queryScoreProgress() {
-        String requestData = "[{\"needTotalProcess\":\"TRUE\",\"queryGuideInfo\":true,\"switchNewPage\":true}]";
+        String requestData = "[{\"channelCode\":\"\",\"hitExperiment\":true,\"needTotalProcess\":\"TRUE\",\"queryGuideInfo\":true,\"switchNewPage\":true}]";
         return ApplicationHook.requestString("com.antgroup.zmxy.zmcustprod.biz.rpc.home.api.HomeV8RpcManager.queryScoreProgress", requestData);
     }
 
     /**
      * 收集一个或多个进度球
-     * @param ballIdList 包含一个或多个进度球ID的JSONArray
+     * <p>0.1988（P0-2 附带 D-9）：体按 XR GrowthTask.js [7] + 实包 midnight-1203 #186 原样——
+     * ballIdList 为空数组，ID 全进 newProgressBallIds，另带 hitExperiment:true。
+     * ID 在回包里是字符串，XR 用 join(',') 拼成不带引号的裸数字；这里逐个 optString 手拼，
+     * 不用 JSONArray.join（它会给字符串加引号，与实包不符）。
+     * @param newProgressBallIds queryScoreProgress 顶层 newProgressBallIds 数组
      * @return RPC响应
      */
-    public static String collectProgressBall(JSONArray ballIdList) {
-        if (ballIdList == null || ballIdList.length() == 0) {
-            return "{\"success\":false, \"resultView\":\"ballIdList为空\"}";
+    public static String collectProgressBall(JSONArray newProgressBallIds) {
+        if (newProgressBallIds == null || newProgressBallIds.length() == 0) {
+            return "{\"success\":false, \"resultView\":\"newProgressBallIds为空\"}";
         }
-        String requestData = "[{\"ballIdList\":" + ballIdList.toString() + "}]";
+        StringBuilder ids = new StringBuilder();
+        for (int i = 0; i < newProgressBallIds.length(); i++) {
+            if (ids.length() > 0) {
+                ids.append(',');
+            }
+            ids.append(newProgressBallIds.optString(i));
+        }
+        String requestData = "[{\"ballIdList\":[],\"hitExperiment\":true,\"newProgressBallIds\":[" + ids + "]}]";
         return ApplicationHook.requestString("com.antgroup.zmxy.zmcustprod.biz.rpc.growthbehavior.apiGrowthBehaviorRpcManager.collectProgressBall", requestData);
     }
 
@@ -216,11 +232,23 @@ public class AntSesameCreditRpcCall {
 
     /**
      * 净化芝麻树（通过点击按钮，消耗净化次数）
+     * <p>0.1988（P0-3）：按 XR 芝麻树.js [8]——treeCode 取自树对象（不是写死），trash 有才带
+     * （每轮从 trashList 尾部取一个：trashCampId=relateCampId，trashCode=trashCode）。
+     * trashCode 冒号后的空格是 XR 原样（`","trashCode": "`），JSON 里空格无意义，照抄保一致。
+     * @param treeCode 树对象的 treeCode
+     * @param trashCampId 本轮要清的垃圾 campId（relateCampId），没有传 null/空
+     * @param trashCode 本轮要清的垃圾 code，没有传 null/空
      * @return RPC响应
      */
-    public static String cleanSesameTreeByClick() {
-        String extInfo = "{\"clickNum\":\"1\",\"treeCode\":\"ZHIMA_TREE\"}";
-        return sesameTreeTrigger("ZHIMA_TREE_CLEAN_AND_PUSH", extInfo);
+    public static String cleanSesameTreeByClick(String treeCode, String trashCampId, String trashCode) {
+        StringBuilder extInfo = new StringBuilder("{\"clickNum\":\"1\",\"treeCode\":\"");
+        extInfo.append(treeCode == null || treeCode.isEmpty() ? "ZHIMA_TREE" : treeCode).append('"');
+        if (trashCampId != null && !trashCampId.isEmpty() && trashCode != null && !trashCode.isEmpty()) {
+            extInfo.append(",\"trashCampId\":\"").append(trashCampId)
+                    .append("\",\"trashCode\": \"").append(trashCode).append('"');
+        }
+        extInfo.append('}');
+        return sesameTreeTrigger("ZHIMA_TREE_CLEAN_AND_PUSH", extInfo.toString());
     }
 
     /**

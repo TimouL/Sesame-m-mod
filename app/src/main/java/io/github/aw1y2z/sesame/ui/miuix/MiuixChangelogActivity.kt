@@ -80,6 +80,10 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1988" to listOf(
+        "修 6005 进度球一次都收不到的问题：之前读的 totalWaitProcessVO 字段真实回包里不存在，改读顶层 newProgressBallIds；领取体按 XR 改为空 ballIdList + hitExperiment + newProgressBallIds；任务列表请求体按 XR 改 chechan 全量字段、读 fulfillmentBehaviorToDoList",
+        "修芝麻树净化是死代码的问题：之前猜的 6 个键真实响应里都不存在，改读最后一棵树的 remainPurificationClickNum，循环净化、每轮带一个垃圾，任务做完再净化（之前先净化后做任务，顺序反了）"
+    ),
     "0.1987" to listOf(
         "临时调试入口：拿不到 ssoToken 时把登录回包结构打出来（不含 token 值），定位是接口报错还是字段名不对"
     ),
