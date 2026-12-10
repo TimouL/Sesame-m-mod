@@ -1,0 +1,86 @@
+name: Build Dev APK
+
+# 开发版构建发布：手动触发，在 Actions 页选分支（一般是 gametask-port）后点 Run。
+# 产物挂到浮动 Release 标签 dev 上，文件名固定，手机直链一直有效：
+#   https://github.com/TimouL/Sesame-m-mod/releases/download/dev/Sesame-M-Mod-Normal-arm64-v8a-dev.apk
+# 与 build-mod.yml 的区别：
+#   - 版本名带 -dev（如 0.1992-dev），与正式版号不混；
+#   - versionCode 取主线 merge-base 的 commit 数，不高于后续正式版，
+#     避免 dev 包 versionCode 太高、导致正式版装不上（VERSION_DOWNGRADE）；
+#   - 只发 dev 浮动标签，不占正式版号。
+# 提交和构建脱钩：push 不触发，手动点才构建。
+on:
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: '构建类型'
+        required: true
+        default: 'release'
+        type: choice
+        options:
+          - debug
+          - release
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Resolve dev version
+        id: resolve_version
+        run: |
+          # 主线基数：当前 HEAD 与主线 MIUIX-api102 的 merge-base 的 commit 数
+          BASE_COUNT="$(git rev-list --count "$(git merge-base HEAD origin/MIUIX-api102)")"
+          VERSION="0.${BASE_COUNT}-dev"
+          echo "BASE_COUNT=$BASE_COUNT" >> $GITHUB_OUTPUT
+          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+          echo "SHA=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
+          echo "version=${VERSION} base_count=${BASE_COUNT} sha=$(git rev-parse --short HEAD)"
+
+      # build.gradle 的 versionName 取 -P version，versionCode 可用 -P versionCode 覆盖
+      - name: Build ${{ inputs.build_type }} APK
+        run: ./gradlew assembleNormal${{ inputs.build_type == 'debug' && 'Debug' || 'Release' }} -P "version=${{ steps.resolve_version.outputs.VERSION }}" -P "versionCode=${{ steps.resolve_version.outputs.BASE_COUNT }}"
+
+      # release 包已用 debug 签名（build.gradle 里 signingConfig signingConfigs.debug），
+      # 与 debug 包同签名，可直接覆盖升级，不用临时密钥重签
+      - name: Collect APK with checksum
+        run: |
+          mkdir -p mod-apk
+          SRC_DIR="app/build/outputs/apk/normal/${{ inputs.build_type == 'debug' && 'debug' || 'release' }}"
+          # 文件名固定为 *-dev.apk，浮动 dev 标签的直链一直有效，不用每次换链接
+          cp "$SRC_DIR"/Sesame-M-Mod-Normal-*.apk mod-apk/Sesame-M-Mod-Normal-arm64-v8a-dev.apk
+          sha256sum mod-apk/Sesame-M-Mod-Normal-arm64-v8a-dev.apk > mod-apk/Sesame-M-Mod-Normal-arm64-v8a-dev.apk.sha256
+          ls -la mod-apk/
+
+      # 浮动 dev 标签：不存在就建，已存在就更新说明；--clobber 覆盖同名旧附件
+      - name: Publish APK to floating dev Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view dev >/dev/null 2>&1; then
+            gh release create dev --title "Dev build" --notes "开发版构建（手动触发）。"
+          fi
+          gh release upload dev mod-apk/Sesame-M-Mod-Normal-arm64-v8a-dev.apk mod-apk/Sesame-M-Mod-Normal-arm64-v8a-dev.apk.sha256 --clobber
+          gh release edit dev --title "Dev build" --notes "最新 dev 构建：${{ steps.resolve_version.outputs.VERSION }}（${{ github.ref_name }} @ ${{ steps.resolve_version.outputs.SHA }}，${{ inputs.build_type }}）。直链：https://github.com/${{ github.repository }}/releases/download/dev/Sesame-M-Mod-Normal-arm64-v8a-dev.apk"
+
+      - name: Upload APK artifacts (backup)
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sesame-M-Mod-dev-${{ steps.resolve_version.outputs.VERSION }}-${{ steps.resolve_version.outputs.SHA }}-${{ github.run_number }}
+          path: mod-apk/*
+          retention-days: 14

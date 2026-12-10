@@ -31,6 +31,13 @@ android {
     def gitCommitCountText = gitOutput(['rev-list', '--count', 'HEAD'])
     def gitCommitCount = (gitCommitCountText != null && gitCommitCountText.isInteger())
             ? gitCommitCountText.toInteger() : 1
+    // dev 构建可传 -PversionCode 覆盖 versionCode（默认仍用 commit 数）：
+    // dev 包的 versionCode 取主线 merge-base 的 commit 数，避免 dev 包的
+    // versionCode 高于后续主线正式版、导致正式版装不上（VERSION_DOWNGRADE）。
+    def versionCodeOverride = project.getProperties().get("versionCode")
+    if (versionCodeOverride != null && versionCodeOverride.toString().isInteger()) {
+        gitCommitCount = versionCodeOverride.toString().toInteger()
+    }
     // 浅克隆里 rev-list --count 只数到浅层边界（通常就是 1），versionCode 会退化成 1。
     // 明确告警：两个 versionCode 相同的包无法覆盖安装，比静默降级更难排查。
     if (gitCommitCount <= 1 && "true".equalsIgnoreCase(gitOutput(['rev-parse', '--is-shallow-repository']))) {
