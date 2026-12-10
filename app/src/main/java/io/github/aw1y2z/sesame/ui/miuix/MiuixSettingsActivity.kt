@@ -384,10 +384,31 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                 // 0.1844：所有卡片统一 58dp 高、内容垂直居中；标题行 24dp；摘要与标题行距 2dp；
                 // 开关视觉缩到 28×16dp（触摸区仍是 36dp）。
                 val groups = ModelGroup.values().filter { Model.getGroupModelConfig(it).isNotEmpty() }
+                // 2026-12-11：魔盒分组块占整行（同「启用模块」块）：魔盒单独成行、不配对；
+                // 其余分组仍两两配对，落单的补一个空位保持半宽；顺序与原来一致。
+                val groupRows = ArrayList<List<ModelGroup>>()
+                var pendingGroup: ModelGroup? = null
+                for (g in groups) {
+                    if (g == ModelGroup.MAGIC_BOX) {
+                        if (pendingGroup != null) {
+                            groupRows.add(listOf(pendingGroup))
+                            pendingGroup = null
+                        }
+                        groupRows.add(listOf(g))
+                    } else if (pendingGroup == null) {
+                        pendingGroup = g
+                    } else {
+                        groupRows.add(listOf(pendingGroup, g))
+                        pendingGroup = null
+                    }
+                }
+                if (pendingGroup != null) {
+                    groupRows.add(listOf(pendingGroup))
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    groups.chunked(2).forEach { pair ->
+                    groupRows.forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            pair.forEach { g ->
+                            row.forEach { g ->
                                 // 总开关搬到入口行：取组里各模块的 enable 字段（与页内最上面那行同一个字段），
                                 // 拨动只改它自己的值，绝不碰其它字段；单模块组一个开关。
                                 // PROTECT 例外：只放一个分组总开关（protectGroupEnable），不放两个模块开关；
@@ -428,7 +449,8 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                                     }
                                 )
                             }
-                            if (pair.size == 1) {
+                            // 魔盒行是整行，不补空位；普通落单行补空位保持半宽。
+                            if (row.size == 1 && row[0] != ModelGroup.MAGIC_BOX) {
                                 Spacer(Modifier.weight(1f))
                             }
                         }

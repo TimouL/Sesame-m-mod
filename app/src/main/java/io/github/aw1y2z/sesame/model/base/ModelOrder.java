@@ -20,7 +20,6 @@ import io.github.aw1y2z.sesame.model.task.antStall.AntStall;
 import io.github.aw1y2z.sesame.model.task.greenFinance.GreenFinance;
 import io.github.aw1y2z.sesame.model.task.goldenbeans.goldenbeans;
 import io.github.aw1y2z.sesame.model.task.magicbox.MagicBox;
-import io.github.aw1y2z.sesame.model.task.plantingFlowers.PlantingFlowers;
 import io.github.aw1y2z.sesame.model.task.protectEcology.ProtectEcology;
 import lombok.Getter;
 
@@ -46,7 +45,7 @@ public class ModelOrder {
         clazzList.add(goldenbeans.class);
         clazzList.add(MagicBox.class);
         clazzList.add(AnswerAI.class);
-        clazzList.add(PlantingFlowers.class);
+        // 2026-12-11：种花大作战已搬进魔盒（MagicBox 一级入口），不再单独注册。
 
         ExtensionsHandle.handleAlphaRequest("ModelOrder", "addExtensionsClass", clazzList);
     }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -36,6 +37,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -60,7 +62,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.aw1y2z.sesame.data.AccountSwitchConfig
 import io.github.aw1y2z.sesame.util.FileUtil
+import io.github.aw1y2z.sesame.util.GitHubLogUploader
 import io.github.aw1y2z.sesame.util.ToastUtil
 import io.github.aw1y2z.sesame.data.AppConfig
 import top.yukonga.miuix.kmp.basic.Icon
@@ -154,7 +158,7 @@ private data class RuntimeAnchors(
  * 读取运行日志全文,提取轮次锚点:
  * - 执行起点("[账号N]开始执行...")的时间戳;
  * - 模块加载起点("模块初始化开始")的时间戳。
- * 读取全文而非受 [MAX_LOG_ENTRIES]/[MAX_TAIL_BYTES] 约束的尾部片段,确保全天各轮次的
+ * 读取全文而非受日志条数设置/[MAX_TAIL_BYTES] 约束的尾部片段,确保全天各轮次的
  * 开始标记都能作为锚点,使森林/庄园/金豆/其他记录也能按统一执行周期正确划分轮次。
  */
 private fun readRuntimeAnchors(): RuntimeAnchors {
@@ -297,6 +301,9 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
     var accountOptions by remember { mutableStateOf<List<LogAccountOption>>(emptyList()) }
     var selectedAccountUid by remember { mutableStateOf<String?>(null) } // null = 全部
     var showAccountPicker by remember { mutableStateOf(false) }
+    // 上传 issue 图标（2026-12-11）：只有 token 有值才显示，点即走关于页同款上传全部日志。
+    val logUploadTokenSet = remember { AccountSwitchConfig.getGithubLogToken().isNotEmpty() }
+    var uploadingIssue by remember { mutableStateOf(false) }
     // 设置"日志查看方式切换"开启时,所有类目日志都按轮次聚合(每轮一格);
     // 轮次边界取自运行日志的"开始执行"时间(全局锚点),使森林/庄园/金豆/其他记录也按统一执行周期显示
     var viewMode by remember(logType) {
@@ -312,7 +319,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
     var revealBaseline by remember(logType) { mutableStateOf(-1) }
 
     // 全局轮次锚点:从运行日志全文提取"开始执行"(执行起点)与"模块初始化开始"(加载起点)
-    // 行的时间戳(升序)。读取全文(不受单页 500 条/尾部字节上限约束),确保全天各轮次的
+    // 行的时间戳(升序)。读取全文(不受日志条数设置/尾部字节上限约束),确保全天各轮次的
     // 开始标记都能作为锚点,使森林/庄园/金豆/其他记录也能按统一执行周期正确划分轮次。
     // 同上,读取全文也在 IO 线程进行;读完前用空锚点(各页退化为单轮显示)
     var runtimeAnchors by remember { mutableStateOf(RuntimeAnchors(emptyList(), emptyList())) }
@@ -439,6 +446,30 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
             LogTopBar(
                 title = logType.displayName,
                 actions = {
+                    // 上传 issue（2026-12-11）：标题后第一个图标，18dp 与标题字号同高；
+                    // 只有 token 有值才显示，点即走关于页同款上传全部日志。
+                    if (logUploadTokenSet) {
+                        IconButton(
+                            onClick = {
+                                if (uploadingIssue) return@IconButton
+                                uploadingIssue = true
+                                ToastUtil.show(context, "开始上传日志…")
+                                GitHubLogUploader.uploadAllLogs { _, message, _ ->
+                                    activity.runOnUiThread {
+                                        uploadingIssue = false
+                                        ToastUtil.show(context, message)
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudUpload,
+                                contentDescription = "上传日志到 issue",
+                                tint = MiuixTheme.colorScheme.onBackground,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     // 账号筛选：右上角下拉，点开选账号；默认当前账号（首帧初始化时确定）
                     Text(
                         text = (accountOptions.firstOrNull { it.uid == selectedAccountUid }?.displayName ?: "全部") + " ▾",
@@ -592,7 +623,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                 ) {
                     itemsIndexed(
                         displayList,
-                        // key 与内容解耦:按轮卡片若把 startLineNumber 纳入 key,500 条滑动窗口
+                        // key 与内容解耦:按轮卡片若把 startLineNumber 纳入 key,条数设置滑动窗口
                         // 丢弃旧条目时 key 会变化,锚点失效、卡片被重建,手动翻看时视图会自己跳
                         key = { _, item ->
                             when (item) {
@@ -927,8 +958,8 @@ fun LogTopBar(
 /** 日志查看时最多从文件尾部读取的字节数(避免大文件全量加载导致卡顿) */
 private const val MAX_TAIL_BYTES = 1024 * 1024L
 
-/** 日志查看时最多展示的条目数 */
-private const val MAX_LOG_ENTRIES = 500
+/** 日志窗口最多展示的条目数（2026-12-11）：设置页滑块 100-5000，默认 500。 */
+private fun maxLogEntries(): Int = (AppConfig.INSTANCE.logViewLines ?: 500).coerceIn(100, 5000)
 
 /**
  * 从文件尾部读取文本,最多 maxBytes 字节。
@@ -1070,6 +1101,7 @@ private class LogTailReader {
         if (text.isEmpty()) {
             return
         }
+        val maxEntries = maxLogEntries()
         val lines = text.split('\n')
         // 结尾的换行不构成一行,split 会多出一个空串,直接跳过
         val count = if (lines.last().isEmpty()) lines.size - 1 else lines.size
@@ -1093,7 +1125,7 @@ private class LogTailReader {
                 entries.addLast(LogEntry(lineNumber, null, null, line))
             }
             // 超出上限时丢弃最早的条目,保证内存占用可控
-            while (entries.size > MAX_LOG_ENTRIES) {
+            while (entries.size > maxEntries) {
                 entries.removeFirst()
             }
         }

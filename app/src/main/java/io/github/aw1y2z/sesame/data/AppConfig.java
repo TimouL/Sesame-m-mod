@@ -51,6 +51,8 @@ public class AppConfig {
     private Boolean enableViewErrorLog = true;
     private Boolean enableViewRuntimeLog = true;
     private Boolean logViewByRun = false;
+    /** 日志窗口显示条数（2026-12-11）：设置页滑块 100-5000，默认 500，步进 100。 */
+    private Integer logViewLines = 500;
     private Boolean batteryPerm = true;
 
     // 模块级开关：原先是按账号存在 BaseModel 里，现改为全局（注入进程与模块 App 共用同一份）
@@ -125,6 +127,14 @@ public class AppConfig {
 
     public void setLogViewByRun(Boolean value) {
         logViewByRun = value;
+    }
+
+    public Integer getLogViewLines() {
+        return logViewLines;
+    }
+
+    public void setLogViewLines(Integer value) {
+        logViewLines = value;
     }
 
     public Boolean getLanguageSimplifiedChinese() {

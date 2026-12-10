@@ -57,6 +57,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -115,6 +116,7 @@ import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
@@ -1735,6 +1737,23 @@ fun SettingsTab(activity: MiuixMainActivity) {
             activity.toggleHideIcon()
             iconHidden = activity.isIconHidden()
         }
+        // 日志窗口显示条数（2026-12-11）：100-5000，默认 500，步进 100；松手才落盘。
+        var logViewLines by remember { mutableFloatStateOf((AppConfig.INSTANCE.logViewLines ?: 500).coerceIn(100, 5000).toFloat()) }
+        SliderPreference(
+            title = "日志窗口显示条数",
+            summary = "日志页一次最多显示多少行",
+            value = logViewLines,
+            valueRange = 100f..5000f,
+            valueText = logViewLines.roundToInt().toString(),
+            steps = 48,
+            onValueChange = {
+                logViewLines = ((it / 100f).roundToInt() * 100).coerceIn(100, 5000).toFloat()
+            },
+            onValueChangeFinished = {
+                AppConfig.INSTANCE.logViewLines = logViewLines.roundToInt()
+                AppConfig.save()
+            }
+        )
         var logViewByRun by remember { mutableStateOf(AppConfig.INSTANCE.logViewByRun ?: false) }
         BooleanSwitch("日志查看方式切换", logViewByRun) {
             AppConfig.INSTANCE.logViewByRun = it

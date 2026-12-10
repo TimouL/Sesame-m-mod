@@ -32,6 +32,7 @@ import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter;
+import io.github.aw1y2z.sesame.model.task.plantingFlowers.PlantingFlowers;
 import io.github.aw1y2z.sesame.util.FileUtil;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
@@ -75,6 +76,14 @@ public class MagicBox extends ModelTask {
     private IntegerModelField sportsMaxTaskPerRun;
     private BooleanModelField sportsAutoSwitchRecord;
     private IntegerModelField sportsMaxForwardPerRun;
+    // 种花大作战（2026-12-11 从 OTHER 分组搬进魔盒）：字段本体在种花大作战二级页渲染
+    private BooleanModelField plantingFlowersPlay;
+    private BooleanModelField plantingFlowersShareEnable;
+    private StringModelField plantingFlowersManualToken;
+    private StringModelField plantingFlowersManualSecret;
+    private StringModelField plantingFlowersAssistListUrl;
+    private StringModelField plantingFlowersAssistPushUrl;
+    private StringModelField plantingFlowersRecordPushUrl;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
     private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
@@ -127,6 +136,16 @@ public class MagicBox extends ModelTask {
         modelFields.addField(sportsMaxTaskPerRun = new IntegerModelField("sportsMaxTaskPerRun", "体育游乐记 | 单轮最多完成任务数", 20, 1, 40).setDescription("一轮最多做 20 个任务"));
         modelFields.addField(sportsAutoSwitchRecord = new BooleanModelField("sportsAutoSwitchRecord", "体育游乐记 | 体力富余时自动换城市", true).setDescription("当前城市走完且体力有余时，换下一个城市继续"));
         modelFields.addField(sportsMaxForwardPerRun = new IntegerModelField("sportsMaxForwardPerRun", "体育游乐记 | 单轮前进次数上限", 200, 1, 2000).setDescription("一轮最多前进 200 次，每次耗 2000 体力"));
+        // 种花大作战（2026-12-11 从 OTHER 分组搬进魔盒）：总开关 plantingFlowersPlay 已搬到魔盒一级页的入口行上，
+        // 二级页内只留 6 个配置项，显示不再与 plantingFlowersPlay 挂钩（不 dependsOn），全部常显；
+        // 每个配置项带小字简要说明（description）；入口开关默认关
+        modelFields.addField(plantingFlowersPlay = new BooleanModelField("plantingFlowersPlay", "种花大作战", false).setDescription("种花大作战入口总开关：关掉后签到、做任务、浇水、收花豆都不跑"));
+        modelFields.addField(plantingFlowersShareEnable = new BooleanModelField("plantingFlowersShareEnable", "种花大作战 | 口令助力", false).setDescription("每天最多帮 3 个好友助力，需填口令池地址"));
+        modelFields.addField(plantingFlowersManualToken = new StringModelField("plantingFlowersManualToken", "种花大作战 | 手动Token(可选)", "").setDescription("动态登录失败时才用，留空就走授权码登录"));
+        modelFields.addField(plantingFlowersManualSecret = new StringModelField("plantingFlowersManualSecret", "种花大作战 | 手动助力口令(可选)", "").setDescription("填一个好友的助力口令，优先帮他"));
+        modelFields.addField(plantingFlowersAssistListUrl = new StringModelField("plantingFlowersAssistListUrl", "种花大作战 | 口令池-取列表URL", "").setDescription("口令池取好友列表的地址，留空不取"));
+        modelFields.addField(plantingFlowersAssistPushUrl = new StringModelField("plantingFlowersAssistPushUrl", "种花大作战 | 口令池-上传URL", "").setDescription("上传本账号口令到口令池的地址，留空不传"));
+        modelFields.addField(plantingFlowersRecordPushUrl = new StringModelField("plantingFlowersRecordPushUrl", "种花大作战 | 口令池-记录URL", "").setDescription("上报助力记录到口令池的地址，留空不上报"));
         return modelFields;
     }
 
@@ -140,6 +159,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("wanzhuanSignIn", "玩赚签到", "玩赚支付宝：每日签到领现金与抽卡"));
         units.add(new ExecUnit("wanzhuanTask", "玩赚任务", "玩赚支付宝：浏览任务报名与完成"));
         units.add(new ExecUnit("sportsPlay", "体育游乐记", "体育游乐记：前进刷城市进度、做任务领体力"));
+        units.add(new ExecUnit("plantingFlowersPlay", "种花大作战", "种花大作战：签到、做任务、浇水、收花豆"));
         return units;
     }
 
@@ -186,6 +206,12 @@ public class MagicBox extends ModelTask {
                 new SesameSports(sportsAutoSupplyPoints.getValue(), sportsAutoClaimTaskReward.getValue(),
                         sportsAutoDoTasks.getValue(), sportsMaxTaskPerRun.getValue(),
                         sportsAutoSwitchRecord.getValue(), sportsMaxForwardPerRun.getValue()).run();
+            }
+            if (plantingFlowersPlay.getValue() && ExecContext.isSelected("plantingFlowersPlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("种花大作战");
+                new PlantingFlowers(this, plantingFlowersShareEnable.getValue(), plantingFlowersManualToken.getValue(),
+                        plantingFlowersManualSecret.getValue(), plantingFlowersAssistListUrl.getValue(),
+                        plantingFlowersAssistPushUrl.getValue(), plantingFlowersRecordPushUrl.getValue()).run();
             }
         }
         catch (Throwable t) {

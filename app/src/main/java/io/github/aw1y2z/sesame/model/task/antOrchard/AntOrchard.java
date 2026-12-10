@@ -3385,31 +3385,47 @@ public class AntOrchard extends ModelTask {
             // 2026-12-11：轮首打一行原始设置 + 计划——汇总行的「配置」是封顶后的目标
             // （min(设置,204)），设 219 也显示 204，下次凭这行一眼区分“设置没存上”
             // 还是“存上了但 20 次收尾被堵”。
-            if (cfgTarget > 0) {
-                Log.record("农场施肥📋计划[设置" + cfgTarget + "次|批量上限" + spreadPlanBatchLimit
-                        + "|收尾" + (spreadPlanFinalStep == 0 ? "无" : spreadPlanFinalStep + "次") + "]");
-            }
+            // 轮首取数（2026-12-11）：开始行要报已施肥/需施肥/肥料/树等级，取数放方法作用域；
+            // 拉取失败时对应项显示未知、不拦轮；只有确实读到剩 0 次才跳过。
+            int planLeft = -1;
+            int planHappy = -1;
+            int planCost = -1;
             if (cfgTarget > 0) {
                 try {
                     JSONObject planIdx = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
                     if (MessageUtil.checkResultCode(TAG, planIdx)) {
                         JSONObject planInfo = planIdx.getJSONObject("farmMainAccountInfo");
-                        int planLeft = planInfo.getInt("wateringLeftTimes");
-                        int planHappy = Integer.parseInt(planInfo.getString("happyPoint"));
-                        int planCost = planInfo.getInt("wateringCost");
-                        if (planLeft <= 0) {
-                            Log.record("农场施肥⏭️剩0次跳过[已达上限]");
-                            return;
-                        }
-                        if (planHappy < planCost) {
-                            // 肥料不足不直接 return：只记标志，让循环走一遍、canSpreadManure
-                            // 拦下来，轮末“肥料不足提前结束”汇总才能正常打出来。
-                            logSpreadShortage(planHappy, planCost);
-                            spreadShortageThisRound = true;
-                        }
+                        planLeft = planInfo.getInt("wateringLeftTimes");
+                        planHappy = Integer.parseInt(planInfo.getString("happyPoint"));
+                        planCost = planInfo.getInt("wateringCost");
                     }
                 } catch (Throwable ignored) {
                     // 轮首拉取失败不拦轮
+                }
+                // 施肥开始行（2026-12-11，替换上版简版计划行）：目标是实际设置值；
+                // 已施肥 = 200 - 服务端剩余；本次需施肥 = 200 - 已施肥（上限 200，
+                // 最后靠 +5/+20 冲到 204/219）；完成目标：设置 200 → 204，
+                // 大于 200 → 219，其余按设置值；目标 219 才需要道具。
+                int usedToday = planLeft >= 0 ? MAIN_SPREAD_DAILY_LIMIT - planLeft : -1;
+                int needToday = planLeft >= 0 ? planLeft : -1;
+                int doneTarget = cfgTarget == MAIN_SPREAD_DAILY_LIMIT ? MAIN_SPREAD_BURST_LIMIT
+                        : (cfgTarget > MAIN_SPREAD_DAILY_LIMIT ? 219 : cfgTarget);
+                String treeLevel = (spreadLastStageLevel >= 0 && spreadLastStagePercent >= 0)
+                        ? spreadLastStageLevel + "级" + spreadLastStagePercent + "%" : "未知";
+                Log.record("农场施肥🌱开始[目标总次数" + cfgTarget + "次|已施肥" + (usedToday >= 0 ? usedToday + "次" : "未知")
+                        + "|本次需施肥" + (needToday >= 0 ? needToday + "次" : "未知")
+                        + "|肥料" + (planHappy >= 0 ? planHappy + "g" : "未知")
+                        + "|果树" + treeLevel
+                        + "|完成目标" + doneTarget + "次|" + (doneTarget == 219 ? "需要道具" : "不需要道具") + "]");
+                if (planLeft == 0) {
+                    Log.record("农场施肥⏭️剩0次跳过[已达上限]");
+                    return;
+                }
+                if (planHappy >= 0 && planCost >= 0 && planHappy < planCost) {
+                    // 肥料不足不直接 return：只记标志，让循环走一遍、canSpreadManure
+                    // 拦下来，轮末“肥料不足提前结束”汇总才能正常打出来。
+                    logSpreadShortage(planHappy, planCost);
+                    spreadShortageThisRound = true;
                 }
             }
             // 轮次上限兜底：每轮最多施肥一次，按「上限/批量步长 + 余量」估算并留足两场景的量
@@ -3488,7 +3504,7 @@ public class AntOrchard extends ModelTask {
                 if (spreadShortageThisRound) {
                     String remain = (spreadHappyPoint >= 0 && spreadWateringCost > 0)
                             ? "|剩余肥料" + spreadHappyPoint + "g/单次" + spreadWateringCost + "g" : "";
-                    Log.farm("农场施肥⏭️肥料不足提前结束[设置" + cfgSet + "|目标" + target + "|已施" + spreadUsedThisRound
+                    Log.farm("农场施肥⏭️肥料不足提前结束[配置" + cfgSet + "|已施" + spreadUsedThisRound
                             + "次" + usedGrams + "|" + use20 + remain + tree + "]");
                 } else {
                     // 剩 N 次：重拉 orchardIndex 取服务端 wateringLeftTimes（到 0 封顶）；
@@ -3505,7 +3521,7 @@ public class AntOrchard extends ModelTask {
                     if (leftTimes < 0) {
                         leftTimes = Math.max(0, target - spreadUsedThisRound);
                     }
-                    Log.farm("农场施肥✅本轮完成[设置" + cfgSet + "|目标" + target + "|实际" + spreadUsedThisRound
+                    Log.farm("农场施肥✅本轮完成[配置" + cfgSet + "|实际" + spreadUsedThisRound
                             + "次" + usedGrams + "|" + use20 + "|肥料充足" + tree + "|剩" + leftTimes + "次]");
                 }
             }
@@ -3898,13 +3914,14 @@ public class AntOrchard extends ModelTask {
             // 一轮 224 行刷屏）。只留轮末汇总与 20 次道具行。
             int newTotalValue = -1;
             int happyPoint = -1;
+            // 0.1953：20 倍本次用的 itemId，失败诊断行里带上（看是哪个道具被拒）。
+            // 2026-12-11：放方法作用域，轮末 20 次成功行也要用。
+            String itemIdForLog = "";
             if ("tb".equals(iface)) {
                 // 0.1912 P0-6：20 次时先走 Qa 兑换道具（XR [18] → Qa [101] → Ra [102]），
                 // 再用 wateringMtopWithItem(itemId) 一次浇 20 次；Qa 失败或响应无数据时
                 // 按 XR va 置 item20Disabled、改用普通批次（返回 INTERFACE_FAILED 换 ap 单次）。
                 String mtopResp;
-                // 0.1953：20 倍本次用的 itemId，失败诊断行里带上（看是哪个道具被拒）。
-                String itemIdForLog = "";
                 if (count == 20) {
                     String itemId = exchangeWateringTimes20();
                     if (itemId == null) {
@@ -4047,10 +4064,12 @@ public class AntOrchard extends ModelTask {
 
             // 0.1917 P0-10：XR Wa [30]——只在读到 totalValue 且 delta>=0 时更新统计
             // （h<0 时 XR 不调 Wa）；主场景才进统计，yeb 不进（XR 的 Ia 不走 Va/Wa/Xa）。
+            // 2026-12-11：delta 留给 tb 行用（本次成长值）。
+            int spreadDelta = -1;
             if (newTotalValue >= 0) {
-                int delta = newTotalValue - fertilizerProgress;
-                if (delta >= 0 && scene == PlantScene.main) {
-                    recordSpreadSample(iface, delta, count);
+                spreadDelta = newTotalValue - fertilizerProgress;
+                if (spreadDelta >= 0 && scene == PlantScene.main) {
+                    recordSpreadSample(iface, spreadDelta, count);
                 }
                 fertilizerProgress = newTotalValue;
                 // 0.1884：同步快照的 totalValue（ua 读的就是施肥后更新的 totalValue，XR va 行 642）。
@@ -4065,11 +4084,28 @@ public class AntOrchard extends ModelTask {
             String hpStr = hp >= 0 ? String.valueOf(hp) : "?";
             String tag = "tb".equals(iface) ? "T" : "A";
             // 0.1944：每批日志降级到 runtime.log（44 行/大轮 → 轮末汇总 1 行，见 orchardSpreadManure）。
+            // 2026-12-11：tb 每次施肥附类型（普通/一键5次/+20道具）与本次成长值；20 次成功另打道具行。
+            String typeLabel;
+            if (count == SPREAD_COUNT_20) {
+                typeLabel = "+20道具施肥";
+            } else if (count == BATCH_SPREAD_SIZE) {
+                typeLabel = "一键5次施肥";
+            } else if (count == 1) {
+                typeLabel = "普通施肥";
+            } else {
+                typeLabel = "一键" + count + "次施肥";
+            }
+            String growthLabel = "tb".equals(iface) && spreadDelta >= 0 ? "|成长+" + spreadDelta : "";
             if (spreadLastStageLevel >= 0 && spreadLastStagePercent >= 0 && newTotalValue >= 0) {
-                Log.record("芭芭农场💩" + tag + "施肥" + count + "次[" + spreadLastStageLevel + "级"
+                Log.record("芭芭农场💩" + tag + "施肥" + count + "次[" + ("tb".equals(iface) ? typeLabel + growthLabel + "|" : "")
+                        + spreadLastStageLevel + "级"
                         + spreadLastStagePercent + "%-" + newTotalValue + "]剩" + remaining + "次/" + hpStr + "g");
             } else {
                 Log.record("芭芭农场💩" + tag + "施肥" + count + "次[剩" + remaining + "次/" + hpStr + "g]");
+            }
+            if (count == SPREAD_COUNT_20 && !itemIdForLog.isEmpty()) {
+                Log.farm("农场施肥💩20次道具施肥[使用成功#itemId=" + itemIdForLog
+                        + (spreadDelta >= 0 ? "#成长+" + spreadDelta : "") + "]");
             }
             return SPREAD_OK;
         } catch (Throwable t) {

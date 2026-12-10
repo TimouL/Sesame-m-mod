@@ -371,6 +371,12 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf("sportsAutoSupplyPoints", "sportsAutoClaimTaskReward", "sportsAutoDoTasks", "sportsMaxTaskPerRun", "sportsAutoSwitchRecord", "sportsMaxForwardPerRun"),
         setOf("sportsPlay"),
         switchCode = "sportsPlay"
+    ),
+    MagicBoxSubpage(
+        "planting", "种花大作战", "签到 · 做任务 · 浇水 · 收花豆",
+        setOf("plantingFlowersShareEnable", "plantingFlowersManualToken", "plantingFlowersManualSecret", "plantingFlowersAssistListUrl", "plantingFlowersAssistPushUrl", "plantingFlowersRecordPushUrl"),
+        setOf("plantingFlowersPlay"),
+        switchCode = "plantingFlowersPlay"
     )
 )
 
