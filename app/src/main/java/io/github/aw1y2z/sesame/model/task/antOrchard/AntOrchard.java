@@ -170,7 +170,7 @@ public class AntOrchard extends ModelTask {
     /** 0.1981：本轮施肥计划——批量上限（正常批量浇到的已用上限）与收尾步。 */
     /** 批量上限：配置目标<200 时=目标；配置目标>=200 时=199（剩 1 次时收尾）。 */
     private static int spreadPlanBatchLimit = -1;
-    /** 收尾步：0=无收尾（目标<200，直接浇到目标）；5=一键 5 次（目标=200 或 201~204，得 204）；20=20 次道具（目标 205~219，得 219，失败回退 5 次得 204）。 */
+    /** 收尾步：0=无收尾（目标<200，直接浇到目标）；5=一键 5 次（目标=200，得 204）；20=20 次道具（目标>200，得 219，失败回退 5 次得 204）。 */
     private static int spreadPlanFinalStep = 0;
     /** 0.1944：乐园上轮任务数（查询行只在任务数变化时打，见 queryOptionalPlayPass）。 */
     private static int lastOrchardGameTaskCount = -1;
@@ -422,7 +422,7 @@ public class AntOrchard extends ModelTask {
                 .setDescription("只对勾选且服务端已下发的场景施肥"));
         modelFields.addField(orchardSpreadManureCount = new IntegerModelField("orchardSpreadManureCount", "农场施肥 | 每日次数", 3, 0, 219)
                 .setDependsOn("orchardSpreadManure")
-                .setDescription("目标次数（上限 219）：设 200 时实际到 204（先单次采样、再 5 次批量，剩 1 次仍浇 5 次）；设 201–204 时同样到 204（收尾一键 5 次，不试 20 倍）；设 205–219 时剩最后 1 次且肥料够 20 次的量会走 20 倍道具施肥（XR Qa 兑换 watering_times_20，一次浇 20 次）到 219；背包无道具或兑换失败时自动改回普通批次（199+5=204）。批量全自动，与「一键施肥5次」开关无关。"));
+                .setDescription("目标次数（上限 219）：设 200 时实际到 204（先单次采样、再 5 次批量，剩 1 次仍浇 5 次）；设大于 200 时剩最后 1 次且肥料够 20 次的量会走 20 倍道具施肥（XR Qa 兑换 watering_times_20，一次浇 20 次）到 219；背包无道具或兑换失败时自动改回普通批次（199+5=204）。批量全自动，与「一键施肥5次」开关无关。"));
         modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "活动肥料", true));
         modelFields.addField(activityFertilizerExpand = new BooleanModelField("activityFertilizerExpand", "丰收扩展", true));
         // 0.1909 单开关“自动种树”替代 orchardHarvest + orchardPlantNew（0.1908 删）。
@@ -3364,8 +3364,7 @@ public class AntOrchard extends ModelTask {
             spreadShortageThisRound = false;
             // 0.1981：轮首先算施肥计划（只由配置目标定）+ 拉一次服务端剩余次数与肥料。
             // 计划：目标<200 → 批量上限=目标、无收尾；目标=200 → 批量上限 199、收尾一键 5 次（得 204）；
-            // 目标 201~204 → 批量上限 199、收尾一键 5 次（得 204）；目标 205~219 → 批量上限 199、
-            // 收尾 20 次（得 219，失败回退 5 次得 204）。199 是分水岭：正常批量只浇到 199，
+            // 目标>200 → 批量上限 199、收尾 20 次（得 219，失败回退 5 次得 204）。199 是分水岭：正常批量只浇到 199，
             // 剩 1 次时才收尾；浇到 200（剩 0）就没法收尾了。
             // 剩 0 次时整轮跳过（不进循环）；肥料不足只记标志、进循环由 canSpreadManure
             // 拦下来，轮末“肥料不足提前结束”汇总才能正常打出来。拉取失败不拦轮
@@ -3375,18 +3374,16 @@ public class AntOrchard extends ModelTask {
             if (cfgTarget < MAIN_SPREAD_DAILY_LIMIT) {
                 spreadPlanBatchLimit = cfgTarget;
                 spreadPlanFinalStep = 0;
-            } else if (cfgTarget <= MAIN_SPREAD_BURST_LIMIT) { // 200~204
+            } else if (cfgTarget == MAIN_SPREAD_DAILY_LIMIT) { // =200
                 spreadPlanBatchLimit = MAIN_SPREAD_DAILY_LIMIT - 1; // 199
                 spreadPlanFinalStep = BATCH_SPREAD_SIZE; // 5
-            } else { // 205~219
+            } else { // >200
                 spreadPlanBatchLimit = MAIN_SPREAD_DAILY_LIMIT - 1; // 199
                 spreadPlanFinalStep = SPREAD_COUNT_20; // 20
             }
-            // 2026-12-11：轮首打一行原始设置 + 计划——汇总行的「配置」是封顶后的目标
-            // （min(设置,204)），设 219 也显示 204，下次凭这行一眼区分“设置没存上”
-            // 还是“存上了但 20 次收尾被堵”。
             // 轮首取数（2026-12-11）：开始行要报已施肥/需施肥/肥料/树等级，取数放方法作用域；
             // 拉取失败时对应项显示未知、不拦轮；只有确实读到剩 0 次才跳过。
+            // 开始行走农场日志（Log.farm）：之前用 Log.record 只进运行日志，农场日志里看不到。
             int planLeft = -1;
             int planHappy = -1;
             int planCost = -1;
@@ -3412,13 +3409,13 @@ public class AntOrchard extends ModelTask {
                         : (cfgTarget > MAIN_SPREAD_DAILY_LIMIT ? 219 : cfgTarget);
                 String treeLevel = (spreadLastStageLevel >= 0 && spreadLastStagePercent >= 0)
                         ? spreadLastStageLevel + "级" + spreadLastStagePercent + "%" : "未知";
-                Log.record("农场施肥🌱开始[目标总次数" + cfgTarget + "次|已施肥" + (usedToday >= 0 ? usedToday + "次" : "未知")
+                Log.farm("农场施肥🌱开始[目标总次数" + cfgTarget + "次|已施肥" + (usedToday >= 0 ? usedToday + "次" : "未知")
                         + "|本次需施肥" + (needToday >= 0 ? needToday + "次" : "未知")
                         + "|肥料" + (planHappy >= 0 ? planHappy + "g" : "未知")
                         + "|果树" + treeLevel
                         + "|完成目标" + doneTarget + "次|" + (doneTarget == 219 ? "需要道具" : "不需要道具") + "]");
                 if (planLeft == 0) {
-                    Log.record("农场施肥⏭️剩0次跳过[已达上限]");
+                    Log.farm("农场施肥⏭️剩0次跳过[已达上限]");
                     return;
                 }
                 if (planHappy >= 0 && planCost >= 0 && planHappy < planCost) {
@@ -3714,9 +3711,8 @@ public class AntOrchard extends ModelTask {
         if (probe) {
             return 1;
         }
-        // 0.1981：20 次只在收尾步就是 20 时才出（配置 205~219）。配置 201~204 的收尾是
-        // 一键 5 次，不试 20；配置=200 的收尾也是一键 5 次（Ua 要求配置>200，200 本来
-        // 就不命中，这里是双保险）。
+        // 0.1981：20 次只在收尾步就是 20 时才出（配置>200）。配置=200 的收尾是一键 5 次
+        // （Ua 要求配置>200，200 本来就不命中，这里是双保险）。
         if (spreadPlanFinalStep == SPREAD_COUNT_20
                 && spreadUaEligible(iface, leftTimes, count20, happyPoint, wateringCost)) {
             return SPREAD_COUNT_20;
