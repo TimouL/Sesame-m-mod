@@ -127,6 +127,8 @@ public class AntOrchard extends ModelTask {
         boolean item20Disabled;
         /** 近期单次增益环形缓冲，上限 5（XR Wa 的 Ma；均值即 Va 的 [26] 分数）。 */
         final ArrayDeque<Double> recentProgress = new ArrayDeque<>();
+        /** 连续低增益次数（2026-12-11：单次采样可能读数滞后一拍，连续 2 次才停用接口）。 */
+        int lowGainStreak;
     }
 
     private static final HashMap<String, SpreadIfaceStats> spreadStats = new HashMap<>();
@@ -420,7 +422,7 @@ public class AntOrchard extends ModelTask {
                 .setDescription("只对勾选且服务端已下发的场景施肥"));
         modelFields.addField(orchardSpreadManureCount = new IntegerModelField("orchardSpreadManureCount", "农场施肥 | 每日次数", 3, 0, 219)
                 .setDependsOn("orchardSpreadManure")
-                .setDescription("目标次数（上限 204）：设 200 时实际到 204（先单次采样、再 5 次批量，剩 1 次仍浇 5 次）；设 201–204 时剩最后 1 次且肥料够 20 次的量会走 20 倍道具施肥（XR Qa 兑换 watering_times_20，一次浇 20 次）到 219；背包无道具或兑换失败时自动改回普通批次（199+5=204）。批量全自动，与「一键施肥5次」开关无关。"));
+                .setDescription("目标次数（上限 219）：设 200 时实际到 204（先单次采样、再 5 次批量，剩 1 次仍浇 5 次）；设 201–204 时同样到 204（收尾一键 5 次，不试 20 倍）；设 205–219 时剩最后 1 次且肥料够 20 次的量会走 20 倍道具施肥（XR Qa 兑换 watering_times_20，一次浇 20 次）到 219；背包无道具或兑换失败时自动改回普通批次（199+5=204）。批量全自动，与「一键施肥5次」开关无关。"));
         modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "活动肥料", true));
         modelFields.addField(activityFertilizerExpand = new BooleanModelField("activityFertilizerExpand", "丰收扩展", true));
         // 0.1909 单开关“自动种树”替代 orchardHarvest + orchardPlantNew（0.1908 删）。
@@ -3380,6 +3382,13 @@ public class AntOrchard extends ModelTask {
                 spreadPlanBatchLimit = MAIN_SPREAD_DAILY_LIMIT - 1; // 199
                 spreadPlanFinalStep = SPREAD_COUNT_20; // 20
             }
+            // 2026-12-11：轮首打一行原始设置 + 计划——汇总行的「配置」是封顶后的目标
+            // （min(设置,204)），设 219 也显示 204，下次凭这行一眼区分“设置没存上”
+            // 还是“存上了但 20 次收尾被堵”。
+            if (cfgTarget > 0) {
+                Log.record("农场施肥📋计划[设置" + cfgTarget + "次|批量上限" + spreadPlanBatchLimit
+                        + "|收尾" + (spreadPlanFinalStep == 0 ? "无" : spreadPlanFinalStep + "次") + "]");
+            }
             if (cfgTarget > 0) {
                 try {
                     JSONObject planIdx = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
@@ -3465,6 +3474,10 @@ public class AntOrchard extends ModelTask {
             // 只在当轮施过肥或因肥料不足提前结束时打 1 行；没施肥的轮不打。
             if (spreadUsedThisRound > 0 || spreadShortageThisRound) {
                 int target = targetSpreadTimes();
+                // 2026-12-11：汇总行「配置」原来是封顶后的目标（min(设置,204)），设 219
+                // 也显示 204，误导排查。改成原始设置 + 封顶后目标两栏都打。
+                Integer cfgValue = orchardSpreadManureCount.getValue();
+                int cfgSet = cfgValue == null ? 0 : Math.max(cfgValue, 0);
                 String use20 = spreadUsed20ThisRound ? "20倍已用" : "20倍未用";
                 String tree = (spreadLastStageLevel >= 0 && spreadLastStagePercent >= 0)
                         ? "|树" + spreadLastStageLevel + "级" + spreadLastStagePercent + "%" : "";
@@ -3475,7 +3488,7 @@ public class AntOrchard extends ModelTask {
                 if (spreadShortageThisRound) {
                     String remain = (spreadHappyPoint >= 0 && spreadWateringCost > 0)
                             ? "|剩余肥料" + spreadHappyPoint + "g/单次" + spreadWateringCost + "g" : "";
-                    Log.farm("农场施肥⏭️肥料不足提前结束[配置" + target + "|已施" + spreadUsedThisRound
+                    Log.farm("农场施肥⏭️肥料不足提前结束[设置" + cfgSet + "|目标" + target + "|已施" + spreadUsedThisRound
                             + "次" + usedGrams + "|" + use20 + remain + tree + "]");
                 } else {
                     // 剩 N 次：重拉 orchardIndex 取服务端 wateringLeftTimes（到 0 封顶）；
@@ -3492,7 +3505,7 @@ public class AntOrchard extends ModelTask {
                     if (leftTimes < 0) {
                         leftTimes = Math.max(0, target - spreadUsedThisRound);
                     }
-                    Log.farm("农场施肥✅本轮完成[配置" + target + "|实际" + spreadUsedThisRound
+                    Log.farm("农场施肥✅本轮完成[设置" + cfgSet + "|目标" + target + "|实际" + spreadUsedThisRound
                             + "次" + usedGrams + "|" + use20 + "|肥料充足" + tree + "|剩" + leftTimes + "次]");
                 }
             }
@@ -3641,8 +3654,10 @@ public class AntOrchard extends ModelTask {
 
     /**
      * 0.1917 P0-10：XR Wa [30] 统计更新（只由主场景成功施肥调，yeb 不进统计）。
-     * sampleCount++；增量/count<=1 → 该接口 disabled=true（会话级内存，不写
-     * TaskRecord——XR 的写盘分支是死代码，见 spec-0.1917 §1.8）；否则推入
+     * sampleCount++；连续 2 次增量/count<=1 → 该接口 disabled=true（会话级内存，不写
+     * TaskRecord——XR 的写盘分支是死代码，见 spec-0.1917 §1.8）；单次低增益只记警告
+     * 不停用（2026-12-11 实测：tb 探针 totalValue 只 +1，紧接着的 5 次批每次都正常
+     * +30，单次采样撞上读数滞后就误杀了 tb，而 20 次只有 tb 能出）；否则推入
      * recentProgress（上限 5，超了 shift），totalProgress/totalManure 累加，
      * 是当前 _choice 则 hold++。delta<0 时调用方不调（XR va：h<0 不调 Wa）。
      * 日志：XR 的 '单次肥料增益≤1，今日停用该接口' 在 XR 里永不打印（死分支），
@@ -3652,10 +3667,16 @@ public class AntOrchard extends ModelTask {
         SpreadIfaceStats st = spreadStatsFor(iface);
         st.sampleCount++;
         if (count <= 0 || (double) delta / count <= SPREAD_LOW_GAIN) {
-            st.disabled = true;
-            Log.record("农场施肥⏭️单次肥料增益≤1，停用" + iface + "接口");
+            st.lowGainStreak++;
+            if (st.lowGainStreak < 2) {
+                Log.record("农场施肥⏭️单次肥料增益≤1[第1次，暂不停用" + iface + "接口]");
+            } else {
+                st.disabled = true;
+                Log.record("农场施肥⏭️单次肥料增益≤1，停用" + iface + "接口");
+            }
             return;
         }
+        st.lowGainStreak = 0;
         st.recentProgress.addLast((double) delta / count);
         while (st.recentProgress.size() > SPREAD_RECENT_MAX) {
             st.recentProgress.removeFirst();
