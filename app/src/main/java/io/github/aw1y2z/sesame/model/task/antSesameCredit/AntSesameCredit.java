@@ -916,6 +916,25 @@ public class AntSesameCredit extends ModelTask {
                     Log.other("芝麻粒乐游记⏭️前进返回异常");
                     break;
                 }
+                // P0-1：MtopCaller 返回的是 mtop 信封原文，playingId 等业务字段在 data 里；
+                // XR 的 Mtop.requestData 直接返回 data 对象（乐游记.js [17] 读顶层 playingId）。
+                // Sesame-F 的 MtopSender 也是先取 data 再给调用方。这里先解一层信封，
+                // 后面 logTravelogueProgress / doTravelogueBrowseTask 都按 data 对象读。
+                // data 可能是对象也可能是 JSON 串，两头都试；没有 data 时按顶层读（兼容）。
+                JSONObject forwardData = forwardJo.optJSONObject("data");
+                if (forwardData == null) {
+                    String dataStr = forwardJo.optString("data", "");
+                    if (!dataStr.isEmpty()) {
+                        try {
+                            forwardData = new JSONObject(dataStr);
+                        } catch (Throwable ignored) {
+                            forwardData = null;
+                        }
+                    }
+                }
+                if (forwardData != null) {
+                    forwardJo = forwardData;
+                }
                 if (!forwardJo.has("playingId")) {
                     Log.other("芝麻粒乐游记⏭️前进未返回playingId");
                     break;

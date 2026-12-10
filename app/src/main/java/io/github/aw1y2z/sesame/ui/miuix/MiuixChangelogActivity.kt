@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1984" to listOf(
+        "修乐游记一次都没跑通过的问题：前进接口的回包是 mtop 信封，playingId 在 data 里，之前只查顶层、每次首轮就退出；现在先解一层信封再往下走（对照 XR 乐游记.js 与 Sesame-F 的做法）"
+    ),
     "0.1983" to listOf(
         "农场 mtop 调用按 XR 对齐 ttid：查背包、兑换道具、浇水、种下这 6 处带上 XR 的 ttid 值（原来是空的，20 次道具浇水拿不到果树阶段信息可能就是这个原因）；收获查地址那处 XR 本来就不带，保持空",
         "自动种树说明补一句：种哪档看自动换种——开种 30 档（淘宝芭芭农场才有），关种 20 档（支付宝芭芭农场）"
