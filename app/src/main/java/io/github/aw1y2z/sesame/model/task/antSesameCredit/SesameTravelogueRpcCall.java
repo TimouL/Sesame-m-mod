@@ -181,7 +181,43 @@ public class SesameTravelogueRpcCall {
             }
             String ssoToken = parseSsoToken(authResp);
             if (ssoToken == null || ssoToken.isEmpty()) {
-                return "乐游记城市列表调试：登录未返回 ssoToken";
+                // 诊断：只记回包结构（顶层键、retCode、data 有无与键），不记 token 值。
+                StringBuilder diag = new StringBuilder("乐游记城市列表调试：登录未返回 ssoToken | 回包结构：");
+                try {
+                    JSONObject jo = new JSONObject(authResp);
+                    diag.append("顶层键[");
+                    java.util.Iterator<String> keys = jo.keys();
+                    boolean first = true;
+                    while (keys.hasNext()) {
+                        if (!first) {
+                            diag.append(",");
+                        }
+                        first = false;
+                        diag.append(keys.next());
+                    }
+                    diag.append("] retCode=").append(jo.optString("retCode", jo.optString("ret", "")))
+                            .append(" success=").append(jo.opt("success"));
+                    JSONObject data = jo.optJSONObject("data");
+                    if (data == null) {
+                        String dataStr = jo.optString("data", "");
+                        diag.append(" data=").append(dataStr.isEmpty() ? "无" : "字符串" + dataStr.length() + "字符");
+                    } else {
+                        diag.append(" data键[");
+                        java.util.Iterator<String> dkeys = data.keys();
+                        first = true;
+                        while (dkeys.hasNext()) {
+                            if (!first) {
+                                diag.append(",");
+                            }
+                            first = false;
+                            diag.append(dkeys.next());
+                        }
+                        diag.append("]");
+                    }
+                } catch (Throwable t) {
+                    diag.append("解析失败，长度=").append(authResp.length());
+                }
+                return diag.toString();
             }
             String awardResp = queryAward(ssoToken);
             if (awardResp == null || awardResp.isEmpty()) {
