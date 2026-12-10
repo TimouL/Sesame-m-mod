@@ -60,7 +60,7 @@ import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
  *     <li>haligame：{@code get_openid.php} 换 {@code open_id} → {@code user_action_submit.php}</li>
  *     <li>dianwanshidai（你是真厉害等 12 款）：{@code user/login} 换 {@code openid} → {@code ZfbSop/behavior}；
  *         登录包体为事件体（不带 authCode），提交时每次新取 authCode（0.1854②，按 XR）</li>
- *     <li>yyxxgame：无需登录，直接带支付宝 UID 上报，{@code sign=md5(参数串+"undefined")}</li>
+ *     <li>yyxxgame：无需登录，直接带支付宝 UID 上报；上报体只有 5 字段，无 sign、无 time（XR [341]）</li>
  *     <li>nebula737（一步两步）：{@code account/user/detail} 登录 → {@code behavior/report}，
  *         两者都要求 {@code md5(按 key 排序的 urlencode 参数串 + "&" + appKey)}</li>
  *     <li>cpchxapi（全民打螺丝等 4 款）：{@code auth/login-ali} 换 JWT → {@code analytics/ali-report}，
@@ -1967,7 +1967,8 @@ public final class MiniGameVendorReporter {
         String submitUrl = tableUrl(appId, "submit", 0, "https://zf.haligame.com/ajax/user_action_submit.php");
         Map<String, String> formHeaders = new LinkedHashMap<>(headers);
         formHeaders.put("content-type", "application/x-www-form-urlencoded");
-        String resp = post(submitUrl, haligameSubmitBody(action, meta.channel, session.openId, false), formHeaders);
+        // XR [285]：上报头是表单编码，体也按表单序列化（mod 曾发 JSON 体却配表单头）。
+        String resp = post(submitUrl, haligameSubmitBody(action, meta.channel, session.openId, true), formHeaders);
         // 成功格式 {"code":"10000","msg":"Success"}（code 是字符串）
         boolean ok = resp.contains("\"code\":\"10000\"");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
@@ -5011,7 +5012,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         return "200".equals(findString(resp, "code"));
     }
 
-    /** yyxxgame：无登录，直接带支付宝 UID + md5 签名上报。域名按表 param[reportHost] 取
+    /** yyxxgame：无登录，直接带支付宝 UID 上报（XR [341]，5 字段，无 sign、无 time）。域名按表 param[reportHost] 取
      *  （源星战域实测走 yxdasapi.yxzygame.com，与 yyxxgame 同模板仅换域名），缺省回落 fumodasapi。 */
     private static Session loginYyxx(Meta meta, String appId, String action,
                                     Map<String, String> headers) {
@@ -5034,14 +5035,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#user_id=" + userId
                 + "（len=" + userId.length() + "），oid=" + meta.oid + "，gcid=" + meta.gcid
                 + "，channel=" + meta.channel);
-        long time = System.currentTimeMillis();
-        String signSrc = "action_code=" + action
-                + "&action_finish_channel=" + meta.channel
-                + "&gcid=" + meta.gcid
-                + "&oid=" + meta.oid
-                + "&user_id=" + userId
-                + "&time=" + time
-                + "undefined";
+        // XR [341]：上报体只有 5 个字段（user_id、action_code、action_finish_channel、oid、gcid），
+        // 无 sign、无 time、无时间戳。mod 曾自加 sign=md5(串+"undefined") 与 time 字段，已删。
         // 服务端只按表单字段解析：发 JSON 会 400 field "user_id" is not set
         // （见 11-12 19:37 实测，JSON 提交两条全部失败，form 表单全部成功）
         Map<String, String> fields = new LinkedHashMap<>();
@@ -5050,8 +5045,6 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         fields.put("action_finish_channel", meta.channel);
         fields.put("oid", meta.oid);
         fields.put("gcid", meta.gcid);
-        fields.put("sign", md5(signSrc));
-        fields.put("time", String.valueOf(time));
         // 同族换域名（yxzygame 与 yyxxgame 同模板），差异走表 param，不硬编码
         String host = MiniGameTaskTable.param(appId, "reportHost");
         if (host.isEmpty()) {
@@ -5172,7 +5165,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                         "https://cpchxapi.dianwanshidai.com/app-api/game/auth/login-ali"),
                 cpchxLoginBody(appId, authCode), jsonHeaders);
         String token = findString(loginResp, "token");
-        if (token.isEmpty()) {
+        // XR [223]：String(code) === '0' 才取 token（isCodeZero 认数字 0 与字符串 "0"）。
+        if (token.isEmpty() || !isCodeZero(loginResp)) {
             Log.i("游戏任务⏭️[" + meta.name + "]#cpchx 未取到 token，响应=" + loginResp);
             return null;
         }
@@ -5805,8 +5799,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         JSONObject login = new JSONObject();
         login.put("authCode", authCode);
         String loginResp = post(base + "/openid", login.toString(), jsonHeaders);
+        // XR [265]：status === 1 才取 data，否则返回 null。
         String openId = findString(loginResp, "data");
-        if (openId.isEmpty()) {
+        if (!"1".equals(findString(loginResp, "status")) || openId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#dianli100 未取到 openid，响应=" + loginResp);
             return null;
         }
@@ -5963,17 +5958,15 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         login.put("code", authCode);
         String loginResp = post(tableUrl(appId, "login", 0,
                 "https://api.flysheeep.com/api/tapaway/get_ali_token"), login.toString(), jsonHeaders);
-        String token = findString(loginResp, "access_token", "token");
+        // XR [256]：String(code) === '200' 才取 data.open_id；XR 不取 token/user_id。
+        // isCode200 认数字 200 与字符串 "200"。
         String openId = findString(loginResp, "open_id", "openId");
-        String userId = findString(loginResp, "user_id", "userId");
-        if (token.isEmpty() || openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#flysheeep 登录未取到 token/openid，响应=" + loginResp);
+        if (!isCode200(loginResp) || openId.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#flysheeep 登录未取到 openid，响应=" + loginResp);
             return null;
         }
         Session session = new Session();
-        session.token = token;
         session.openId = openId;
-        session.userId = userId;
         return session;
     }
 
@@ -5986,10 +5979,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         report.put("openid", session.openId);
         report.put("action_code", action);
         report.put("action_finish_channel", meta.channel);
-        if (!session.userId.isEmpty()) {
-            report.put("user_id", session.userId);
-        }
-        report.put("token", session.token);
+        // XR [257]：上报体只有 appid/openid/action_code/action_finish_channel/biz_no，
+        // 无 token、无 user_id。biz_no = openid_动作码_当前毫秒。
         report.put("biz_no", session.openId + "_" + action + "_" + System.currentTimeMillis());
         String resp = post(tableUrl(appId, "submit", 0,
                 "https://api.flysheeep.com/api/ali/ali_submit_v3"), report.toString(), jsonHeaders);
@@ -6020,6 +6011,10 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 (RANDOM.nextLong() & Long.MAX_VALUE) % 10000000000L, System.currentTimeMillis());
         // 设备/渠道基础字段（initDevices / login / push 共用）
         Map<String, String> base2 = tomatoBase2(appId, uuid, gid);
+        // XR [133] 段头：{accept-charset: UTF-8, version: v3}，登录与上报两路都带。
+        Map<String, String> tomatoHeaders = new LinkedHashMap<>(headers);
+        tomatoHeaders.put("accept-charset", "UTF-8");
+        tomatoHeaders.put("version", "v3");
         // 1) initDevices
         Map<String, String> initParams = new LinkedHashMap<>(base2);
         initParams.put("afContent", "");
@@ -6027,7 +6022,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         initParams.put("extension", new JSONObject()
                 .put("miniprogram", new JSONObject().put("zfb_uid", uuid)).toString());
         initParams.put("sign", tomatoSign(initParams, secret));
-        String initResp = postForm(initUrl, initParams, headers);
+        String initResp = postForm(initUrl, initParams, tomatoHeaders);
         if (!initResp.contains("\"code\":\"1\"")) {
             Log.i("游戏任务⏭️[" + meta.name + "]#tomato initDevices 失败，响应=" + initResp);
             return null;
@@ -6043,7 +6038,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 .put("code", authCode).toString());
         loginParams.put("method", "");
         loginParams.put("sign", tomatoSign(loginParams, secret));
-        String loginResp = postForm(base + "/merge/v3/login/inland/zfbMiniGame", loginParams, headers);
+        String loginResp = postForm(base + "/merge/v3/login/inland/zfbMiniGame", loginParams, tomatoHeaders);
         String channelUserId = findString(loginResp, "channelUserId");
         if (channelUserId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#tomato 登录未取到 channelUserId，响应=" + loginResp);
@@ -6065,10 +6060,11 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         // 登录时生成的 uuid/gid 要和 initDevices/login 用同一套，push 才能认
         Map<String, String> base2 = tomatoBase2(appId, session.extra("uuid"), session.extra("gid"));
         // 3) event/push（JSON 请求体；pushParams 是 JSON 字符串，openId=channelUserId）
+        // XR [141]：isCustom=false（mod 曾写 true；反汇编 63: push_0 + 64: lnot）。
         String pushParams = new JSONObject()
                 .put("eventId", action)
                 .put("eventFinishChannel", meta.channel)
-                .put("isCustom", true)
+                .put("isCustom", false)
                 .put("eventFinishDate", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
                         .format(new Date()))
                 .put("openId", session.openId)
@@ -6084,6 +6080,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         push.put("sign", tomatoSign(pushSign, secret));
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
+        // XR [133] 段头：accept-charset + version=v3。
+        jsonHeaders.put("accept-charset", "UTF-8");
+        jsonHeaders.put("version", "v3");
         String resp = post(pushUrl, push.toString(), jsonHeaders);
         // 成功格式 {"code":"1","msg":"成功","data":null}（code 是字符串）
         boolean ok = resp.contains("\"code\":\"1\"");
