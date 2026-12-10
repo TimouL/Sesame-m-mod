@@ -1,8 +1,10 @@
 name: Build Dev APK
 
 # 开发版构建发布：推到 gametask-port 自动构建，也可手动触发。
-# 产物挂到浮动 Release 标签 dev 上，文件名固定，手机直链一直有效：
-#   https://github.com/TimouL/Sesame-m-mod/releases/download/dev/Sesame-M-Mod-Normal-arm64-v8a-dev.apk
+# 产物挂到浮动 Release 标签 dev 上，文件名带当次构建的 md5（如
+# Sesame-M-Mod-Normal-arm64-v8a-dev-<md5>.apk），每次构建文件名都不同，
+# 直链随构建变，最新直链见 dev Release 说明（每次发布都会更新）：
+#   https://github.com/TimouL/Sesame-m-mod/releases/tag/dev
 # 与 build-mod.yml 的区别：
 #   - 版本名带 -dev（如 0.1992-dev），与正式版号不混；
 #   - versionCode 取主线 merge-base 的 commit 数，不高于后续正式版，
@@ -62,12 +64,18 @@ jobs:
       # release 包已用 debug 签名（build.gradle 里 signingConfig signingConfigs.debug），
       # 与 debug 包同签名，可直接覆盖升级，不用临时密钥重签
       - name: Collect APK with checksum
+        id: collect_apk
         run: |
           mkdir -p mod-apk
           SRC_DIR="app/build/outputs/apk/normal/${{ inputs.build_type == 'debug' && 'debug' || 'release' }}"
-          # 文件名固定为 *-dev.apk，浮动 dev 标签的直链一直有效，不用每次换链接
+          # 文件名带当次构建的 md5：每次构建都不同，凭文件名就能分清是哪一版，也能直接验完整性
           cp "$SRC_DIR"/Sesame-M-Mod-Normal-*.apk mod-apk/Sesame-M-Mod-Normal-arm64-v8a-dev.apk
-          sha256sum mod-apk/Sesame-M-Mod-Normal-arm64-v8a-dev.apk > mod-apk/Sesame-M-Mod-Normal-arm64-v8a-dev.apk.sha256
+          MD5="$(md5sum mod-apk/Sesame-M-Mod-Normal-arm64-v8a-dev.apk | cut -d' ' -f1)"
+          APK_NAME="Sesame-M-Mod-Normal-arm64-v8a-dev-${MD5}.apk"
+          mv mod-apk/Sesame-M-Mod-Normal-arm64-v8a-dev.apk "mod-apk/${APK_NAME}"
+          sha256sum "mod-apk/${APK_NAME}" > "mod-apk/${APK_NAME}.sha256"
+          echo "APK_NAME=${APK_NAME}" >> $GITHUB_OUTPUT
+          echo "MD5=${MD5}" >> $GITHUB_OUTPUT
           ls -la mod-apk/
 
       # 浮动 dev 标签：不存在就建，已存在就更新说明；--clobber 覆盖同名旧附件
@@ -78,8 +86,15 @@ jobs:
           if ! gh release view dev >/dev/null 2>&1; then
             gh release create dev --title "Dev build" --notes "开发版构建（手动触发）。"
           fi
-          gh release upload dev mod-apk/Sesame-M-Mod-Normal-arm64-v8a-dev.apk mod-apk/Sesame-M-Mod-Normal-arm64-v8a-dev.apk.sha256 --clobber
-          gh release edit dev --title "Dev build" --notes "最新 dev 构建：${{ steps.resolve_version.outputs.VERSION }}（${{ github.ref_name }} @ ${{ steps.resolve_version.outputs.SHA }}，${{ inputs.build_type }}）。直链：https://github.com/${{ github.repository }}/releases/download/dev/Sesame-M-Mod-Normal-arm64-v8a-dev.apk"
+          # 文件名带 md5，每构建都不同，先删掉上一构建的旧 dev 包（只留最新一个）
+          for asset in $(gh release view dev --json assets --jq '.assets[].name' | grep '^Sesame-M-Mod-Normal-arm64-v8a-dev.*\.apk$' || true); do
+            gh release delete-asset dev "$asset" --yes || true
+          done
+          for asset in $(gh release view dev --json assets --jq '.assets[].name' | grep '^Sesame-M-Mod-Normal-arm64-v8a-dev.*\.apk\.sha256$' || true); do
+            gh release delete-asset dev "$asset" --yes || true
+          done
+          gh release upload dev "mod-apk/${{ steps.collect_apk.outputs.APK_NAME }}" "mod-apk/${{ steps.collect_apk.outputs.APK_NAME }}.sha256" --clobber
+          gh release edit dev --title "Dev build" --notes "最新 dev 构建：${{ steps.resolve_version.outputs.VERSION }}（${{ github.ref_name }} @ ${{ steps.resolve_version.outputs.SHA }}，${{ inputs.build_type }}）。md5：${{ steps.collect_apk.outputs.MD5 }}。直链：https://github.com/${{ github.repository }}/releases/download/dev/${{ steps.collect_apk.outputs.APK_NAME }}"
 
       - name: Upload APK artifacts (backup)
         uses: actions/upload-artifact@v4
