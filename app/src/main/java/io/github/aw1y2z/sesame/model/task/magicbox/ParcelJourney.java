@@ -9,7 +9,6 @@ import java.util.Set;
 
 import io.github.aw1y2z.sesame.data.RuntimeInfo;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
-import io.github.aw1y2z.sesame.model.task.antMember.AntMemberRpcCall;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.TimeUtil;
@@ -37,31 +36,29 @@ import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
  *    掷出的碎片与裹力橙进入 parcelMap，棋局结束后再一键领取一次。
  * <p>
  * 与 F 的差别（只改适配层，不改逻辑）：
- * - promoprod 的 listQuery 复用 mod 已有的 {@code AntMemberRpcCall.queryOrdinaryTask()}
- *  （与 F 的 listQuery 同接口、同一套 taskCenInfo，福利加已证实可用），不抄 F 的串；
- * - promoprod 的 trigger 按 F 的体直接拼请求（含 retryFlag:"true"，mod 的
- *  sendtrigger / signuptrigger 没有这一项），taskCenInfo 用 mod 已有的普通任务那处值；
  * - 日志改走 {@code Log.magicBox}（魔盒日志），不再写运行日志/其他日志；
- * - F 的 {@code Log.n(x)}（仅 Integer 转字符串）在 mod 里不存在，直接用 int 拼接。
+ * - F 的 {@code Log.n(x)}（仅 Integer 转字符串）在 mod 里不存在，直接用 int 拼接；
+ * - {@code UserIdMap.getCurrentUid()} 是 Lombok 生成、本地 javac 看不见，改用
+ *   {@code ApplicationHook.getUserId()}（真实方法）。
+ * 其余全部原样，包括 taskCenInfo——照 F 的值用，不换福利加那处。
  */
 public class ParcelJourney {
 
     private static final String TAG = "ParcelJourney";
 
+    /** 抓包得到的任务中心串（listQuery / trigger 都要求带），按用户维度固定——照 F 原样用，不换。 */
+    private static final String TASK_CEN_INFO = "MZVPQ0DScvD6NjaPJzk8iE31OtnKddQY";
+
     private static final String RPC_RECEIVE_ALL = "alipay.mobile.logisticsinteraction.game.parcelMap.receiveAllRewards";
     private static final String RPC_QUERY_TASK_REWARDS = "alipay.mobile.logisticsinteraction.game.parcelMap.queryTaskRewards";
     private static final String RPC_QUERY_POINT_ACCOUNT = "alipay.mobile.logisticsinteraction.account.queryPointAccount";
+    private static final String RPC_LIST = "alipay.promoprod.task.listQuery";
+    private static final String RPC_TRIGGER = "alipay.promoprod.applet.trigger";
     private static final String RPC_BOARD_LIST = "alipay.mobile.logisticsinteraction.game.board.list";
     private static final String RPC_BOARD_QUERY_LATEST = "alipay.mobile.logisticsinteraction.game.board.queryLatest";
     private static final String RPC_BOARD_SIGNUP = "alipay.mobile.logisticsinteraction.game.board.signup";
     private static final String RPC_BOARD_ROLL = "alipay.mobile.logisticsinteraction.game.board.roll";
     private static final String RPC_BOARD_GRANT = "alipay.mobile.logisticsinteraction.game.board.grant";
-    private static final String RPC_PROMO_TRIGGER = "alipay.promoprod.applet.trigger";
-
-    /** promoprod 发奖/报名用的 taskCenInfo：复用 mod 已有的普通任务那处值
-     *（与 AntMemberRpcCall.queryOrdinaryTask / sendtrigger / signuptrigger 同值，
-     * 福利加已证实可用）。F 裹粒橙用的是一处不同的值，mod 里没有，不直接抄 F 的串。 */
-    private static final String PROMO_TASK_CEN_INFO = "MZVPQ0DScvD6NjaPJzk8iNRgSSvWpCuA";
 
     private static final String FLAG_DONE = "ParcelJourney::done";
 
@@ -409,9 +406,7 @@ public class ParcelJourney {
     // ------------------------------------------------------------ 攒芝麻粒任务
 
     private boolean doPromoTasks() {
-        // promoprod 列表复用 mod 已有的 AntMemberRpcCall.queryOrdinaryTask()
-        //（与 F 的 listQuery 同接口、同一套 taskCenInfo，福利加已证实可用），不抄 F 的串。
-        JSONObject response = parseRpc(AntMemberRpcCall.queryOrdinaryTask());
+        JSONObject response = rpc(RPC_LIST, json("consultAccessFlag", true, "taskCenInfo", TASK_CEN_INFO));
         if (response == null || !response.optBoolean("success")) {
             Log.magicBox("包裹游历📦[攒芝麻粒]任务列表查询失败");
             return false;
@@ -492,12 +487,8 @@ public class ParcelJourney {
     }
 
     private boolean trigger(String appletId, String stageCode) {
-        // 原样照 F：发奖/报名都带 retryFlag:"true"（字符串），mod 的 sendtrigger /
-        // signuptrigger 没有这一项，裹粒橙这里不复用它们，直接按 F 的体拼请求；
-        // taskCenInfo 用 mod 已有的普通任务那处值，不抄 F 的串。
-        JSONObject response = rpc(RPC_PROMO_TRIGGER,
-                json("appletId", appletId, "retryFlag", "true", "stageCode", stageCode,
-                        "taskCenInfo", PROMO_TASK_CEN_INFO));
+        JSONObject payload = json("appletId", appletId, "retryFlag", "true", "stageCode", stageCode, "taskCenInfo", TASK_CEN_INFO);
+        JSONObject response = rpc(RPC_TRIGGER, payload);
         if (response == null) {
             return false;
         }
@@ -604,7 +595,7 @@ public class ParcelJourney {
         }
     }
 
-    /** 把 AntMemberRpcCall 返回的字符串解析成 JSONObject；解析失败返回 null。 */
+    /** 把 RPC 返回的字符串解析成 JSONObject；解析失败返回 null。 */
     private static JSONObject parseRpc(String raw) {
         if (raw == null || raw.isEmpty()) {
             return null;
