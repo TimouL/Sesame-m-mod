@@ -194,10 +194,14 @@ fun AboutScreen(activity: MiuixAboutActivity) {
                                 TextButton(text = "取消", onClick = { showTokenDialog = false })
                                 Spacer(Modifier.width(8.dp))
                                 TextButton(text = "保存", onClick = {
-                                    AccountSwitchConfig.setGithubLogToken(tokenText.trim())
-                                    tokenSet = tokenText.trim().isNotEmpty()
-                                    showTokenDialog = false
-                                    ToastUtil.show(activity, "GitHub Token 已保存")
+                                    // 保存失败要明说：之前这里不看返回值，写盘失败也报“已保存”。
+                                    if (AccountSwitchConfig.setGithubLogToken(tokenText.trim())) {
+                                        tokenSet = tokenText.trim().isNotEmpty()
+                                        showTokenDialog = false
+                                        ToastUtil.show(activity, "GitHub Token 已保存")
+                                    } else {
+                                        ToastUtil.show(activity, "保存失败，请重试")
+                                    }
                                 })
                             }
                         }

@@ -960,6 +960,11 @@ public final class AccountSwitchConfig {
             copy.giteeTeamRepo = giteeTeamRepo;
             copy.giteeTeamPath = giteeTeamPath;
             copy.giteeTeamToken = giteeTeamToken;
+            // 2026-12-10：日志上传三字段——漏拷会在 read() 里读回默认值，
+            // token 明明已存盘，上传却总提示没设置（0.1942 同款 bug）。
+            copy.githubLogToken = githubLogToken;
+            copy.githubLogLastUpload = githubLogLastUpload;
+            copy.githubLogLastIssueUrl = githubLogLastIssueUrl;
             return copy;
         }
     }
