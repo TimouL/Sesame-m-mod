@@ -16,9 +16,9 @@ import android.os.Looper
 import io.github.aw1y2z.sesame.ui.HostBridge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,20 +26,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
@@ -71,6 +70,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -118,8 +118,41 @@ class MiuixMainActivity : MiuixBaseActivity() {
     var uiRunType by mutableStateOf<RunType>(RunType.DISABLE)
     var hasPermission by mutableStateOf(false)
 
-    /** GitHub 检测到新版：首页横幅正中显示「有新版」，点它打开最新 Release 页面 */
+    /** GitHub 检测到新版：首页顶栏显示「有新版」徽标，点它应用内下载安装 */
     var hasUpdate by mutableStateOf(false)
+
+    /** 应用内更新进行中时顶栏徽标显示的文案（如“下载中 45%”）；null 表示未在下载 */
+    var updateStatusText by mutableStateOf<String?>(null)
+
+    /** 点「有新版」：应用内下载安装（0.1989，照 XR 抓取 2.0.26）。
+     * 没拿到 APK 直链时回落到打开 Release 页。 */
+    fun startAppUpdate() {
+        val apkUrl = GitHubUpdateChecker.getLatestApkUrl()
+        if (apkUrl.isNullOrEmpty()) {
+            val url = GitHubUpdateChecker.getLatestReleaseUrl()
+            if (!url.isNullOrEmpty()) {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (e: Exception) {
+                    Log.debug("open release: " + e)
+                }
+            }
+            return
+        }
+        val version = GitHubUpdateChecker.getLatestVersion()
+        io.github.aw1y2z.sesame.util.AppUpdateInstaller.downloadAndInstall(
+            this, apkUrl, version,
+            object : io.github.aw1y2z.sesame.util.AppUpdateInstaller.Listener {
+                override fun onStatus(text: String) {
+                    runOnUiThread { updateStatusText = text }
+                }
+
+                override fun onFinished(ok: Boolean) {
+                    runOnUiThread { updateStatusText = null }
+                }
+            }
+        )
+    }
 
     /** 是否已同意条款：界面与 onResume 共用同一份状态，避免两处判断不一致 */
     private var agreed by mutableStateOf(Agreement.isAccepted())
@@ -503,154 +536,135 @@ fun MainScreen(activity: MiuixMainActivity) {
 
 @Composable
 fun HomeTab(activity: MiuixMainActivity) {
-    val context = LocalContext.current
     // 订阅 Compose state：onServiceBind / 状态广播到达时会自动重组刷新首页状态
     val activated = activity.uiRunType == RunType.MODEL
-    val appTitle = ViewAppInfo.getAppTitle()
     val version = ViewAppInfo.getAppVersion()
 
-    Text(
-        text = "Sesame-M",
-        fontSize = 32.sp,
-        fontWeight = FontWeight.Bold,
-        color = MiuixTheme.colorScheme.onBackground,
-        modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
-    )
-    Spacer(Modifier.height(16.dp))
+    // ---- 顶栏：Sesame-M + 有新版徽标 + 激活状态 pill ----
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Sesame-M",
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = MiuixTheme.colorScheme.onBackground
+        )
+        // 有新版：橙色徽标，点它应用内下载安装；下载中显示进度
+        if (activity.hasUpdate) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = activity.updateStatusText ?: "有新版",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier
+                    .background(Color(0xFFF57C00), RoundedCornerShape(percent = 50))
+                    .clickable { activity.startAppUpdate() }
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        // 激活状态 pill：只做状态显示，不跳转
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .background(Color(0xFFE8F5E9), RoundedCornerShape(percent = 50))
+                .padding(horizontal = 10.dp, vertical = 5.dp)
+        ) {
+            Box(
+                Modifier.size(7.dp).background(
+                    if (activated) Color(0xFF2E7D32)
+                    else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    CircleShape
+                )
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = if (activated) "已激活" else "已关闭",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xFF2E7D32)
+            )
+        }
+    }
 
+    // ---- 绿色卡片：版本 + 运行环境（无大字状态、无对勾图标）----
     Box(
         Modifier
             .fillMaxWidth()
             .background(Color(0xFFE8F5E9), RoundedCornerShape(16.dp))
             .padding(16.dp)
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
+        Column {
+            Text(
+                text = "$version (${io.github.aw1y2z.sesame.BuildConfig.VERSION_CODE}) · API 102",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xFF2E7D32)
+            )
+            Spacer(Modifier.height(10.dp))
+            Box(
+                Modifier.fillMaxWidth().height(1.dp)
+                    .background(Color(0xFFC8E6C9))
+            )
+            Spacer(Modifier.height(2.dp))
+            // 运行环境三行：卡片自带 16dp 内边距，行内只补上下，不再左右补
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text = "SDK API", fontSize = 14.sp, color = Color(0xFF1B5E20))
                 Text(
-                    text = if (activated) "已激活" else "已关闭",
-                    fontSize = 24.sp,
+                    text = Build.VERSION.SDK_INT.toString(),
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF2E7D32)
                 )
-                Spacer(Modifier.height(4.dp))
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text = "设备", fontSize = 14.sp, color = Color(0xFF1B5E20))
                 Text(
-                    text = "$version (${io.github.aw1y2z.sesame.BuildConfig.VERSION_CODE})",
-                    style = MiuixTheme.textStyles.body2,
-                    color = Color(0xFF2E7D32)
-                )
-                Text(
-                    text = "API 102",
-                    style = MiuixTheme.textStyles.body2,
+                    text = MiuixMainActivity.getDeviceDisplayName(),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
                     color = Color(0xFF2E7D32)
                 )
             }
-            if (activated) {
-                Image(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = null,
-                    modifier = Modifier.size(48.dp),
-                    alignment = Alignment.Center,
-                    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(Color(0xFF2E7D32))
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 7.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(text = "系统架构", fontSize = 14.sp, color = Color(0xFF1B5E20))
+                Text(
+                    text = Build.SUPPORTED_ABIS?.firstOrNull() ?: "",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF2E7D32)
                 )
             }
         }
-        // 有新版：横幅正中显示，点它打开最新 Release 页面（照 Sesame-F）
-        if (activity.hasUpdate) {
-            Text(
-                text = "🔔 有新版",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = Color(0xFF2E7D32),
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .background(
-                        Color(0xFF2E7D32).copy(alpha = 0.12f),
-                        RoundedCornerShape(percent = 50)
-                    )
-                    .clickable {
-                        val url = GitHubUpdateChecker.getLatestReleaseUrl()
-                        if (!url.isNullOrEmpty()) {
-                            try {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            } catch (e: Exception) {
-                                Log.debug("open release: " + e)
-                            }
-                        }
-                    }
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            )
-        }
     }
     Spacer(Modifier.height(16.dp))
 
-    SmallTitle(text = "运行环境")
-    CardColumn {
-        // 不再放「模块状态」「版本」两行：顶部绿色 banner 已经显示激活状态与版本，重复
-        StatusRow("SDK API", Build.VERSION.SDK_INT.toString())
-        StatusRow("设备", MiuixMainActivity.getDeviceDisplayName())
-        StatusRow("系统架构", Build.SUPPORTED_ABIS?.firstOrNull() ?: "")
-    }
-    Spacer(Modifier.height(16.dp))
-
-    // 保活状态卡：首页，运行环境之下、数据统计之上；齿轮紧跟在「保活」标题文字后面，进保活设置页
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        // 齿轮图标高度取 SmallTitle 的字号（subtitle 14sp），运行时换算，保证跟文字同高
-        val gearSize = with(LocalDensity.current) { MiuixTheme.textStyles.subtitle.fontSize.toDp() }
-        SmallTitle(
-            text = "保活",
-            insideMargin = PaddingValues(start = 28.dp, top = 8.dp, end = 4.dp, bottom = 8.dp)
-        )
-        Box(
-            modifier = Modifier.size(36.dp).clickable {
-                context.startActivity(Intent(context, MiuixKeepAliveActivity::class.java))
-            },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Settings,
-                contentDescription = "保活设置",
-                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.size(gearSize)
-            )
-        }
-    }
-    KeepAliveStatusCard()
-    Spacer(Modifier.height(16.dp))
-
+    // ---- 数据统计（提到保活前面）----
     SmallTitle(text = "数据统计")
     CardColumn {
         StatisticsTable(activity)
     }
     Spacer(Modifier.height(16.dp))
-}
 
-@Composable
-fun StatusRow(label: String, value: String) {
-    // 左右补 16dp，对齐设置页的行（SwitchPreference/ArrowPreference 自带 insideMargin 的左右留白）；
-    // 上下**故意**保持 8dp：首页 5 行的行距拉到 16dp 会多出 ~80dp，首屏又会显示不全
-    // 字号字重取 miuix 行样式 token（标题 headline1、摘要 body2），与配置/设置页的 preference 行一致
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MiuixTheme.textStyles.headline1,
-            color = MiuixTheme.colorScheme.onBackground
-        )
-        Text(
-            text = value,
-            style = MiuixTheme.textStyles.body2,
-            color = MiuixTheme.colorScheme.primary
-        )
-    }
+    // ---- 保活：标题不带齿轮（齿轮在卡片信息栏里），卡片在下面 ----
+    SmallTitle(text = "保活")
+    KeepAliveStatusCard(activated)
+    Spacer(Modifier.height(16.dp))
 }
 
 /** 首页「数据统计」的一块：标签 + 该账号的数据；列表首项是全部账号合计 */
@@ -664,19 +678,16 @@ fun StatisticsTable(activity: MiuixMainActivity) {
     if (pages.isEmpty()) {
         return
     }
-    // 左右滑动切换账号，默认停在首项（全部账号合计）。
-    // 循环滑动：页数取超大值、真实下标取模，滑到最后一页继续滑就回到第一页（两个方向都能一直滑）。
-    // 起始页对齐到 0（合计），并放在中间，使左右两侧都有足够页可滑。
-    val initialPage = remember(pages.size) {
-        val base = Int.MAX_VALUE / 2
-        base - base % pages.size
-    }
-    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { Int.MAX_VALUE })
-    // 每次进入首页都回到首项（合计）：pagerState 自身会记住上次页码，不归位就不算「默认显示合计」
+    // 三段切换（0.1989）：点选代替左右滑动，默认选中首项（全部账号合计）。
+    var selected by remember { mutableIntStateOf(0) }
+    // 账号列表变了就回到首项
     LaunchedEffect(pages.size) {
-        pagerState.scrollToPage(initialPage)
+        selected = 0
     }
-    val current = pagerState.currentPage % pages.size
+    val current = selected.coerceIn(0, pages.size - 1)
+    // 账号多时（4 个账号就是 5 段，含合计）切换条改横向滚动，每段保底宽度不挤字；
+    // 账号少时平分整宽。阈值 4 段：3 账号 + 合计 = 4 段时每段仍有约 1/4 宽，够放。
+    val useScroll = pages.size > 4
     Column(
         Modifier
             .fillMaxWidth()
@@ -685,28 +696,77 @@ fun StatisticsTable(activity: MiuixMainActivity) {
             // 上下补 16dp：卡片本身不带内边距（各部分自备留白），不补的话表头会贴住卡片上边缘
             .padding(horizontal = 16.dp, vertical = 16.dp)
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = pages[current].label,
-                style = MiuixTheme.textStyles.headline1,
-                color = MiuixTheme.colorScheme.primary
-            )
-            Spacer(Modifier.weight(1f))
-            if (pages.size > 1) {
-                // 明示这一块可以左右滑动，否则用户不知道还有别的账号
-                Text(
-                    text = "${current + 1}/${pages.size}  左右滑动",
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
+        // 三段切换条：选中绿底白字，未选中透明
+        if (useScroll) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .background(
+                        MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.12f),
+                        RoundedCornerShape(percent = 50)
+                    )
+                    .padding(3.dp)
+            ) {
+                pages.forEachIndexed { index, page ->
+                    StatisticsSegmentButton(
+                        label = page.label,
+                        isSelected = index == current,
+                        modifier = Modifier.defaultMinSize(minWidth = 84.dp)
+                    ) { selected = index }
+                }
+            }
+        } else {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(
+                        MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.12f),
+                        RoundedCornerShape(percent = 50)
+                    )
+                    .padding(3.dp)
+            ) {
+                pages.forEachIndexed { index, page ->
+                    StatisticsSegmentButton(
+                        label = page.label,
+                        isSelected = index == current,
+                        modifier = Modifier.weight(1f)
+                    ) { selected = index }
+                }
             }
         }
-        HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth()) { page ->
-            StatisticsGrid(pages[page % pages.size].statistics)
-        }
+        Spacer(Modifier.height(12.dp))
+        StatisticsGrid(pages[current].statistics)
+    }
+}
+
+/** 数据统计切换条里的一段：选中绿底白字，未选中透明；长名字单行截断 */
+@Composable
+private fun StatisticsSegmentButton(
+    label: String,
+    isSelected: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier
+            .background(
+                if (isSelected) Color(0xFF2E7D32) else Color.Transparent,
+                RoundedCornerShape(percent = 50)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+            color = if (isSelected) Color.White
+            else MiuixTheme.colorScheme.onBackground
+        )
     }
 }
 

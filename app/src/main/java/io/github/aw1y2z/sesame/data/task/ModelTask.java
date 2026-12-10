@@ -10,6 +10,7 @@ import io.github.aw1y2z.sesame.data.Model;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.ModelType;
+import io.github.aw1y2z.sesame.data.ScriptRunState;
 import io.github.aw1y2z.sesame.model.normal.base.BaseModel;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.NotificationUtil;
@@ -117,6 +118,8 @@ public abstract class ModelTask extends Model {
             int droppedPrev = Log.takeDroppedStaleLogCount();
             // 与执行槽配对：只有真正拿到槽的线程才计入 runningCount；同时驱动状态栏显示当前在跑的模块
             NotificationUtil.trackTaskStart(task.getName());
+            // 首页脚本状态徽标的信号源：有任务开始执行即发布执行中
+            ScriptRunState.publish(true);
             ModelGroup group = task.getGroup();
             String prevModule = Log.beginModule(group == null ? null : group.getCode());
             Log.record("执行开始-" + task.getName());
@@ -154,6 +157,8 @@ public abstract class ModelTask extends Model {
                 // 身份化移除：只删本代登记的那条，避免旧代收尾误删新一代条目
                 MAIN_TASK_MAP.remove(task, run);
                 task.running.set(false);
+                // 首页脚本状态徽标的信号源：表空了就说明没有任务在跑，发布待机
+                publishScriptIdleIfEmpty();
                 NotificationUtil.trackTaskEnd(task.getName());
                 Log.unbindThreadAccountLabel();
             }
@@ -274,6 +279,7 @@ public abstract class ModelTask extends Model {
                     // 没能提交就要归还槽，否则该模型再也起不来
                     running.set(false);
                     MAIN_TASK_MAP.remove(this, run);
+                    publishScriptIdleIfEmpty();
                     throw t;
                 }
             }
@@ -282,7 +288,18 @@ public abstract class ModelTask extends Model {
             Log.printStackTrace(e);
             running.set(false);
             MAIN_TASK_MAP.remove(this, run);
+            publishScriptIdleIfEmpty();
             return false;
+        }
+    }
+
+    /**
+     * 同步脚本执行状态：任务表空了就说明没有任务在跑，发布待机。
+     * （首页账号徽标的信号源，见 ScriptRunState；只在表空时写盘。）
+     */
+    private static void publishScriptIdleIfEmpty() {
+        if (MAIN_TASK_MAP.isEmpty()) {
+            ScriptRunState.publish(false);
         }
     }
 

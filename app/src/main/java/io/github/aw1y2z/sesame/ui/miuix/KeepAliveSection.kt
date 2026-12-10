@@ -3,8 +3,8 @@ package io.github.aw1y2z.sesame.ui.miuix
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Accessibility
 import androidx.compose.material.icons.filled.Alarm
@@ -20,6 +23,7 @@ import androidx.compose.material.icons.filled.AlarmOn
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,8 +37,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.aw1y2z.sesame.data.AccountSwitchConfig
 import io.github.aw1y2z.sesame.data.AccountSwitchState
+import io.github.aw1y2z.sesame.data.ScriptRunState
 import io.github.aw1y2z.sesame.keepalive.GuardService
 import io.github.aw1y2z.sesame.keepalive.KeepAliveStatus
 import io.github.aw1y2z.sesame.util.TimeUtil
@@ -54,95 +60,182 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 //   配置页原「保活」整块撤掉，只留一行「保活设置」入口。
 
 /**
- * 保活状态卡：守护服务 / 支付宝心跳 / 当前唤醒方式（内容不变，每 3 秒刷新）。
- * <p>放在首页；齿轮已移到调用方的「保活」标题文字后面，卡片里不再放。
- * SmallTitle（「保活」）由调用方放。
+ * 保活状态卡（0.1989 首页重新设计）：白卡块包起来，顶部是浅绿底的账号栏，
+ * 下面是两行保活小结 + 齿轮。
+ * <p>账号栏（约 40dp）：头像 + 大字账号名 + “当前账号” + 脚本状态徽标 + 箭头，
+ * 点整条进对应账号的设置页。徽标是脚本执行状态（执行中/待机中/未登录/已关闭），
+ * 只做状态显示，不跳转；不是保活服务状态——保活状态在下面两行里。
+ * 执行中是瞬时的（任务在跑的那几秒到几分钟），平时大多是待机中（正常态）。
+ * <p>信息栏（约 58dp，约为账号栏的 3/2）：第一行守护服务 + 唤醒方式，
+ * 第二行支付宝心跳；右边齿轮进保活设置页。
+ * <p>内容每 3 秒刷新。
  */
 @Composable
-internal fun KeepAliveStatusCard() {
+internal fun KeepAliveStatusCard(activated: Boolean) {
     val context = LocalContext.current
     var snapshot by remember { mutableStateOf(KeepAliveStatus.snapshot(context)) }
     var switchState by remember { mutableStateOf(AccountSwitchState.readFresh()) }
     var switchConfig by remember { mutableStateOf(AccountSwitchConfig.read()) }
+    var scriptState by remember { mutableStateOf(ScriptRunState.readFresh()) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(3000)
             snapshot = KeepAliveStatus.snapshot(context)
             switchState = AccountSwitchState.readFresh()
             switchConfig = AccountSwitchConfig.read()
+            scriptState = ScriptRunState.readFresh()
         }
     }
     // 当前账号：切号控制器最新发布的账号（statusUid）。控制器每 15 秒发一次心跳，
-    // 90 秒内没更新视为调度器未运行（与切号状态卡同一口径；总开关关掉后控制器停跑，
-    // 心跳随之变旧，正好对应「未运行」）。这一行跟着控制器的发布走，不单独定刷新秒数，
-    // 卡片已有的 3 秒刷新把它读出来就行。控制器还没发布过时退回切号顺序第一个账号。
-    val now = System.currentTimeMillis()
+    // 90 秒内没更新视为调度器未运行；控制器还没发布过时退回切号顺序第一个账号。
     val publishedUid = switchState.statusUid.takeIf { it.isNotBlank() }
     val displayUid = publishedUid ?: switchConfig.accountSwitchAccounts.firstOrNull()?.uid
-    val isRunning = switchState.statusUpdatedAt > 0
-        && now - switchState.statusUpdatedAt <= 90_000L
-    val (accountValue, accountColor, accountUid) = when {
+    val accountName = displayUid?.let { accountDisplayLabel(it) } ?: "未登录"
+    // 脚本状态徽标：执行中（绿）与非执行中（灰）颜色区分，文字区分具体状态。
+    val (scriptBadge, scriptBadgeBg, scriptBadgeText) = when {
+        !activated -> Triple(
+            "已关闭", Color(0xFFE0E0E0), MiuixTheme.colorScheme.onSurfaceVariantSummary
+        )
         displayUid == null -> Triple(
-            "未登录", MiuixTheme.colorScheme.onSurfaceVariantSummary, null as String?
+            "未登录", Color(0xFFE0E0E0), MiuixTheme.colorScheme.onSurfaceVariantSummary
         )
-        isRunning -> Triple(
-            accountDisplayLabel(displayUid), MiuixTheme.colorScheme.onBackground, displayUid
-        )
+        scriptState.isRunning() -> Triple("执行中", Color(0xFF2E7D32), Color.White)
         else -> Triple(
-            accountDisplayLabel(displayUid) + "（未运行）", MiuixTheme.colorScheme.error, displayUid
+            "待机中", Color(0xFFE0E0E0), MiuixTheme.colorScheme.onSurfaceVariantSummary
         )
     }
-    CardColumn {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            KeepAliveStatusRow(
-                label = "当前账号",
-                value = accountValue,
-                valueColor = accountColor,
-                onClick = accountUid?.let { uid ->
-                    {
-                        try {
-                            context.startActivity(
-                                Intent(context, MiuixSettingsActivity::class.java).apply {
-                                    putExtra("userId", uid)
-                                }
-                            )
-                        } catch (t: Throwable) {
-                            ToastUtil.show(context, "无法打开账号配置")
-                        }
+    // 保活小结第一行：守护服务 + 唤醒方式
+    val guardText = when {
+        !snapshot.masterOn -> "已关闭"
+        snapshot.guardAlive -> "运行中"
+        else -> "未运行"
+    }
+    val summaryLine1 = "保活$guardText · ${KeepAliveStatus.wakeMethodLabel(snapshot)}"
+    // 保活小结第二行：支付宝心跳
+    val summaryLine2 = if (snapshot.lastAlipaySeen > 0) {
+        "支付宝心跳 " + keepAliveHeartbeatText(snapshot)
+    } else {
+        "尚未收到心跳"
+    }
+    val openAccountSettings: () -> Unit = {
+        val uid = displayUid
+        if (uid == null) {
+            ToastUtil.show(context, "未登录")
+        } else {
+            try {
+                context.startActivity(
+                    Intent(context, MiuixSettingsActivity::class.java).apply {
+                        putExtra("userId", uid)
                     }
+                )
+            } catch (t: Throwable) {
+                ToastUtil.show(context, "无法打开账号配置")
+            }
+        }
+    }
+    val openKeepAliveSettings: () -> Unit = {
+        try {
+            context.startActivity(Intent(context, MiuixKeepAliveActivity::class.java))
+        } catch (t: Throwable) {
+            ToastUtil.show(context, "无法打开保活设置")
+        }
+    }
+    CardColumn {
+        Column(Modifier.fillMaxWidth()) {
+            // ---- 账号栏：浅绿底（与顶部绿色卡片同色），约 40dp ----
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFE8F5E9))
+                    .clickable { openAccountSettings() }
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // 头像：账号名首字
+                Box(
+                    Modifier
+                        .size(28.dp)
+                        .background(Color(0xFF2E7D32), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = accountName.firstOrNull()?.toString() ?: "?",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
                 }
-            )
-            KeepAliveStatusRow(
-                label = "守护服务",
-                value = when {
-                    !snapshot.masterOn -> "已关闭"
-                    snapshot.guardAlive -> "运行中"
-                    else -> "未运行"
-                },
-                valueColor = when {
-                    !snapshot.masterOn -> MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    snapshot.guardAlive -> MiuixTheme.colorScheme.primary
-                    else -> MiuixTheme.colorScheme.error
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = accountName,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1B5E20)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "当前账号",
+                    fontSize = 11.sp,
+                    color = Color(0xFF2E7D32)
+                )
+                Spacer(Modifier.weight(1f))
+                // 脚本状态徽标（只做状态显示，不跳转）
+                Text(
+                    text = scriptBadge,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = scriptBadgeText,
+                    modifier = Modifier
+                        .background(scriptBadgeBg, RoundedCornerShape(percent = 50))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "›",
+                    fontSize = 15.sp,
+                    color = Color(0xFF2E7D32)
+                )
+            }
+            // ---- 信息栏：两行小结 + 齿轮，约 58dp ----
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = summaryLine1,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MiuixTheme.colorScheme.onBackground
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = summaryLine2,
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
                 }
-            )
-            KeepAliveStatusRow(
-                label = "支付宝心跳",
-                value = keepAliveHeartbeatText(snapshot),
-                valueColor = if (snapshot.lastAlipaySeen > 0) MiuixTheme.colorScheme.onBackground
-                else MiuixTheme.colorScheme.onSurfaceVariantSummary
-            )
-            KeepAliveStatusRow(
-                label = "当前唤醒方式",
-                value = KeepAliveStatus.wakeMethodLabel(snapshot),
-                valueColor = when (snapshot.effectiveWake) {
-                    KeepAliveStatus.WakeMethod.ACCESSIBILITY -> MiuixTheme.colorScheme.primary
-                    KeepAliveStatus.WakeMethod.ALARM -> MiuixTheme.colorScheme.onBackground
-                    else -> MiuixTheme.colorScheme.error
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clickable { openKeepAliveSettings() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "保活设置",
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
-            )
+                Text(
+                    text = "›",
+                    fontSize = 15.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
         }
     }
 }
@@ -347,26 +440,6 @@ internal fun KeepAliveSettingsContent(onGlobalChanged: () -> Unit) {
                 )
             },
             onClick = { openExactAlarmSettings() }
-        )
-    }
-}
-
-/** 状态卡里的一行：左标题、右状态值；onClick 非空时整行可点（当前账号行点进对应账号配置页）。 */
-@Composable
-private fun KeepAliveStatusRow(label: String, value: String, valueColor: Color, onClick: (() -> Unit)? = null) {
-    Row(
-        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            color = MiuixTheme.colorScheme.onBackground
-        )
-        Spacer(Modifier.weight(1f))
-        Text(
-            text = value,
-            fontWeight = FontWeight.Bold,
-            color = valueColor
         )
     }
 }

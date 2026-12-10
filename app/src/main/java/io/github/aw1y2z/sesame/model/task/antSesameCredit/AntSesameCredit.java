@@ -2311,31 +2311,39 @@ public class AntSesameCredit extends ModelTask {
 
     /**
      * 自动炼金：每轮检查（无当日标记），有剩余次数即循环炼金；
-     * 体力不足（staminaExhausted/staminaCurrent 不足）或满级（levelFull）时停止。
+     * 按 XR（芝麻粒炼金.js）：不读体力、不因体力停，只按剩余次数和服务端响应走。
+     * 体力只在起始日志里展示。满级（levelFull）时停止。
      */
     private void doAlchemyLoop() {
         try {
             JSONObject home = new JSONObject(AntMemberRpcCall.alchemyQueryHome());
             TimeUtil.sleep(500);
             if (!MessageUtil.checkResultCode(TAG, home)) {
+                Log.i(TAG, "芝麻炼金⚗️本轮未炼[查询主页失败]");
                 return;
             }
             JSONObject data = home.optJSONObject("data");
             if (data == null) {
+                Log.i(TAG, "芝麻炼金⚗️本轮未炼[主页无数据]");
                 return;
             }
             int remaining = data.optInt("alchemyNum", 0);
             if (data.optBoolean("capReached", false)) {
                 remaining = 0;
             }
-            if (remaining <= 0) {
-                // 今日次数已用完，无操作
-                return;
-            }
-            // 体力不够不炼金（staminaExhausted 为服务端体力耗尽标志）
+            int dailyCap = data.optInt("alchemyDailyCap", 0);
+            // 起始状态只记一次（XR 同款）：剩余次数/上限/等级/金币/体力；体力只展示，不做门
             int staminaCurrent = data.optInt("staminaCurrent", -1);
-            if (data.optBoolean("staminaExhausted", false) || staminaCurrent == 0) {
-                Log.i(TAG, "体力不足#剩余体力[" + staminaCurrent + "]，本轮跳过炼金");
+            int progress = data.optInt("alchemyProgress", -1);
+            Log.other("芝麻炼金⚗️可炼[" + remaining + "次]"
+                    + (dailyCap > 0 ? "#每日上限[" + dailyCap + "次]" : "")
+                    + "#等级[lv" + data.optInt("currentLevel", 0)
+                    + (progress >= 0 ? "-" + progress + "%" : "") + "]"
+                    + "#金币余额[" + data.optLong("goldBalance", 0) + "]"
+                    + (staminaCurrent >= 0 ? "#体力[" + staminaCurrent + "]" : ""));
+            if (remaining <= 0) {
+                // 今日次数已用完：不炼，但上面已出起始状态，本轮不再静默
+                Log.i(TAG, "芝麻炼金⚗️本轮未炼[今日次数已用完]");
                 return;
             }
             // 炼金前使用可用道具（如 BOTTLE 瓶子）
@@ -2344,24 +2352,19 @@ public class AntSesameCredit extends ModelTask {
             long goldGot = 0;
             int done = 0;
             int levelUpCount = 0;
-            boolean levelFullStopped = false;
-            int dailyCap = data.optInt("alchemyDailyCap", 0);
-            int staminaCost = -1; // 单次炼金体力消耗，首次响应校准（观测值 5）
+            String stopReason = "次数用完";
             // 死循环保护：剩余次数 + 富余量
             int guard = remaining + 5;
             while (remaining > 0 && guard-- > 0) {
-                // 体力不够下一次炼金时停止
-                if (staminaCost > 0 && staminaCurrent >= 0 && staminaCurrent < staminaCost) {
-                    Log.i(TAG, "体力不足#剩余体力[" + staminaCurrent + "]#本轮已炼[" + done + "次]，停止");
-                    break;
-                }
                 JSONObject alchemyJo = new JSONObject(AntMemberRpcCall.doAlchemy());
                 TimeUtil.sleep(500);
                 if (!MessageUtil.checkResultCode(TAG, alchemyJo)) {
+                    stopReason = "服务端拒绝";
                     break;
                 }
                 JSONObject alchemyData = alchemyJo.optJSONObject("data");
                 if (alchemyData == null || !alchemyData.optBoolean("success", true)) {
+                    stopReason = "服务端返回失败";
                     break;
                 }
                 // 用响应的累计已炼次数回校剩余次数（炼金响应 .alchemyNum=累计，与 queryHome 语义相反），
@@ -2372,20 +2375,18 @@ public class AntSesameCredit extends ModelTask {
                         remaining = left;
                     }
                 }
-                // 满级不再炼金（服务端可能仍下发剩余次数，继续炼无效）
-                if (alchemyData.optBoolean("levelFull", false)) {
-                    levelFullStopped = true;
-                    break;
-                }
+                // 本次炼金已发生，先计入（XR 也计入满级那一次），再判断满级停
                 goldGot += alchemyData.optLong("goldNum", 0);
                 done++;
                 if (alchemyData.optBoolean("levelUp", false)) {
                     levelUpCount++;
                 }
                 remaining--;
-                // 校准体力消耗并更新剩余体力（响应 staminaCurrent 为炼金后剩余值）
-                staminaCost = alchemyData.optInt("staminaUsedV2", staminaCost > 0 ? staminaCost : 5);
-                staminaCurrent = alchemyData.optInt("staminaCurrent", staminaCurrent);
+                // 满级不再炼金（服务端可能仍下发剩余次数，继续炼无效）
+                if (alchemyData.optBoolean("levelFull", false)) {
+                    stopReason = "已满级";
+                    break;
+                }
             }
             // 炼金后重新查询主页拿最新状态（金币余额/等级/芝麻粒余额）
             JSONObject newHome = new JSONObject(AntMemberRpcCall.alchemyQueryHome());
@@ -2393,12 +2394,8 @@ public class AntSesameCredit extends ModelTask {
             if (MessageUtil.checkResultCode(TAG, newHome) && newHome.optJSONObject("data") != null) {
                 data = newHome.optJSONObject("data");
             }
-            if (done > 0) {
-                summaryAlchemy(data, done, goldGot, levelUpCount);
-            }
-            if (levelFullStopped) {
-                Log.i(TAG, "已满级#本轮炼金[" + done + "次]后停止");
-            }
+            // 每轮都出一条结果汇总（含 0 次），带停因
+            summaryAlchemy(data, done, goldGot, levelUpCount, stopReason);
         } catch (Throwable t) {
             Log.err(TAG, "doAlchemyLoop err:", t);
         }
@@ -2441,9 +2438,9 @@ public class AntSesameCredit extends ModelTask {
     }
 
     /**
-     * 炼金概况输出：一条日志带炼金次数/产出/等级/余额。
+     * 炼金概况输出：每轮一条日志带炼金次数/产出/等级/余额/停因；0 次也出（不再静默）。
      */
-    private void summaryAlchemy(JSONObject data, int done, long goldGot, int levelUpCount) {
+    private void summaryAlchemy(JSONObject data, int done, long goldGot, int levelUpCount, String stopReason) {
         try {
             if (data == null) {
                 return;
@@ -2454,7 +2451,8 @@ public class AntSesameCredit extends ModelTask {
             int finishCount = data.optInt("finishAlchemyCount", 0);
             Log.other("芝麻炼金⚗️炼金[" + done + "次]#获得[" + goldGot + "金币]#今日累计[" + finishCount + "次]"
                     + (levelUpCount > 0 ? "#升级[" + levelUpCount + "级→lv" + level + "]" : "")
-                    + "#金币余额[" + goldBalance + "]#芝麻粒余额[" + zmlBalance + "]");
+                    + "#金币余额[" + goldBalance + "]#芝麻粒余额[" + zmlBalance + "]"
+                    + (stopReason == null || stopReason.isEmpty() ? "" : "#停因[" + stopReason + "]"));
         } catch (Throwable t) {
             Log.err(TAG, "summaryAlchemy err:", t);
         }

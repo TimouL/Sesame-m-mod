@@ -2,4 +2,7 @@
 <paths>
     <external-path name="logs" path="Android/media/com.eg.android.AlipayGphone/sesame-M-mod/log/" />
     <files-path name="internal_logs" path="log/" />
+    <!-- 0.1989：应用内更新下好的 APK（getExternalFilesDir("updates")），会话安装
+         建不起来时回落到 FileProvider intent 要用它 -->
+    <external-files-path name="updates" path="updates/" />
 </paths>

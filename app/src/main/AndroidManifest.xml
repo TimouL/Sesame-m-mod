@@ -11,6 +11,13 @@
     -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!--
+      REQUEST_INSTALL_PACKAGES（0.1989 起）：应用内更新用——点「有新版」下载 APK
+      后调 PackageInstaller 会话安装（AppUpdateInstaller）。这是安装未知来源
+      应用的声明权限；系统仍会在安装前弹确认、仍需用户在系统设置里允许
+      “安装未知应用”，绝不静默安装。
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!--
       配置写在 /sdcard/Android/media/<宿主包名>/ 下：
       · Android 11+ 只需要 MANAGE_EXTERNAL_STORAGE（PermissionUtil 也只检查 isExternalStorageManager）
       · Android 10 及以下才用得到这两个运行时权限，故用 maxSdkVersion 收窄，避免在高版本
@@ -212,6 +219,19 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="io.github.aw1y2z.sesame.mod.config.CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!--
+          0.1989：应用内更新的安装结果接收器（AppUpdateInstaller 会话安装用）。
+          exported 必须是 false：结果广播只由本应用自己发（setPackage 限定），
+          外部应用发不进来。成功/失败由它 Toast；需用户确认时拉起系统确认界面。
+        -->
+        <receiver
+            android:name=".util.InstallResultReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="io.github.aw1y2z.sesame.mod.INSTALL_RESULT" />
             </intent-filter>
         </receiver>
 

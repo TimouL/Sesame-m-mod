@@ -36,8 +36,11 @@ public final class GitHubUpdateChecker {
     /** 最新 Release 页面；检测成功后填充，供「有新版」打开 */
     private static volatile String latestReleaseUrl;
 
-    /** 最新版 APK 下载地址；检测成功后填充（目前首页只用 Release 页面，留给以后用） */
+    /** 最新版 APK 下载地址；检测成功后填充（应用内下载安装用） */
     private static volatile String latestApkUrl;
+
+    /** 最新版版本号（如 0.1989）；检测成功后填充，下载文件名用 */
+    private static volatile String latestVersion;
 
     private GitHubUpdateChecker() {
     }
@@ -48,6 +51,10 @@ public final class GitHubUpdateChecker {
 
     public static String getLatestApkUrl() {
         return latestApkUrl;
+    }
+
+    public static String getLatestVersion() {
+        return latestVersion;
     }
 
     /** 更新检查结果。 */
@@ -110,6 +117,7 @@ public final class GitHubUpdateChecker {
                         String url = newestRelease.optString("html_url", "");
                         latestReleaseUrl = url.isEmpty() ? FALLBACK_RELEASES_URL : url;
                         latestApkUrl = findNormalApkUrl(newestRelease.optJSONArray("assets"));
+                        latestVersion = newestVersion;
                         result = UpdateCheckResult.FOUND;
                     } else {
                         result = UpdateCheckResult.UP_TO_DATE;
