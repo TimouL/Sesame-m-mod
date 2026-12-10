@@ -1,6 +1,6 @@
 name: Build Dev APK
 
-# 开发版构建发布：手动触发，在 Actions 页选分支（一般是 gametask-port）后点 Run。
+# 开发版构建发布：推到 gametask-port 自动构建，也可手动触发。
 # 产物挂到浮动 Release 标签 dev 上，文件名固定，手机直链一直有效：
 #   https://github.com/TimouL/Sesame-m-mod/releases/download/dev/Sesame-M-Mod-Normal-arm64-v8a-dev.apk
 # 与 build-mod.yml 的区别：
@@ -8,8 +8,11 @@ name: Build Dev APK
 #   - versionCode 取主线 merge-base 的 commit 数，不高于后续正式版，
 #     避免 dev 包 versionCode 太高、导致正式版装不上（VERSION_DOWNGRADE）；
 #   - 只发 dev 浮动标签，不占正式版号。
-# 提交和构建脱钩：push 不触发，手动点才构建。
+# 推到 gametask-port 就自动构建，dev 包一直是最新提交；手动触发也保留。
 on:
+  push:
+    branches:
+      - gametask-port
   workflow_dispatch:
     inputs:
       build_type:
