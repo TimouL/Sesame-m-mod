@@ -305,8 +305,8 @@ public final class MiniGameVendorReporter {
         SDK_VENDORS.put("aslk2018", Vendor.GAMESAPI2);
         // raiyantway 族（MiniGameServer 框架）：login.do 换 openId → reportGameAction（ENCODE_DATA 加密）
         SDK_VENDORS.put("raiyantway", Vendor.RAYIANTWAY);
-        // xwz 族（守护世界 wanzhushipin，Xwz_Sdk 框架）：AlipayAccount 换 openid →
-        // Login 换 uid → AliCall/AlipayIncrementSubmit 直报；密钥取自包体内置 Init 配置
+        // xwz 族（守护世界 wanzhushipin，Xwz_Sdk 框架）：Login（openid=支付宝 UID）换 uid →
+        // AliCall/AlipayIncrementSubmit 直报；密钥取自包体内置 Init 配置
         SDK_VENDORS.put("xwz", Vendor.XWZ);
         // flourish（斗破苍穹）：QuickGame/login 换 token → callMethod(incrementGameAction)
         SDK_VENDORS.put("flourish", Vendor.FLOURISH);
@@ -391,7 +391,6 @@ public final class MiniGameVendorReporter {
         // zuiqiangyingyu（农场火柴人）：登录、上报均为 GET（XR [251]–[254]）
         SDK_VENDORS.put("zuiqiangyingyu", Vendor.ZUIQIANGYINGYU);
 
-        XWZ_KEYS.put("1.0.2", "5h3DAKBgNVBAoMA3huMREwDwYDVQQIDAhaf");
         XWZ_KEYS.put("1.0.7", "hh44aZm5vRC8gcbF78qcHxdQbzxSW/CFj0e");
     }
 
@@ -1128,6 +1127,10 @@ public final class MiniGameVendorReporter {
      * {@code Status.hasFlagToday(key)}，已记则整单返回 0（不上报、不登录、不建会话）；
      * 整单循环结束、且成功数 &gt; 0、且提交失败数 &lt; 2 时写盘 {@code Status.flagToday(key)}。
      * 去重键的后缀默认用动作码（lb [405] 的动作码路，如组件任务的 !isTask 分支）。
+     * <p>核心循环 db [110] 对齐点：循环条件含失败上限（表无 maxErr 时默认 2，失败达 2 次停轮）；
+     * 登录失败即停（XR 是直接返回 false，mod 是 break 后返回已成功数——保留已成功进度，
+     * 属有意偏差，见循环内注释）；提交间隔 XR 用运行期全局 {@code executeIntervalInt}，
+     * 反汇编里无取值，mod 固定 1200ms 未动（未证实，待运行复核）。
      *
      * @param dedup 是否走当日去重门控（XR nb [410] 的 rb）
      */
@@ -1209,7 +1212,9 @@ public final class MiniGameVendorReporter {
             // XR db [110] 里登录失败直接返回 false、不写盘；循环中途登录失败同样不写。
             boolean loginFailed = false;
             Session session = null;
-            for (int i = 0; i < n; i++) {
+            // XR db [110] 循环条件：轮次未满 且 失败数 < maxErr（表无 maxErr 时默认 2）。
+            // 失败达 2 次即停轮，不再把剩余次数跑完；写盘条件（成功>0 且失败<2）与此一致。
+            for (int i = 0; i < n && submitFailed < 2; i++) {
                 // 会话与登录配对、都在循环内（0.1885，照 XR db [110]）：无会话时先建会话
                 // （enterGame + 首帧）再登录；登录失败直接结束本轮。提交失败清会话，
                 // 下一轮重建会话再登录；提交成功复用会话与登录。
@@ -1228,9 +1233,13 @@ public final class MiniGameVendorReporter {
                 if (once) {
                     done++;
                 } else {
-                    // 提交失败清会话，下次循环重登；不立即 break，继续把剩余次数跑完
+                    // 提交失败清会话，下次循环重登；失败达 2 次停轮（XR db [110] maxErr），
+                    // 不再把剩余次数跑完。
                     submitFailed++;
                     session = null;
+                    if (submitFailed >= 2) {
+                        Log.i("游戏任务🎮厂商上报[" + meta.name + "]提交失败达 2 次，停轮");
+                    }
                 }
                 String progressMessage = "游戏任务🎮厂商上报[" + meta.name + "]"
                         + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
@@ -1389,9 +1398,10 @@ public final class MiniGameVendorReporter {
      * 均取自静态适配表（6 款另有独立协议版本 v），每次上报都重新登录。
      */
     // ==================== xwz 族（守护世界 wanzhushipin / Xwz_Sdk） ====================
-    // 协议来源：包体 game.js 内嵌 Xwz_Sdk 反混淆 + 2026-11-22 真机抓包对照。
-    // 流程：AlipayAccount(1.0.2, authCode→openid) → Login(1.0.7, 客户端生成 login_key→uid)
+    // 协议来源：XR GameTask.js [72] Na / [73] Oa / [395] Login / [396] AliCall（本次亲自核对）。
+    // 流程：Login(1.0.7, openid=支付宝账号 UID, 客户端生成 login_key→uid)
     //       → AliCall(1.0.7, callname=AlipayIncrementSubmit, action_code+channel)。
+    //       XR 没有 AlipayAccount 步（旧实现多一步，call_id_num 因此错位）；登录不用授权码。
     // 签名：参数键全小写按字典序拼 k=v&，body 尾追加 key=md5(串+"key="+密钥+f_c)；
     //       f_c 为 8 位随机串且必须同时出现在 body 参数里（缺了服务端回「非法调用a6」）。
     // 服务端不校验 alipayminimark / referer / UA；Login 响应可能带 _val_ 包装（11字符块前后半交换
@@ -1407,8 +1417,8 @@ public final class MiniGameVendorReporter {
         final String uid;
         final String loginKey;
         final long createdAt;
-        int callId = 2;
-        int saveCallId = 2;
+        int callId = 1;
+        int saveCallId = 1;
 
         XwzSession(String openid, String uid, String loginKey) {
             this.openid = openid;
@@ -1428,11 +1438,14 @@ public final class MiniGameVendorReporter {
 
     private static String xwzVer(String appId) {
         String ver = MiniGameTaskTable.param(appId, "ver");
-        return ver.isEmpty() ? "1232" : ver;
+        return ver.isEmpty() ? "1229" : ver;
     }
 
+    /** XR [72] Na：{@code RandomUtil.getRandomString(n)}，字符集为小写字母+数字 36 个
+     *（jadx sk3.b：{@code h25.F(-87226488891654L)} 解码为 {@code "abcdefghijklmnopqrstuvwxyz0123456789"}，
+     * 本次以 h25_decode.py 实解核对）。f_c 与 loginKey 随机串都用它。 */
     private static String xwzRandStr(int n) {
-        String chars = "JKLPOVCXZASDFxcIopasdfghjklz7890MNBvbnm12UYqwertyui3456GHTREWQ";
+        String chars = "abcdefghijklmnopqrstuvwxyz0123456789";
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < n; i++) {
             sb.append(chars.charAt(RANDOM.nextInt(chars.length())));
@@ -1452,8 +1465,11 @@ public final class MiniGameVendorReporter {
         return body.append("key=").append(sign).toString();
     }
 
-    /** xwz 登录（带 10 分钟会话缓存，按 appId+账号隔离）：authCode → openid → uid。 */
-    private static XwzSession xwzSession(String appId, String authCode, Meta meta) {
+    /** xwz 登录（带 10 分钟会话缓存，按 appId+账号隔离）：XR [395] 只有一步 Login，
+     * openid 直接取支付宝账号 UID（{@code baseHook.userId}），不调 AlipayAccount 换码；
+     * Login 是首个 Na 调用，call_id_num/save_call_id 均为 1（XR [72] nextCallId 从 1 自增）。
+     * launch 里 query 带 channel（XR [395]，旧实现缺 channel）。 */
+    private static XwzSession xwzSession(String appId, Meta meta) {
         String sessKey = appId + "|" + UserIdMap.getCurrentUid();
         XwzSession sess = XWZ_SESSIONS.get(sessKey);
         if (sess != null && System.currentTimeMillis() - sess.createdAt < XWZ_SESSION_TTL) {
@@ -1462,40 +1478,24 @@ public final class MiniGameVendorReporter {
         try {
             String base = xwzBase(appId);
             String ver = xwzVer(appId);
+            // XR [395]：openid = baseHook.userId。mod 等价取法见 qxygame：
+            // ApplicationHook.getUserId()，取不到回落 UserIdMap.getCurrentUid()。
+            String openid = ApplicationHook.getUserId();
+            if (openid == null || openid.isEmpty()) {
+                openid = UserIdMap.getCurrentUid();
+            }
+            if (openid == null || openid.isEmpty()) {
+                Log.i("游戏任务⏭️[" + meta.name + "]#xwz 未取到支付宝账号 UID，跳过");
+                return null;
+            }
             String launch = Base64.encodeToString(
-                    "{\"query\":{},\"referrerInfo\":{}}".getBytes(StandardCharsets.UTF_8),
+                    ("{\"query\":{\"channel\":\"" + meta.channel + "\"},\"referrerInfo\":{}}")
+                            .getBytes(StandardCharsets.UTF_8),
                     Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
             Map<String, String> headers = new LinkedHashMap<>();
             headers.put("Content-Type", "application/x-www-form-urlencoded");
 
-            // 1) AlipayAccount：authCode 换 openid
-            String fC1 = xwzRandStr(8);
-            Map<String, String> p1 = new LinkedHashMap<>();
-            p1.put("selser", "0");
-            p1.put("launch", launch);
-            p1.put("code", authCode);
-            p1.put("ver", ver);
-            p1.put("login_key", "");
-            p1.put("platform", "301");
-            p1.put("from_mobile", "1");
-            p1.put("from_pfm", "Android");
-            p1.put("ios", "0");
-            p1.put("save_call_id", "1");
-            p1.put("sdkver", "129");
-            p1.put("keycpruse", "1.0.2");
-            p1.put("call_id_num", "1");
-            p1.put("tick", String.valueOf(System.currentTimeMillis() / 1000));
-            p1.put("tick_one_key", System.currentTimeMillis() + "__" + (1 + RANDOM.nextInt(10000000)));
-            p1.put("f_c", fC1);
-            String resp1 = post(base + "1.0.2/alipay/AlipayAccount", xwzSign(p1, "1.0.2", fC1), headers);
-            JSONObject j1 = new JSONObject(resp1);
-            String openid = j1.optString("openid");
-            if (j1.optInt("code") != 0 || openid.isEmpty()) {
-                Log.i("游戏任务⏭️[" + meta.name + "]#xwz 登录失败(AlipayAccount) 响应=" + resp1);
-                return null;
-            }
-
-            // 2) Login：客户端生成 login_key（毫秒时间戳+16位随机）换 uid
+            // Login：客户端生成 login_key（毫秒时间戳+16位随机）换 uid（XR [395]）
             String loginKey = System.currentTimeMillis() + xwzRandStr(16);
             String fC2 = xwzRandStr(8);
             Map<String, String> p2 = new LinkedHashMap<>();
@@ -1510,12 +1510,12 @@ public final class MiniGameVendorReporter {
             p2.put("platform", "301");
             p2.put("from_mobile", "1");
             p2.put("ios", "0");
-            p2.put("save_call_id", "2");
+            p2.put("save_call_id", "1");
             p2.put("sdkver", "129");
             p2.put("keycpruse", "1.0.7");
-            p2.put("call_id_num", "2");
+            p2.put("call_id_num", "1");
             p2.put("tick", String.valueOf(System.currentTimeMillis() / 1000));
-            p2.put("tick_one_key", System.currentTimeMillis() + "__" + (1 + RANDOM.nextInt(10000000)));
+            p2.put("tick_one_key", System.currentTimeMillis() + "__" + (1 + RANDOM.nextInt(9999999)));
             p2.put("f_c", fC2);
             String resp2 = post(base + "1.0.7/xiaoddd/Login", xwzSign(p2, "1.0.7", fC2), headers);
             JSONObject j2 = xwzUnwrap(resp2);
@@ -1575,12 +1575,8 @@ public final class MiniGameVendorReporter {
     /** xwz 上报：AlipayIncrementSubmit 一次推进 1 个进度。 */
     private static Session loginXwz(Meta meta, String appId, String action,
                                   Map<String, String> headers) {
-        String authCode = AuthCodeHelper.getAuthCode(appId);
-        if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
-            return null;
-        }
-        XwzSession sess = xwzSession(appId, authCode, meta);
+        // XR [395] 登录不用授权码（openid 直接取支付宝账号 UID）；不取码。
+        XwzSession sess = xwzSession(appId, meta);
         if (sess == null) {
             return null;
         }
@@ -1616,7 +1612,7 @@ public final class MiniGameVendorReporter {
             p.put("keycpruse", "1.0.7");
             p.put("call_id_num", String.valueOf(sess.callId));
             p.put("tick", String.valueOf(System.currentTimeMillis() / 1000));
-            p.put("tick_one_key", System.currentTimeMillis() + "__" + (1 + RANDOM.nextInt(10000000)));
+            p.put("tick_one_key", System.currentTimeMillis() + "__" + (1 + RANDOM.nextInt(9999999)));
             p.put("f_c", fC);
             Map<String, String> submitHeaders = new LinkedHashMap<>();
             submitHeaders.put("Content-Type", "application/x-www-form-urlencoded");
