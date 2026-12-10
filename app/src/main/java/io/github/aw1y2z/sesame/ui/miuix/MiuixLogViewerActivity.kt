@@ -37,7 +37,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
@@ -62,9 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.aw1y2z.sesame.data.AccountSwitchConfig
 import io.github.aw1y2z.sesame.util.FileUtil
-import io.github.aw1y2z.sesame.util.GitHubLogUploader
 import io.github.aw1y2z.sesame.util.ToastUtil
 import io.github.aw1y2z.sesame.data.AppConfig
 import top.yukonga.miuix.kmp.basic.Icon
@@ -301,9 +298,6 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
     var accountOptions by remember { mutableStateOf<List<LogAccountOption>>(emptyList()) }
     var selectedAccountUid by remember { mutableStateOf<String?>(null) } // null = 全部
     var showAccountPicker by remember { mutableStateOf(false) }
-    // 上传 issue 图标（2026-12-11）：只有 token 有值才显示，点即走关于页同款上传全部日志。
-    val logUploadTokenSet = remember { AccountSwitchConfig.getGithubLogToken().isNotEmpty() }
-    var uploadingIssue by remember { mutableStateOf(false) }
     // 设置"日志查看方式切换"开启时,所有类目日志都按轮次聚合(每轮一格);
     // 轮次边界取自运行日志的"开始执行"时间(全局锚点),使森林/庄园/金豆/其他记录也按统一执行周期显示
     var viewMode by remember(logType) {
@@ -446,30 +440,6 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
             LogTopBar(
                 title = logType.displayName,
                 actions = {
-                    // 上传 issue（2026-12-11）：标题后第一个图标，18dp 与标题字号同高；
-                    // 只有 token 有值才显示，点即走关于页同款上传全部日志。
-                    if (logUploadTokenSet) {
-                        IconButton(
-                            onClick = {
-                                if (uploadingIssue) return@IconButton
-                                uploadingIssue = true
-                                ToastUtil.show(context, "开始上传日志…")
-                                GitHubLogUploader.uploadAllLogs { _, message, _ ->
-                                    activity.runOnUiThread {
-                                        uploadingIssue = false
-                                        ToastUtil.show(context, message)
-                                    }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CloudUpload,
-                                contentDescription = "上传日志到 issue",
-                                tint = MiuixTheme.colorScheme.onBackground,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
                     // 账号筛选：右上角下拉，点开选账号；默认当前账号（首帧初始化时确定）
                     Text(
                         text = (accountOptions.firstOrNull { it.uid == selectedAccountUid }?.displayName ?: "全部") + " ▾",

@@ -44,6 +44,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PlayArrow
@@ -94,6 +95,7 @@ import io.github.aw1y2z.sesame.data.RunType
 import io.github.aw1y2z.sesame.data.ScriptRunState
 import io.github.aw1y2z.sesame.data.ViewAppInfo
 import io.github.aw1y2z.sesame.util.FileUtil
+import io.github.aw1y2z.sesame.util.GitHubLogUploader
 import io.github.aw1y2z.sesame.util.GitHubUpdateChecker
 import io.github.aw1y2z.sesame.util.LanguageUtil
 import io.github.aw1y2z.sesame.util.Log
@@ -108,6 +110,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -939,13 +942,44 @@ private fun formatCount(value: Int): String {
 
 @Composable
 fun LogsTab(activity: MiuixMainActivity) {
-    Text(
-        text = "日志",
-        fontSize = 32.sp,
-        fontWeight = FontWeight.Bold,
-        color = MiuixTheme.colorScheme.onBackground,
-        modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
-    )
+    // 上传 issue（2026-12-11）：日志首页标题后加云图标；只有 token 有值才显示，
+    // 点即走关于页同款上传全部日志。token 每次重组现读，避免存完 token 后图标不出现。
+    val logUploadTokenSet = AccountSwitchConfig.getGithubLogToken().isNotEmpty()
+    var uploadingIssue by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "日志",
+            fontSize = 32.sp,
+            fontWeight = FontWeight.Bold,
+            color = MiuixTheme.colorScheme.onBackground,
+            modifier = Modifier.weight(1f)
+        )
+        if (logUploadTokenSet) {
+            IconButton(
+                onClick = {
+                    if (uploadingIssue) return@IconButton
+                    uploadingIssue = true
+                    ToastUtil.show(activity, "开始上传日志…")
+                    GitHubLogUploader.uploadAllLogs { _, message, _ ->
+                        activity.runOnUiThread {
+                            uploadingIssue = false
+                            ToastUtil.show(activity, message)
+                        }
+                    }
+                }
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CloudUpload,
+                    contentDescription = "上传日志到 issue",
+                    tint = MiuixTheme.colorScheme.onBackground,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+        }
+    }
 
     SmallTitle(text = "分类记录")
     CardColumn {

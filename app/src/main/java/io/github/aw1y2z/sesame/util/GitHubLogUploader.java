@@ -46,8 +46,15 @@ private static final String API_BASE = "https://api.github.com/repos/TimouL/xr-r
 private static final String LOG_DIR = "logs/";
 private static final int CONNECT_TIMEOUT_MS = 10000;
 private static final int READ_TIMEOUT_MS = 15000;
-/** Contents API 单文件上限 100MB；zip 超过 90MB 直接不传（防呆）。 */
-private static final long MAX_ZIP_BYTES = 90L * 1024 * 1024;
+/** Contents API 单文件上限 100MB；zip 超过 20MB 直接不传（防呆）。 */
+private static final long MAX_ZIP_BYTES = 20L * 1024 * 1024;
+/** 上传原始日志总量上限（最新文件优先，超了只传最新的）：15MB。
+ * 2026-12-11 分身实测：堆栈显示 OOM 在 scrub 的 Matcher.replaceAll——整文件读进
+ * String 后正则替换，StringBuffer 一次扩到约 124MB。15MB 原文 → zip 约 2~3MB，
+ * Base64 + JSON 各约 3~4MB，峰值内存可控。 */
+private static final long MAX_UPLOAD_RAW_BYTES = 15L * 1024 * 1024;
+/** 单个日志文件进包上限（流式写，超了截断该文件）：8MB。 */
+private static final long MAX_SINGLE_FILE_BYTES = 8L * 1024 * 1024;
 /** 字面 token 替换只对足够长的串做，避免短串误伤正常日志。 */
 private static final int MIN_LITERAL_TOKEN_LEN = 20;
 
@@ -84,11 +91,13 @@ if (files.length == 0) {
 callbackResult(callback, false, "没有找到日志文件", null);
 return;
 }
+// 只传最新的日志（总量上限内）：分身日志攒多了全打进去会 OOM。
+files = pickNewestWithinBudget(files, MAX_UPLOAD_RAW_BYTES);
 String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
 String zipName = "sesame-logs-" + stamp + ".zip";
 byte[] zipBytes = buildZip(files, token);
 if (zipBytes.length > MAX_ZIP_BYTES) {
-callbackResult(callback, false, "日志包过大（" + zipBytes.length / 1024 / 1024 + "MB），超过 90MB 上限", null);
+callbackResult(callback, false, "日志包过大（" + zipBytes.length / 1024 / 1024 + "MB），超过 20MB 上限", null);
 return;
 }
 String fileUrl = uploadFile(zipName, zipBytes, token);
@@ -140,31 +149,61 @@ logs.sort(Comparator.comparing(File::getName));
 return logs.toArray(new File[0]);
 }
 
-/** 打包：逐文件读文本、脱敏、写 zip；返回 zip 字节。 */
+/** 打包：逐文件流式读行、逐行脱敏、写 zip；返回 zip 字节。
+ * 不再整文件读进 String（大文件会在读全文 + 脱敏 + 转字节里同时占多份大内存）。 */
 private static byte[] buildZip(File[] files, String token) throws Exception {
 String giteeToken = AccountSwitchConfig.getGiteeTeamToken();
 ByteArrayOutputStream bos = new ByteArrayOutputStream();
 try (ZipOutputStream zos = new ZipOutputStream(bos)) {
 for (File f: files) {
 zos.putNextEntry(new ZipEntry(f.getName()));
-String text = readFile(f);
-zos.write(scrub(text, token, giteeToken).getBytes(StandardCharsets.UTF_8));
+writeFileScrubbed(zos, f, token, giteeToken);
 zos.closeEntry();
 }
 }
 return bos.toByteArray();
 }
 
-private static String readFile(File f) throws Exception {
-StringBuilder sb = new StringBuilder();
+/** 流式写一个文件：逐行读、逐行脱敏、逐行写 zip；写超单文件上限就截断该文件。 */
+private static void writeFileScrubbed(ZipOutputStream zos, File f, String githubToken, String giteeToken) throws Exception {
+long written = 0;
 try (BufferedReader reader = new BufferedReader(new InputStreamReader(
 new FileInputStream(f), StandardCharsets.UTF_8))) {
 String line;
 while ((line = reader.readLine())!= null) {
-sb.append(line).append('\n');
+String scrubbed = scrub(line, githubToken, giteeToken);
+byte[] bytes = (scrubbed + "\n").getBytes(StandardCharsets.UTF_8);
+if (written + bytes.length > MAX_SINGLE_FILE_BYTES) {
+String note = "...（文件过大，已截断，只保留前 " + (MAX_SINGLE_FILE_BYTES / 1024 / 1024) + "MB）\n";
+zos.write(note.getBytes(StandardCharsets.UTF_8));
+break;
+}
+zos.write(bytes);
+written += bytes.length;
 }
 }
-return sb.toString();
+}
+
+/** 按文件名倒序（最新在后）取总量不超过上限的文件；最新的一个无论如何都取
+ *（单文件截断在 buildZip 里做），保证至少传最新的一个文件；返回结果恢复正序。 */
+private static File[] pickNewestWithinBudget(File[] files, long budgetBytes) {
+List<File> picked = new ArrayList<>();
+long total = 0;
+for (int i = files.length - 1; i >= 0; i--) {
+File f = files[i];
+if (picked.isEmpty()) {
+picked.add(f);
+total += f.length();
+continue;
+}
+if (total + f.length() > budgetBytes) {
+break;
+}
+picked.add(f);
+total += f.length();
+}
+java.util.Collections.reverse(picked);
+return picked.toArray(new File[0]);
 }
 
 /** 脱敏：凭证类字段值改 ***；token 字面值（够长才换）也改 ***。 */
