@@ -432,7 +432,7 @@ public class AntOrchard extends ModelTask {
         // canExchange，ia/50019 只选 Ya 走新路还是老路。
         // 兑换只是服务端状态流转（清树、允许种新树），不是真商品订单（U-12，用户观察）。
         modelFields.addField(orchardAutoPlant = new BooleanModelField("orchardAutoPlant", "自动种树 | 开启", false)
-                .setDescription("树熟了自动收获再种新树；没树时自动种下。默认关。兑换只清树、不发货。"));
+                .setDescription("树熟了自动收获再种新树；没树时自动种下。种哪档看自动换种：开种 30 档（淘宝芭芭农场才有），关种 20 档（支付宝芭芭农场）。默认关。兑换只清树、不发货。"));
         modelFields.addField(orchardAutoChangeSeed = new BooleanModelField("orchardAutoChangeSeed", "自动换种 | 开启", false)
                 .setDescription("对应 XR 开关 50019：先种 30 档到 12 级 30% 时自动换种成 20 档（代码比描述低一档，按代码实现，档位以实测为准）；也控制种下走新路还是老路。"));
         // 0.1922 P0-15：XR aa = baseHook.getBoolean(50004)（余额宝种树）。

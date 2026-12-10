@@ -47,10 +47,23 @@ public class MtopCaller {
     /**
      * 带 apiVersion 的完整调用：个别接口要求非默认版本（如乐游记登录
      * {@code mtop.alisports.messi.user.auth.query} 要求 "2.0"），其余一律走默认 "1.0"。
+     * ttid 默认空（历史行为）；需要带 ttid 的调用走 {@link #call(ClassLoader, String, String, String, boolean, boolean, int, String, String)}。
      */
     public static String call(ClassLoader loader, String apiName, String dataText,
                               String headersJson,
                               boolean usePost, boolean needWua, int timeoutMs, String apiVersion) {
+        return call(loader, apiName, dataText, headersJson, usePost, needWua, timeoutMs, apiVersion, "");
+    }
+
+    /**
+     * 带 ttid 的完整调用：ttid 为淘宝客户端标识。
+     * <p>农场分组按 XR 对齐（XR Y 桥 [104] 写死 {@code 1568860058617@taobao_android_10.69.20}，
+     * 所有经 Y 桥的 mtop 调用都带它；XR sa [35] 直接调的不带，传空即可）。
+     * ttid 传 null 或空时与历史行为一致（置空）。
+     */
+    public static String call(ClassLoader loader, String apiName, String dataText,
+                              String headersJson,
+                              boolean usePost, boolean needWua, int timeoutMs, String apiVersion, String ttid) {
         MtopIntervalLimit.enterIntervalLimit(apiName);
 
         try {
@@ -87,7 +100,7 @@ public class MtopCaller {
             put.invoke(map, "isvOpenAppkey", "DEFAULT_AUTH");
             put.invoke(map, "isvAccessToken", "");
             put.invoke(map, "customHost", "");
-            put.invoke(map, "ttid", "");
+            put.invoke(map, "ttid", ttid == null ? "" : ttid);
             put.invoke(map, "tb_eagleeyex_scm_project", "");
 
             Object headersObj;

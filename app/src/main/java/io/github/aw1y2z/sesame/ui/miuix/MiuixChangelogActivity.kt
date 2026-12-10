@@ -80,6 +80,10 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.1983" to listOf(
+        "农场 mtop 调用按 XR 对齐 ttid：查背包、兑换道具、浇水、种下这 6 处带上 XR 的 ttid 值（原来是空的，20 次道具浇水拿不到果树阶段信息可能就是这个原因）；收获查地址那处 XR 本来就不带，保持空",
+        "自动种树说明补一句：种哪档看自动换种——开种 30 档（淘宝芭芭农场才有），关种 20 档（支付宝芭芭农场）"
+    ),
     "0.1978" to listOf(
         "合种：队满了不再重发邀请（队伍 5 人满时不更新中转，缺人且码超 2 小时才更新）；队伍人数改读服务端给的 teamSize（原来 partnerList 只能算出 2 人，是错的）",
         "合种：邀请名单和接受名单排除当前账号自己（分身接受名单里之前有自己，已清掉）",

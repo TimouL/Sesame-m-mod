@@ -148,7 +148,7 @@ public class AntOrchardRpcCall {
             headers.put("Referer", PLANT_TREE_REFERER);
             return MtopCaller.call(ApplicationHook.getClassLoader(),
                     "mtop.tmall.farm.orchard.plant.watering", data.toString(),
-                    headers.toString(), false, false, 15000);
+                    headers.toString(), false, false, 15000, "1.0", XR_TTID);
         } catch (Throwable t) {
             return null;
         }
@@ -174,7 +174,7 @@ public class AntOrchardRpcCall {
             headers.put("Referer", PLANT_TREE_REFERER);
             return MtopCaller.call(ApplicationHook.getClassLoader(),
                     "mtop.tmall.farm.orchard.plant.watering", data.toString(),
-                    headers.toString(), false, false, 15000);
+                    headers.toString(), false, false, 15000, "1.0", XR_TTID);
         } catch (Throwable t) {
             return null;
         }
@@ -198,7 +198,7 @@ public class AntOrchardRpcCall {
             headers.put("Referer", PLANT_TREE_REFERER);
             return MtopCaller.call(ApplicationHook.getClassLoader(),
                     "mtop.tmall.farm.orchard.extra.set", data.toString(),
-                    headers.toString(), false, false, 15000);
+                    headers.toString(), false, false, 15000, "1.0", XR_TTID);
         } catch (Throwable t) {
             return null;
         }
@@ -230,7 +230,7 @@ public class AntOrchardRpcCall {
             headers.put("Referer", PLANT_TREE_REFERER);
             return MtopCaller.call(ApplicationHook.getClassLoader(),
                     "mtop.latour2.strategy.issue", data.toString(),
-                    headers.toString(), false, false, 15000);
+                    headers.toString(), false, false, 15000, "1.0", XR_TTID);
         } catch (Throwable t) {
             return null;
         }
@@ -252,7 +252,7 @@ public class AntOrchardRpcCall {
             headers.put("Referer", PLANT_TREE_REFERER);
             return MtopCaller.call(ApplicationHook.getClassLoader(),
                     "mtop.tmall.farm.orchard.extra.set", data.toString(),
-                    headers.toString(), false, false, 15000);
+                    headers.toString(), false, false, 15000, "1.0", XR_TTID);
         } catch (Throwable t) {
             return null;
         }
@@ -727,6 +727,13 @@ public class AntOrchardRpcCall {
 
     /** plantTree.* 的 Mtop Referer（XR Y [104] 写死）。 */
     private static final String PLANT_TREE_REFERER = "https://pages-fast.m.taobao.com/wow/z/hdwk/farm-ssr/tmfarm";
+
+    /**
+     * XR 的 mtop ttid（Y 桥 [104] 写死的常量，全文件仅一处；所有经 Y 桥的 mtop 调用都带它）。
+     * 农场分组按 XR 对齐：Qa/Ra/M 走 Y 桥的 6 处带此值；sa [35] 直接调的 exchangePageExtraInfo
+     * 不带（保持空）。mtop 是淘宝网关，农场接口是淘宝接口，ttid 是淘宝客户端标识。
+     */
+    private static final String XR_TTID = "1568860058617@taobao_android_10.69.20";
     /** 收获查地址的 Mtop Referer（XR sa [35] 写死，兑换页）。 */
     private static final String EXCHANGE_REFERER = "https://pages-fast.m.taobao.com/wow/z/hdwk/farm-ssr/tmfarm-convert-shop";
 
@@ -755,7 +762,7 @@ public class AntOrchardRpcCall {
             headers.put("referer", PLANT_TREE_REFERER);
             return MtopCaller.call(ApplicationHook.getClassLoader(),
                     "mtop.tmall.farm.commonapi.get", data.toString(),
-                    headers.toString(), false, false, 15000);
+                    headers.toString(), false, false, 15000, "1.0", XR_TTID);
         } catch (Throwable t) {
             return null;
         }
