@@ -33,16 +33,11 @@ import java.util.Locale;
  * （updates/update-install.log）可查；③ 提交后起 30 秒看门狗：接收器
  * 收到结果会记一笔，30 秒还没记就明说“安装没有回音”，让用户点横幅重试/
  * 手动安装，不再静默卡住。
- * <p>流程：有 APK 直链 → 检查“安装未知应用”授权（没给先引导去系统设置里开一次）
- * → 后台下载（gh-proxy 优先、直连兜底，302 跳转手动跟）→ 会话安装
- * （应用自己把 APK 流写进安装会话再提交，系统弹确认；结果由
- * InstallResultReceiver 收并 Toast）。会话建不起来时回落到 FileProvider
- * intent。没 APK 直链时回落到打开 Release 页。
- * <p>安装主路必须是会话 API：2.0.24 的 FileProvider content:// 方式在分身
- * （999 用户）上起不来——系统安装器读不到分身应用的 content URI，下载完
- * 静默失败；会话 API 不依赖别的进程读文件，分身/主用户通用。
+ * <p>流程（2026-12-11 改）：有 APK 直链 → 检查“安装未知应用”授权（没给先引导去系统设置里开一次）
+ * → 后台下载（gh-proxy 优先、直连兜底，302 跳转手动跟）→ 下载完成回调界面弹对话框，
+ * 用户点“安装”才装（系统安装器 intent 为主路，分身/打不开时回落会话 API）。
  * 绝不静默安装：系统安装确认必须用户自己点；安装器打不开、下不下来都只报
- * 状态，不崩、不重试。
+ * 状态，不崩、不重试。用户取消安装后 APK 留在缓存，下次点“有新版”直接弹框、不重下。
  */
 public final class AppUpdateInstaller {
 
@@ -54,6 +49,13 @@ public final class AppUpdateInstaller {
         void onStatus(String text);
 
         void onFinished(boolean ok);
+
+        /**
+         * 下载完成回调（2026-12-11：下载完不再自动装，改由界面弹对话框、用户点“安装”才装）。
+         * 调用方收到后弹确认框；用户确认时调 {@link #installApk}，取消时不做任何事
+         * （APK 留在缓存，下次点“有新版”可直接弹框、不重下）。
+         */
+        void onDownloaded(File apkFile, String version, long size);
     }
 
     /** 安装结果记分（接收器收到结果时写，供看门狗判断“有没有回音”）。 */
@@ -154,26 +156,82 @@ public final class AppUpdateInstaller {
                 }
                 final File file = apkFile;
                 final String err = error;
-                // 0.1990：安装改后台线程跑（同 XR 2.0.28）。0.1989 是在主线程调
-                // installDownloadedApk，会话写 APK+fsync 全占主线程，Activity
-                // 一销毁/切后台就容易卡在“下载完成，正在打开安装”没下文。
+                // 0.1990：安装改后台线程跑（同 XR 2.0.28）。0.1989 是在主线程调安装，
+                // 会话写 APK+fsync 全占主线程，Activity 一销毁/切后台就容易卡在
+                // “下载完成，正在打开安装”没下文。2026-12-11：下载完只回下载完成，
+                // 安装等用户在对话框里点“安装”再调 installApk。
                 if (file == null) {
                     postStatus(activity, listener, "下载失败，请稍后再试"
                             + (err == null || err.isEmpty() ? "" : "（" + err + "）"));
                     postFinished(activity, listener, false);
                     return;
                 }
-                postStatus(activity, listener, "下载完成，正在打开安装…");
+                // 2026-12-11：下载完不再自动装——会话安装在 MIUI 上走不通（无确认框直接失败）。
+                // 改由界面弹对话框，用户点“安装”才装；这里只回下载完成，安装等用户确认。
                 logInstallStep(activity, "downloaded " + file.getName()
                         + " (" + file.length() + " bytes)");
-                new Thread(new Runnable() {
-                    @Override
-                    public void run() {
-                        installDownloadedApk(activity, file, listener);
-                    }
-                }, "smm-update-install").start();
+                postStatus(activity, listener, "下载完成");
+                postDownloaded(activity, listener, file, version);
             }
         }, "smm-update-download").start();
+    }
+
+    /** 该版本已下载好的 APK（在 updates 目录里、非空）；没有返回 null。供“有新版”点第二次时直接弹安装框、不重下。 */
+    public static File getDownloadedApkFile(Context context, String version) {
+        try {
+            File dir = new File(context.getExternalFilesDir("updates"), "");
+            if (dir == null) {
+                return null;
+            }
+            String fileName = "Sesame-M-Mod-Normal-arm64-v8a-"
+                    + (version == null || version.isEmpty() ? "latest" : version) + ".apk";
+            File file = new File(dir, fileName);
+            if (file.exists() && file.length() > 0) {
+                return file;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * 用户在下载完成对话框里点“安装”后调这里。
+     * <p>先走系统安装器（FileProvider content:// intent，用户在安装器里点确认；
+     * 主用户上最稳）。intent 打不开时（如分身用户）回落到会话 API。
+     */
+    public static void installApk(final Activity activity, final File apkFile,
+                                  final Listener listener) {
+        if (activity == null || activity.isFinishing() || apkFile == null || !apkFile.exists()) {
+            postStatus(activity, listener, "安装文件不存在，请重新下载");
+            postFinished(activity, listener, false);
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                if (installViaIntent(activity, apkFile, listener)) {
+                    return;
+                }
+                installViaSession(activity, apkFile, listener);
+            }
+        }, "smm-update-install").start();
+    }
+
+    /** 下载完成回调：一律转回主线程再调 listener。 */
+    private static void postDownloaded(final Activity activity, final Listener listener,
+                                       final File apkFile, final String version) {
+        if (activity == null || listener == null) {
+            return;
+        }
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (activity.isFinishing()) {
+                    return;
+                }
+                listener.onDownloaded(apkFile, version, apkFile.length());
+            }
+        });
     }
 
     /**
@@ -306,23 +364,7 @@ public final class AppUpdateInstaller {
         }
     }
 
-    /**
-     * 调系统安装器装下好的 APK。
-     * <p>主路是 PackageInstaller 会话 API：应用自己把 APK 流写进安装会话再提交，
-     * 不依赖别的进程读文件。FileProvider content:// 方式在分身（999 用户）上
-     * 起不来——系统安装器读不到分身应用的 content URI，下载完静默失败，
-     * 所以改走会话。会话建不起来时（如极老系统）才回落到 FileProvider intent。
-     * 安装结果（成功/失败/需用户确认）由 InstallResultReceiver 收并 Toast。
-     */
-    private static void installDownloadedApk(Activity activity, File apkFile,
-                                             Listener listener) {
-        if (installViaSession(activity, apkFile, listener)) {
-            return;
-        }
-        installViaIntent(activity, apkFile, listener);
-    }
-
-    /** 会话 API 安装：建会话 → 把 APK 流写进去 → 提交（系统弹确认/报结果）。 */
+    /** 会话 API 安装：建会话 → 把 APK 流写进去 → 提交（系统弹确认/报结果）。成功返回 true。 */
     private static boolean installViaSession(Activity activity, File apkFile,
                                              Listener listener) {
         android.content.pm.PackageInstaller installer =
@@ -387,8 +429,9 @@ public final class AppUpdateInstaller {
                 }
             }
             logInstallStep(activity, "session " + sessionId + " failed: " + e);
-            postStatus(activity, listener, "会话安装失败，改走系统安装器（"
+            postStatus(activity, listener, "会话安装失败（"
                     + (e.getMessage() == null ? "" : e.getMessage()) + "）");
+            postFinished(activity, listener, false);
             return false;
         } finally {
             if (session != null) {
@@ -424,9 +467,9 @@ public final class AppUpdateInstaller {
         }, "smm-update-watchdog").start();
     }
 
-    /** 兜底：FileProvider content:// URI 交给系统安装器（主用户上能用；分身不走这路）。 */
-    private static void installViaIntent(Activity activity, File apkFile,
-                                         Listener listener) {
+    /** 兜底：FileProvider content:// URI 交给系统安装器（主用户上能用；分身不走这路）。成功返回 true。 */
+    private static boolean installViaIntent(Activity activity, File apkFile,
+                                            Listener listener) {
         try {
             logInstallStep(activity, "fallback to FileProvider intent");
             Uri uri = FileProvider.getUriForFile(
@@ -437,10 +480,12 @@ public final class AppUpdateInstaller {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             activity.startActivity(intent);
             postFinished(activity, listener, true);
+            return true;
         } catch (Exception e) {
             logInstallStep(activity, "FileProvider intent failed: " + e);
             postStatus(activity, listener, "无法打开安装器：" + e.getMessage());
             postFinished(activity, listener, false);
+            return false;
         }
     }
 

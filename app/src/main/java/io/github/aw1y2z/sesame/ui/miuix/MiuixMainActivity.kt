@@ -7,15 +7,19 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import io.github.aw1y2z.sesame.keepalive.KeepAlive
 import io.github.aw1y2z.sesame.ui.HostBridge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -67,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -83,7 +88,9 @@ import io.github.aw1y2z.sesame.data.AccountSwitchState
 import io.github.aw1y2z.sesame.data.Agreement
 import io.github.aw1y2z.sesame.data.AppConfig
 import io.github.aw1y2z.sesame.data.ConfigV2
+import io.github.aw1y2z.sesame.data.NextExecState
 import io.github.aw1y2z.sesame.data.RunType
+import io.github.aw1y2z.sesame.data.ScriptRunState
 import io.github.aw1y2z.sesame.data.ViewAppInfo
 import io.github.aw1y2z.sesame.util.FileUtil
 import io.github.aw1y2z.sesame.util.GitHubUpdateChecker
@@ -127,9 +134,19 @@ class MiuixMainActivity : MiuixBaseActivity() {
     /** 应用内更新进行中时顶栏徽标显示的文案（如“下载中 45%”）；null 表示未在下载 */
     var updateStatusText by mutableStateOf<String?>(null)
 
-    /** 点「有新版」：应用内下载安装（0.1989，照 XR 抓取 2.0.26）。
-     * 没拿到 APK 直链时回落到打开 Release 页。 */
+    /** 待安装的新版 APK（下载完成待用户在对话框里点“安装”）；null 表示没有待安装的包 */
+    var pendingUpdateApk by mutableStateOf<Triple<java.io.File, String, Long>?>(null)
+
+    /** 点「有新版」：应用内下载安装（0.1989，照 XR 抓取 2.0.26；2026-12-11 改下载后弹框安装）。
+     * 没拿到 APK 直链时回落到打开 Release 页；该版本已下载过时直接弹安装框、不重下。 */
     fun startAppUpdate() {
+        val version = GitHubUpdateChecker.getLatestVersion()
+        val downloaded = io.github.aw1y2z.sesame.util.AppUpdateInstaller
+            .getDownloadedApkFile(this, version)
+        if (downloaded != null) {
+            pendingUpdateApk = Triple(downloaded, version ?: "", downloaded.length())
+            return
+        }
         val apkUrl = GitHubUpdateChecker.getLatestApkUrl()
         if (apkUrl.isNullOrEmpty()) {
             val url = GitHubUpdateChecker.getLatestReleaseUrl()
@@ -142,7 +159,6 @@ class MiuixMainActivity : MiuixBaseActivity() {
             }
             return
         }
-        val version = GitHubUpdateChecker.getLatestVersion()
         io.github.aw1y2z.sesame.util.AppUpdateInstaller.downloadAndInstall(
             this, apkUrl, version,
             object : io.github.aw1y2z.sesame.util.AppUpdateInstaller.Listener {
@@ -152,6 +168,13 @@ class MiuixMainActivity : MiuixBaseActivity() {
 
                 override fun onFinished(ok: Boolean) {
                     runOnUiThread { updateStatusText = null }
+                }
+
+                override fun onDownloaded(apkFile: java.io.File, version: String, size: Long) {
+                    runOnUiThread {
+                        updateStatusText = null
+                        pendingUpdateApk = Triple(apkFile, version, size)
+                    }
                 }
             }
         )
@@ -533,24 +556,67 @@ fun MainScreen(activity: MiuixMainActivity) {
                     contentColor = Color(0xFF2E7D32)
                 )
             }
+            // 新版下载完成待安装：弹确认框，用户点“安装”才装；取消后 APK 留缓存，
+            // 下次点“有新版”直接再弹、不重下
+            activity.pendingUpdateApk?.let { (apkFile, version, size) ->
+                ConfirmDialog(
+                    title = "安装新版本",
+                    text = "新版本 $version 已下载完成（${"%.1f".format(size / 1024f / 1024f)} MB），现在安装吗？",
+                    onConfirm = {
+                        activity.pendingUpdateApk = null
+                        io.github.aw1y2z.sesame.util.AppUpdateInstaller.installApk(
+                            activity, apkFile,
+                            object : io.github.aw1y2z.sesame.util.AppUpdateInstaller.Listener {
+                                override fun onStatus(text: String) {
+                                    activity.runOnUiThread { activity.updateStatusText = text }
+                                }
+
+                                override fun onFinished(ok: Boolean) {
+                                    activity.runOnUiThread { activity.updateStatusText = null }
+                                }
+
+                                override fun onDownloaded(apkFile: java.io.File, version: String, size: Long) {}
+                            }
+                        )
+                    },
+                    onDismiss = { activity.pendingUpdateApk = null }
+                )
+            }
         }
     }
 }
 
 @Composable
 fun HomeTab(activity: MiuixMainActivity) {
+    val context = LocalContext.current
     // 订阅 Compose state：onServiceBind / 状态广播到达时会自动重组刷新首页状态
     val activated = activity.uiRunType == RunType.MODEL
     val version = ViewAppInfo.getAppVersion()
+    var showRestartDialog by remember { mutableStateOf(false) }
+    // 支付宝图标：取已装支付宝的应用图标裁圆，与激活徽标同高；没装支付宝就不显示
+    val alipayIconBitmap = remember {
+        try {
+            val drawable = context.packageManager.getApplicationIcon(KeepAlive.HOST_PACKAGE_NAME)
+            val w = drawable.intrinsicWidth.coerceAtLeast(1)
+            val h = drawable.intrinsicHeight.coerceAtLeast(1)
+            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            drawable.setBounds(0, 0, canvas.width, canvas.height)
+            drawable.draw(canvas)
+            bitmap
+        } catch (e: Exception) {
+            null
+        }
+    }
 
-    // ---- 顶栏：Sesame-M + 有新版徽标 + 激活状态 pill ----
+    // ---- 顶栏：SMM + 有新版徽标 + 支付宝图标 + 激活状态 pill，底对齐 ----
     Row(
         Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.Bottom
     ) {
         Text(
-            text = "Sesame-M",
-            fontSize = 20.sp,
+            text = "SMM",
+            fontSize = 40.sp,
             fontWeight = FontWeight.Bold,
             color = MiuixTheme.colorScheme.onBackground
         )
@@ -569,12 +635,22 @@ fun HomeTab(activity: MiuixMainActivity) {
             )
         }
         Spacer(Modifier.weight(1f))
-        // 激活状态 pill：只做状态显示，不跳转
+        // 支付宝图标：点它弹重启对话框，重启走后台重启（控制广播）
+        if (alipayIconBitmap != null) {
+            Image(
+                bitmap = alipayIconBitmap.asImageBitmap(),
+                contentDescription = "重启支付宝",
+                modifier = Modifier.size(28.dp).clip(CircleShape).clickable { showRestartDialog = true }
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        // 激活状态 pill：只做状态显示，不跳转；固定 28dp 高，与支付宝图标同高
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .background(Color(0xFFE8F5E9), RoundedCornerShape(percent = 50))
-                .padding(horizontal = 10.dp, vertical = 5.dp)
+                .height(28.dp)
+                .padding(horizontal = 10.dp)
         ) {
             Box(
                 Modifier.size(7.dp).background(
@@ -591,6 +667,18 @@ fun HomeTab(activity: MiuixMainActivity) {
                 color = Color(0xFF2E7D32)
             )
         }
+    }
+    if (showRestartDialog) {
+        ConfirmDialog(
+            title = "重启支付宝",
+            text = "重启支付宝后任务按计划继续，正在执行的轮次会中断。确认重启吗？",
+            onConfirm = {
+                showRestartDialog = false
+                HostBridge.send(context, "restart", null, null, false)
+                ToastUtil.show(context, "已发送重启请求")
+            },
+            onDismiss = { showRestartDialog = false }
+        )
     }
 
     // ---- 绿色卡片：版本 + 运行环境（无大字状态、无对勾图标）----
@@ -1125,6 +1213,18 @@ internal fun statisticsAccountLabel(uid: String): String {
     return UserIdMap.getAccountLabel(uid) ?: uid
 }
 
+/** 手动执行确认框里的账号昵称：短名只掩首字（如“天天2”→“*天2”）；
+ * 没短名时只显示「账号N」，不露原始登录名/uid。 */
+internal fun maskedNickname(uid: String): String {
+    val shortName = statisticsAccountLabel(uid)
+    if (shortName.startsWith("账号")) return shortName
+    if (shortName.isEmpty()) return UserIdMap.getAccountLabel(uid) ?: "账号"
+    if (shortName.length > 6 && shortName.all { it.isDigit() }) {
+        return UserIdMap.getAccountLabel(uid) ?: "账号"
+    }
+    return "*" + shortName.substring(1)
+}
+
 /** 保活卡片当前账号（0.1990）：只显示掩码登录名，即账号名括号前的那段
  * （如 name 是“151***@qq.com(151****.com)”就只显示“151***@qq.com”，
  * 中间掩码不变；不要“账号N”前缀、不要括号里的后缀）。没名字时退回“账号N”。 */
@@ -1207,9 +1307,15 @@ fun ConfigTab(activity: MiuixMainActivity) {
             delay(3000)
             switchConfig = AccountSwitchConfig.read()
             switchState = AccountSwitchState.readFresh()
+            scriptState = ScriptRunState.readFresh()
+            nextExecState = NextExecState.readFresh()
         }
     }
     val currentUid = switchState.statusUid.takeIf { it.isNotBlank() }
+    // 轮次运行状态与下次执行时间：与首页「执行中」徽标同款文件来源，每 3 秒刷新
+    var scriptState by remember { mutableStateOf(ScriptRunState.readFresh()) }
+    var nextExecState by remember { mutableStateOf(NextExecState.readFresh()) }
+    var showExecuteDialog by remember { mutableStateOf(false) }
     // 手动执行上次发送时间：宿主侧 execute 频控 60 秒，60 秒内连点直接提示，不发无效请求
     var lastExecuteAt by remember { mutableLongStateOf(0L) }
     // 删除账号后自增，触发重新扫描账号目录
@@ -1258,11 +1364,21 @@ fun ConfigTab(activity: MiuixMainActivity) {
             color = MiuixTheme.colorScheme.onBackground
         )
         Spacer(Modifier.weight(1f))
+        // 执行一轮：轮次运行中时变灰不可用（文字变“执行中…”）；点它先过 60 秒频控、
+        // 支付宝在运行、当前有登录账号三关，都过才弹确认框
+        val isRunning = scriptState.isRunning()
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .background(Color(0xFF2E7D32), RoundedCornerShape(percent = 50))
+                .background(
+                    if (isRunning) Color(0xFFE0E0E0) else Color(0xFF2E7D32),
+                    RoundedCornerShape(percent = 50)
+                )
                 .clickable {
+                    if (isRunning) {
+                        ToastUtil.show(context, "正在执行轮次任务，请稍候")
+                        return@clickable
+                    }
                     val now = System.currentTimeMillis()
                     if (now - lastExecuteAt < 60_000) {
                         ToastUtil.show(context, "执行请求刚发过，60 秒后再试")
@@ -1272,26 +1388,47 @@ fun ConfigTab(activity: MiuixMainActivity) {
                         ToastUtil.show(context, "支付宝未运行，请先打开支付宝")
                         return@clickable
                     }
-                    lastExecuteAt = now
-                    HostBridge.send(context, "execute", null, null, false)
-                    ToastUtil.show(context, "已发送执行请求")
+                    if (currentUid.isNullOrBlank()) {
+                        ToastUtil.show(context, "当前没有登录的账号")
+                        return@clickable
+                    }
+                    showExecuteDialog = true
                 }
                 .padding(horizontal = 12.dp, vertical = 7.dp)
         ) {
             Icon(
                 imageVector = Icons.Filled.PlayArrow,
                 contentDescription = "手动执行一轮任务",
-                tint = Color.White,
+                tint = if (isRunning) MiuixTheme.colorScheme.onSurfaceVariantSummary else Color.White,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(Modifier.width(4.dp))
             Text(
-                text = "执行一轮",
+                text = if (isRunning) "执行中…" else "执行一轮",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.White
+                color = if (isRunning) MiuixTheme.colorScheme.onSurfaceVariantSummary else Color.White
             )
         }
+    }
+    if (showExecuteDialog && currentUid != null) {
+        val minutes = nextExecState.minutesUntil()
+        val nextText = when {
+            minutes > 0 -> "下次轮次任务定时计划在约 $minutes 分钟后。"
+            minutes == 0L -> "下次轮次任务不到 1 分钟后就到。"
+            else -> "下次轮次时间未知。"
+        }
+        ConfirmDialog(
+            title = "手动执行一轮任务",
+            text = nextText + "确认现在手动执行「${maskedNickname(currentUid)}」轮次任务吗？",
+            onConfirm = {
+                showExecuteDialog = false
+                lastExecuteAt = System.currentTimeMillis()
+                HostBridge.send(context, "execute", null, null, false)
+                ToastUtil.show(context, "已发送执行请求")
+            },
+            onDismiss = { showExecuteDialog = false }
+        )
     }
 
     SmallTitle(text = "配置管理")

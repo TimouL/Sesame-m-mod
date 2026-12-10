@@ -1552,8 +1552,10 @@ public class ApplicationHook extends XposedModule {
 
     private static void execDelayedHandler(long delayMillis) {
         // 调度时立即记录下次执行时间，所有任务完成时 updateLastExecText 会一并写入
+        // 2026-12-11：同时落盘到 next_exec_state.json，供界面进程手动执行确认框显示“下次轮次在 xx 分钟后”
         try {
             NotificationUtil.setNextExecTime(System.currentTimeMillis() + delayMillis);
+            io.github.aw1y2z.sesame.data.NextExecState.publish(System.currentTimeMillis() + delayMillis);
         } catch (Exception e) {
             Log.printStackTrace(e);
         }
