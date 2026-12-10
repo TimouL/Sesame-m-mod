@@ -517,6 +517,10 @@ internal val FIELD_JUMP_URLS: Map<String, String> = mapOf(
     "sesameAlchemyGrainTask" to "alipays://platformapi/startapp?appId=2021003124661203&url=https%3A%2F%2Frender.alipay.com%2Fp%2Fyuyan%2F180020010001206385%2Falchemy.html%3FcaprMode%3Dsync%26activeType%3D%26templateId%3D%26chInfo%3Dch_zmxy_lianjin__chsub_zmsy_yinxiaoentrance%26chCategory%3D%26chStrategy%3D&chInfo=ch_zmxy_lianjin__chsub_zmsy_yinxiaoentrance&ReferContainerRtStartId=", // 芝麻炼金任务（XR 6008，同上）
     "pointTreasureBox" to "alipays://platformapi/startapp?appId=2021003125697844&url=https%3A%2F%2Frender.alipay.com%2Fp%2Fyuyan%2F180020010001206742%2Findex.html%3FcaprMode%3Dsync%26panelActiveTab%3DBEHAVIOR%26chInfo%3Dch_xyshclubout__chsub_zmxysylc&startMultApp=NO", // 芝麻积分宝箱（宝箱在芝麻信用页上，复用分组跳转 6005）
     "goldenBeansAutoSesameExchange" to "alipays://platformapi/startapp?appId=2021003124661203&url=https%3A%2F%2Frender.alipay.com%2Fp%2Fyuyan%2F180020010001206385%2Falchemy.html%3FcaprMode%3Dsync%26activeType%3D%26templateId%3D%26chInfo%3Dch_zmxy_lianjin__chsub_zmsy_yinxiaoentrance%26chCategory%3D%26chStrategy%3D&chInfo=ch_zmxy_lianjin__chsub_zmsy_yinxiaoentrance&ReferContainerRtStartId=", // 芝麻粒炼金（XR 6008；字段在金豆模块不动，只补跳转）
+    // 我的快递（2026-12-11）：福利加与裹粒橙各只有一行开关，也挂跳转图标（JumpToAlipayIcon），
+    // 点图标直达支付宝「我的快递」页（appId 20000754，多家公开 scheme 列表一致）；行上的开关只拨开关、不触发跳转。
+    "KuaiDiFuLiJia" to "alipays://platformapi/startapp?appId=20000754",
+    "parcelJourney" to "alipays://platformapi/startapp?appId=20000754",
 )
 
 /** 用 scheme 打开支付宝内的页面（模块 App 进程直接发 Intent，支付宝未装/被拦时提示） */

@@ -377,6 +377,12 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf("plantingFlowersShareEnable", "plantingFlowersManualToken", "plantingFlowersManualSecret", "plantingFlowersAssistListUrl", "plantingFlowersAssistPushUrl", "plantingFlowersRecordPushUrl"),
         setOf("plantingFlowersPlay"),
         switchCode = "plantingFlowersPlay"
+    ),
+    MagicBoxSubpage(
+        "express", "我的快递", "福利加 · 包裹游历裹粒橙",
+        setOf("KuaiDiFuLiJia", "parcelJourney"),
+        setOf("expressPlay"),
+        switchCode = "expressPlay"
     )
 )
 

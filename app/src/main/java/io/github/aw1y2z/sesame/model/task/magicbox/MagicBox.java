@@ -84,6 +84,11 @@ public class MagicBox extends ModelTask {
     private StringModelField plantingFlowersAssistListUrl;
     private StringModelField plantingFlowersAssistPushUrl;
     private StringModelField plantingFlowersRecordPushUrl;
+    // 我的快递（2026-12-11）：福利加从会员组搬来（字段码 KuaiDiFuLiJia 不变），
+    // 裹粒橙从 F 原样移植；字段本体在我的快递二级页渲染
+    private BooleanModelField expressPlay;
+    private BooleanModelField KuaiDiFuLiJia;
+    private BooleanModelField parcelJourney;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
     private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
@@ -146,6 +151,14 @@ public class MagicBox extends ModelTask {
         modelFields.addField(plantingFlowersAssistListUrl = new StringModelField("plantingFlowersAssistListUrl", "种花大作战 | 口令池-取列表URL", "").setDescription("口令池取好友列表的地址，留空不取"));
         modelFields.addField(plantingFlowersAssistPushUrl = new StringModelField("plantingFlowersAssistPushUrl", "种花大作战 | 口令池-上传URL", "").setDescription("上传本账号口令到口令池的地址，留空不传"));
         modelFields.addField(plantingFlowersRecordPushUrl = new StringModelField("plantingFlowersRecordPushUrl", "种花大作战 | 口令池-记录URL", "").setDescription("上报助力记录到口令池的地址，留空不上报"));
+        // 我的快递（2026-12-11）：总开关 expressPlay 已搬到魔盒一级页的入口行上，
+        // 二级页内只留福利加与裹粒橙两个开关，显示不与 expressPlay 挂钩（不 dependsOn），全部常显；
+        // 每个开关带小字简要说明（description）；入口开关默认关。
+        // 注意：KuaiDiFuLiJia 字段码与会员组原值相同，但配置按模块分开存，
+        // 搬过来后开关会回到默认关（之前在会员组开过的话，搬后需重新打开一次）。
+        modelFields.addField(expressPlay = new BooleanModelField("expressPlay", "我的快递", false).setDescription("我的快递入口总开关：关掉后福利加和裹粒橙都不跑"));
+        modelFields.addField(KuaiDiFuLiJia = new BooleanModelField("KuaiDiFuLiJia", "福利加", false).setDescription("我的快递福利加：推荐任务+普通任务，做完领森林活力、海洋碎片、积分等"));
+        modelFields.addField(parcelJourney = new BooleanModelField("parcelJourney", "包裹游历裹粒橙", false).setDescription("包裹游历裹粒橙：攒芝麻粒、一键领裹力橙、连续向前冲棋盘领红包"));
         return modelFields;
     }
 
@@ -160,6 +173,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("wanzhuanTask", "玩赚任务", "玩赚支付宝：浏览任务报名与完成"));
         units.add(new ExecUnit("sportsPlay", "体育游乐记", "体育游乐记：前进刷城市进度、做任务领体力"));
         units.add(new ExecUnit("plantingFlowersPlay", "种花大作战", "种花大作战：签到、做任务、浇水、收花豆"));
+        units.add(new ExecUnit("expressPlay", "我的快递", "我的快递：福利加任务、包裹游历裹粒橙"));
         return units;
     }
 
@@ -212,6 +226,15 @@ public class MagicBox extends ModelTask {
                 new PlantingFlowers(this, plantingFlowersShareEnable.getValue(), plantingFlowersManualToken.getValue(),
                         plantingFlowersManualSecret.getValue(), plantingFlowersAssistListUrl.getValue(),
                         plantingFlowersAssistPushUrl.getValue(), plantingFlowersRecordPushUrl.getValue()).run();
+            }
+            if (expressPlay.getValue() && ExecContext.isSelected("expressPlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("我的快递");
+                if (KuaiDiFuLiJia.getValue()) {
+                    new ExpressFuLiJia().run();
+                }
+                if (parcelJourney.getValue()) {
+                    new ParcelJourney().run();
+                }
             }
         }
         catch (Throwable t) {

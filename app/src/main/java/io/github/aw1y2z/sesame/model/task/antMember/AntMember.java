@@ -93,8 +93,6 @@ public class AntMember extends BaseAntMember {
     private BooleanModelField AutoGoldTicketTaskList;
     private SelectModelField GoldTicketTaskList;
 
-    private BooleanModelField KuaiDiFuLiJia;
-
     /** 网商银行福利金 */
     private BooleanModelField welfareFund;
     private BooleanModelField welfareFundSign;
@@ -119,7 +117,6 @@ public class AntMember extends BaseAntMember {
         modelFields.addField(enableGameCenter = new BooleanModelField("enableGameCenter", "游戏中心 | 得乐园豆", false));
         //modelFields.addField(promise = new BooleanModelField("promise", "生活记录 | 坚持做", false));
         //modelFields.addField(promiseList = new SelectModelField("promiseList", "生活记录 | 坚持做列表", new LinkedHashSet<>(), PromiseSimpleTemplate::getList));
-        modelFields.addField(KuaiDiFuLiJia = new BooleanModelField("KuaiDiFuLiJia", "我的快递 | 福利加", false));
         modelFields.addField(enableGoldTicketTask = new BooleanModelField("enableGoldTicketTask", "黄金票 | 开启", false));
         modelFields.addField(enableGoldTicketSign = new BooleanModelField("enableGoldTicketSign", "黄金票 | 签到", false).setDependsOn("enableGoldTicketTask"));
         modelFields.addField(enableGoldTicketConsume = new BooleanModelField("enableGoldTicketConsume", "黄金票 | 提取", false).setDependsOn("enableGoldTicketTask"));
@@ -199,11 +196,7 @@ public class AntMember extends BaseAntMember {
                     Status.flagToday("MemberTask::memberPointExchangeBenefitDone");
                 }
             }
-            // 我的快递任务
-            if (KuaiDiFuLiJia.getValue()) {
-                RecommendTask();
-                OrdinaryTask();
-            }
+            // 我的快递福利加已搬进魔盒「我的快递」入口（2026-12-11），不在会员组跑了
             if (enableGoldTicketTask.getValue()) {
                 goldTicket();
             }
@@ -1838,134 +1831,4 @@ public class AntMember extends BaseAntMember {
         return false;
     }
     
-    // 我的快递任务
-    private void RecommendTask() {
-        try {
-            // 调用 AntMemberRpcCall.queryRecommendTask() 获取 JSON 数据
-            String response = AntMemberRpcCall.queryRecommendTask();
-            JSONObject jsonResponse = new JSONObject(response);
-            // 获取 taskDetailList 数组
-            JSONArray taskDetailList = jsonResponse.optJSONArray("taskDetailList");
-            if (taskDetailList == null) {
-                return;
-            }
-            // 遍历 taskDetailList
-            for (int i = 0; i < taskDetailList.length(); i++) {
-                JSONObject taskDetail = taskDetailList.optJSONObject(i);
-                if (taskDetail == null) {
-                    continue;
-                }
-                // 检查 "canAccess" 的值是否为 true
-                boolean canAccess = taskDetail.optBoolean("canAccess", false);
-                if (!canAccess) {
-                    // 如果 "canAccess" 不为 true，跳过
-                    continue;
-                }
-                // 获取 taskMaterial 对象
-                JSONObject taskMaterial = taskDetail.optJSONObject("taskMaterial");
-                // 获取 taskBaseInfo 对象
-                JSONObject taskBaseInfo = taskDetail.optJSONObject("taskBaseInfo");
-                // 获取 taskCode
-                String taskCode = taskMaterial.optString("taskCode", "");
-                // 根据 taskCode 执行不同的操作
-                if ("WELFARE_PLUS_ANT_FOREST".equals(taskCode) || "WELFARE_PLUS_ANT_OCEAN".equals(taskCode)) {
-                    // 福利加任务每日只做一次：服务端在完成后仍把该条目留在列表里（状态不翻），
-                    // 不做标记会每轮重复调用触发与领奖接口
-                    String welfareFlag = "AntMember::welfarePlus::" + taskCode;
-                    if (Status.hasFlagToday(welfareFlag)) {
-                        continue;
-                    }
-                    if ("WELFARE_PLUS_ANT_FOREST".equals(taskCode)) {
-                        //String forestHomePageResponse = AntMemberRpcCall.queryforestHomePage();
-                        String forestTaskResponse = AntMemberRpcCall.forestTask();
-                        TimeUtil.sleep(500);
-                        String forestreceiveTaskAward = AntMemberRpcCall.forestreceiveTaskAward();
-                    }
-                    else if ("WELFARE_PLUS_ANT_OCEAN".equals(taskCode)) {
-                        //String oceanHomePageResponse = AntMemberRpcCall.queryoceanHomePage();
-                        String oceanTaskResponse = AntMemberRpcCall.oceanTask();
-                        TimeUtil.sleep(500);
-                        String oceanreceiveTaskAward = AntMemberRpcCall.oceanreceiveTaskAward();
-                    }
-                    Status.flagToday(welfareFlag);
-                    if (taskBaseInfo != null) {
-                        String appletName = taskBaseInfo.optString("appletName", "Unknown Applet");
-                        Log.other("我的快递💌完成[" + appletName + "]");
-                    }
-                }
-                if (taskMaterial == null || !taskMaterial.has("taskId")) {
-                    // 如果 taskMaterial 为 null 或者不包含 taskId，跳过
-                    continue;
-                }
-                // 获取 taskId
-                String taskId = taskMaterial.getString("taskId");
-                // 调用 trigger 方法
-                String triggerResponse = AntMemberRpcCall.trigger(taskId);
-                JSONObject triggerResult = new JSONObject(triggerResponse);
-                // 检查 success 字段
-                boolean success = triggerResult.getBoolean("success");
-                if (success) {
-                    // 从 triggerResponse 中获取 prizeSendInfo 数组
-                    JSONArray prizeSendInfo = triggerResult.getJSONArray("prizeSendInfo");
-                    if (prizeSendInfo.length() > 0) {
-                        JSONObject prizeInfo = prizeSendInfo.getJSONObject(0);
-                        JSONObject extInfo = prizeInfo.getJSONObject("extInfo");
-                        // 获取 promoCampName
-                        String promoCampName = extInfo.optString("promoCampName", "Unknown Promo Campaign");
-                        // 输出日志信息
-                        Log.other("我的快递💌完成[" + promoCampName + "]");
-                    }
-                }
-            }
-        }
-        catch (Throwable th) {
-            Log.err(TAG, "RecommendTask err:", th);
-        }
-    }
-    
-    private void OrdinaryTask() {
-        try {
-            // 调用 AntMemberRpcCall.queryOrdinaryTask() 获取 JSON 数据
-            String response = AntMemberRpcCall.queryOrdinaryTask();
-            JSONObject jsonResponse = new JSONObject(response);
-            // 检查是否请求成功
-            if (jsonResponse.getBoolean("success")) {
-                // 获取任务详细列表
-                JSONArray taskDetailList = jsonResponse.getJSONArray("taskDetailList");
-                // 遍历任务详细列表
-                for (int i = 0; i < taskDetailList.length(); i++) {
-                    // 获取当前任务对象
-                    JSONObject task = taskDetailList.getJSONObject(i);
-                    // 提取任务 ID、处理状态和触发类型
-                    String taskId = task.optString("taskId");
-                    String taskProcessStatus = task.optString("taskProcessStatus");
-                    String sendCampTriggerType = task.optString("sendCampTriggerType");
-                    // 检查任务状态和触发类型，执行触发操作
-                    if (!"RECEIVE_SUCCESS".equals(taskProcessStatus) && !"EVENT_TRIGGER".equals(sendCampTriggerType)) {
-                        // 调用 signuptrigger 方法
-                        String signuptriggerResponse = AntMemberRpcCall.signuptrigger(taskId);
-                        // 调用 sendtrigger 方法
-                        String sendtriggerResponse = AntMemberRpcCall.sendtrigger(taskId);
-                        // 解析 sendtriggerResponse
-                        JSONObject sendTriggerJson = new JSONObject(sendtriggerResponse);
-                        // 判断任务是否成功
-                        if (sendTriggerJson.getBoolean("success")) {
-                            // 从 sendtriggerResponse 中获取 prizeSendInfo 数组
-                            JSONArray prizeSendInfo = sendTriggerJson.getJSONArray("prizeSendInfo");
-                            // 获取 prizeName
-                            String prizeName = prizeSendInfo.getJSONObject(0).getString("prizeName");
-                            Log.other("我的快递💌完成[" + prizeName + "]");
-                        }
-                        else {
-                            Log.i(TAG, "sendtrigger failed for taskId: " + taskId);
-                        }
-                        TimeUtil.sleep(1000);
-                    }
-                }
-            }
-        }
-        catch (Throwable th) {
-            Log.err(TAG, "OrdinaryTask err:", th);
-        }
-    }
 }
