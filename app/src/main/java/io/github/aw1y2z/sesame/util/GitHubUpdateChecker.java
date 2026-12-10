@@ -212,10 +212,18 @@ public final class GitHubUpdateChecker {
     /**
      * 把版本号拆成可比较的整数序列：{@code 0.1972} → {@code [0, 1972]}。
      * 非数字段返回 null（视为检测不到更新，不误报）。
+     * 2026-12-11：先去掉 {@code -dev} 这类后缀再拆——dev 包的 versionName 是
+     * {@code 0.1992-dev}，旧写法整个 token 不全是数字就返回 null，装了 dev 包
+     * 的手机永远比不出新版、更新检测直接当成已是最新。
      */
     private static List<Integer> parseVersion(String version) {
+        String stripped = version;
+        int dash = stripped.indexOf('-');
+        if (dash >= 0) {
+            stripped = stripped.substring(0, dash);
+        }
         List<Integer> parts = new ArrayList<>();
-        String[] tokens = version.split("\\.");
+        String[] tokens = stripped.split("\\.");
         for (String token : tokens) {
             String trimmed = token.trim();
             if (trimmed.isEmpty() || !trimmed.matches("\\d+")) {
