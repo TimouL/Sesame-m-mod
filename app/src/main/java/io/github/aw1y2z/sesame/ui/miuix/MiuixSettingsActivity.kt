@@ -178,7 +178,7 @@ class MiuixSettingsActivity : MiuixBaseActivity() {
                 putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, hit.groupCode)
                 putExtra(MiuixGroupFieldsActivity.EXTRA_SCROLL_TO_FIELD, hit.field.code)
                 putExtra(MiuixGroupFieldsActivity.EXTRA_SCROLL_TO_MODEL, hit.modelCode)
-                MAGICBOX_SUBPAGES.find { hit.field.code in it.fieldCodes }?.let {
+                MAGICBOX_SUBPAGES.find { hit.field.code in it.fieldCodes || hit.field.code == it.switchCode }?.let {
                     putExtra(MiuixGroupFieldsActivity.EXTRA_SUBPAGE, it.id)
                 }
             }

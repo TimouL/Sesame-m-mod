@@ -47,6 +47,7 @@ public class MagicBox extends ModelTask {
 
     private static final String TAG = "MagicBox";
 
+    private BooleanModelField gameCenterP2EPlay;
     private BooleanModelField gameCenterP2ESignIn;
     private BooleanModelField gameCenterP2ETask;
     private BooleanModelField gameCenterP2EGameBrowse;
@@ -56,10 +57,12 @@ public class MagicBox extends ModelTask {
     private BooleanModelField gameCenterP2EMilestone;
     private BooleanModelField AutoMagicBoxP2eTaskList;
     private SelectModelField MagicBoxP2eTaskList;
+    private BooleanModelField chongyaPlay;
     private BooleanModelField chongyaSignIn;
     private BooleanModelField chongyaTask;
     private BooleanModelField AutoChongyaTaskList;
     private SelectModelField ChongyaTaskList;
+    private BooleanModelField wanzhuanPlay;
     private BooleanModelField wanzhuanSignIn;
     private BooleanModelField wanzhuanTask;
     private BooleanModelField AutoWanzhuanTaskList;
@@ -89,6 +92,9 @@ public class MagicBox extends ModelTask {
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
+        // 入口总开关（2026-12-11）：各二级入口行上的开关，只作该入口任务是否执行的逻辑开关；
+        // 默认开，不改变已有用户行为；二级页内各配置项的显示不与它挂钩
+        modelFields.addField(gameCenterP2EPlay = new BooleanModelField("gameCenterP2EPlay", "游戏中心赚现金", true).setDescription("赚现金入口总开关：关掉后签到和任务都不跑"));
         modelFields.addField(gameCenterP2ESignIn = new BooleanModelField("gameCenterP2ESignIn", "游戏中心 | 赚现金签到", false));
         modelFields.addField(gameCenterP2ETask = new BooleanModelField("gameCenterP2ETask", "游戏中心 | 赚现金任务", false));
         modelFields.addField(gameCenterP2EGameBrowse = new BooleanModelField("gameCenterP2EGameBrowse", "游戏中心 | 赚现金游戏时长任务", true).setDependsOn("gameCenterP2ETask"));
@@ -99,23 +105,28 @@ public class MagicBox extends ModelTask {
         modelFields.addField(gameCenterP2EMilestone = new BooleanModelField("gameCenterP2EMilestone", "游戏中心 | 赚现金累计任务奖励", true).setDependsOn("gameCenterP2ETask"));
         modelFields.addField(AutoMagicBoxP2eTaskList = new BooleanModelField("AutoMagicBoxP2eTaskList", "游戏中心 | 赚现金自动黑名单", true).setDependsOn("gameCenterP2ETask"));
         modelFields.addField(MagicBoxP2eTaskList = new SelectModelField("MagicBoxP2eTaskList", "游戏中心 | 赚现金黑名单列表", new LinkedHashSet<>(), AlipayMagicBoxP2eTaskList::getList).setDependsOn("AutoMagicBoxP2eTaskList"));
+        modelFields.addField(chongyaPlay = new BooleanModelField("chongyaPlay", "冲鸭攒话费", true).setDescription("冲鸭入口总开关：关掉后签到和任务都不跑"));
         modelFields.addField(chongyaSignIn = new BooleanModelField("chongyaSignIn", "冲鸭攒话费 | 签到", false));
         modelFields.addField(chongyaTask = new BooleanModelField("chongyaTask", "冲鸭攒话费 | 浏览任务", false));
         modelFields.addField(AutoChongyaTaskList = new BooleanModelField("AutoChongyaTaskList", "冲鸭攒话费 | 自动黑名单", true).setDependsOn("chongyaTask"));
         modelFields.addField(ChongyaTaskList = new SelectModelField("ChongyaTaskList", "冲鸭攒话费 | 黑名单列表", new LinkedHashSet<>(), AlipayChongyaTaskList::getList).setDependsOn("AutoChongyaTaskList"));
         // 魔盒各业务字段在一级页只留入口行，字段本体在各自二级页渲染（见 MiuixGroupFieldsActivity 的 MAGICBOX_SUBPAGES）
+        modelFields.addField(wanzhuanPlay = new BooleanModelField("wanzhuanPlay", "玩赚支付宝", true).setDescription("玩赚入口总开关：关掉后签到和任务都不跑"));
         modelFields.addField(wanzhuanSignIn = new BooleanModelField("wanzhuanSignIn", "玩赚 | 签到", false));
         modelFields.addField(wanzhuanTask = new BooleanModelField("wanzhuanTask", "玩赚 | 浏览任务", false));
         modelFields.addField(AutoWanzhuanTaskList = new BooleanModelField("AutoWanzhuanTaskList", "玩赚 | 自动黑名单", true).setDependsOn("wanzhuanTask"));
         modelFields.addField(WanzhuanTaskList = new SelectModelField("WanzhuanTaskList", "玩赚 | 黑名单列表", new LinkedHashSet<>(), AlipayWanzhuanTaskList::getList).setDependsOn("AutoWanzhuanTaskList"));
         // 体育游乐记（2026-12-10 移植自 F + Lovesky 1.5.38 任务自动完成）：字段本体在体育游乐记二级页渲染
-        modelFields.addField(sportsPlay = new BooleanModelField("sportsPlay", "体育游乐记", false));
-        modelFields.addField(sportsAutoSupplyPoints = new BooleanModelField("sportsAutoSupplyPoints", "体育游乐记 | 跑前先领体力", true).setDependsOn("sportsPlay"));
-        modelFields.addField(sportsAutoClaimTaskReward = new BooleanModelField("sportsAutoClaimTaskReward", "体育游乐记 | 自动领取任务奖励", true).setDependsOn("sportsPlay"));
-        modelFields.addField(sportsAutoDoTasks = new BooleanModelField("sportsAutoDoTasks", "体育游乐记 | 自动完成浏览商品/点击类任务", true).setDependsOn("sportsPlay"));
-        modelFields.addField(sportsMaxTaskPerRun = new IntegerModelField("sportsMaxTaskPerRun", "体育游乐记 | 单轮最多完成任务数", 20, 1, 40).setDependsOn("sportsPlay"));
-        modelFields.addField(sportsAutoSwitchRecord = new BooleanModelField("sportsAutoSwitchRecord", "体育游乐记 | 体力富余时自动换城市", true).setDependsOn("sportsPlay"));
-        modelFields.addField(sportsMaxForwardPerRun = new IntegerModelField("sportsMaxForwardPerRun", "体育游乐记 | 单轮前进次数上限", 200, 1, 2000).setDependsOn("sportsPlay"));
+        // 体育游乐记：总开关 sportsPlay 已搬到魔盒一级页的入口行上（见 MiuixGroupFieldsActivity），
+        // 二级页内只留 6 个配置项，显示不再与 sportsPlay 挂钩（不 dependsOn），全部常显；
+        // 每个配置项带小字简要说明（description）
+        modelFields.addField(sportsPlay = new BooleanModelField("sportsPlay", "体育游乐记", false).setDescription("体育游乐记入口总开关：关掉后前进、做任务、换城市都不跑"));
+        modelFields.addField(sportsAutoSupplyPoints = new BooleanModelField("sportsAutoSupplyPoints", "体育游乐记 | 跑前先领体力", true).setDescription("前进前先从任务中心领体力，体力不够没法前进"));
+        modelFields.addField(sportsAutoClaimTaskReward = new BooleanModelField("sportsAutoClaimTaskReward", "体育游乐记 | 自动领取任务奖励", true).setDescription("做完的任务自动领体力，不用手动点"));
+        modelFields.addField(sportsAutoDoTasks = new BooleanModelField("sportsAutoDoTasks", "体育游乐记 | 自动完成浏览商品/点击类任务", true).setDescription("只认浏览页和点击类任务，下单、多日类不碰"));
+        modelFields.addField(sportsMaxTaskPerRun = new IntegerModelField("sportsMaxTaskPerRun", "体育游乐记 | 单轮最多完成任务数", 20, 1, 40).setDescription("一轮最多做 20 个任务"));
+        modelFields.addField(sportsAutoSwitchRecord = new BooleanModelField("sportsAutoSwitchRecord", "体育游乐记 | 体力富余时自动换城市", true).setDescription("当前城市走完且体力有余时，换下一个城市继续"));
+        modelFields.addField(sportsMaxForwardPerRun = new IntegerModelField("sportsMaxForwardPerRun", "体育游乐记 | 单轮前进次数上限", 200, 1, 2000).setDescription("一轮最多前进 200 次，每次耗 2000 体力"));
         return modelFields;
     }
 
@@ -144,29 +155,29 @@ public class MagicBox extends ModelTask {
     @Override
     public void run() {
         try {
-            if (gameCenterP2ESignIn.getValue() && ExecContext.isSelected("gameCenterP2ESignIn")) {
+            if (gameCenterP2EPlay.getValue() && gameCenterP2ESignIn.getValue() && ExecContext.isSelected("gameCenterP2ESignIn")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("游戏中心");
                 p2eCheckAndSignIn(ExecContext.isForce());
             }
-            if (gameCenterP2ETask.getValue() && ExecContext.isSelected("gameCenterP2ETask")) {
+            if (gameCenterP2EPlay.getValue() && gameCenterP2ETask.getValue() && ExecContext.isSelected("gameCenterP2ETask")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("游戏中心");
                 // 0.1854⑦：每轮开始时检查小游戏表快照更新（开关开且 URL 非空时每天最多拉一次）
                 MiniGameReporter.maybeAutoUpdateTable(miniGameTableAutoUpdate.getValue(), miniGameTableUpdateUrl.getValue());
                 p2eDoViewTasks(ExecContext.isForce(), gameCenterP2EGameBrowse.getValue(), gameCenterP2EMiniGame.getValue(), AutoMagicBoxP2eTaskList.getValue(), gameCenterP2EMilestone.getValue());
             }
-            if (chongyaSignIn.getValue() && ExecContext.isSelected("chongyaSignIn")) {
+            if (chongyaPlay.getValue() && chongyaSignIn.getValue() && ExecContext.isSelected("chongyaSignIn")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("冲鸭");
                 ChongYaSign.checkAndSignIn(ExecContext.isForce());
             }
-            if (chongyaTask.getValue() && ExecContext.isSelected("chongyaTask")) {
+            if (chongyaPlay.getValue() && chongyaTask.getValue() && ExecContext.isSelected("chongyaTask")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("冲鸭");
                 ChongYaTask.doTasks(ExecContext.isForce(), AutoChongyaTaskList.getValue());
             }
-            if (wanzhuanSignIn.getValue() && ExecContext.isSelected("wanzhuanSignIn")) {
+            if (wanzhuanPlay.getValue() && wanzhuanSignIn.getValue() && ExecContext.isSelected("wanzhuanSignIn")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("玩赚");
                 wanzhuanCheckAndSignIn(ExecContext.isForce());
             }
-            if (wanzhuanTask.getValue() && ExecContext.isSelected("wanzhuanTask")) {
+            if (wanzhuanPlay.getValue() && wanzhuanTask.getValue() && ExecContext.isSelected("wanzhuanTask")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("玩赚");
                 wanzhuanDoTasks(ExecContext.isForce(), AutoWanzhuanTaskList.getValue());
             }

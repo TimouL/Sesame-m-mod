@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -31,6 +32,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +68,7 @@ import io.github.aw1y2z.sesame.data.ModelGroup
 import io.github.aw1y2z.sesame.entity.KVNode
 import io.github.aw1y2z.sesame.data.task.ExecUnit
 import io.github.aw1y2z.sesame.data.task.ModelTask
+import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField
 import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField
 import io.github.aw1y2z.sesame.data.modelFieldExt.EmptyModelField
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField
@@ -332,35 +335,42 @@ private fun sesameTreeAutoExchangeSummary(): String? {
 /**
  * 魔盒二级页注册表：魔盒一个模块承载多个独立业务，一级页只留各业务一行入口，
  * 字段本体与手动执行单元都按业务下沉到各自二级页（执行弹层在一级页列全部、二级页只列本业务）。
+ * switchCode：该入口的总开关字段编码（2026-12-11）：开关放在一级页的入口行上，
+ * 只作该入口任务是否执行的逻辑开关；二级页内各配置项的显示不与它挂钩。
  */
 internal data class MagicBoxSubpage(
     val id: String,
     val title: String,
     val summary: String,
     val fieldCodes: Set<String>,
-    val unitKeys: Set<String>
+    val unitKeys: Set<String>,
+    val switchCode: String? = null
 )
 
 internal val MAGICBOX_SUBPAGES = listOf(
     MagicBoxSubpage(
         "p2e", "游戏中心赚现金", "签到 · 浏览任务 · 游戏时长 · 里程碑",
         setOf("gameCenterP2ESignIn", "gameCenterP2ETask", "gameCenterP2EGameBrowse", "gameCenterP2EMilestone", "AutoMagicBoxP2eTaskList", "MagicBoxP2eTaskList"),
-        setOf("gameCenterP2ESignIn", "gameCenterP2ETask")
+        setOf("gameCenterP2ESignIn", "gameCenterP2ETask"),
+        switchCode = "gameCenterP2EPlay"
     ),
     MagicBoxSubpage(
         "chongya", "冲鸭攒话费", "签到 · 浏览任务",
         setOf("chongyaSignIn", "chongyaTask", "AutoChongyaTaskList", "ChongyaTaskList"),
-        setOf("chongyaSignIn", "chongyaTask")
+        setOf("chongyaSignIn", "chongyaTask"),
+        switchCode = "chongyaPlay"
     ),
     MagicBoxSubpage(
         "wanzhuan", "玩赚支付宝", "签到 · 抽卡 · 浏览任务",
         setOf("wanzhuanSignIn", "wanzhuanTask", "AutoWanzhuanTaskList", "WanzhuanTaskList"),
-        setOf("wanzhuanSignIn", "wanzhuanTask")
+        setOf("wanzhuanSignIn", "wanzhuanTask"),
+        switchCode = "wanzhuanPlay"
     ),
     MagicBoxSubpage(
         "sports", "体育游乐记", "前进 · 做任务领体力 · 换城市",
-        setOf("sportsPlay", "sportsAutoSupplyPoints", "sportsAutoClaimTaskReward", "sportsAutoDoTasks", "sportsMaxTaskPerRun", "sportsAutoSwitchRecord", "sportsMaxForwardPerRun"),
-        setOf("sportsPlay")
+        setOf("sportsAutoSupplyPoints", "sportsAutoClaimTaskReward", "sportsAutoDoTasks", "sportsMaxTaskPerRun", "sportsAutoSwitchRecord", "sportsMaxForwardPerRun"),
+        setOf("sportsPlay"),
+        switchCode = "sportsPlay"
     )
 )
 
@@ -368,6 +378,85 @@ internal fun magicBoxSubpage(id: String?): MagicBoxSubpage? = MAGICBOX_SUBPAGES.
 
 /** 全部二级页字段：一级页渲染时整体排除 */
 internal val MAGICBOX_ALL_FIELD_CODES: Set<String> = MAGICBOX_SUBPAGES.flatMap { it.fieldCodes }.toSet()
+
+/** 全部入口总开关：一级页渲染时同样排除（只在入口行上拨，不在页里另起一行） */
+internal val MAGICBOX_ENTRY_SWITCH_CODES: Set<String> = MAGICBOX_SUBPAGES.mapNotNull { it.switchCode }.toSet()
+
+/**
+ * 魔盒一级页的业务入口行（2026-12-11）：标题 + 摘要 + 跳转图标 + 入口开关。
+ * 跳转图标复用 ArrowPreference 同款右箭头（Material KeyboardArrowRight，16dp），
+ * 点击只在图标本身生效（36×36dp 可点区，与 JumpToAlipayIcon 同款做法）；
+ * 入口开关复用 CustomSmallSwitch（与分组目录入口行总开关同款），点击只在开关本身生效；
+ * 行标题/摘要本身不可点。开关绑该入口的总开关字段，只作该入口任务是否执行的逻辑开关，
+ * 改动只写内存，落盘走页面退出流程（与字段行一致）。
+ */
+@Composable
+private fun MagicBoxSubpageEntryRow(
+    activity: MiuixGroupFieldsActivity,
+    userId: String?,
+    groupCode: String,
+    subpage: MagicBoxSubpage,
+    switchField: BooleanModelField?
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = subpage.title,
+                fontSize = 16.sp,
+                color = MiuixTheme.colorScheme.onBackground
+            )
+            Text(
+                text = subpage.summary,
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
+        // 跳转图标：36×24dp 盒子、36×36dp 可点区，只点图标进二级页
+        Box(
+            modifier = Modifier.size(width = 36.dp, height = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier.requiredSize(36.dp).clickable {
+                    activity.startActivity(Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
+                        putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
+                        putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, groupCode)
+                        putExtra(MiuixGroupFieldsActivity.EXTRA_SUBPAGE, subpage.id)
+                    })
+                },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "打开${subpage.title}",
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        if (switchField != null) {
+            var checked by remember(subpage.id, activity.configVersion) {
+                mutableStateOf(switchField.value as? Boolean ?: false)
+            }
+            Box(
+                modifier = Modifier.size(width = 44.dp, height = 24.dp).padding(start = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CustomSmallSwitch(
+                    checked = checked,
+                    onCheckedChange = {
+                        checked = it
+                        switchField.setObjectValue(it)
+                    }
+                )
+            }
+        }
+    }
+}
 
 /**
  * 合种设置二级页（0.1940）：农场组里原来平铺的 5 个合种字段 + 3 个 Gitee 字段下沉到这里；
@@ -436,7 +525,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 when {
                     isOrchardTeamSubpage -> f.code in ORCHARD_TEAM_FIELD_CODES
                     activeSubpage != null -> f.code in activeSubpage.fieldCodes
-                    group == ModelGroup.MAGIC_BOX -> f.code !in MAGICBOX_ALL_FIELD_CODES
+                    group == ModelGroup.MAGIC_BOX -> f.code !in MAGICBOX_ALL_FIELD_CODES && f.code !in MAGICBOX_ENTRY_SWITCH_CODES
                     group == ModelGroup.ORCHARD -> f.code !in ORCHARD_TEAM_FIELD_CODES
                     else -> true
                 }
@@ -581,6 +670,11 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 }
             }
         }
+        // 魔盒入口总开关查找：code → 字段（入口行上的开关用）
+        val magicBoxFieldByCode = remember(group) {
+            if (group != ModelGroup.MAGIC_BOX) emptyMap()
+            else Model.getGroupModelConfig(group).values.flatMap { it.fields.values }.associateBy { it.code }
+        }
         // 魔盒一级页的业务入口可见性：无搜索词全展示；有搜索词时标题命中、
         // 或该业务任一字段命中都展示（字段本体在一级页不渲染，靠入口兜底可达）
         val visibleSubpages = remember(group, searchQuery) {
@@ -594,7 +688,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                     val allFields = Model.getGroupModelConfig(group).values.flatMap { it.fields.values }
                     MAGICBOX_SUBPAGES.filter { sp ->
                         sp.title.contains(query, ignoreCase = true)
-                            || allFields.any { f -> f.code in sp.fieldCodes && fieldMatchesSearch(query, f) }
+                            || allFields.any { f -> (f.code in sp.fieldCodes || f.code == sp.switchCode) && fieldMatchesSearch(query, f) }
                     }
                 }
             }
@@ -689,22 +783,22 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                         }
                     }
                 }
-                // 魔盒一级页末尾：各业务入口（一张卡多行），点开是各自的二级页（装该业务的全部字段）
+                // 魔盒一级页末尾：各业务入口（一张卡多行）。入口行 = 标题 + 摘要 + 跳转图标 + 入口开关；
+                // 跳转只点图标进二级页（装该业务的全部字段），开关只拨开关，两者互不触发，行本身不可点
                 if (subpage == null && group == ModelGroup.MAGIC_BOX && visibleSubpages.isNotEmpty()) {
                     item {
                         Spacer(Modifier.height(12.dp))
                         CardColumn {
-                            visibleSubpages.forEach { sp ->
-                                ArrowPreference(
-                                    title = sp.title,
-                                    summary = sp.summary,
-                                    onClick = {
-                                        activity.startActivity(Intent(activity, MiuixGroupFieldsActivity::class.java).apply {
-                                            putExtra(MiuixGroupFieldsActivity.EXTRA_USER_ID, userId)
-                                            putExtra(MiuixGroupFieldsActivity.EXTRA_GROUP_CODE, groupCode)
-                                            putExtra(MiuixGroupFieldsActivity.EXTRA_SUBPAGE, sp.id)
-                                        })
-                                    }
+                            visibleSubpages.forEachIndexed { index, sp ->
+                                if (index > 0) {
+                                    HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+                                }
+                                MagicBoxSubpageEntryRow(
+                                    activity = activity,
+                                    userId = userId,
+                                    groupCode = groupCode,
+                                    subpage = sp,
+                                    switchField = sp.switchCode?.let { magicBoxFieldByCode[it] as? BooleanModelField }
                                 )
                             }
                         }
