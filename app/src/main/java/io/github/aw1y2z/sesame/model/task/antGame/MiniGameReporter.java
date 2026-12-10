@@ -642,6 +642,9 @@ public class MiniGameReporter {
      */
     public static boolean handleSesameGameTask(String actionUrl, String label, String gameAppId, int remaining) {
         try {
+            // 2026-12-10 夜：记一行 actionUrl 原样（只有 appId/channel/scene 之类跳转参数，无凭证），
+            // 下次一眼分清是 JSON 串（组件任务可查）还是普通链接（无 scene，查不了）。
+            Log.i(TAG, "芝麻游戏任务🎮[" + label + "]#actionUrl=" + actionUrl + "#gameAppId=" + gameAppId + "#remaining=" + remaining);
             if (gameAppId != null && !gameAppId.isEmpty()) {
                 int count = queryGameComponentTask(actionUrl);
                 if (count > 0) {
