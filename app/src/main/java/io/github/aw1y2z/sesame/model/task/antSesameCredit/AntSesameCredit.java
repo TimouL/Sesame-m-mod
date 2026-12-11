@@ -922,14 +922,10 @@ public class AntSesameCredit extends ModelTask {
             int treeLevel = info.treeLevel;
             int topLevel = info.topLevel;
             String treeCode = info.treeCode;
-            // 每调一次至少消耗 1 次净化次数，轮数不该超过初始剩余次数；超过就是服务端没递减，直接停防死循环
-            int maxRounds = remain;
-            int rounds = 0;
+            // XR [8] 偏移 718：while(remain>0 && level!=top) 无轮数上限，remain 每轮以回包为准。
+            // mod 旧上限用首页快照的初始 remain，任务完成后净化次数会增加（2026-12-11 实证：
+            // 首页 5 次、做完任务剩 17 次），上限误停。删上限照 XR。
             while (remain > 0 && treeLevel != topLevel) {
-                if (++rounds > maxRounds) {
-                    Log.i(TAG, "芝麻树净化：轮数超过初始剩余次数，停（服务端未递减）");
-                    return;
-                }
                 String trashCampId = null;
                 String trashCode = null;
                 if (!trash.isEmpty()) {
