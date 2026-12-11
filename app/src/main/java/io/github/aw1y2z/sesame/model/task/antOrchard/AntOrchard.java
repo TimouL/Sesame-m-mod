@@ -789,7 +789,7 @@ public class AntOrchard extends ModelTask {
                             }
                             String title = resolveXlightTaskTitle(task);
                             if (AntOrchardTaskList.getValue().contains(title)) {
-                                Log.record("肥料任务⏭️跳过[" + title + "]#黑名单任务，Ca taskInfo 分支不做");
+                                Log.record("⏭️[" + title + "]#黑名单任务，Ca taskInfo 分支不做");
                                 continue;
                             }
                             roundTasks++;
@@ -803,12 +803,12 @@ public class AntOrchard extends ModelTask {
                                         ? task.optInt("confAwardCount", 0) : task.optInt("awardCount", 0);
                                 TaskAlternative.markVerifiedToday(taskId);
                                 if (awardCount > 0) {
-                                    Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "g");
+                                    Log.farm("✅[" + title + "]+" + awardCount + "g");
                                     roundManure += awardCount;
                                 } else {
                                     JSONObject tdc = task.optJSONObject("taskDisplayConfig");
                                     String desc = tdc != null ? tdc.optString("desc", "") : "";
-                                    Log.farm("肥料任务🎖️完成[" + title + desc + "]");
+                                    Log.farm("✅[" + title + desc + "]");
                                 }
                                 roundSuccess++;
                             }
@@ -1414,7 +1414,7 @@ public class AntOrchard extends ModelTask {
                 // 0.1944 C 类：首遍记 1 次，后几遍静默（已进 unsupported-tasks.json，信息不丢）。
                 if (OrchardChouChouLeTaskList.getValue().contains(taskName)) {
                     logSkipOncePerRound("lotteryblacklist:" + taskName,
-                            "农场抽抽乐⏭️跳过[" + taskName + "]#在黑名单里");
+                            "⏭️[" + taskName + "]#在黑名单里");
                     continue;
                 }
                 JSONObject taskRights = taskInfo.optJSONObject("taskRights");
@@ -1719,7 +1719,7 @@ public class AntOrchard extends ModelTask {
             TimeUtil.sleep(500);
             String resp2 = AntOrchardRpcCall.orchardLazyIndex();
             if (resp2 == null || resp2.isEmpty()) {
-                Log.farm("肥料任务⏭️待定[" + title + "]#懒加载任务已触发，重拉核对失败，下轮再定");
+                Log.farm("⏭️[" + title + "]#懒加载任务已触发，重拉核对失败，下轮再定");
                 return;
             }
             JSONObject jo2 = new JSONObject(resp2);
@@ -1728,11 +1728,11 @@ public class AntOrchard extends ModelTask {
                 // 0.1890：同 claimTaskAwardInline，读 confAwardCount（回落 awardCount）。
                 int awardCount = task2.has("confAwardCount")
                         ? task2.optInt("confAwardCount", 0) : task2.optInt("awardCount", 0);
-                Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "g");
+                Log.farm("✅[" + title + "]+" + awardCount + "g");
                 roundManure += awardCount;
                 roundSuccess++;
             } else {
-                Log.farm("肥料任务⏭️待定[" + title + "]#懒加载任务已触发，下轮重拉再定");
+                Log.farm("⏭️[" + title + "]#懒加载任务已触发，下轮重拉再定");
             }
         } catch (Throwable t) {
             Log.err(TAG, "orchardLazyIndexTask err:", t);
@@ -1793,7 +1793,7 @@ public class AntOrchard extends ModelTask {
                 roundTasks++;
                 String via = finishTaskGaHa(sceneCode, btnText, taskId);
                 if (via != null) {
-                    Log.farm("肥料任务🎖️完成[" + btnText + "]+" + awardCount + "g");
+                    Log.farm("✅[" + btnText + "]+" + awardCount + "g");
                     roundManure += awardCount;
                     roundSuccess++;
                 }
@@ -1880,7 +1880,7 @@ public class AntOrchard extends ModelTask {
                 roundTasks++;
                 String via = finishTaskGaHa(sceneCode, gameName, taskId);
                 if (via != null) {
-                    Log.farm("肥料任务🎖️完成[" + gameName + "]+" + manureAmount + "g");
+                    Log.farm("✅[" + gameName + "]+" + manureAmount + "g");
                     roundManure += manureAmount;
                     roundSuccess++;
                     anySuccess = true;
@@ -1911,7 +1911,7 @@ public class AntOrchard extends ModelTask {
             if (resp != null && !resp.isEmpty()) {
                 return "finishTask";
             }
-            Log.record("肥料任务⏭️跳过[" + taskTitle + "]#finishTask无响应，下轮再试");
+            Log.record("⏭️[" + taskTitle + "]#finishTask无响应，下轮再试");
         } catch (Throwable t) {
             Log.err(TAG, "finishTaskGaHa err:", t);
         }
@@ -2015,7 +2015,7 @@ public class AntOrchard extends ModelTask {
             // 0.1944：按「首次记 + 变化记 + 汇总数」约定，首遍记 1 次，后几遍静默。
             if (AntOrchardTaskList.getValue().contains(title)) {
                 logSkipOncePerRound("blacklist:" + title,
-                        "农场乐园⏭️跳过[" + title + "]#黑名单任务，不做");
+                        "⏭️[" + title + "]#黑名单任务，不做");
                 continue;
             }
             // 交易/支付/充值类一律不做（mod 安全底线；XR Ea 内无此检查，有意保留）。
@@ -2027,7 +2027,7 @@ public class AntOrchard extends ModelTask {
                     || TaskAlternative.isTransactionTask(sceneCode)) {
                 MessageUtil.MarkTaskBlackListPermanent("AntOrchard", "AntOrchardTaskList",
                         "农场乐园限定任务", title, taskType, groupId);
-                Log.farm("农场乐园⏭️交易/履约类[" + title + "]#不申报，已永久拉黑");
+                Log.farm("⏭️[" + title + "]#不申报，已永久拉黑");
                 continue;
             }
             // TODO：先走 V；V 真 → 同遍立即领奖（Ea off 222–259）；V 假 → 直接跳过本项，
@@ -2072,7 +2072,7 @@ public class AntOrchard extends ModelTask {
                 return true;
             }
             if (awardCount > 0) {
-                Log.farm("农场乐园[" + title + "]+" + awardCount + "g");
+                Log.farm("✅[" + title + "]+" + awardCount + "g");
             } else {
                 Log.farm("农场乐园[" + title + "-" + desc + "]");
             }
@@ -2276,7 +2276,7 @@ public class AntOrchard extends ModelTask {
                     && !GAME_DURATION_PATTERN.matcher(taskType).find()) {
                 // 0.1944 C 类：首遍记 1 次，后几遍静默（已进 unsupported-tasks.json，信息不丢）。
                 logSkipOncePerRound("lotteryskip:" + taskName,
-                        "农场抽抽乐⏭️跳过[" + taskName + "]#游戏类任务不在此报");
+                        "⏭️[" + taskName + "]#游戏类任务不在此报");
                 return false;
             }
             // 其余 → finishTaskantorchard（Bb 体）→ V2 互备腿（不变）。
@@ -4820,7 +4820,7 @@ public class AntOrchard extends ModelTask {
                 || roundBlacklisted > blacklistedBefore
                 || AntOrchardTaskList.getValue().contains(title);
         if (!resolved) {
-            Log.record("肥料任务⏭️跳过[" + title + "]#本轮未进入待核对，交任务列表核对");
+            Log.record("⏭️[" + title + "]#本轮未进入待核对，交任务列表核对");
             pendingVerifyTasks.put(taskId, title);
         }
         return ok;
@@ -4912,14 +4912,14 @@ public class AntOrchard extends ModelTask {
                     pendingVerifyTasks.put(taskId, title);
                     return true;
                 }
-                Log.record("肥料任务⏭️跳过[" + title + "]#prize.trigger 失败，结果以任务列表为准");
+                Log.record("⏭️[" + title + "]#prize.trigger 失败，结果以任务列表为准");
                 pendingVerifyTasks.put(taskId, title);
                 return false;
             }
 
             // D：通用分支（U 行 309–565）。tdc 为空 → XR 返回 false。
             if (tdc == null || tdc.length() == 0) {
-                Log.record("肥料任务⏭️跳过[" + title + "]#无任务显示配置，结果以任务列表为准");
+                Log.record("⏭️[" + title + "]#无任务显示配置，结果以任务列表为准");
                 pendingVerifyTasks.put(taskId, title);
                 return false;
             }
@@ -5335,8 +5335,8 @@ public class AntOrchard extends ModelTask {
             // 不直接拉黑。所有 kb 失败都进 pendingVerify，交 verifyPendingTasksByList 用任务列表核对
             //（仍 TODO 的才计入自动拉黑）；黑名单本身保留，只是决策权交给列表，不由一次 RPC 失败定。
             pendingVerifyTasks.put(taskId, taskTitle);
-            Log.record("肥料任务⏭️跳过[" + taskTitle + "]#finishTask失败(" + finishResponse.optString("code")
-                    + ")，结果以任务列表为准");
+            Log.record("❌[" + taskTitle + "]失败：" + MessageUtil.readableReason(finishResponse)
+                    + "，结果以任务列表为准");
         } catch (Throwable t) {
             Log.err(TAG, "finishTaskTwice err:", t);
         }
@@ -5492,7 +5492,7 @@ public class AntOrchard extends ModelTask {
             // confirmReceivedOrBlackList 收口照旧。
             if (MessageUtil.checkResultCode(TAG, triggerJo)) {
                 // XR U 式单行完成日志：完成[标题]+Xg（Fa/Ga 同款格式）。
-                Log.farm("肥料任务🎖️完成[" + title + "]+" + awardCount + "g");
+                Log.farm("✅[" + title + "]+" + awardCount + "g");
                 roundManure += awardCount;
                 roundSuccess++;
                 // 0.1914 P0-7：领奖成功即本遍 XR-U-真成功（za [60] 的 b），

@@ -106,6 +106,42 @@ public class MessageUtil {
      * <p>原始响应属异常，统一进异常日志（不进运行日志），运行日志只留过程类。
      * <p>注意：这里不拦截、不退避、不跳过——请求该发照发，只是少写几行日志。
      */
+    /**
+     * 结果型日志（2026-12-08 设计）：失败的可读原因。
+     * 先取服务端原文（resultDesc/desc/errorMsg/errorMessage/memo/resultView），
+     * 没有原文查已证实码表，都拿不到只显码，不编造。
+     */
+    public static String readableReason(JSONObject jo) {
+        if (jo == null) {
+            return "无响应（网络或服务端未返回）";
+        }
+        String[] fields = {"resultDesc", "desc", "errorMsg", "errorMessage", "memo", "resultView", "resultMsg"};
+        for (String f : fields) {
+            String v = jo.optString(f, "").trim();
+            if (!v.isEmpty()) {
+                return v;
+            }
+        }
+        String code = jo.optString("resultCode", "").trim();
+        if (code.isEmpty()) {
+            code = jo.optString("errorCode", "").trim();
+        }
+        switch (code) {
+            case "4007":
+                return "服务端拒绝记账";
+            case "1009":
+                return "触发风控，今日不再试";
+            case "102":
+                return "服务端繁忙";
+            case "400000040":
+                return "该调用不受支持，已转其他方式";
+            case "CAPTCHA_BLOCK":
+                return "遇到验证码，当日跳过";
+            default:
+                return code.isEmpty() ? "响应解析失败" : "[" + code + "]";
+        }
+    }
+
     public static void printErrorMessage(String tag, JSONObject jo, String errorMessageField) {
         try {
             String memo = jo.getString(errorMessageField);
