@@ -855,4 +855,22 @@ public class AntMemberRpcCall {
             return null;
         }
     }
+
+    /* 天天猜大盘涨跌（XR AntMember.js 原样：三调用都带 headers h5appid=68687158） */
+    private static final String STOCK_GUESS_HEADERS = "\"headers\":{\"h5appid\":\"68687158\"}";
+
+    public static String queryLotteryInfos() {
+        return ApplicationHook.requestString("com.alipay.finscbff.activitiesV2.lotteryInfo.queryLotteryInfos",
+                "[{\"isFirst\":true}]", STOCK_GUESS_HEADERS);
+    }
+
+    public static String queryBettingInfo(String direction) {
+        return ApplicationHook.requestString("com.alipay.finscbff.activitiesV2.betting.queryBettingInfo",
+                "[{\"direction\":\"" + direction + "\",\"version\":2}]", STOCK_GUESS_HEADERS);
+    }
+
+    public static String doBetting(String direction, String points) {
+        return ApplicationHook.requestString("com.alipay.finscbff.activitiesV2.betting.doBetting",
+                "[{\"direction\":\"" + direction + "\",\"points\":\"" + points + "\"}]", STOCK_GUESS_HEADERS);
+    }
 }

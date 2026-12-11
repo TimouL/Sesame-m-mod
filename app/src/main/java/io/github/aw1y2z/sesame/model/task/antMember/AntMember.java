@@ -9,6 +9,7 @@ import io.github.aw1y2z.sesame.data.ModelFields;
 
 import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
+import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
@@ -78,6 +79,7 @@ public class AntMember extends BaseAntMember {
     private SelectModelField AntMemberAdTaskList;
 
     private BooleanModelField memberSign;
+    private ChoiceModelField stockMarketGuessStrategy;
     private BooleanModelField memberPointExchangeBenefit;
     private SelectModelField memberPointExchangeBenefitList;
     
@@ -112,6 +114,9 @@ public class AntMember extends BaseAntMember {
         modelFields.addField(AutoAntMemberAdTaskList = new BooleanModelField("AutoAntMemberAdTaskList", "会员广告任务 | 自动黑名单", true).setDependsOn("AntMemberAdTask"));
         modelFields.addField(AntMemberAdTaskList = new SelectModelField("AntMemberAdTaskList", "会员广告任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntMemberAdTaskList::getList).setDependsOn("AutoAntMemberAdTaskList"));
         modelFields.addField(memberSign = new BooleanModelField("memberSign", "会员签到", false));
+        modelFields.addField(stockMarketGuessStrategy = new ChoiceModelField("stockMarketGuessStrategy", "天天猜大盘涨跌 | 策略", 0,
+                new String[]{"关闭", "跟随多数", "反向", "随机"})
+                .setDescription("每天用会员积分投注猜大盘涨跌，档位自动选能负担的最大档（XR 原样）；猜错积分不返还"));
         modelFields.addField(memberPointExchangeBenefit = new BooleanModelField("memberPointExchangeBenefit", "会员积分 | 兑换权益", false));
         modelFields.addField(memberPointExchangeBenefitList = new SelectModelField("memberPointExchangeBenefitList", "会员积分 | 权益列表", new LinkedHashSet<>(), MemberBenefit::getList).setDependsOn("memberPointExchangeBenefit"));
         modelFields.addField(enableGameCenter = new BooleanModelField("enableGameCenter", "游戏中心 | 得乐园豆", false));
@@ -159,6 +164,11 @@ public class AntMember extends BaseAntMember {
             
             if (memberSign.getValue()) {
                 memberSign();
+            }
+
+            if (stockMarketGuessStrategy.getValue() >= 1 && stockMarketGuessStrategy.getValue() <= 3
+                    && !Status.hasFlagToday("MemberTask::stockMarketGuess")) {
+                stockMarketGuess(stockMarketGuessStrategy.getValue());
             }
             
             if (AntMemberTask.getValue()) {
@@ -1830,5 +1840,118 @@ public class AntMember extends BaseAntMember {
         }
         return false;
     }
-    
+
+    /**
+     * 天天猜大盘涨跌（XR AntMember.js [0] 原样移植，2026-12-11）。
+     * strategy: 1=跟随多数 2=反向 3=随机。档位选能负担的最大档（XR C 函数）。
+     * 每天只跑一次：已参与/投注完成/无可用积分都记当天标记（XR TaskRecord.save 同义）。
+     */
+    private void stockMarketGuess(int strategy) {
+        try {
+            JSONObject result = new JSONObject(AntMemberRpcCall.queryLotteryInfos()).optJSONObject("result");
+            JSONObject lotteryData = result == null ? null : result.optJSONObject("lotteryData");
+            if (result == null || !result.optBoolean("success") || lotteryData == null) {
+                return;
+            }
+            if (lotteryData.optBoolean("dailyPersonalAttendance")) {
+                Status.flagToday("MemberTask::stockMarketGuess");
+                Log.other("今日已参与天天猜大盘涨跌");
+                return;
+            }
+            double bullish = lotteryData.optDouble("dailyBullishRatio", 0);
+            double bearish = lotteryData.optDouble("dailyBearishRatio", 0);
+            String majority = bullish >= bearish ? "UP" : "DOWN";
+            String direction;
+            if (strategy == 2) {
+                direction = "UP".equals(majority) ? "DOWN" : "UP";
+            } else if (strategy == 3) {
+                direction = Math.random() > 0.5 ? "UP" : "DOWN";
+            } else {
+                direction = majority;
+            }
+            JSONObject bettingResult = new JSONObject(AntMemberRpcCall.queryBettingInfo(direction)).optJSONObject("result");
+            JSONObject bettingInfo = bettingResult == null ? null : bettingResult.optJSONObject("bettingInfo");
+            if (bettingResult == null || !bettingResult.optBoolean("success") || bettingInfo == null) {
+                return;
+            }
+            String points = pickBettingPoints(bettingInfo.optJSONArray("sortPoints"),
+                    lotteryData.opt("myMemberPoint"), bettingInfo.optJSONObject("estimateAwardInfo"));
+            if (points.isEmpty()) {
+                Log.other("天天猜大盘涨跌无可用投注积分");
+            } else {
+                JSONObject betResult = new JSONObject(AntMemberRpcCall.doBetting(direction, points)).optJSONObject("result");
+                if (betResult != null && betResult.optBoolean("success")) {
+                    String award = "";
+                    JSONObject nonProps = null;
+                    JSONObject estimate = bettingInfo.optJSONObject("estimateAwardInfo");
+                    if (estimate != null) {
+                        nonProps = estimate.optJSONObject("NON_PROPS");
+                    }
+                    if (nonProps != null && nonProps.optJSONObject(points) != null) {
+                        award = nonProps.optJSONObject(points).optString("award", "");
+                    }
+                    Log.other("天天猜大盘涨跌[" + ("UP".equals(direction) ? "涨" : "跌") + "]投注" + points + "积分，"
+                            + (award.isEmpty() ? "" : "预计可得" + award + "积分，")
+                            + "涨" + trimRatio(bullish) + "% 跌" + trimRatio(bearish) + "%");
+                    String noticeText = betResult.optString("noticeText", "");
+                    if (!noticeText.isEmpty()) {
+                        Log.other(noticeText);
+                    }
+                }
+            }
+            Status.flagToday("MemberTask::stockMarketGuess");
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
+    /** XR C 函数原样：档位（缺省 20/50/100/200）过滤有效值、能负担、未超限，取最大。 */
+    private static String pickBettingPoints(JSONArray sortPoints, Object myMemberPoint, JSONObject estimateAwardInfo) {
+        java.util.List<Integer> tiers = new java.util.ArrayList<>();
+        if (sortPoints == null) {
+            tiers.addAll(java.util.Arrays.asList(20, 50, 100, 200));
+        } else {
+            for (int i = 0; i < sortPoints.length(); i++) {
+                try {
+                    tiers.add(Integer.parseInt(sortPoints.optString(i, ""), 10));
+                } catch (NumberFormatException ignored) {
+                    // XR parseInt 得 NaN 后被有效值过滤掉
+                }
+            }
+        }
+        double myPoint = Double.NaN;
+        if (myMemberPoint instanceof Number) {
+            myPoint = ((Number) myMemberPoint).doubleValue();
+        } else if (myMemberPoint != null) {
+            try {
+                myPoint = Double.parseDouble(String.valueOf(myMemberPoint));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        Integer best = null;
+        for (Integer tier : tiers) {
+            if (tier <= 0) {
+                continue;
+            }
+            if (!Double.isNaN(myPoint) && tier > myPoint) {
+                continue;
+            }
+            JSONObject nonProps = estimateAwardInfo == null ? null : estimateAwardInfo.optJSONObject("NON_PROPS");
+            JSONObject tierInfo = nonProps == null ? null : nonProps.optJSONObject(String.valueOf(tier));
+            if (tierInfo != null && tierInfo.optBoolean("aboveLimit")) {
+                continue;
+            }
+            if (best == null || tier > best) {
+                best = tier;
+            }
+        }
+        return best == null ? "" : String.valueOf(best);
+    }
+
+    private static String trimRatio(double ratio) {
+        if (ratio == Math.floor(ratio)) {
+            return String.valueOf((long) ratio);
+        }
+        return String.valueOf(ratio);
+    }
 }
