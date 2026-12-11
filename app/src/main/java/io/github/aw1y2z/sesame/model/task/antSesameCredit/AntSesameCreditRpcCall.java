@@ -160,6 +160,24 @@ public class AntSesameCreditRpcCall {
     }
 
     /**
+     * 芝麻粒 zml_eduka_renwu 跳转回告（XR SesameSeeds.js N [12] 原样）：
+     * MsgBroker 发 isClick 消息，成功即判完成，不走 handleTask/push。
+     */
+    public static String msgBrokerZhimaliClick() {
+        return ApplicationHook.requestString("com.alipay.creditquatacard.biz.rpc.msgbroker.MsgBrokerMessageRpcManager.sendMessage",
+                "[{\"bizAction\":\"zhimali\",\"messageContent\":{\"isClick\":\"Y\"}}]");
+    }
+
+    /**
+     * 无模板广告任务完成（XR SesameSeeds.js O [14] 原样）：
+     * bizId 取 logExtMap.bizId 或 adTaskBizId。
+     */
+    public static String adTaskFinish(String bizId) {
+        return ApplicationHook.requestString("com.alipay.adtask.biz.mobilegw.service.task.finish",
+                "[{\"bizId\":\"" + bizId + "\",\"extendInfo\":{}}]");
+    }
+
+    /**
      * 一键收取芝麻粒
      */
     public static String collectAllCreditFeedback() {

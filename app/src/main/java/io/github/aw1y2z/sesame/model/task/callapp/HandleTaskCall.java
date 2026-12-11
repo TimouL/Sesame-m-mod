@@ -578,6 +578,48 @@ public class HandleTaskCall {
         }
     }
 
+    /** XR handleTask [1] 排除表 l（AlipayThirdJumpTask.js [4] 槽 3 原样）：
+     * sceneCode 在表里直接走淘宝 helper [0]，不查 queryCallAppSchema。 */
+    private static final java.util.Set<String> HANDLE_TASK_EXCLUDE = new java.util.HashSet<>(
+            java.util.Arrays.asList(
+                    "FOREST_CONTINUOUS_COLLECT_ENERGY_7", "2026cc_1000lyb_A&h", "ANTFARM_pay_6",
+                    "20260525_chouchoulechoukuan2", "IP_chouchoule_juankuan", "HEART_DONATE",
+                    "HEART_DONATION_ADVANCED_FOOD_V2", "MYZY_pay_xjsl_xddq", "monthlyCard"));
+
+    /**
+     * XR AlipayThirdJumpTask.js {@code handleTask} 的 URL 形入口（SesameSeeds.js N [12]
+     * 对芝麻任务 actionUrl 直接调用）：sceneCode 只取 URL 的 sceneCode 参数；
+     * 无 sceneCode 或在排除表 l 里 → 淘宝 helper [0]；在淘宝生活清单 g 里 → helper [0]；
+     * 否则 queryCallAppSchema(sceneCode) 取 userToken → notifyAlipayTaskFinish，
+     * 任一步失败回落 helper [0]。helper 的 token/sceneCode/taskType 全从 URL 取、
+     * 缺一不发请求（tryTaobaoLife）。
+     * 与农场 {@link #completeBrowseTask} 的区别：入参是现成 URL，不从任务 JSON 提取；
+     * sceneCode 判定只认 sceneCode 参数（XR [1] 原样），helper 内才按三名顺序取。
+     */
+    public static boolean handleTaskUrl(String url) {
+        try {
+            if (url == null || url.isEmpty()) {
+                return false;
+            }
+            String sceneCode = urlParam(url, "sceneCode");
+            if (sceneCode == null || sceneCode.isEmpty() || HANDLE_TASK_EXCLUDE.contains(sceneCode)) {
+                return tryTaobaoLife(url, sceneCodeFromUrl(url), new Result()).success;
+            }
+            if (isTaobaoLifeScene(sceneCode)) {
+                return tryTaobaoLife(url, sceneCodeFromUrl(url), new Result()).success;
+            }
+            String token = extractToken(CallAppRpcCall.queryCallAppSchema(sceneCode));
+            if (token != null && !token.isEmpty()
+                    && isMtopSuccess(notifyAlipayTaskFinish(sceneCode, token))) {
+                return true;
+            }
+            return tryTaobaoLife(url, sceneCode, new Result()).success;
+        } catch (Throwable t) {
+            Log.err(TAG, "handleTaskUrl err:", t);
+            return false;
+        }
+    }
+
     /**
      * XR AlipayThirdJumpTask.js {@code doFarmTask} 的共用入口（0.1891：AlipayThirdJumpTask.js
      * 完整移植——handleTask / doFarmTask / answerQuestion 三导出全进共用包 model/task/callapp，

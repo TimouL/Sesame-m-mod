@@ -22,6 +22,7 @@ import io.github.aw1y2z.sesame.model.task.antOrchard.AntOrchard;
 import io.github.aw1y2z.sesame.model.task.antOrchard.AntOrchardRpcCall;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter;
 import io.github.aw1y2z.sesame.model.task.antMember.AntMemberRpcCall;
+import io.github.aw1y2z.sesame.model.task.callapp.HandleTaskCall;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.NotificationUtil;
@@ -1815,10 +1816,14 @@ public class AntSesameCredit extends ModelTask {
                     continue;
                 }
                 
-                if (!toCompleteVO.has("templateId")) {
+                if (!toCompleteVO.has("templateId") || toCompleteVO.optString("templateId", "").isEmpty()) {
+                    // P2-2（XR SesameSeeds.js O [14]）：无模板广告任务走 adtask finish，恒计进展
+                    if (reportNoTemplateAdTask(toCompleteVO, taskTitle)) {
+                        passProgress = true;
+                    }
                     continue;
                 }
-                
+
                 String taskTemplateId = toCompleteVO.getString("templateId");
                 int needCompleteNum = toCompleteVO.has("needCompleteNum") ? toCompleteVO.getInt("needCompleteNum") : 1;
                 int completedNum = toCompleteVO.optInt("completedNum", 0);
@@ -2010,7 +2015,12 @@ public class AntSesameCredit extends ModelTask {
                 if (finishFlag || "已完成".equals(actionText)) {
                     continue;
                 }
-                if (!toCompleteVO.has("templateId")) {
+                if (!toCompleteVO.has("templateId") || toCompleteVO.optString("templateId", "").isEmpty()) {
+                    // P2-2（XR SesameSeeds.js O [14]）：无模板广告任务走 adtask finish，恒计进展
+                    attempted++;
+                    if (reportNoTemplateAdTask(toCompleteVO, taskTitle)) {
+                        reported++;
+                    }
                     continue;
                 }
                 String taskTemplateId = toCompleteVO.getString("templateId");
@@ -2080,7 +2090,34 @@ public class AntSesameCredit extends ModelTask {
     }
 
     /**
-     * 芝麻粒任务上报：joinActivity → 游戏引擎 → pushActivity（D-1：XR/gr/F 的芝麻组都不调
+     * P2-2（XR SesameSeeds.js O [14]）：无 templateId 的广告任务，
+     * bizId 取 logExtMap.bizId 或 adTaskBizId，有 bizId 调 adtask finish；
+     * XR 无论成败恒返 true 计本遍进展，mod 照此。
+     */
+    private boolean reportNoTemplateAdTask(JSONObject task, String taskTitle) {
+        try {
+            String bizId = "";
+            JSONObject logExtMap = task == null ? null : task.optJSONObject("logExtMap");
+            if (logExtMap != null) {
+                bizId = logExtMap.optString("bizId", "");
+            }
+            if (bizId.isEmpty() && task != null) {
+                bizId = task.optString("adTaskBizId", "");
+            }
+            if (!bizId.isEmpty()) {
+                JSONObject jo = new JSONObject(AntSesameCreditRpcCall.adTaskFinish(bizId));
+                if (MessageUtil.checkResultCode(TAG, jo)) {
+                    Log.other("芝麻信用💳完成任务[" + taskTitle + "]#无模板广告");
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "reportNoTemplateAdTask err:", t);
+        }
+        return true;
+    }
+
+    /**
+     * 芝麻粒任务上报：joinActivity → 跳转回告（P1-1）→ 游戏引擎 → pushActivity（D-1：XR/gr/F 的芝麻组都不调
      * taskFeedback，流程是 join → 跳转/玩游戏 → push；mod 原先多发 taskFeedback
      * 且反馈不受理就不 push，导致做完的任务不算完成，已删）。
      * P1-2（XR N [12] → Q [17]）：join 后、push 前先走游戏引擎，引擎做完即判完成、不调 push。
@@ -2119,6 +2156,23 @@ public class AntSesameCredit extends ModelTask {
                     }
                 }
             }
+            String actionUrl = task == null ? "" : task.optString("actionUrl", "");
+            String gameAppId = task == null ? "" : task.optString("gameAppId", "");
+            String label = "[" + taskTitle + "]+" + (task == null ? "" : task.optString("rewardAmount", ""));
+            // P1-1（XR SesameSeeds.js N [12]）：join 后、游戏引擎前先走跳转回告；
+            // zml_eduka_renwu 走 MsgBroker isClick，其余走 handleTask(actionUrl)；
+            // 回告成功即判完成、不调 push。actionUrl 无 sceneCode/token 时恒 false，
+            // 行为与原来一致（2026-12-11 复检：芝麻游戏任务链接正是这种形态）。
+            if ("zml_eduka_renwu".equals(taskTemplateId)) {
+                JSONObject clickJo = new JSONObject(AntSesameCreditRpcCall.msgBrokerZhimaliClick());
+                if (MessageUtil.checkResultCode(TAG, clickJo)) {
+                    Log.other("芝麻信用💳完成任务[" + taskTitle + "]#跳转回告");
+                    return true;
+                }
+            } else if (HandleTaskCall.handleTaskUrl(actionUrl)) {
+                Log.other("芝麻信用💳完成任务[" + taskTitle + "]#跳转回告");
+                return true;
+            }
             // P1-2（XR SesameSeeds.js N [12] → Q [17]）：剩余次数 > 0 时先走游戏引擎；
             // 引擎做完即判完成、不调 push；引擎没做成（或不是游戏任务）才落到 push。
             // Q 不用 recordId，所以放在无记录早退之前；actionUrl 缺失时 Q 恒 false，
@@ -2126,9 +2180,6 @@ public class AntSesameCredit extends ModelTask {
             int remaining = (task == null ? 1 : task.optInt("needCompleteNum", 1))
                     - (task == null ? 0 : task.optInt("completedNum", 0));
             if (remaining > 0) {
-                String actionUrl = task == null ? "" : task.optString("actionUrl", "");
-                String gameAppId = task == null ? "" : task.optString("gameAppId", "");
-                String label = "[" + taskTitle + "]+" + (task == null ? "" : task.optString("rewardAmount", ""));
                 if (MiniGameReporter.handleSesameGameTask(actionUrl, label, gameAppId, remaining)) {
                     Log.other("芝麻信用💳完成任务[" + taskTitle + "]#游戏引擎");
                     return true;
@@ -2142,12 +2193,22 @@ public class AntSesameCredit extends ModelTask {
             // D-1：不调 taskFeedback（XR/gr/F 的芝麻组都没有这一步），join 后直接 push。
             JSONObject pushJo = new JSONObject(AntSesameCreditRpcCall.finishSesameTask(recordId, ""));
             TimeUtil.sleep(500);
+            // g 门禁（XR SesameSeeds.js N [12]）：游戏时长类任务（有 gameAppId 且标题
+            // 带浏览/观看/停留/体验/玩+时长）绕过芝麻粒NotIds 暂存，每轮都重试 push；
+            // mod 对应保护：这类任务 push 被拒不进永久黑名单、不走自动拉黑标记。
+            boolean gameDuration = !gameAppId.isEmpty()
+                    && java.util.regex.Pattern.compile("(浏览|观看|停留|体验|玩)\\s*\\d+\\s*(秒|s|分钟|min)")
+                            .matcher(label).find();
             // 黑名单检查原来挂在反馈回包上，taskFeedback 删掉后改挂 push 回包：
             // push 被服务端拒（“不支持rpc调用”等）时仍能拉黑，避免无限重试。
-            MessageUtil.checkResultCodeAndMarkTaskBlackList("MemberCreditSesameTaskList", taskTitle, pushJo);
+            if (!gameDuration) {
+                MessageUtil.checkResultCodeAndMarkTaskBlackList("MemberCreditSesameTaskList", taskTitle, pushJo);
+            }
             if ("ILLEGAL_ARGUMENT".equals(pushJo.optString("resultCode"))) {
                 // 真实跳转类任务不可能自动完成，服务端固定拒 push：一次即永久拉黑，该错误不再打印
-                if (AutoMemberCreditSesameTaskList.getValue()) {
+                if (gameDuration) {
+                    Log.other("芝麻信用💳[" + taskTitle + "]#游戏时长类push被拒，下轮重试（不拉黑）");
+                } else if (AutoMemberCreditSesameTaskList.getValue()) {
                     MessageUtil.MarkTaskBlackListPermanent("AntSesameCredit", "MemberCreditSesameTaskList", "芝麻粒任务", taskTitle);
                     Log.other("芝麻信用💳[" + taskTitle + "]#真实跳转类，无法自动完成，已加入永久黑名单");
                 } else {
