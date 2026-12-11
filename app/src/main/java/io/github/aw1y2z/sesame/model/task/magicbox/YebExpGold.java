@@ -1,0 +1,203 @@
+package io.github.aw1y2z.sesame.model.task.magicbox;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import io.github.aw1y2z.sesame.hook.ApplicationHook;
+import io.github.aw1y2z.sesame.util.Log;
+
+/**
+* 余额宝体验金（2026-12-11 原样移植自 XR YebExpGold.js，1 个函数三段）。
+*
+* <p>① 签到：queryMain 拉 signInData.list，今天未签（signStatus 非 SIGNED）
+* 才调 signIn，记「签到成功[金额+单位]」；② 任务：taskList 逐个，
+* simplifiedStatus 为 not_sign 先 forward trigger，再 forward complete，
+* 记「完成任务[标题]+金额单位」；③ 激活：yebTrialAsset 查 trialInfoList，
+* status 非 A（未激活）的逐个 yebTrial.active 激活，记收益日期。
+*
+* <p>适配：日志走 Log.magicBox；XR requestString 宿主把裸 JSON 片段包成
+* [{...}] 再发，mod 不包，这里补上；requestStringNew 那处体已是 [null]
+* 数组形态，直接发不包。XR 的 isRealName 门禁在 mod 里没有对应物。
+*/
+public class YebExpGold {
+
+/** XR requestString 宿主把裸 JSON 片段包成 [{...}] 再发；mod 不包，这里补上。 */
+private String requestString(String api, String bodyFragment) {
+return ApplicationHook.requestString(api, "[{" + bodyFragment + "}]");
+}
+
+private static JSONObject parse(String resp) {
+try {
+return resp == null || resp.isEmpty()? null: new JSONObject(resp);
+} catch (Throwable t) {
+return null;
+}
+}
+
+public void run() {
+Log.magicBox("余额宝体验金 › yebExpGoldPlay 开始");
+try {
+signInAndTasks();
+} catch (Throwable t) {
+Log.err("YebExpGold", "signInAndTasks err:", t);
+}
+try {
+activateTrials();
+} catch (Throwable t) {
+Log.err("YebExpGold", "activateTrials err:", t);
+}
+Log.magicBox("余额宝体验金 › yebExpGoldPlay 结束");
+}
+
+private void signInAndTasks() {
+String body = "\"chInfo\":\"ch_url-https://2021001192699414.hybrid.alipay-eco.com/index.html\","
++ "\"signIn\":{\"daysOfQuerySignInData\":21,"
++ "\"displaySignInTextList\":[{\"value\":\"持\"},{\"value\":\"续\"},{\"value\":\"签\"},"
++ "{\"value\":\"到\"},{\"value\":\"可\"},{\"value\":\"领\"},{\"value\":\"\"}],"
++ "\"downgrade\":false,\"todayRedDotText\":\"戳这里\",\"tomorrowRedDotText\":\"\"},"
++ "\"task\":{\"downgrade\":false,\"queryComplete\":false,\"startTime\":"
++ System.currentTimeMillis()
++ ",\"strategyCode\":\"YEB_TRIAL_ASSET_TASK_BLOCK_REC\"}";
+JSONObject jo = parse(requestString(
+"com.alipay.yebscenebff.needle.yebExpGold.queryMain", body));
+JSONObject a = jo == null? null: jo.optJSONObject("resultData");
+if (a == null) {
+Log.magicBox("余额宝体验金💰主页查询无数据");
+return;
+}
+signIn(a);
+doTasks(a);
+}
+
+private void signIn(JSONObject a) {
+try {
+JSONObject signInData = a.optJSONObject("signInData");
+JSONArray list = signInData == null? null: signInData.optJSONArray("list");
+if (list == null) {
+return;
+}
+boolean needSign = false;
+for (int i = 0; i < list.length(); i++) {
+JSONObject item = list.optJSONObject(i);
+if (item == null ||!"今天".equals(item.optString("displayDate", ""))) {
+continue;
+}
+JSONObject signInfo = item.optJSONObject("signInfo");
+String signStatus = signInfo == null? "": signInfo.optString("signStatus", "");
+if ("SIGNED".equals(signStatus)) {
+Log.magicBox("余额宝体验金💰今日已签到");
+return;
+}
+needSign = true;
+break;
+}
+if (!needSign) {
+return;
+}
+JSONObject jo = parse(requestString(
+"com.alipay.yebscenebff.needle.yebExpGold.signIn",
+"\"signInPlayId\":\"PLAY102253251\""));
+if (jo == null) {
+return;
+}
+JSONObject resultData = jo.optJSONObject("resultData");
+JSONObject inner = resultData == null? null: resultData.optJSONObject("resultData");
+JSONArray orders = inner == null? null: inner.optJSONArray("prizeOrderDTOList");
+JSONObject first = orders == null || orders.length() == 0? null: orders.optJSONObject(0);
+JSONObject customMemo = first == null? null: first.optJSONObject("customMemo");
+String line = "签到成功";
+if (customMemo!= null) {
+line += "[" + customMemo.optString("PRIZE_AMOUNT", "")
++ customMemo.optString("PRIZE_UNIT", "") + "]";
+}
+Log.magicBox("余额宝体验金💰" + line);
+} catch (Throwable t) {
+Log.err("YebExpGold", "signIn err:", t);
+}
+}
+
+private void doTasks(JSONObject a) {
+JSONObject taskData = a.optJSONObject("taskData");
+JSONObject taskListRes = taskData == null? null: taskData.optJSONObject("taskListRes");
+JSONObject resultData = taskListRes == null? null: taskListRes.optJSONObject("resultData");
+JSONArray taskList = resultData == null? null: resultData.optJSONArray("taskList");
+if (taskList == null) {
+return;
+}
+Log.magicBox("余额宝体验金💰任务列表[" + taskList.length() + "个]");
+for (int i = 0; i < taskList.length(); i++) {
+JSONObject task = taskList.optJSONObject(i);
+if (task == null) {
+continue;
+}
+try {
+String title = task.optString("title", "");
+String params = "\"params\":{\"appletId\":\"" + task.optString("appletId", "")
++ "\",\"taskId\":\"" + task.optString("taskId", "")
++ "\",\"version\":2},\"path\":\"task.";
+boolean goComplete;
+if (!"not_sign".equals(task.optString("simplifiedStatus", ""))) {
+goComplete = true;
+} else {
+String triggerResp = requestString(
+"com.alipay.yebscenebff.promosdk.index.forward", params + "trigger\"");
+goComplete = triggerResp!= null &&!triggerResp.isEmpty();
+}
+if (!goComplete) {
+continue;
+}
+JSONObject jo = parse(requestString(
+"com.alipay.yebscenebff.promosdk.index.forward", params + "complete\""));
+JSONObject result = jo == null? null: jo.optJSONObject("result");
+JSONArray orders = result == null? null: result.optJSONArray("prizeSendOrderList");
+JSONObject first = orders == null || orders.length() == 0? null: orders.optJSONObject(0);
+JSONObject displayInfo = first == null? null
+: first.optJSONObject("prizeCustomDisplayInfoDTO");
+JSONObject extInfo = displayInfo == null? null: displayInfo.optJSONObject("extInfo");
+if (extInfo!= null) {
+Log.magicBox("余额宝体验金💰完成任务[" + title + "]+"
++ extInfo.optString("PRIZE_AMOUNT", "")
++ extInfo.optString("PRIZE_UNIT", ""));
+} else {
+Log.magicBox("余额宝体验金💰任务[" + title + "]未领到奖#status="
++ task.optString("simplifiedStatus", ""));
+}
+} catch (Throwable t) {
+Log.err("YebExpGold", "doTask err:", t);
+}
+}
+}
+
+private void activateTrials() {
+JSONObject jo = parse(ApplicationHook.requestString(
+"alipay.yebprod.promo.yebTrialAsset", "[null]"));
+JSONArray trialInfoList = jo == null? null: jo.optJSONArray("trialInfoList");
+if (trialInfoList == null) {
+return;
+}
+for (int i = 0; i < trialInfoList.length(); i++) {
+JSONObject item = trialInfoList.optJSONObject(i);
+if (item == null || "A".equals(item.optString("status", ""))) {
+continue;
+}
+String trialId = item.optString("trialId", "");
+if (trialId.isEmpty()) {
+continue;
+}
+try {
+JSONObject p = parse(requestString(
+"alipay.yebprod.promo.yebTrial.active",
+"\"couponId\":\"" + trialId + "\",\"type\":\"YEB_TRIAL\""));
+if (p!= null) {
+JSONObject amount = p.optJSONObject("amount");
+Log.magicBox("余额宝体验金💰使用["
++ (amount == null? "": amount.optString("amount", ""))
++ "元]开始计算收益[" + p.optString("confirmDate", "")
++ "]第一笔收益到账[" + p.optString("profitDate", "") + "]");
+}
+} catch (Throwable t) {
+Log.err("YebExpGold", "activate err:", t);
+}
+}
+}
+}

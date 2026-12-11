@@ -98,6 +98,8 @@ public class MagicBox extends ModelTask {
     private BooleanModelField huaHuaKaFlop;
     // 车神卡（2026-12-11 移植自 XR CarGodCard.js）：只有入口总开关，无内开关
     private BooleanModelField carGodCardPlay;
+    // 余额宝体验金（2026-12-11 移植自 XR YebExpGold.js）：只有入口总开关，无内开关
+    private BooleanModelField yebExpGoldPlay;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
     private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
@@ -173,6 +175,7 @@ public class MagicBox extends ModelTask {
         modelFields.addField(huaHuaKaTask = new BooleanModelField("huaHuaKaTask", "花花卡 | 做任务", false).setDescription("做花花卡任务得翻卡次数并领奖"));
         modelFields.addField(huaHuaKaFlop = new BooleanModelField("huaHuaKaFlop", "花花卡 | 翻卡合卡", false).setDescription("翻卡集碎片，碎片齐了自动合卡领奖"));
         modelFields.addField(carGodCardPlay = new BooleanModelField("carGodCardPlay", "车神卡", false).setDescription("车神卡入口总开关：查可领车主权益并自动领取"));
+        modelFields.addField(yebExpGoldPlay = new BooleanModelField("yebExpGoldPlay", "余额宝体验金", false).setDescription("余额宝体验金入口总开关：签到、做任务领体验金、激活体验金算收益"));
         return modelFields;
     }
 
@@ -190,6 +193,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("expressPlay", "我的快递", "我的快递：福利加任务、包裹游历裹粒橙"));
         units.add(new ExecUnit("huaHuaKaPlay", "花花卡", "花花卡：做任务、翻卡集碎片合卡领奖"));
         units.add(new ExecUnit("carGodCardPlay", "车神卡", "车神卡：查可领车主权益并自动领取"));
+        units.add(new ExecUnit("yebExpGoldPlay", "余额宝体验金", "余额宝体验金：签到、做任务领体验金、激活算收益"));
         return units;
     }
 
@@ -253,6 +257,10 @@ public class MagicBox extends ModelTask {
             if (carGodCardPlay.getValue() && ExecContext.isSelected("carGodCardPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("车神卡");
                 new CarGodCard().run();
+            }
+            if (yebExpGoldPlay.getValue() && ExecContext.isSelected("yebExpGoldPlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("余额宝体验金");
+                new YebExpGold().run();
             }
             if (expressPlay.getValue() && ExecContext.isSelected("expressPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("我的快递");

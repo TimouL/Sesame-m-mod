@@ -395,6 +395,12 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf(),
         setOf("carGodCardPlay"),
         switchCode = "carGodCardPlay"
+    ),
+    MagicBoxSubpage(
+        "yebexpgold", "余额宝体验金", "签到 · 做任务领体验金 · 激活算收益",
+        setOf(),
+        setOf("yebExpGoldPlay"),
+        switchCode = "yebExpGoldPlay"
     )
 )
 
