@@ -32,6 +32,11 @@ public class HuaHuaKa {
         this.doFlop = doFlop;
     }
 
+    /** XR requestString 宿主把裸 JSON 片段包成 [{...}] 再发；mod 不包，这里补上。 */
+    private String requestString(String api, String bodyFragment) {
+        return ApplicationHook.requestString(api, "[{" + bodyFragment + "}]");
+    }
+
     public void run() {
         String certId = null;
         if (doTasks) {
@@ -54,7 +59,7 @@ public class HuaHuaKa {
             String body = "\"appletId\": \"" + appletId + "\",\"outBizNo\": \"" + appletId + minuteTs
                     + "\",\n            \"taskCenId\": \"" + taskCenId
                     + "\",\"retryFlag\": true,\"stageCode\":\"" + stageCode + "\"";
-            ApplicationHook.requestString("com.alipay.pcreditbfweb.sdk.task.trigger", body);
+            requestString("com.alipay.pcreditbfweb.sdk.task.trigger", body);
         } catch (Throwable t) {
             Log.err("HuaHuaKa", "triggerTask err:", t);
         }
@@ -64,7 +69,7 @@ public class HuaHuaKa {
     private String doTaskSection() {
         String certId = null;
         try {
-            String resp = ApplicationHook.requestString(
+            String resp = requestString(
                     "com.alipay.pcreditbfweb.sdk.task.queryV2",
                     "\"requestFrom\": \"pccp\",\"scene\":\"HUA_HUA_CARD\"");
             JSONObject jo = resp == null || resp.isEmpty() ? null : new JSONObject(resp);
@@ -108,7 +113,7 @@ public class HuaHuaKa {
             if (!taskCenIds.isEmpty()) {
                 String awardBody = "\"taskCenIds\":" + new JSONArray(taskCenIds)
                         + ",\"taskIds\":" + new JSONArray(taskIds);
-                String awardResp = ApplicationHook.requestString(
+                String awardResp = requestString(
                         "com.alipay.pcreditbfweb.sdk.task.award", awardBody);
                 JSONObject awardJo = awardResp == null || awardResp.isEmpty()
                         ? null : new JSONObject(awardResp);
@@ -133,7 +138,7 @@ public class HuaHuaKa {
 
     private String queryCertId() {
         try {
-            String resp = ApplicationHook.requestString(
+            String resp = requestString(
                     "com.alipay.pcreditbfweb.sdk.task.queryV2",
                     "\"requestFrom\": \"pccp\",\"scene\":\"HUA_HUA_CARD\"");
             JSONObject jo = resp == null || resp.isEmpty() ? null : new JSONObject(resp);
@@ -182,7 +187,7 @@ public class HuaHuaKa {
             if (!hasZero) {
                 return true;
             }
-            String mergeResp = ApplicationHook.requestString(
+            String mergeResp = requestString(
                     "com.alipay.pcreditbfweb.promo.hhk.index.merge",
                     "\"productCode\":\"HUA_HUA_CARD_NORMAL_23Y06\",\"sceneCode\":\"HUA_HUA_CARD\"");
             if (mergeResp == null || mergeResp.isEmpty()) {
@@ -194,7 +199,7 @@ public class HuaHuaKa {
             String bizNo = data == null ? "" : data.optString("bizNo", "");
             String queryBody = "\"args\":{\"campIds\":[\"" + campId + "\"],\"outBizNo\":\"" + bizNo
                     + "\",\"pageNum\":1,\"perPageSize\":10}";
-            String queryResp = ApplicationHook.requestString(
+            String queryResp = requestString(
                     "com.alipay.pcreditbfweb.drpc.pageQueryPrizeSendOrderLite", queryBody);
             if (queryResp == null || queryResp.isEmpty()) {
                 return false;
@@ -223,7 +228,7 @@ public class HuaHuaKa {
                 String indexBody = "\"certId\":\"" + certId
                         + "\",\"productCode\":\"HUA_HUA_CARD_NORMAL_23Y06\",\"productCodeFlop\":\"CARD_HUA_HUA_CARD_23Y06\",\n"
                         + "                \"sceneCode\":\"HUA_HUA_CARD\",\"sceneCodeFlop\":\"CARD_HUA_HUA_CARD\"";
-                String indexResp = ApplicationHook.requestString(
+                String indexResp = requestString(
                         "com.alipay.pcreditbfweb.promo.hhk.index", indexBody);
                 if (indexResp == null || indexResp.isEmpty()) {
                     return;
@@ -260,7 +265,7 @@ public class HuaHuaKa {
                         String flopBody = "\"isNewPageBegin\":" + isNewPageBegin
                                 + ",\"lineIndex\":" + lineIndex
                                 + ",\n            \"productCode\":\"CARD_HUA_HUA_CARD_23Y06\",\"sceneCode\":\"CARD_HUA_HUA_CARD\"";
-                        String flopResp = ApplicationHook.requestString(
+                        String flopResp = requestString(
                                 "com.alipay.pcreditbfweb.promo.hhk.index.flopcard", flopBody);
                         if (flopResp == null || flopResp.isEmpty()) {
                             mergeOk = null;
@@ -273,7 +278,7 @@ public class HuaHuaKa {
                                     ? null : playPrizeList.optJSONObject(0);
                             String prizeName = first == null ? "" : first.optString("prizeName", "");
                             Log.magicBox("花花卡🌸翻卡获得[" + prizeName + "]");
-                            String refreshResp = ApplicationHook.requestString(
+                            String refreshResp = requestString(
                                     "com.alipay.pcreditbfweb.promo.hhk.index.refreshFragments",
                                     "\"productCode\":\"HUA_HUA_CARD_NORMAL_23Y06\",\"sceneCode\":\"HUA_HUA_CARD\"");
                             if (refreshResp == null || refreshResp.isEmpty()) {
