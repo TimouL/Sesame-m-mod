@@ -389,6 +389,12 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf("huaHuaKaTask", "huaHuaKaFlop"),
         setOf("huaHuaKaPlay"),
         switchCode = "huaHuaKaPlay"
+    ),
+    MagicBoxSubpage(
+        "cargodcard", "车神卡", "查可领车主权益 · 自动领取",
+        setOf(),
+        setOf("carGodCardPlay"),
+        switchCode = "carGodCardPlay"
     )
 )
 
