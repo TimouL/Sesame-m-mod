@@ -344,7 +344,9 @@ internal data class MagicBoxSubpage(
     val summary: String,
     val fieldCodes: Set<String>,
     val unitKeys: Set<String>,
-    val switchCode: String? = null
+    val switchCode: String? = null,
+    // 二级页内分卡：字段编码 → 卡片标题（字段注册顺序决定卡片顺序）；空 = 整页一张卡
+    val fieldCards: Map<String, String> = emptyMap()
 )
 
 internal val MAGICBOX_SUBPAGES = listOf(
@@ -412,7 +414,13 @@ internal val MAGICBOX_SUBPAGES = listOf(
         "threehours", "3小时公益", "投票 · 捐步 · 益起读 · 写回复 · 派对爱能",
         setOf("threeHoursAiBaseUrl", "threeHoursAiModel", "threeHoursAiApiKey", "threeHoursTtsUrl"),
         setOf("threeHoursPlay"),
-        switchCode = "threeHoursPlay"
+        switchCode = "threeHoursPlay",
+        fieldCards = mapOf(
+            "threeHoursAiBaseUrl" to "AI 配置",
+            "threeHoursAiModel" to "AI 配置",
+            "threeHoursAiApiKey" to "AI 配置",
+            "threeHoursTtsUrl" to "TTS 配置"
+        )
     )
 )
 
@@ -551,6 +559,8 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
         val showHeader = modelConfigs.size > 1
         // 芝麻信用分块的当前块（C2）：按可见字段的块归属插 Header，过滤掉的字段不产生空块
         var currentBlock: String? = null
+        // 魔盒二级页分卡的当前卡（2026-12-11）：如 3小时公益 AI 配置 / TTS 配置两张卡
+        var currentCard: String? = null
         modelConfigs.forEach { mc ->
             val fields = mc.fields.values.toList()
             if (showHeader) {
@@ -591,6 +601,11 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                         list.add(GroupFieldsRow.Header(key = "header:block:$block", title = block))
                         currentBlock = block
                     }
+                }
+                val card = activeSubpage?.fieldCards?.get(field.code)
+                if (card != null && card != currentCard) {
+                    list.add(GroupFieldsRow.Header(key = "header:card:$card", title = card))
+                    currentCard = card
                 }
                 val disabled = field.isDisabled(mc)
                 list.add(
