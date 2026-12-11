@@ -401,6 +401,12 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf(),
         setOf("yebExpGoldPlay"),
         switchCode = "yebExpGoldPlay"
+    ),
+    MagicBoxSubpage(
+        "stickerworld", "贴纸世界", "领贴纸 · 积木合成 · 章节奖励 · 贴纸升级",
+        setOf(),
+        setOf("stickerWorldPlay"),
+        switchCode = "stickerWorldPlay"
     )
 )
 
