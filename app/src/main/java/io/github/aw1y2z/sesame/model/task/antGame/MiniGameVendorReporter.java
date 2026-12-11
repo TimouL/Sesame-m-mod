@@ -152,7 +152,7 @@ public final class MiniGameVendorReporter {
      *         cpool 136/137（→ [150]/[151]）；函数号以 map_fclosure.py 对 .bin 算映射为准。</li>
      *     <li>soulgame → SOULGAME：登录 150/149/151，上报 152/153</li>
      *     <li>h5i13yx →（21 款表）：登录 154/155/156，上报 157/158</li>
-     *     <li>nebula737 → NEBULA：登录 161/162，上报 163/164</li>
+     *     <li>nebula737 → NEBULA：登录 [173] 体 + [174] 取标识（status===0），上报 [175] 体 + [176] status===0</li>
      *     <li>igame58 / aaIgame58 → IGAME58：登录 166/165/167（aaIgame58：172/173/174），上报 168/169/170（aaIgame58：175/176/177）</li>
      *     <li>microfun → MICROFUN：登录 178/179，上报 180/181/182</li>
      *     <li>qxygame → QXYGAME：登录 184，上报 186</li>
@@ -174,7 +174,7 @@ public final class MiniGameVendorReporter {
      *     <li>mmhygame → MMHYGAME：登录 298/296/299/297，上报 301/302/300</li>
      *     <li>trueplay → TRUEPLAY：登录 98/93/100/99/97，上报 102/103/101</li>
      *     <li>mihuangame → MIHUANGAME：登录 238/239，上报 240/241/242</li>
-     *     <li>shryou → SHRYOU：登录 execute 365，上报 execute 366</li>
+     *     <li>shryou → SHRYOU：登录 execute [368]，上报 execute [369]</li>
      *     <li>flysheeep → FLYSHEEP：登录 247/248，上报 249/250</li>
      *     <li>wanzhushipin → XWZ：登录 execute 394，上报 execute 395</li>
      *     <li>qmhd87 → QMHD87：登录 381/383/382/384/380，上报 385/387/386/388</li>
@@ -5093,22 +5093,25 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         params.put("code", authCode);
         params.put("company_id", meta.companyId);
         params.put("data_version", "1");
-        params.put("device_id", randomHex(32));
-        params.put("device_type", Build.MODEL);
+        // XR [173]：device_id/startup_id = md5Encode(uuid())；device_type/os_version 写死指纹
+        params.put("device_id", md5(UUID.randomUUID().toString()));
+        params.put("device_type", "Xiaomi 2210132C");
         params.put("extend", "");
-        params.put("game_version", "1.6.13");
+        String gameVersion = MiniGameTaskTable.param(appId, "gameVersion");
+        params.put("game_version", gameVersion.isEmpty() ? "1.6.13" : gameVersion);
         params.put("is_debug", "0");
         params.put("network_mode", "0");
         params.put("open_id", "");
         params.put("os", "1");
-        params.put("os_version", Build.VERSION.RELEASE);
+        params.put("os_version", "16");
         params.put("passport_code", "alipayminigame");
         params.put("payment_code", "alipayminigame");
-        params.put("sdk_version", "3.4.35");
+        String sdkVersion = MiniGameTaskTable.param(appId, "sdkVersion");
+        params.put("sdk_version", sdkVersion.isEmpty() ? "3.4.35" : sdkVersion);
         params.put("sign_nonce", randomHexUpper(8));
         params.put("sign_type", "md5");
         params.put("sign_version", "1.0");
-        params.put("startup_id", randomHex(32));
+        params.put("startup_id", md5(UUID.randomUUID().toString()));
         params.put("timestamp", String.valueOf(System.currentTimeMillis() / 1000));
         params.put("union_id", "");
         params.put("user_id", "0");
@@ -5116,13 +5119,34 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         for (Map.Entry<String, String> entry : params.entrySet()) {
             login.put(entry.getKey(), entry.getValue());
         }
+        // XR [173]：os/is_debug 是数字（签名串里仍是 "1"/"0"，与 params 一致）
+        login.put("os", 1);
+        login.put("is_debug", 0);
         login.put("sign", nebulaSign(params, meta.appKey));
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
         String loginUrl = tableUrl(appId, "login", 0, "https://gate-nebula.737.com/account/user/detail");
         String loginResp = post(loginUrl, login.toString(), jsonHeaders);
-        String openId = findString(loginResp, "open_id", "openId");
-        String userId = findString(loginResp, "user_id", "userId");
+        // XR [174]：status 严格等于数字 0，且 data.user.user_id（或 u_id）与 data.open_id 都有值
+        String openId = "";
+        String userId = "";
+        try {
+            JSONObject resp = new JSONObject(loginResp);
+            JSONObject data = resp.optJSONObject("data");
+            JSONObject user = data == null ? null : data.optJSONObject("user");
+            Object uid = user == null ? null : user.opt("user_id");
+            if (!truthy(uid) && user != null) {
+                uid = user.opt("u_id");
+            }
+            Object oid = data == null ? null : data.opt("open_id");
+            Object status = resp.opt("status");
+            if (status instanceof Number && ((Number) status).doubleValue() == 0
+                    && truthy(uid) && truthy(oid)) {
+                userId = String.valueOf(uid);
+                openId = String.valueOf(oid);
+            }
+        } catch (Exception ignored) {
+        }
         if (openId.isEmpty() || userId.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#nebula 登录未取到 open_id/user_id，响应=" + loginResp);
             return null;
@@ -5147,7 +5171,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         report.put("app_id", meta.nebulaAppId);
         report.put("channel_id", meta.channelId);
         report.put("open_id", session.openId);
-        report.put("out_biz_no", randomHex(32));
+        // XR [175]：out_biz_no = md5Encode(uuid())
+        report.put("out_biz_no", md5(UUID.randomUUID().toString()));
         report.put("user_id", session.userId);
         JSONObject body = new JSONObject();
         for (Map.Entry<String, String> entry : report.entrySet()) {
@@ -5158,8 +5183,13 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         }
         body.put("sign", nebulaSign(report, meta.appKey));
         String resp = post(submitUrl, body.toString(), jsonHeaders);
-        // 成功格式 {"status":0,"message":"OK","data":null}（兼容旧格式 {"msg":"success","code":2000,"data":[]}）
-        boolean ok = resp.contains("\"status\":0") || resp.contains("\"code\":2000");
+        // XR [176]：resp?.status 严格等于数字 0
+        boolean ok = false;
+        try {
+            Object status = new JSONObject(resp).opt("status");
+            ok = status instanceof Number && ((Number) status).doubleValue() == 0;
+        } catch (Exception ignored) {
+        }
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
         logReportResult(meta, ok);
         return ok;
@@ -5932,9 +5962,10 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         loginParams.put("sign_type", "md5");
         loginParams.put("time_stamp", String.valueOf(System.currentTimeMillis() / 1000));
         loginParams.put("channel", meta.channel);
-        loginParams.put("model", Build.MODEL);
+        // XR [334]：model/system 写死指纹，version 取宿主版本
+        loginParams.put("model", "Xiaomi 2210132C");
         loginParams.put("version", alipayVersion());
-        loginParams.put("system", Build.VERSION.RELEASE);
+        loginParams.put("system", "16");
         loginParams.put("platform", "Android");
         // XR [334]：shareuid 取词条 loginShareuid（无则数字 0；农场挪对对为 null），
         // scene 取词条 loginScene（无则 '0'；农场挪对对为字符串 'undefined'）。
@@ -6207,7 +6238,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         base2.put("imei", uuid);
         base2.put("ip", "");
         base2.put("mac", "");
-        base2.put("model", Build.MODEL);
+        // XR [134]：model 写死指纹
+        base2.put("model", "Xiaomi 2210132C");
         base2.put("network_type", "4g");
         base2.put("oaid", uuid);
         base2.put("sdk_version", "1.0.0");
@@ -6252,7 +6284,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         loginParams.put("site_id", "10001");
         loginParams.put("sdk_channel", "qg_alipay");
         loginParams.put("brand", "");
-        loginParams.put("model", Build.MANUFACTURER + " " + Build.MODEL);
+        // XR [319]：model 写死 'Xiaomi 2220232C'（注意与其它厂商的 2210132C 不同）
+        loginParams.put("model", "Xiaomi 2220232C");
         loginParams.put("os_type", "android");
         loginParams.put("is_quick_game", "1");
         loginParams.put("device", "qg_" + md5(userId));
@@ -7775,12 +7808,21 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         body.put("action_code", action);
         body.put("action_finish_date", now);
         body.put("action_finish_channel", meta.channel);
-        // 同一次补报会连发多次（times 次），加 nanoTime 保证 out_biz_no 唯一，避免被服务端幂等去重
-        body.put("out_biz_no", uid + "_" + action + "_" + now + "_" + System.nanoTime());
+        // XR [369]：out_biz_no = '36465283853_' + actionCode + '_' + 日期（原样照抄）
+        body.put("out_biz_no", "36465283853_" + action + "_" + now);
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
-        jsonHeaders.put("content-type", "application/json; charset=utf-8");
+        jsonHeaders.put("content-type", "application/json");
         String resp = post(submitUrl, body.toString(), jsonHeaders);
-        boolean ok = resp.contains("\"code\":0");
+        // XR [369]：Number(JSON.parse(resp)?.code) === 0，解析失败为 false
+        boolean ok = false;
+        try {
+            JSONObject respJson = new JSONObject(resp);
+            if (respJson.has("code")) {
+                ok = respJson.isNull("code")
+                        || Double.parseDouble(String.valueOf(respJson.opt("code"))) == 0;
+            }
+        } catch (Exception ignored) {
+        }
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#shryou action=" + action
                 + " uid=" + uid + " 结果=" + (ok ? "成功" : "失败，响应=" + resp));
         logReportResult(meta, ok);
@@ -8081,8 +8123,17 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         return post(url, sb.toString(), formHeaders);
     }
 
+    /** JS 真值判断（XR 提取器里 if (value) 的等价物）：null/空串/0/false 为假。 */
+    private static boolean truthy(Object value) {
+        if (value == null || value == JSONObject.NULL) {
+            return false;
+        }
+        String s = String.valueOf(value);
+        return !s.isEmpty() && !"0".equals(s) && !"false".equals(s);
+    }
+
     /**
-     * nebula737（一步两步）签名，对齐原版 QuickJS 闭包 Ea[58]：
+     * nebula737（一步两步）签名，对齐原版 QuickJS 闭包 Ea[59]：
      * <pre>
      *   c = {...a}; delete c.sign
      *   s = Object.keys(c).sort().map(k => k + "=" + String(c[k])).join("&amp;")
