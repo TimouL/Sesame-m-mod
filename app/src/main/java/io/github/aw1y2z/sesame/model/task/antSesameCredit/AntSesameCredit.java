@@ -527,6 +527,12 @@ public class AntSesameCredit extends ModelTask {
         int skipped = 0;
         try {
             if (!sesameTreeAutoExchange.getValue()) {
+                // XR [8] 偏移 971–1435：满级且今日未通知 → 非常驻通知提醒领奖（每日一次）
+                if (treeComplete && !Status.hasFlagToday("SesameTree::prizeReceiveNotified")) {
+                    NotificationUtil.notifyReward("芝麻树🌳净化完成，快来领取奖品吧~", "2021002135657012");
+                    Log.other("芝麻树🌳净化完成，快来领取奖品吧~");
+                    Status.flagToday("SesameTree::prizeReceiveNotified");
+                }
                 return new int[]{0, 0, 0};
             }
             if (!treeComplete) {
@@ -536,6 +542,11 @@ public class AntSesameCredit extends ModelTask {
             String selected = selectedSesameTreePrize();
             if (selected.isEmpty()) {
                 Log.i(TAG, "芝麻树自动兑换：树已满级，但未选兑换商品（请先在商品列表里选 1 个），本轮不兑换");
+                if (!Status.hasFlagToday("SesameTree::prizeReceiveNotified")) {
+                    NotificationUtil.notifyReward("芝麻树🌳净化完成，快来领取奖品吧~", "2021002135657012");
+                    Log.other("芝麻树🌳净化完成，快来领取奖品吧~");
+                    Status.flagToday("SesameTree::prizeReceiveNotified");
+                }
                 return new int[]{0, 0, 0};
             }
             if (Status.hasFlagToday("SesameTree::exchangedToday")) {
