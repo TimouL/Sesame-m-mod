@@ -61,15 +61,19 @@ public class ThreeHours {
     private final String aiBaseUrl;
     private final String aiModel;
     private final String aiApiKey;
+    private final String ttsUrl;
 
     private String sid = "";
     private String csrf = "";
     private final Map<String, String> cookies = new LinkedHashMap<>();
 
-    public ThreeHours(String aiBaseUrl, String aiModel, String aiApiKey) {
+    public ThreeHours(String aiBaseUrl, String aiModel, String aiApiKey, String ttsUrl) {
         this.aiBaseUrl = aiBaseUrl == null ? "" : aiBaseUrl.trim();
         this.aiModel = aiModel == null ? "" : aiModel.trim();
         this.aiApiKey = aiApiKey == null ? "" : aiApiKey.trim();
+        this.ttsUrl = ttsUrl == null || ttsUrl.trim().isEmpty()
+                ? "https://fanyi.baidu.com/gettts?lan=zh&text={text}&spd=3&source=web"
+                : ttsUrl.trim();
     }
 
     private void log(String msg) {
@@ -745,8 +749,8 @@ public class ThreeHours {
             boolean ttsFailed = false;
             for (String chunk : chunks) {
                 try {
-                    String url = "https://fanyi.baidu.com/gettts?lan=zh&text="
-                            + URLEncoder.encode(chunk, "UTF-8") + "&spd=3&source=web";
+                    String url = ttsUrl.replace("{text}",
+                            URLEncoder.encode(chunk, "UTF-8"));
                     Map<String, String> h = new LinkedHashMap<>();
                     h.put("Referer", "https://fanyi.baidu.com/");
                     String ua = System.getProperty("http.agent");
@@ -878,7 +882,7 @@ public class ThreeHours {
             String sidTokenCopy = sid;
             Map<String, String> cookiesCopy = new LinkedHashMap<>(cookies);
             TIMER.schedule(() -> {
-                ThreeHours later = new ThreeHours(aiBaseUrl, aiModel, aiApiKey);
+                ThreeHours later = new ThreeHours(aiBaseUrl, aiModel, aiApiKey, ttsUrl);
                 later.csrf = csrfCopy;
                 later.sid = sidTokenCopy;
                 later.cookies.putAll(cookiesCopy);

@@ -107,6 +107,7 @@ public class MagicBox extends ModelTask {
     private StringModelField threeHoursAiBaseUrl;
     private StringModelField threeHoursAiModel;
     private StringModelField threeHoursAiApiKey;
+    private StringModelField threeHoursTtsUrl;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
     private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
@@ -188,6 +189,7 @@ public class MagicBox extends ModelTask {
         modelFields.addField(threeHoursAiBaseUrl = new StringModelField("threeHoursAiBaseUrl", "AI接口地址", "https://openrouter.ai/api/v1").setDescription("OpenAI 兼容接口地址，自动补 /chat/completions；硅基流动填 https://api.siliconflow.cn/v1"));
         modelFields.addField(threeHoursAiModel = new StringModelField("threeHoursAiModel", "AI模型", "openrouter/free").setDescription("模型名，如 openrouter/free、Qwen/Qwen2.5-7B-Instruct"));
         modelFields.addField(threeHoursAiApiKey = new StringModelField("threeHoursAiApiKey", "AI API Key", "").setDescription("免费供应商的 API Key；不填则投票评论与写回复跳过，其余照跑"));
+        modelFields.addField(threeHoursTtsUrl = new StringModelField("threeHoursTtsUrl", "TTS接口地址", "https://fanyi.baidu.com/gettts?lan=zh&text={text}&spd=3&source=web").setDescription("益起读语音合成地址，{text} 为文本占位；默认百度翻译免费朗读"));
         return modelFields;
     }
 
@@ -283,7 +285,7 @@ public class MagicBox extends ModelTask {
             if (threeHoursPlay.getValue() && ExecContext.isSelected("threeHoursPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("3小时公益");
                 new ThreeHours(threeHoursAiBaseUrl.getValue(), threeHoursAiModel.getValue(),
-                        threeHoursAiApiKey.getValue()).run();
+                        threeHoursAiApiKey.getValue(), threeHoursTtsUrl.getValue()).run();
             }
             if (expressPlay.getValue() && ExecContext.isSelected("expressPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("我的快递");
