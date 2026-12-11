@@ -92,6 +92,10 @@ public class MagicBox extends ModelTask {
     private BooleanModelField expressPlay;
     private BooleanModelField KuaiDiFuLiJia;
     private BooleanModelField parcelJourney;
+    // 花花卡（2026-12-11 移植自 XR HuaHuaKa.js）：入口总开关 + 任务/翻卡两个内开关
+    private BooleanModelField huaHuaKaPlay;
+    private BooleanModelField huaHuaKaTask;
+    private BooleanModelField huaHuaKaFlop;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
     private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
@@ -163,6 +167,9 @@ public class MagicBox extends ModelTask {
         modelFields.addField(expressPlay = new BooleanModelField("expressPlay", "我的快递", false).setDescription("我的快递入口总开关：关掉后福利加和裹粒橙都不跑"));
         modelFields.addField(KuaiDiFuLiJia = new BooleanModelField("KuaiDiFuLiJia", "福利加", false).setDescription("我的快递福利加：推荐任务+普通任务，做完领森林活力、海洋碎片、积分等"));
         modelFields.addField(parcelJourney = new BooleanModelField("parcelJourney", "包裹游历裹粒橙", false).setDescription("包裹游历裹粒橙：攒芝麻粒、一键领裹力橙、连续向前冲棋盘领红包"));
+        modelFields.addField(huaHuaKaPlay = new BooleanModelField("huaHuaKaPlay", "花花卡", false).setDescription("花花卡入口总开关：关掉后做任务和翻卡都不跑"));
+        modelFields.addField(huaHuaKaTask = new BooleanModelField("huaHuaKaTask", "花花卡 | 做任务", false).setDescription("做花花卡任务得翻卡次数并领奖"));
+        modelFields.addField(huaHuaKaFlop = new BooleanModelField("huaHuaKaFlop", "花花卡 | 翻卡合卡", false).setDescription("翻卡集碎片，碎片齐了自动合卡领奖"));
         return modelFields;
     }
 
@@ -178,6 +185,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("sportsPlay", "体育游乐记", "体育游乐记：前进刷城市进度、做任务领体力"));
         units.add(new ExecUnit("plantingFlowersPlay", "种花大作战", "种花大作战：签到、做任务、浇水、收花豆"));
         units.add(new ExecUnit("expressPlay", "我的快递", "我的快递：福利加任务、包裹游历裹粒橙"));
+        units.add(new ExecUnit("huaHuaKaPlay", "花花卡", "花花卡：做任务、翻卡集碎片合卡领奖"));
         return units;
     }
 
@@ -233,6 +241,10 @@ public class MagicBox extends ModelTask {
                             plantingFlowersManualSecret.getValue(), plantingFlowersAssistListUrl.getValue(),
                             plantingFlowersAssistPushUrl.getValue(), plantingFlowersRecordPushUrl.getValue()).run();
                 }
+            }
+            if (huaHuaKaPlay.getValue() && ExecContext.isSelected("huaHuaKaPlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("花花卡");
+                new HuaHuaKa(huaHuaKaTask.getValue(), huaHuaKaFlop.getValue()).run();
             }
             if (expressPlay.getValue() && ExecContext.isSelected("expressPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("我的快递");

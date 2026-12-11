@@ -383,6 +383,12 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf("KuaiDiFuLiJia", "parcelJourney"),
         setOf("expressPlay"),
         switchCode = "expressPlay"
+    ),
+    MagicBoxSubpage(
+        "huahuaka", "花花卡", "做任务 · 翻卡集碎片 · 合卡领奖",
+        setOf("huaHuaKaTask", "huaHuaKaFlop"),
+        setOf("huaHuaKaPlay"),
+        switchCode = "huaHuaKaPlay"
     )
 )
 
