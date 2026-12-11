@@ -725,7 +725,7 @@ public final class MiniGameVendorReporter {
             }
             conn.disconnect();
             String body = sb.length() > 500 ? sb.substring(0, 500) + "..." : sb.toString();
-            Log.i("游戏任务🔍探测[" + vendor + "] HTTP " + code + "，响应=" + body);
+            Log.i("游戏任务🔍探测[" + vendor + "] HTTP " + code + "，响应=" + maskedBody(body, false));
         } catch (Throwable t) {
             Log.i("游戏任务🔍探测[" + vendor + "]失败: " + t.getMessage());
         }
@@ -1529,7 +1529,7 @@ public final class MiniGameVendorReporter {
             JSONObject j2 = xwzUnwrap(resp2);
             long uid = j2.optLong("uid", 0);
             if (j2.optInt("code") != 0 || uid == 0) {
-                Log.i("游戏任务⏭️[" + meta.name + "]#xwz 登录失败(Login) 响应=" + resp2);
+                Log.i("游戏任务⏭️[" + meta.name + "]#xwz 登录失败(Login) 响应=" + maskedBody(resp2, false));
                 return null;
             }
             sess = new XwzSession(openid, String.valueOf(uid), loginKey);
@@ -1919,8 +1919,7 @@ public final class MiniGameVendorReporter {
         String minimark = AlipayMiniMarkHelper.getAlipayMiniMark(appId, meta.version);
         headers.put("alipayminimark", minimark);
         Log.i("游戏任务 厂商上报 alipayminimark appId=" + appId
-                + " version=" + meta.version + " len=" + minimark.length()
-                + " mark=" + minimark);
+                + " version=" + meta.version + " len=" + minimark.length());
         headers.put("x-release-type", "ONLINE");
         headers.put("referer", "https://" + appId + ".hybrid.alipay-eco.com/" + appId + "/"
                 + meta.version + "/index.html");
@@ -1966,7 +1965,7 @@ public final class MiniGameVendorReporter {
             codeZero = false;
         }
         if (openId.isEmpty() || !codeZero) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#haligame 未取到 open_id，响应=" + openIdResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#haligame 未取到 open_id，响应=" + maskedBody(openIdResp, false));
             return null;
         }
         Session session = new Session();
@@ -2206,7 +2205,7 @@ public final class MiniGameVendorReporter {
             }
         }
         if (resp1 == null || resp1.optInt("ret", 0) != 1 || virtualCode.isEmpty()) {
-            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#aidalan 未取到 virtual_code，响应=" + resp1);
+            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#aidalan 未取到 virtual_code，响应=" + maskedBody(resp1, false));
             return null;
         }
         // 第二步：U 体（含 virtual_code）+ verify{third_open_id:'', flag:41, code:授权码}
@@ -2228,7 +2227,7 @@ public final class MiniGameVendorReporter {
             }
         }
         if (resp2 == null || resp2.optInt("ret", 0) != 1 || openId.isEmpty()) {
-            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#aidalan 未取到 open_id，响应=" + resp2);
+            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#aidalan 未取到 open_id，响应=" + maskedBody(resp2, false));
             return null;
         }
         Session session = new Session();
@@ -2252,7 +2251,7 @@ public final class MiniGameVendorReporter {
         JSONObject resp = aidalanPost(meta, appId, submitUrl, body, headers);
         boolean ok = resp != null && resp.optInt("ret", 0) == 1 && aidalanContentOk(resp);
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -2375,7 +2374,7 @@ private static Session loginBeautifulgarden(Meta meta, String appId, String acti
     // 否则 null；两字段缺一不可。显式按 data 路径解析，不用 findString（它会递归全树，
     // 响应里若别处另有 gameId/token 必须不取）。
     if (!isCode200(loginResp)) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#beautifulgarden 登录失败，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#beautifulgarden 登录失败，响应=" + maskedBody(loginResp, false));
         return null;
     }
     String gameId = "";
@@ -2390,7 +2389,7 @@ private static Session loginBeautifulgarden(Meta meta, String appId, String acti
         // 非 JSON 响应：gameId/token 留空，走下方失败分支
     }
     if (gameId.isEmpty() || token.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#beautifulgarden 未取到 gameId/token，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#beautifulgarden 未取到 gameId/token，响应=" + maskedBody(loginResp, false));
         return null;
     }
     Session session = new Session();
@@ -2492,7 +2491,7 @@ private static Session loginCdwaterbear(Meta meta, String appId, String action,
     } catch (Throwable ignored) {
     }
     if (jwt.isEmpty()) {
-        Log.i("游戏任务🎮厂商登录[" + meta.name + "]#cdwaterbear 登录未取到 jwt，响应=" + loginResp);
+        Log.i("游戏任务🎮厂商登录[" + meta.name + "]#cdwaterbear 登录未取到 jwt，响应=" + maskedBody(loginResp, false));
         return null;
     }
     Log.i("游戏任务🎮厂商登录[" + meta.name + "]#cdwaterbear 成功");
@@ -2545,7 +2544,7 @@ private static boolean submitCdwaterbear(Session session, Meta meta, String appI
             "https://idauth.cdwaterbear.cn/alipayIncrementGameAction"), body.toString(), submitHeaders);
     boolean ok = resp != null && !resp.isEmpty();
     Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-            + (ok ? "" : "，响应=" + resp));
+            + (ok ? "" : "，响应=" + maskedBody(resp, false)));
     logReportResult(meta, ok);
     return ok;
 }
@@ -2791,7 +2790,7 @@ private static boolean submitCdwaterbear(Session session, Meta meta, String appI
         } catch (Throwable ignored) {
         }
         if (deviceId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#jingyou init 未取到 device_id，响应=" + initResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#jingyou init 未取到 device_id，响应=" + maskedBody(initResp, false));
             return null;
         }
         // --- 第 2 步 platform/login（XR login.steps[1]，[152]/[153]）---
@@ -2828,7 +2827,7 @@ private static boolean submitCdwaterbear(Session session, Meta meta, String appI
         } catch (Throwable ignored) {
         }
         if (session == null) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#jingyou platform/login 未通过 [153] 判定，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#jingyou platform/login 未通过 [153] 判定，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Log.i("游戏任务🎮厂商登录[" + meta.name + "]#jingyou 登录成功");
@@ -2869,7 +2868,7 @@ private static boolean submitCdwaterbear(Session session, Meta meta, String appI
         } catch (Throwable ignored) {
         }
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#jingyou action=" + action + " 结果="
-                + (ok ? "成功" : "失败，响应=" + resp));
+                + (ok ? "成功" : "失败，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -2941,7 +2940,7 @@ private static Session loginLandintheair(Meta meta, String appId, String action,
     } catch (Throwable ignored) {
     }
     if (openId.isEmpty()) {
-        Log.i("游戏任务🎮厂商登录[" + meta.name + "]#landintheair 登录未取到 openId，响应=" + loginResp);
+        Log.i("游戏任务🎮厂商登录[" + meta.name + "]#landintheair 登录未取到 openId，响应=" + maskedBody(loginResp, false));
         return null;
     }
     Log.i("游戏任务🎮厂商登录[" + meta.name + "]#landintheair 成功");
@@ -2983,7 +2982,7 @@ private static boolean submitLandintheair(Session session, Meta meta, String app
     } catch (Throwable ignored) {
     }
     Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-            + (ok ? "" : "，响应=" + resp));
+            + (ok ? "" : "，响应=" + maskedBody(resp, false)));
     logReportResult(meta, ok);
     return ok;
 }
@@ -3091,7 +3090,7 @@ private static boolean submitLandintheair(Session session, Meta meta, String app
             }
         }
         if (thirdAccount.isEmpty()) {
-            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#manyoukeji2024 未取到 thirdAccount，响应=" + platformResp);
+            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#manyoukeji2024 未取到 thirdAccount，响应=" + maskedBody(platformResp, false));
             return null;
         }
         // 第二步：账号登录，换 accessToken + accountId
@@ -3118,7 +3117,7 @@ private static boolean submitLandintheair(Session session, Meta meta, String app
             }
         }
         if (accessToken.isEmpty() || accountId.isEmpty()) {
-            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#manyoukeji2024 未取到 accessToken/accountId，响应=" + loginResp);
+            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#manyoukeji2024 未取到 accessToken/accountId，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -3148,7 +3147,7 @@ private static boolean submitLandintheair(Session session, Meta meta, String app
                 body, submitHeaders);
         boolean ok = isCodeZero(resp);
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -3205,13 +3204,13 @@ private static Session loginModyoo(Meta meta, String appId, String action,
             login.toString(), loginHeaders);
     // XR [293]：code===0 时取 {openId: data.gameUser.openId, token: data.token}，否则 null
     if (!isCodeZero(loginResp)) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#modyoo 登录失败，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#modyoo 登录失败，响应=" + maskedBody(loginResp, false));
         return null;
     }
     String openId = findString(loginResp, "openId");
     String token = findString(loginResp, "token");
     if (openId.isEmpty() || token.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#modyoo 未取到 openId/token，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#modyoo 未取到 openId/token，响应=" + maskedBody(loginResp, false));
         return null;
     }
     Session session = new Session();
@@ -3242,7 +3241,7 @@ private static boolean submitModyoo(Session session, Meta meta, String appId, St
     // 成功判定 = useRawBody（XR $a [95]）：响应体非空字符串即成功，不解析 JSON、不看任何字段
     boolean ok = resp != null && !resp.isEmpty();
     Log.i("游戏任务🎮厂商上报[" + meta.name + "]#modyoo action=" + action + " 结果="
-            + (ok ? "成功" : "失败，响应=" + resp));
+            + (ok ? "成功" : "失败，响应=" + maskedBody(resp, false)));
     logReportResult(meta, ok);
     return ok;
 }
@@ -3306,24 +3305,24 @@ private static Session loginMoxigame(Meta meta, String appId, String action,
     // [260]：success 为真且 data.code 严格等于数字 200，才取 data.data.{token, gameId}。
     JSONObject loginJson = new JSONObject(loginResp);
     if (!loginJson.optBoolean("success", false)) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#moxigame 登录失败，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#moxigame 登录失败，响应=" + maskedBody(loginResp, false));
         return null;
     }
     JSONObject data = loginJson.optJSONObject("data");
     if (data == null) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#moxigame 登录无 data，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#moxigame 登录无 data，响应=" + maskedBody(loginResp, false));
         return null;
     }
     Object dataCode = data.opt("code");
     if (!(dataCode instanceof Number) || ((Number) dataCode).intValue() != 200) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#moxigame 登录 data.code 非 200，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#moxigame 登录 data.code 非 200，响应=" + maskedBody(loginResp, false));
         return null;
     }
     JSONObject inner = data.optJSONObject("data");
     String token = inner == null ? "" : inner.optString("token");
     String gameId = inner == null ? "" : inner.optString("gameId");
     if (token.isEmpty() || gameId.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#moxigame 未取到 token/gameId，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#moxigame 未取到 token/gameId，响应=" + maskedBody(loginResp, false));
         return null;
     }
     Session session = new Session();
@@ -3355,7 +3354,7 @@ private static boolean submitMoxigame(Session session, Meta meta, String appId, 
     Object code = respData == null ? null : respData.opt("code");
     boolean ok = code instanceof Number && ((Number) code).intValue() == 200;
     Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-            + (ok ? "" : "，响应=" + resp));
+            + (ok ? "" : "，响应=" + maskedBody(resp, false)));
     logReportResult(meta, ok);
     return ok;
 }
@@ -3435,7 +3434,7 @@ private static boolean submitMoyangmoyang(Session session, Meta meta, String app
     // 成功判定 = useRawBody（XR $a [95]）：响应体非空字符串即成功，不解析 JSON
     boolean ok = resp != null && !resp.isEmpty();
     Log.i("游戏任务🎮厂商上报[" + meta.name + "]#moyangmoyang action=" + action + " 结果="
-            + (ok ? "成功" : "失败，响应=" + resp));
+            + (ok ? "成功" : "失败，响应=" + maskedBody(resp, false)));
     logReportResult(meta, ok);
     return ok;
 }
@@ -3490,12 +3489,12 @@ private static Session loginNhyhtaobao(Meta meta, String appId, String action,
     // XR [271]：ret===0 时取 data.openid，否则 null（mod 用 findString 的 "0" 口径，
     // 与 isCodeZero 同款宽松判定：数字 0 与字符串 "0" 都认，见 spec §4）
     if (!"0".equals(findString(loginResp, "ret"))) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#nhyhtaobao 登录失败，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#nhyhtaobao 登录失败，响应=" + maskedBody(loginResp, false));
         return null;
     }
     String openId = findString(loginResp, "openid", "open_id");
     if (openId.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#nhyhtaobao 未取到 openid，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#nhyhtaobao 未取到 openid，响应=" + maskedBody(loginResp, false));
         return null;
     }
     Session session = new Session();
@@ -3523,7 +3522,7 @@ private static boolean submitNhyhtaobao(Session session, Meta meta, String appId
     // 成功判定 = useRawBody（XR $a [95]）：响应体非空字符串即成功，不解析 JSON
     boolean ok = resp != null && !resp.isEmpty();
     Log.i("游戏任务🎮厂商上报[" + meta.name + "]#nhyhtaobao action=" + action + " 结果="
-            + (ok ? "成功" : "失败，响应=" + resp));
+            + (ok ? "成功" : "失败，响应=" + maskedBody(resp, false)));
     logReportResult(meta, ok);
     return ok;
 }
@@ -3592,12 +3591,12 @@ private static Session loginOneMoxigame(Meta meta, String appId, String action,
     JSONObject step1Json = new JSONObject(step1Resp);
     Object step1Code = step1Json.opt("code");
     if (!(step1Code instanceof Number) || ((Number) step1Code).intValue() != 0) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#oneMoxigame 第一步登录失败，响应=" + step1Resp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#oneMoxigame 第一步登录失败，响应=" + maskedBody(step1Resp, false));
         return null;
     }
     Object middleLoginData = step1Json.opt("data");
     if (middleLoginData == null || JSONObject.NULL.equals(middleLoginData)) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#oneMoxigame 第一步登录无 data，响应=" + step1Resp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#oneMoxigame 第一步登录无 data，响应=" + maskedBody(step1Resp, false));
         return null;
     }
     // 第二步 XR [242]：gameId 取支付宝账号 id（baseHook.userId）。
@@ -3627,7 +3626,7 @@ private static Session loginOneMoxigame(Meta meta, String appId, String action,
     JSONObject step2Data = step2Json.optJSONObject("data");
     if (!(step2Code instanceof Number) || ((Number) step2Code).intValue() != 200
             || step2Data == null) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#oneMoxigame 第二步登录失败，响应=" + step2Resp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#oneMoxigame 第二步登录失败，响应=" + maskedBody(step2Resp, false));
         return null;
     }
     String gameId = step2Data.optString("gameId");
@@ -3666,7 +3665,7 @@ private static boolean submitOneMoxigame(Session session, Meta meta, String appI
     Object code = respJson.opt("code");
     boolean ok = code instanceof Number && ((Number) code).intValue() == 200;
     Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-            + (ok ? "" : "，响应=" + resp));
+            + (ok ? "" : "，响应=" + maskedBody(resp, false)));
     logReportResult(meta, ok);
     return ok;
 }
@@ -3745,7 +3744,7 @@ private static Session loginServer8haligame(Meta meta, String appId, String acti
         // 非 JSON 响应：openId 留空，走下方失败分支
     }
     if (openId.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#server8haligame 未取到 open_id，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#server8haligame 未取到 open_id，响应=" + maskedBody(loginResp, false));
         return null;
     }
     Session session = new Session();
@@ -3834,7 +3833,7 @@ private static Session loginTgpax(Meta meta, String appId, String action,
     } catch (Throwable ignored) {
     }
     if (token.isEmpty()) {
-        Log.i("游戏任务🎮厂商登录[" + meta.name + "]#tgpax 登录未取到 token，响应=" + loginResp);
+        Log.i("游戏任务🎮厂商登录[" + meta.name + "]#tgpax 登录未取到 token，响应=" + maskedBody(loginResp, false));
         return null;
     }
     Log.i("游戏任务🎮厂商登录[" + meta.name + "]#tgpax 成功");
@@ -3875,7 +3874,7 @@ private static boolean submitTgpax(Session session, Meta meta, String appId, Str
     } catch (Throwable ignored) {
     }
     Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-            + (ok ? "" : "，响应=" + resp));
+            + (ok ? "" : "，响应=" + maskedBody(resp, false)));
     logReportResult(meta, ok);
     return ok;
 }
@@ -3942,7 +3941,7 @@ private static Session loginUltralisk(Meta meta, String appId, String action,
     } catch (Throwable ignored) {
     }
     if (openId.isEmpty()) {
-        Log.i("游戏任务🎮厂商登录[" + meta.name + "]#ultralisk 登录未取到 openId，响应=" + loginResp);
+        Log.i("游戏任务🎮厂商登录[" + meta.name + "]#ultralisk 登录未取到 openId，响应=" + maskedBody(loginResp, false));
         return null;
     }
     Log.i("游戏任务🎮厂商登录[" + meta.name + "]#ultralisk 成功");
@@ -3994,7 +3993,7 @@ private static boolean submitUltralisk(Session session, Meta meta, String appId,
             body.toString(), formHeaders);
     boolean ok = isCodeOne(resp);
     Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-            + (ok ? "" : "，响应=" + resp));
+            + (ok ? "" : "，响应=" + maskedBody(resp, false)));
     logReportResult(meta, ok);
     return ok;
 }
@@ -4081,7 +4080,7 @@ private static Session loginYigomob(Meta meta, String appId, String action,
             params, headers);
     // XR [301]：code===200（数字）时取 data.open_id，否则 null
     if (!isCode200(loginResp)) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#yigomob 登录失败，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#yigomob 登录失败，响应=" + maskedBody(loginResp, false));
         return null;
     }
     String openId = "";
@@ -4094,7 +4093,7 @@ private static Session loginYigomob(Meta meta, String appId, String action,
         // 非 JSON 响应：openId 留空，走下方失败分支
     }
     if (openId.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#yigomob 未取到 open_id，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#yigomob 未取到 open_id，响应=" + maskedBody(loginResp, false));
         return null;
     }
     Session session = new Session();
@@ -4240,7 +4239,7 @@ private static Session loginYoqu(Meta meta, String appId, String action,
     String openId = step1Data == null ? "" : step1Data.optString("openid");
     if (!(step1Status instanceof Number) || ((Number) step1Status).intValue() != 200
             || openId.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#yoqu 第一步登录失败，响应=" + step1Resp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#yoqu 第一步登录失败，响应=" + maskedBody(step1Resp, false));
         return null;
     }
     // 第二步 XR [276]：{uid: 第一步 openid, invite_uid: '', project_id: '81'}。
@@ -4260,7 +4259,7 @@ private static Session loginYoqu(Meta meta, String appId, String action,
     String token = step2Data == null ? "" : step2Data.optString("token");
     if (!(step2Status instanceof Number) || ((Number) step2Status).intValue() != 200
             || token.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#yoqu 第二步登录失败，响应=" + step2Resp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#yoqu 第二步登录失败，响应=" + maskedBody(step2Resp, false));
         return null;
     }
     Session session = new Session();
@@ -4289,7 +4288,7 @@ private static boolean submitYoqu(Session session, Meta meta, String appId, Stri
     Object status = respJson.opt("status");
     boolean ok = status instanceof Number && ((Number) status).intValue() == 200;
     Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-            + (ok ? "" : "，响应=" + resp));
+            + (ok ? "" : "，响应=" + maskedBody(resp, false)));
     logReportResult(meta, ok);
     return ok;
 }
@@ -4335,7 +4334,7 @@ private static Session loginZuiqiangyingyu(Meta meta, String appId, String actio
     String loginResp = request("GET", loginUrl + query, null, headers);
     // [252]：响应 code 转字符串后为 '0' 才取 data.alipay_system_oauth_token_response.user_id。
     if (!isCodeZero(loginResp)) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#zuiqiangyingyu 登录失败，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#zuiqiangyingyu 登录失败，响应=" + maskedBody(loginResp, false));
         return null;
     }
     JSONObject data = new JSONObject(loginResp).optJSONObject("data");
@@ -4347,7 +4346,7 @@ private static Session loginZuiqiangyingyu(Meta meta, String appId, String actio
         }
     }
     if (userId.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#zuiqiangyingyu 未取到 user_id，响应=" + loginResp);
+        Log.i("游戏任务⏭️[" + meta.name + "]#zuiqiangyingyu 未取到 user_id，响应=" + maskedBody(loginResp, false));
         return null;
     }
     Session session = new Session();
@@ -4376,7 +4375,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
     Object code = respJson.opt("code");
     boolean ok = code instanceof Number && ((Number) code).intValue() == 0;
     Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-            + (ok ? "" : "，响应=" + resp));
+            + (ok ? "" : "，响应=" + maskedBody(resp, false)));
     logReportResult(meta, ok);
     return ok;
 }
@@ -4407,7 +4406,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String openId = findString(loginResp, "openid", "open_id", "openId");
         // 成功判定 XR [219]：响应 code 为 200 才取 data.openid
         if (openId.isEmpty() || !isCode200(loginResp)) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#dianwanshidai 未取到 openid，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#dianwanshidai 未取到 openid，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -5073,8 +5072,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         } else {
             Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败"
                     + "\n请求: POST " + reportUrl
-                    + "\n参数: " + fields
-                    + "\n响应: " + resp);
+                    + "\n参数: " + maskedBody(String.valueOf(fields), true)
+                    + "\n响应: " + maskedBody(resp, false));
         }
         return ok;
     }
@@ -5148,7 +5147,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         } catch (Exception ignored) {
         }
         if (openId.isEmpty() || userId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#nebula 登录未取到 open_id/user_id，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#nebula 登录未取到 open_id/user_id，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -5211,7 +5210,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String token = findString(loginResp, "token");
         // XR [223]：String(code) === '0' 才取 token（isCodeZero 认数字 0 与字符串 "0"）。
         if (token.isEmpty() || !isCodeZero(loginResp)) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cpchx 未取到 token，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#cpchx 未取到 token，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -5263,7 +5262,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         // 上报唯一要用的字段是 yxtChannelUserId（即支付宝 openId）
         String yxtChannelUserId = findString(loginResp, "yxtChannelUserId");
         if (yxtChannelUserId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#hnyc 未取到 yxtChannelUserId，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#hnyc 未取到 yxtChannelUserId，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -5290,7 +5289,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         // 成功格式 {"errorCode":0,"errorMessage":"成功"}
         boolean ok = resp.contains("\"errorCode\":0");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -5319,7 +5318,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String loginResp = post(loginUrl, mmhygameLoginBody(authCode, meta.version, 2), jsonHeaders);
         String token = findString(loginResp, "token");
         if (token.isEmpty() || !isCodeZero(loginResp)) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 未取到 token，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 未取到 token，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -5342,7 +5341,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = post(submitUrl, mmhygameSubmitBody(action, meta.channel), jsonHeaders);
         boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -5383,7 +5382,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String token = findString(biuResp, "token", "biuToken");
         String biuUid = findString(biuResp, "biu_uid", "biuUid");
         if (!isCodeZero(biuResp) || token.isEmpty() || biuUid.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#trueplay biu-ccb 未取到 token/biu_uid，响应=" + biuResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#trueplay biu-ccb 未取到 token/biu_uid，响应=" + maskedBody(biuResp, false));
             return null;
         }
 
@@ -5406,7 +5405,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String uid = findString(loginResp, "uid", "userId", "user_id");
         // XR [120]：result===0 且 data.uid 非空才算成功。
         if (!"0".equals(findString(loginResp, "result")) || uid.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#trueplay 未取到 uid，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#trueplay 未取到 uid，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -5459,7 +5458,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         // XR [124]：result===0 且 data.result===0 且 data.data.code==='10000' 才算成功。
         boolean ok = isTrueplaySubmitOk(resp);
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -5529,7 +5528,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         // XR [179]：code===200（数字）才取 data.open_id。
         String openId = findString(loginResp, "open_id", "openid", "openId");
         if (!isCode200(loginResp) || openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#igame58 未取到 openid，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#igame58 未取到 openid，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -5559,7 +5558,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         // XR [182]：code===200（数字）才算成功。
         boolean ok = isCode200(resp);
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -5610,7 +5609,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         } catch (Throwable ignored) {
         }
         if (userId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#soulgame 未取到 userId，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#soulgame 未取到 userId，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -5644,7 +5643,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         } catch (Throwable ignored) {
         }
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -5690,7 +5689,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String loginResp = post(base + gameId + "GetUserId.php", login.toString(), jsonHeaders);
         String userId = findString(loginResp, "userId", "uid", "user_id", "uuid", "openid", "open_id", "data");
         if (userId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#qxygame 未取到 userId，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#qxygame 未取到 userId，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -5727,7 +5726,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = post(submitBase + gameId + "UpTask.php", report.toString(), jsonHeaders);
         boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -5754,7 +5753,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String loginResp = post(loginUrl, mihuangameLoginBody(authCode, channelAppId), jsonHeaders);
         String token = findString(loginResp, "authentication");
         if (token.isEmpty() || !isCodeZero(loginResp)) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#mihuangame 未取到 authentication，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#mihuangame 未取到 authentication，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -5786,7 +5785,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             ok = trimmed.isEmpty() || trimmed.equals("{}") || trimmed.contains("\"code\":0");
         }
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -5832,7 +5831,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = postForm(loginUrl, params, headers);
         boolean ok = resp.contains("\"code\":0") || resp.contains("authorCode");
         Log.i("游戏任务🎮厂商登录[" + meta.name + "]#tuyoo 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         if (ok) {
             Log.record("游戏任务🎮厂商登录[" + meta.name + "]#tuyoo 成功");
         } else {
@@ -5865,7 +5864,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = postForm(loginUrl, params, headers);
         boolean ok = resp.contains("\"code\":1") || resp.contains("app_ext");
         Log.i("游戏任务🎮厂商登录[" + meta.name + "]#yxmys 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         if (ok) {
             Log.record("游戏任务🎮厂商登录[" + meta.name + "]#yxmys 成功");
         } else {
@@ -5893,7 +5892,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         // XR [265]：status === 1 才取 data，否则返回 null。
         String openId = findString(loginResp, "data");
         if (!"1".equals(findString(loginResp, "status")) || openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#dianli100 未取到 openid，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#dianli100 未取到 openid，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -6011,14 +6010,14 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String loginResp = post(loginUrl, login.toString(), formHeaders);
         // XR [335]：code 严格等于字符串 '0' 才取整个 data。
         if (!isCodeZero(loginResp)) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#d3games 登录 code 非 0，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#d3games 登录 code 非 0，响应=" + maskedBody(loginResp, false));
             return null;
         }
         String uid = findString(loginResp, "uid");
         String openId = findString(loginResp, "openid");
         String token = findString(loginResp, "token");
         if (uid.isEmpty() || token.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#d3games 登录未取到 uid/token，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#d3games 登录未取到 uid/token，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -6091,7 +6090,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         // isCode200 认数字 200 与字符串 "200"。
         String openId = findString(loginResp, "open_id", "openId");
         if (!isCode200(loginResp) || openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#flysheeep 登录未取到 openid，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#flysheeep 登录未取到 openid，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -6115,7 +6114,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 "https://api.flysheeep.com/api/ali/ali_submit_v3"), report.toString(), jsonHeaders);
         boolean ok = new JSONObject(resp).optInt("code", -1) == 200;
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -6153,7 +6152,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         initParams.put("sign", tomatoSign(initParams, secret));
         String initResp = postForm(initUrl, initParams, tomatoHeaders);
         if (!initResp.contains("\"code\":\"1\"")) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#tomato initDevices 失败，响应=" + initResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#tomato initDevices 失败，响应=" + maskedBody(initResp, false));
             return null;
         }
         // 2) zfbMiniGame 登录（extension 里塞 authCode）
@@ -6170,7 +6169,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String loginResp = postForm(base + "/merge/v3/login/inland/zfbMiniGame", loginParams, tomatoHeaders);
         String channelUserId = findString(loginResp, "channelUserId");
         if (channelUserId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#tomato 登录未取到 channelUserId，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#tomato 登录未取到 channelUserId，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -6304,7 +6303,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String uid = findString(loginResp, "uid");
         String uname = findString(loginResp, "uname");
         if (!loginResp.contains("\"code\":0") || openId.isEmpty() || accessToken.isEmpty() || uid.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#flourish 登录未取到 openid/token，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#flourish 登录未取到 openid/token，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -6352,7 +6351,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = post(submitUrl, flourishJson(reportParams).toString(), reportHeaders);
         boolean ok = resp.contains("\"code\":0");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -6441,7 +6440,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String loginResp = devouradLogin(appId, secret, authCode, jsonHeaders, false);
         String openId = findString(loginResp, "open_id", "openid");
         if (openId.isEmpty() || !loginResp.contains("\"code\":1")) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#devourad 登录失败，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#devourad 登录失败，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -6457,7 +6456,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = devouradSubmit(appId, secret, meta.channel, action, session.openId, jsonHeaders);
         boolean ok = resp.contains("\"code\":1");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -6492,7 +6491,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             }
         }
         if (openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#microfun 登录未取到 openid，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#microfun 登录未取到 openid，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -6515,7 +6514,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = postForm(submitUrl, report, headers);
         boolean ok = resp.contains("\"code\":\"10000\"");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -6639,7 +6638,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String uid = findString(loginResp, "uid");
         String token = findString(loginResp, "token");
         if (!loginResp.contains("\"ok\":1") || uid.isEmpty() || token.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#qufang 登录未取到 uid/token，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#qufang 登录未取到 uid/token，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -6699,7 +6698,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = post(submitUrl, report.toString(), reportHeaders);
         boolean ok = resp.contains("\"ok\":1");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -6771,7 +6770,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String token = openidJson == null ? ""
                 : findString(openidJson, "token", "authorization", "accessToken", "access_token");
         if (openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#qmhd87 未取到 openid，响应=" + openidResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#qmhd87 未取到 openid，响应=" + maskedBody(openidResp, false));
             return null;
         }
         Map<String, String> loginHeaders = qmhdHeaders(headers, openId, installId, noise,
@@ -6830,7 +6829,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         JSONObject json = qmhdJson(resp);
         boolean ok = json != null && json.optInt("code", -1) == 0;
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -7337,7 +7336,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String loginResp = request("GET", loginUrl, "", headers);
         String openId = findString(loginResp, "openId", "openid", "open_id");
         if (!loginResp.contains("\"code\":\"0\"") || openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#lumosfun 登录未取到 openId，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#lumosfun 登录未取到 openId，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -7366,7 +7365,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = post(submitUrl, report.toString(), jsonHeaders);
         boolean ok = resp.contains("\"code\":\"0\"");
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "，响应=" + resp));
+                + (ok ? "" : "，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -7477,7 +7476,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             // 非 JSON 响应：openId 留空，下方统一判失败。
         }
         if (openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#raiyantway 登录未取到 openId，响应=" + loginResp);
+            Log.i("游戏任务⏭️[" + meta.name + "]#raiyantway 登录未取到 openId，响应=" + maskedBody(loginResp, false));
             return null;
         }
         Session session = new Session();
@@ -7824,7 +7823,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         } catch (Exception ignored) {
         }
         Log.i("游戏任务🎮厂商上报[" + meta.name + "]#shryou action=" + action
-                + " uid=" + uid + " 结果=" + (ok ? "成功" : "失败，响应=" + resp));
+                + " uid=" + uid + " 结果=" + (ok ? "成功" : "失败，响应=" + maskedBody(resp, false)));
         logReportResult(meta, ok);
         return ok;
     }
@@ -8253,7 +8252,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             }
             first = false;
             sb.append(entry.getKey()).append("=");
-            if (entry.getKey() != null && "authorization".equalsIgnoreCase(entry.getKey())) {
+            if (entry.getKey() != null && ("authorization".equalsIgnoreCase(entry.getKey())
+                    || "alipayminimark".equalsIgnoreCase(entry.getKey()))) {
                 sb.append("***");
             } else {
                 sb.append(entry.getValue());
@@ -8263,15 +8263,33 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         return sb.toString();
     }
 
+    /**
+     * 记日志用的请求/响应体脱敏：token、openid、uid、授权码等敏感字段值涂掉，
+     * 其余原样记（便于逐条核对）。JSON 与 form 两种形态都处理；
+     * 响应体不涂 code（业务码要看），请求体涂 code（授权码）。
+     */
+    private static String maskedBody(Object bodyObj, boolean isRequest) {
+        if (bodyObj == null) {
+            return "null";
+        }
+        String body = String.valueOf(bodyObj);
+        String fields = "token|openid|open_id|uid|user_id|auth_code|authorization"
+                + (isRequest ? "|code" : "");
+        String masked = body.replaceAll(
+                "(?i)(\"(?:" + fields + ")\"\\s*:\\s*)(\"[^\"]*\"|\\d+)", "$1\"***\"");
+        masked = masked.replaceAll(
+                "(?i)(^|[&\\s])((?:" + fields + ")=)[^&\\s]*", "$1$2***");
+        return masked;
+    }
+
     private static String request(String method, String url, String body,
                                   Map<String, String> headers) throws Exception {
         // 完整提交数据（链接 + 请求头 + 请求体）与完整响应（状态码 + 响应体）写入 debug，
-        // 便于逐条核对。注意：请求头里的 authorization 已涂掉（见 maskedHeaders），
-        // token 不进日志；请求体仍原样记（登录体的授权码因此一直在日志里，是 0.1885
-        // 之前就有的行为，所有厂商共用，另案处理，不在本版动）。
+        // 便于逐条核对。敏感值脱敏：请求头 authorization/alipayminimark 涂掉
+        // （maskedHeaders），请求/响应体的 token/openid/uid/授权码涂掉（maskedBody）。
         Log.i("厂商请求 " + method + " " + url
                 + "\n请求头: " + maskedHeaders(headers)
-                + "\n参数: " + body);
+                + "\n参数: " + maskedBody(body, true));
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setRequestMethod(method);
         if (body != null && !body.isEmpty()) {
@@ -8300,7 +8318,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         }
         reader.close();
         conn.disconnect();
-        Log.i("厂商响应 " + method + " " + url + " HTTP " + code + "\n数据: " + sb);
+        Log.i("厂商响应 " + method + " " + url + " HTTP " + code + "\n数据: " + maskedBody(sb.toString(), false));
         return sb.toString();
     }
 
@@ -8319,7 +8337,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                              Map<String, String> headers) throws Exception {
         Log.i("厂商请求 GET " + url
                 + "\n请求头: " + maskedHeaders(headers)
-                + "\n参数: " + jsonBody);
+                + "\n参数: " + maskedBody(jsonBody, true));
         Request.Builder builder = new Request.Builder().url(url);
         for (Map.Entry<String, String> entry : headers.entrySet()) {
             if (entry.getValue() != null && !entry.getValue().isEmpty()) {
@@ -8333,7 +8351,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             httpCode = response.code();
             respBody = response.body() == null ? "" : response.body().string();
         }
-        Log.i("厂商响应 GET " + url + " HTTP " + httpCode + "\n数据: " + respBody);
+        Log.i("厂商响应 GET " + url + " HTTP " + httpCode + "\n数据: " + maskedBody(respBody, false));
         return respBody;
     }
 }
