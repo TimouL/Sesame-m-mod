@@ -46,7 +46,7 @@ return null;
 private JSONObject requestStringAll(String api, String fragment) {
 try {
 String body = fragment == null || fragment.isEmpty()? "[{}]": "[{" + fragment + "}]";
-String resp = ApplicationHook.requestStringAll(api, body);
+String resp = ApplicationHook.requestString(api, body);
 return resp == null || resp.isEmpty()? null: new JSONObject(resp);
 } catch (Throwable t) {
 Log.printStackTrace(t);
@@ -56,7 +56,7 @@ return null;
 
 private JSONObject requestStringNew(String api, String body) {
 try {
-String resp = ApplicationHook.requestStringNew(api, body);
+String resp = ApplicationHook.requestString(api, body);
 return resp == null || resp.isEmpty()? null: new JSONObject(resp);
 } catch (Throwable t) {
 Log.printStackTrace(t);
