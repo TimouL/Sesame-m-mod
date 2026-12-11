@@ -102,6 +102,11 @@ public class MagicBox extends ModelTask {
     private BooleanModelField yebExpGoldPlay;
     // 贴纸世界（2026-12-11 移植自 XR Sticker.js）：只有入口总开关，无内开关
     private BooleanModelField stickerWorldPlay;
+    // 3小时公益（2026-12-11 移植自 XR 3小时公益.js）：入口总开关 + 通用 AI 配置
+    private BooleanModelField threeHoursPlay;
+    private StringModelField threeHoursAiBaseUrl;
+    private StringModelField threeHoursAiModel;
+    private StringModelField threeHoursAiApiKey;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
     private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
@@ -179,6 +184,10 @@ public class MagicBox extends ModelTask {
         modelFields.addField(carGodCardPlay = new BooleanModelField("carGodCardPlay", "车神卡", false).setDescription("车神卡入口总开关：查可领车主权益并自动领取"));
         modelFields.addField(yebExpGoldPlay = new BooleanModelField("yebExpGoldPlay", "余额宝体验金", false).setDescription("余额宝体验金入口总开关：签到、做任务领体验金、激活体验金算收益"));
         modelFields.addField(stickerWorldPlay = new BooleanModelField("stickerWorldPlay", "贴纸世界", false).setDescription("贴纸世界入口总开关：领贴纸、积木合成与章节奖励、贴纸升级、每日产币"));
+        modelFields.addField(threeHoursPlay = new BooleanModelField("threeHoursPlay", "3小时公益", false).setDescription("3小时公益入口总开关：投票、捐步、益起读、写回复、派对爱能、捐赠健康能量"));
+        modelFields.addField(threeHoursAiBaseUrl = new StringModelField("threeHoursAiBaseUrl", "AI接口地址", "https://openrouter.ai/api/v1").setDescription("OpenAI 兼容接口地址，自动补 /chat/completions；硅基流动填 https://api.siliconflow.cn/v1"));
+        modelFields.addField(threeHoursAiModel = new StringModelField("threeHoursAiModel", "AI模型", "openrouter/free").setDescription("模型名，如 openrouter/free、Qwen/Qwen2.5-7B-Instruct"));
+        modelFields.addField(threeHoursAiApiKey = new StringModelField("threeHoursAiApiKey", "AI API Key", "").setDescription("免费供应商的 API Key；不填则投票评论与写回复跳过，其余照跑"));
         return modelFields;
     }
 
@@ -198,6 +207,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("carGodCardPlay", "车神卡", "车神卡：查可领车主权益并自动领取"));
         units.add(new ExecUnit("yebExpGoldPlay", "余额宝体验金", "余额宝体验金：签到、做任务领体验金、激活算收益"));
         units.add(new ExecUnit("stickerWorldPlay", "贴纸世界", "贴纸世界：领贴纸、积木合成、章节奖励、贴纸升级"));
+        units.add(new ExecUnit("threeHoursPlay", "3小时公益", "3小时公益：投票、捐步、益起读、写回复、派对爱能"));
         return units;
     }
 
@@ -269,6 +279,11 @@ public class MagicBox extends ModelTask {
             if (stickerWorldPlay.getValue() && ExecContext.isSelected("stickerWorldPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("贴纸世界");
                 new StickerWorld().run();
+            }
+            if (threeHoursPlay.getValue() && ExecContext.isSelected("threeHoursPlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("3小时公益");
+                new ThreeHours(threeHoursAiBaseUrl.getValue(), threeHoursAiModel.getValue(),
+                        threeHoursAiApiKey.getValue()).run();
             }
             if (expressPlay.getValue() && ExecContext.isSelected("expressPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("我的快递");

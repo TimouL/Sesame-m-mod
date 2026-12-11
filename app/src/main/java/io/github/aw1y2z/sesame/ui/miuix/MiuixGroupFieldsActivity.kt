@@ -407,6 +407,12 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf(),
         setOf("stickerWorldPlay"),
         switchCode = "stickerWorldPlay"
+    ),
+    MagicBoxSubpage(
+        "threehours", "3小时公益", "投票 · 捐步 · 益起读 · 写回复 · 派对爱能",
+        setOf("threeHoursAiBaseUrl", "threeHoursAiModel", "threeHoursAiApiKey"),
+        setOf("threeHoursPlay"),
+        switchCode = "threeHoursPlay"
     )
 )
 
