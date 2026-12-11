@@ -38,6 +38,7 @@ public class HuaHuaKa {
     }
 
     public void run() {
+        Log.magicBox("【魔盒】花花卡 › huaHuaKaPlay 开始");
         String certId = null;
         if (doTasks) {
             certId = doTaskSection();
@@ -48,8 +49,11 @@ public class HuaHuaKa {
             }
             if (certId != null && !certId.isEmpty()) {
                 doFlopSection(certId);
+            } else {
+                Log.magicBox("花花卡🌸未取到 certId，跳过翻卡");
             }
         }
+        Log.magicBox("【魔盒】花花卡 › huaHuaKaPlay 结束");
     }
 
     /** XR k()：任务触发，outBizNo = appletId + 分钟取整时间戳。 */
@@ -75,8 +79,11 @@ public class HuaHuaKa {
             JSONObject jo = resp == null || resp.isEmpty() ? null : new JSONObject(resp);
             JSONArray tasks = jo == null ? null : jo.optJSONArray("data");
             if (tasks == null) {
+                Log.magicBox("花花卡🌸任务查询无数据#"
+                        + (resp == null ? "无响应" : resp.substring(0, Math.min(200, resp.length()))));
                 return null;
             }
+            Log.magicBox("花花卡🌸任务列表[" + tasks.length() + "个]");
             List<String> taskCenIds = new ArrayList<>();
             List<String> taskIds = new ArrayList<>();
             for (int i = 0; i < tasks.length(); i++) {
