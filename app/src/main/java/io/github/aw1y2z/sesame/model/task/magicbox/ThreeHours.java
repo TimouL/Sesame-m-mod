@@ -1049,10 +1049,16 @@ public class ThreeHours {
             return new int[]{0, 0};
         }
         for (JSONObject task : toList(tasks)) {
+            String code = task.optString("taskCode", "");
+            if ("e_read".equals(code) || "e_write".equals(code)
+                    || "public_review".equals(code) || "page_view_fu_li_gou".equals(code)) {
+                log("爱豆任务[" + code + "]状态" + task.optString("taskStatus", "")
+                        + "进度" + str(task.opt("processValue"))
+                        + "/" + str(task.opt("targetValue")));
+            }
             if ("COMPLETED".equals(task.optString("taskStatus", ""))) {
                 continue;
             }
-            String code = task.optString("taskCode", "");
             switch (code) {
                 case "e_write":
                     writeNeed = Math.max(writeNeed, remaining(task));
