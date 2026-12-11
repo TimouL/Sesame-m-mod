@@ -105,6 +105,12 @@ public class HuaHuaKa {
                 String taskCenId = task.optString("taskCenId", "");
                 if ("SCENE_TASK".equals(task.optString("taskSource", ""))
                         && !"look".equals(task.optString("taskType", ""))) {
+                    JSONObject showSkip = task.optJSONObject("taskShowInfo");
+                    Log.magicBox("花花卡🌸跳过任务["
+                            + (showSkip == null ? "" : showSkip.optString("title", ""))
+                            + "]#source=" + task.optString("taskSource", "")
+                            + " type=" + task.optString("taskType", "")
+                            + " status=" + task.optString("taskStatus", ""));
                     continue;
                 }
                 JSONObject show = task.optJSONObject("taskShowInfo");
@@ -247,6 +253,7 @@ public class HuaHuaKa {
                 }
                 int remaining = data.optInt("remainingTimes", 0);
                 if (remaining == 0) {
+                    Log.magicBox("花花卡🌸还可翻[0]次");
                     return;
                 }
                 Log.magicBox("花花卡🌸还可翻[" + remaining + "]次");
