@@ -98,8 +98,10 @@ public class MagicBox extends ModelTask {
     private BooleanModelField huaHuaKaFlop;
     // 车神卡（2026-12-11 移植自 XR CarGodCard.js）：只有入口总开关，无内开关
     private BooleanModelField carGodCardPlay;
-    // 余额宝体验金（2026-12-11 移植自 XR YebExpGold.js）：只有入口总开关，无内开关
+    // 余额宝（2026-12-11 用户定按组清）：入口总开关 yebPlay，二级页内体验金/养鱼两个内开关
+    private BooleanModelField yebPlay;
     private BooleanModelField yebExpGoldPlay;
+    private BooleanModelField yebFishPlay;
     // 贴纸世界（2026-12-11 移植自 XR Sticker.js）：只有入口总开关，无内开关
     private BooleanModelField stickerWorldPlay;
     // 3小时公益（2026-12-11 移植自 XR 3小时公益.js）：入口总开关 + 通用 AI 配置
@@ -183,7 +185,9 @@ public class MagicBox extends ModelTask {
         modelFields.addField(huaHuaKaTask = new BooleanModelField("huaHuaKaTask", "花花卡 | 做任务", false).setDescription("做花花卡任务得翻卡次数并领奖"));
         modelFields.addField(huaHuaKaFlop = new BooleanModelField("huaHuaKaFlop", "花花卡 | 翻卡合卡", false).setDescription("翻卡集碎片，碎片齐了自动合卡领奖"));
         modelFields.addField(carGodCardPlay = new BooleanModelField("carGodCardPlay", "车神卡", false).setDescription("车神卡入口总开关：查可领车主权益并自动领取"));
-        modelFields.addField(yebExpGoldPlay = new BooleanModelField("yebExpGoldPlay", "余额宝体验金", false).setDescription("余额宝体验金入口总开关：签到、做任务领体验金、激活体验金算收益"));
+        modelFields.addField(yebPlay = new BooleanModelField("yebPlay", "余额宝", false).setDescription("余额宝入口总开关：关掉后体验金和养鱼都不跑"));
+        modelFields.addField(yebExpGoldPlay = new BooleanModelField("yebExpGoldPlay", "余额宝体验金", false).setDescription("签到、做任务领体验金、激活体验金算收益"));
+        modelFields.addField(yebFishPlay = new BooleanModelField("yebFishPlay", "余额宝养鱼", false).setDescription("签到、喂鱼任务、领金泡泡、喂鱼、金泡泡兑换奖品"));
         modelFields.addField(stickerWorldPlay = new BooleanModelField("stickerWorldPlay", "贴纸世界", false).setDescription("贴纸世界入口总开关：领贴纸、积木合成与章节奖励、贴纸升级、每日产币"));
         modelFields.addField(threeHoursPlay = new BooleanModelField("threeHoursPlay", "3小时公益", false).setDescription("3小时公益入口总开关：投票、捐步、益起读、写回复、派对爱能、捐赠健康能量"));
         modelFields.addField(threeHoursAiBaseUrl = new StringModelField("threeHoursAiBaseUrl", "AI接口地址", "https://openrouter.ai/api/v1").setDescription("OpenAI 兼容接口地址，自动补 /chat/completions；硅基流动填 https://api.siliconflow.cn/v1"));
@@ -207,7 +211,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("expressPlay", "我的快递", "我的快递：福利加任务、包裹游历裹粒橙"));
         units.add(new ExecUnit("huaHuaKaPlay", "花花卡", "花花卡：做任务、翻卡集碎片合卡领奖"));
         units.add(new ExecUnit("carGodCardPlay", "车神卡", "车神卡：查可领车主权益并自动领取"));
-        units.add(new ExecUnit("yebExpGoldPlay", "余额宝体验金", "余额宝体验金：签到、做任务领体验金、激活算收益"));
+        units.add(new ExecUnit("yebPlay", "余额宝", "余额宝：体验金签到任务激活、养鱼喂鱼领金泡泡兑换"));
         units.add(new ExecUnit("stickerWorldPlay", "贴纸世界", "贴纸世界：领贴纸、积木合成、章节奖励、贴纸升级"));
         units.add(new ExecUnit("threeHoursPlay", "3小时公益", "3小时公益：投票、捐步、益起读、写回复、派对爱能"));
         return units;
@@ -274,9 +278,15 @@ public class MagicBox extends ModelTask {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("车神卡");
                 new CarGodCard().run();
             }
-            if (yebExpGoldPlay.getValue() && ExecContext.isSelected("yebExpGoldPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("余额宝体验金");
-                new YebExpGold().run();
+            if (yebPlay.getValue() && ExecContext.isSelected("yebPlay")) {
+                if (yebExpGoldPlay.getValue()) {
+                    io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("余额宝体验金");
+                    new YebExpGold().run();
+                }
+                if (yebFishPlay.getValue()) {
+                    io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("余额宝养鱼");
+                    new YebFish().run();
+                }
             }
             if (stickerWorldPlay.getValue() && ExecContext.isSelected("stickerWorldPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("贴纸世界");

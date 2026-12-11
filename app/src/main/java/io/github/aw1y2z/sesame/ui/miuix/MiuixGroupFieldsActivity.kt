@@ -399,10 +399,10 @@ internal val MAGICBOX_SUBPAGES = listOf(
         switchCode = "carGodCardPlay"
     ),
     MagicBoxSubpage(
-        "yebexpgold", "余额宝体验金", "签到 · 做任务领体验金 · 激活算收益",
-        setOf(),
-        setOf("yebExpGoldPlay"),
-        switchCode = "yebExpGoldPlay"
+        "yeb", "余额宝", "体验金 · 养鱼喂鱼领金泡泡",
+        setOf("yebExpGoldPlay", "yebFishPlay"),
+        setOf("yebPlay"),
+        switchCode = "yebPlay"
     ),
     MagicBoxSubpage(
         "stickerworld", "贴纸世界", "领贴纸 · 积木合成 · 章节奖励 · 贴纸升级",
