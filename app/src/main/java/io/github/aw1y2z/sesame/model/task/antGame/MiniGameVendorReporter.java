@@ -8273,7 +8273,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             return "null";
         }
         String body = String.valueOf(bodyObj);
-        String fields = "token|openid|open_id|uid|user_id|auth_code|authorization"
+        String fields = "token|openid|open_id|uid|user_id|auth_code|authcode|ali_authcode|authorization"
                 + (isRequest ? "|code" : "");
         String masked = body.replaceAll(
                 "(?i)(\"(?:" + fields + ")\"\\s*:\\s*)(\"[^\"]*\"|\\d+)", "$1\"***\"");
