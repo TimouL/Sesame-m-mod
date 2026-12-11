@@ -215,7 +215,12 @@ public class AntSesameCreditRpcCall {
         String refer = "https://render.alipay.com/p/yuyan/180020010001269849/zmTree.html?caprMode=sync&chInfo=ch_zmzlzms__chsub_zlsy_icon";
         String requestData = String.format("[{\"operation\":\"%s\",\"playInfo\":\"%s\",\"refer\":\"%s\",\"extInfo\":%s}]",
                 operation, playInfo, refer, extInfoJson);
-        return ApplicationHook.requestString("alipay.promoprod.play.trigger", requestData);
+        String resp = ApplicationHook.requestString("alipay.promoprod.play.trigger", requestData);
+        // XR w() [12]：errorCode=20030303 记「四同功能已关闭」；存值映射无法证实，只记日志（D-11 已定）
+        if (resp != null && resp.contains("\"20030303\"")) {
+            io.github.aw1y2z.sesame.util.Log.other("芝麻树🌳四同功能已关闭");
+        }
+        return resp;
     }
 
     /**
@@ -295,5 +300,20 @@ public class AntSesameCreditRpcCall {
                 "{\"chInfo\":\"%s\",\"stageCode\":\"receive\",\"taskId\":\"%s\"}",
                 chInfo, taskId);
         return sesameTreeTrigger("RENT_GREEN_TASK_FINISH", extInfo);
+    }
+
+    /** 芝麻树任务报名（XR A() NONE_SIGNUP → stageCode=signup）。 */
+    public static String signupSesameTreeTask(String taskId) {
+        String extInfo = String.format(
+                "{\"chInfo\":\"ch_zmzlzms__chsub_zlsy_icon\",\"stageCode\":\"signup\",\"taskId\":\"%s\"}",
+                taskId);
+        return sesameTreeTrigger("RENT_GREEN_TASK_FINISH", extInfo);
+    }
+
+    /** 芝麻树限时活动（XR x() limitedProcessingActivities → GREEN_TREE_ACTIVITY_CONSULT）。 */
+    public static String consultSesameTreeActivity(String activityId, String action) {
+        String extInfo = String.format(
+                "{\"activityId\":\"%s\",\"action\":\"%s\"}", activityId, action);
+        return sesameTreeTrigger("GREEN_TREE_ACTIVITY_CONSULT", extInfo);
     }
 }

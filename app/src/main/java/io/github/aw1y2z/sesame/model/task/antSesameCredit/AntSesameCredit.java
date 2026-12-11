@@ -66,7 +66,6 @@ public class AntSesameCredit extends ModelTask {
     private SelectModelField MemberCreditSesameTaskList;
     private BooleanModelField SesameGrowthBehavior;
     private BooleanModelField sesameTree;
-    private BooleanModelField sesameTreeMiniGame;
     private BooleanModelField sesameTreeAutoExchange;
     private SelectOneModelField sesameTreePrizeList;
     private SelectOneModelField sesameTreeExchangeStrategy;
@@ -85,7 +84,6 @@ public class AntSesameCredit extends ModelTask {
         modelFields.addField(MemberCreditSesameTaskList = new SelectModelField("MemberCreditSesameTaskList", "芝麻粒任务 | 黑名单列表", new LinkedHashSet<>(), AlipayMemberCreditSesameTaskList::getList).setDependsOn("AutoMemberCreditSesameTaskList"));
         modelFields.addField(sesameTravelogue = new BooleanModelField("sesameTravelogue", "芝麻粒 | 乐游记", false).setDescription("8500颗一个奖品/城市，每天可5个城市分别10次，每次消耗5颗"));
         modelFields.addField(sesameTree = new BooleanModelField("sesameTree", "芝麻树 | 拯救计划", false).setDescription("芝麻树拯救计划"));
-        modelFields.addField(sesameTreeMiniGame = new BooleanModelField("sesameTreeMiniGame", "芝麻树 | 游戏任务过关上报", false).setDependsOn("sesameTree").setDescription("做任务里“去玩小游戏通几关”这类任务时，向游戏厂商上报通关进度（与游戏中心小游戏过关同一套上报器）；关时这类任务按老办法只调完成接口"));
         // 0.1851：自动兑换不再依赖拯救计划，始终可见（用户 2026-12-01 决定）
         modelFields.addField(sesameTreeAutoExchange = new BooleanModelField("sesameTreeAutoExchange", "芝麻树 | 自动兑换", false).setDescription("自动兑换选中的商品，兑换后仍需手动购买付款"));
         modelFields.addField(sesameTreePrizeList = new SelectOneModelField("sesameTreePrizeList", "芝麻树 | 兑换商品", "", AlipaySesameTreePrizeList::getList).setDependsOn("sesameTreeAutoExchange").setDescription("树满 8 级时换选中的 1 份；有库存排前面"));
@@ -308,8 +306,12 @@ public class AntSesameCredit extends ModelTask {
                 treeComplete = info.treeLevel > 0 && info.treeLevel >= info.topLevel;
                 refreshSesameTreePrizeMap(info.prizeList);
             }
-            // 任务列表：逐条处理，可做的 finish、可领的 receive
-            doSesameTreeTasks(treeComplete, sesameTreeMiniGame.getValue());
+            // D-11 按 XR x() [8]：限时活动 → 浏览任务 → 任务列表（最多 2 遍）→ 兑换 → 净化
+            if (info != null) {
+                handleSesameTreeLimitedActivities(info.limitedProcessingActivities);
+                processSesameTreeTaskList(info.browseTaskList);
+            }
+            doSesameTreeTasks(treeComplete);
             // 净化：XR 芝麻树.js [8] 是先任务、后净化（之前先净化后任务，顺序反了）——0.1988 P0-3
             tryCleanSesameTree(info);
         } catch (Throwable t) {
@@ -327,6 +329,8 @@ public class AntSesameCredit extends ModelTask {
         String treeCode;
         int remainPurificationClickNum;
         JSONArray trashList;
+        JSONArray limitedProcessingActivities;
+        JSONArray browseTaskList;
     }
 
     private SesameTreeHomeInfo parseSesameTreeHome(JSONObject home) {
@@ -357,6 +361,8 @@ public class AntSesameCredit extends ModelTask {
             info.treeCode = tree.optString("treeCode", "ZHIMA_TREE");
             info.remainPurificationClickNum = tree.optInt("remainPurificationClickNum", 0);
             info.trashList = tree.optJSONArray("trashList");
+            info.limitedProcessingActivities = result.optJSONArray("limitedProcessingActivities");
+            info.browseTaskList = result.optJSONArray("browseTaskList");
             return info;
         } catch (Throwable t) {
             Log.err(TAG, "sesameTreeHome parse err:", t);
@@ -611,113 +617,246 @@ public class AntSesameCredit extends ModelTask {
      * <p>0.1853：游戏任务（taskMaterial.jumpUrl 里带 appId、subTitle 是“通N关”）在开关开时先走共享上报器
      * （MiniGameReporter）向厂商报进度，报成了再调完成接口；报不成（无通道/登录失败）本轮跳过完成调用，
      * 等下一轮再试——没进度调完成接口也是白调。开关关时与老版本一致，直接调完成接口。 */
-    private void doSesameTreeTasks(boolean treeComplete, boolean miniGameEnabled) {
+    /**
+     * 芝麻树任务列表（D-11，XR x() [8] 偏移 447–534）：最多 2 遍，
+     * 每遍拉列表调 y()；y() 返回 true 才再跑一遍，false 或列表为空停。
+     * 兑换与汇总日志保留 mod 现有（兑换在任务后、净化前，与原顺序一致）。
+     */
+    private void doSesameTreeTasks(boolean treeComplete) {
         try {
-            JSONArray tasks = fetchSesameTreeTasks();
-            int finished = 0;
-            int received = 0;
-            int skipped = 0;
-            if (tasks != null) {
-                for (int i = 0; i < tasks.length(); i++) {
-                    JSONObject task = tasks.optJSONObject(i);
-                    if (task == null) {
-                        continue;
-                    }
-                    String taskId = task.optString("taskId", "");
-                    if (taskId.isEmpty()) {
-                        continue;
-                    }
-                    String action = sesameTreeTaskAction(task);
-                    if ("receive".equals(action)) {
-                        String resp = AntSesameCreditRpcCall.receiveSesameTreeTaskReward(taskId);
-                        if (resp != null && !resp.isEmpty()) {
-                            received++;
-                        }
-                        TimeUtil.sleep(300);
-                    } else if ("finish".equals(action)) {
-                        // 游戏任务：先上报进度，成了再调完成接口
-                        if (miniGameEnabled && !reportSesameTreeMiniGame(task)) {
-                            skipped++;
-                            continue;
-                        }
-                        String resp = AntSesameCreditRpcCall.finishSesameTreeTask(taskId);
-                        if (resp != null && !resp.isEmpty()) {
-                            finished++;
-                        }
-                        TimeUtil.sleep(300);
-                    } else {
-                        skipped++;
-                    }
+            int passes = 0;
+            for (int pass = 0; pass < 2; pass++) {
+                JSONArray tasks = fetchSesameTreeTasks();
+                if (tasks == null) {
+                    break;
+                }
+                passes++;
+                if (!processSesameTreeTaskList(tasks)) {
+                    break;
                 }
             }
             int[] exchangeResult = handleSesameTreeExchange(treeComplete);
-            finished += exchangeResult[0];
-            received += exchangeResult[1];
-            skipped += exchangeResult[2];
-            // 复核：重拉列表，看还有多少可做/可领
             int remain = 0;
             JSONArray fresh = fetchSesameTreeTasks();
             if (fresh != null) {
                 for (int i = 0; i < fresh.length(); i++) {
                     JSONObject task = fresh.optJSONObject(i);
-                    if (task == null) {
-                        continue;
-                    }
-                    if (sesameTreeTaskAction(task) != null) {
+                    if (task != null && sesameTreeTaskAction(task) != null) {
                         remain++;
                     }
                 }
             }
-            Log.other("芝麻树🌳完成" + finished + "个，领取" + received + "个" + (remain > 0 ? "，仍有" + remain + "个待处理" : ""));
+            Log.other("芝麻树🌳任务跑" + passes + "遍，兑换领取" + exchangeResult[1] + "个"
+                    + (remain > 0 ? "，仍有" + remain + "个待处理" : ""));
         } catch (Throwable t) {
             Log.err(TAG, "sesameTreeTasks err:", t);
         }
     }
 
-    /**
-     * 芝麻树游戏任务的胶水代码（0.1853）：从 taskMaterial 里抠游戏身份与动作——
-     * jumpUrl 里的 appId（如打个螺丝 2021005139650112、这关我很行 2021005132680209），
-     * subTitle 里的动作描述（如“通2关”“通3关”）——调共享上报器 MiniGameReporter 报进度。
-     * <p>返回值 true=可以继续调完成接口（不是游戏任务 / 游戏无上报通道时沿用老办法 / 上报成功）；
-     * false=本轮跳过完成调用（上报失败，等下一轮再试）。
-     * <p>实证（2026-12-01 分身抓包）：游戏任务的 taskMaterial 确实带 jumpUrl（含 appId）与
-     * subTitle（含“通N关”），映射是直接的，不用猜参数。
-     */
-    private boolean reportSesameTreeMiniGame(JSONObject task) {
+    /** XR x() 限时活动（偏移 102–434）：ENABLE 先 signup，成功或 PROCESSING 且不在排除名单再 send。 */
+    private void handleSesameTreeLimitedActivities(JSONArray activities) {
+        if (activities == null || activities.length() == 0) {
+            return;
+        }
         try {
-            JSONObject material = task.optJSONObject("taskMaterial");
-            if (material == null) {
-                return true;
-            }
-            String jumpUrl = material.optString("jumpUrl", "");
-            String appId = "";
-            if (!jumpUrl.isEmpty()) {
-                java.util.regex.Matcher m = java.util.regex.Pattern.compile("appId=(\\d+)").matcher(jumpUrl);
-                if (m.find()) {
-                    appId = m.group(1);
+            for (int i = 0; i < activities.length(); i++) {
+                JSONObject activity = activities.optJSONObject(i);
+                if (activity == null) {
+                    continue;
+                }
+                String activityId = activity.optString("activityId", "");
+                JSONObject status = activity.optJSONObject("status");
+                String statusName = status == null ? "" : status.optString("name", "");
+                if ("ENABLE".equals(statusName)) {
+                    String resp = AntSesameCreditRpcCall.consultSesameTreeActivity(activityId, "signup");
+                    if (!sesameTreeTriggerSuccess(resp)) {
+                        continue;
+                    }
+                } else if (!"PROCESSING".equals(statusName)) {
+                    continue;
+                }
+                if ("feedsPurificationExpand".equals(activityId)) {
+                    continue;
+                }
+                String resp = AntSesameCreditRpcCall.consultSesameTreeActivity(activityId, "send");
+                if (sesameTreeTriggerSuccess(resp)) {
+                    Log.other("芝麻树🌳完成浏览任务");
                 }
             }
-            if (appId.isEmpty()) {
-                return true;
-            }
-            String title = sesameTreeTaskTitle(task);
-            if (!io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter.supports(appId)) {
-                Log.i(TAG, "芝麻树游戏任务[" + title + "]#无已知厂商上报通道，按老办法调完成接口");
-                return true;
-            }
-            String actionDesc = material.optString("subTitle", "");
-            io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter.Result result =
-                    io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter.reportMiniGame(
-                            appId, actionDesc, title, null, "MemberCreditSesameTaskList");
-            if (result.ok) {
-                Log.i(TAG, "芝麻树游戏任务[" + title + "]#厂商进度已上报 " + result.done + "/" + result.need);
-                return true;
-            }
-            Log.i(TAG, "芝麻树游戏任务[" + title + "]#" + result.reason + "，本轮跳过完成调用");
-            return false;
         } catch (Throwable t) {
-            Log.err(TAG, "sesameTreeMiniGame err:", t);
+            Log.err(TAG, "sesameTreeLimited err:", t);
+        }
+    }
+
+    private boolean sesameTreeTriggerSuccess(String resp) {
+        if (resp == null || resp.isEmpty()) {
             return false;
+        }
+        try {
+            return new JSONObject(resp).optBoolean("success", false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * XR y() [9]：逐任务按剩余次数循环调 A()，A() 返回 false 本任务停；
+     * 任一任务全部轮次成功返回 true；空列表返回 false。
+     */
+    private boolean processSesameTreeTaskList(JSONArray tasks) {
+        if (tasks == null || tasks.length() == 0) {
+            return false;
+        }
+        boolean anySuccess = false;
+        for (int i = 0; i < tasks.length(); i++) {
+            JSONObject task = tasks.optJSONObject(i);
+            if (task == null) {
+                continue;
+            }
+            try {
+                int remain = task.optInt("periodTotalCompleteNum", 1)
+                        - task.optInt("periodCurrentCompleteNum", 0);
+                boolean taskSuccess = true;
+                for (int n = 0; n < remain; n++) {
+                    if (!processSesameTreeTask(task)) {
+                        taskSuccess = false;
+                        break;
+                    }
+                }
+                if (taskSuccess && remain > 0) {
+                    anySuccess = true;
+                }
+            } catch (Throwable t) {
+                Log.err(TAG, "sesameTreeTask err:", t);
+            }
+        }
+        return anySuccess;
+    }
+
+    /**
+     * XR A() [11] 单任务分发（D-11，字节码逐行对齐）：
+     * NONE_SIGNUP 先 signup 再往下；TO_RECEIVE 直接 receive；
+     * NOT_DONE/SIGNUP_COMPLETE 走特殊 taskId → B() 游戏引擎 → TRANSFORMER 不发 →
+     * send → 不在 5 个排除名单才 receive。返回值语义照 XR（false=本任务停轮次）。
+     */
+    private boolean processSesameTreeTask(JSONObject task) {
+        String taskId = task.optString("taskId", "");
+        String taskType = task.optString("taskType", "");
+        JSONObject material = task.optJSONObject("taskMaterial");
+        String title = material == null ? sesameTreeTaskTitle(task) : material.optString("title", "");
+        String purification = material == null ? ""
+                : formatJsNumber(material.optDouble("finishOneTaskGetPurificationValue", 0));
+        String status = task.optString("taskProcessStatus", "");
+        JSONObject signupResp = null;
+        if ("NONE_SIGNUP".equals(status)) {
+            String resp = AntSesameCreditRpcCall.signupSesameTreeTask(taskId);
+            if (resp != null && !resp.isEmpty()) {
+                try {
+                    signupResp = new JSONObject(resp);
+                } catch (Throwable ignored) {
+                }
+            }
+        } else if ("TO_RECEIVE".equals(status)) {
+            String resp = AntSesameCreditRpcCall.receiveSesameTreeTaskReward(taskId);
+            if (!sesameTreeTriggerSuccess(resp)) {
+                return false;
+            }
+            Log.other("芝麻树🌳完成[" + title + "]+" + purification);
+            return true;
+        } else if (!"NOT_DONE".equals(status) && !"SIGNUP_COMPLETE".equals(status)) {
+            return false;
+        }
+        if ("AP10325843".equals(taskId)) {
+            StringBuilder sb = new StringBuilder();
+            JSONArray prizeSendInfo = signupResp == null ? null : signupResp.optJSONArray("prizeSendInfo");
+            if (prizeSendInfo != null) {
+                for (int i = 0; i < prizeSendInfo.length(); i++) {
+                    JSONObject prize = prizeSendInfo.optJSONObject(i);
+                    if (prize == null) {
+                        continue;
+                    }
+                    if (sb.length() > 0) {
+                        sb.append("、");
+                    }
+                    JSONObject memo = prize.optJSONObject("customMemo");
+                    sb.append(prize.optString("prizeName", "")).append("-")
+                            .append(memo == null ? "" : memo.optString("PRIZE_PREFERENTIAL", ""))
+                            .append(memo == null ? "" : memo.optString("PRIZE_UNIT", ""))
+                            .append(memo == null ? "" : memo.optString("PRIZE_DISPLAY_NAME", ""));
+                }
+            }
+            Log.other("芝麻树🌳完成[" + sb + "]");
+            return true;
+        }
+        if ("AP12311374".equals(taskId)) {
+            return true;
+        }
+        if ("AP12314235".equals(taskId)) {
+            uploadSesameTreeAssistCode();
+            return false;
+        }
+        if (trySesameTreeGame(task, title, purification)) {
+            return true;
+        }
+        if ("TRANSFORMER".equals(taskType)) {
+            return false;
+        }
+        String sendResp = AntSesameCreditRpcCall.finishSesameTreeTask(taskId);
+        if (!sesameTreeTriggerSuccess(sendResp)) {
+            return false;
+        }
+        java.util.Set<String> receiveExclude = new java.util.HashSet<>(java.util.Arrays.asList(
+                "AP13307461", "AP16321465", "AP16324483", "AP15307399", "AP11321496"));
+        if (!receiveExclude.contains(taskId)) {
+            String receiveResp = AntSesameCreditRpcCall.receiveSesameTreeTaskReward(taskId);
+            if (!sesameTreeTriggerSuccess(receiveResp)) {
+                return false;
+            }
+        }
+        Log.other("芝麻树🌳完成[" + title + "]+" + purification);
+        return true;
+    }
+
+    /**
+     * XR B() [13]：先 handleGameFloatingBall(jumpUrl)，不成再 handleGame(jumpUrl, subTitle, 频道)；
+     * 任一接手记完成返回 true。mod 对应物：共享 handleGameFloatingBall（remaining=1、频道
+     * zmxyzms_game_task）+ reportMiniGameByJumpUrl。
+     */
+    private boolean trySesameTreeGame(JSONObject task, String title, String purification) {
+        try {
+            JSONObject material = task.optJSONObject("taskMaterial");
+            String jumpUrl = material == null ? "" : material.optString("jumpUrl", "");
+            boolean handled = io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter
+                    .handleGameFloatingBall(jumpUrl, 1, "zmxyzms_game_task");
+            if (!handled) {
+                String subTitle = material == null ? "" : material.optString("subTitle", "");
+                handled = io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter
+                        .reportMiniGameByJumpUrl(jumpUrl, subTitle, "zmxyzms_game_task").ok;
+            }
+            if (!handled) {
+                return false;
+            }
+            Log.other("芝麻树🌳完成[" + title + "]+" + purification);
+            return true;
+        } catch (Throwable t) {
+            Log.err(TAG, "sesameTreeGame err:", t);
+            return false;
+        }
+    }
+
+    /**
+     * XR AP12314235 助力码上传（v() 回调 [6] fetchCode：{shareUid: userId, taskId}）。
+     * mod 无 XR 助力服务端，与农场 uploadOrchardAssistCode 同形：记日志 + 当日标记。
+     */
+    private void uploadSesameTreeAssistCode() {
+        try {
+            if (Status.hasFlagToday("sesameTreeAssist:助力码已上传")) {
+                return;
+            }
+            Log.other("芝麻树🌳助力码已取回");
+            Status.flagToday("sesameTreeAssist:助力码已上传");
+        } catch (Throwable t) {
+            Log.err(TAG, "sesameTreeAssist err:", t);
         }
     }
 
