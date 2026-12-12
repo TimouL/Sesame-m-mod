@@ -75,6 +75,11 @@ public class BasePromoTaskRpcCall {
                 }
 
                 String status = taskDetail.getString("taskProcessStatus");
+                // 事件规则任务服务端不允许手动完成（send 回 [10000005]参数错误），
+                // XR 的 doTask 只处理 USER_TRIGGER 的报名/完成；EVENT_TRIGGER 只在待领奖时领奖
+                if ("EVENT_TRIGGER".equals(type) && !"TO_RECEIVE".equals(status)) {
+                    continue;
+                }
                 String taskId = taskDetail.getString("taskId");
                 if ("TO_RECEIVE".equals(status)) {
                     //领取奖品，任务待领奖
