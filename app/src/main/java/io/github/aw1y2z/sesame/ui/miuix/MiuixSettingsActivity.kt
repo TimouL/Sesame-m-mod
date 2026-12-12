@@ -62,7 +62,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -842,13 +845,19 @@ fun FieldItem(
                 )
             }
         }
-        // 来源徽标（F 绿 / X 蓝）：行右侧、开关/箭头之前
+        // 来源徽标（F 绿 / X 蓝）：标题同行、标题文字后面（2026-12-12 用户定）。
+        // 标题宽度用 TextMeasurer 按 16sp 实测，徽标紧跟标题尾巴；行内边距 16dp。
         fieldOrigin(field.code)?.let { origin ->
+            val textMeasurer = rememberTextMeasurer()
+            val density = LocalDensity.current
+            val titleWidthDp = with(density) {
+                textMeasurer.measure(field.name ?: "", TextStyle(fontSize = 16.sp)).size.width.toDp()
+            }
             OriginBadge(
                 origin,
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 14.dp, end = if (field.type == "BOOLEAN") 64.dp else 40.dp)
+                    .align(Alignment.TopStart)
+                    .padding(top = 14.dp, start = 16.dp + titleWidthDp + 6.dp)
             )
         }
         if (disabled) {
