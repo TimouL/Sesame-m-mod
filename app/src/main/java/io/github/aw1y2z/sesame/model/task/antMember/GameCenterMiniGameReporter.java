@@ -421,10 +421,12 @@ public class GameCenterMiniGameReporter {
     // ---------------------------------------------------------------- 各厂商实现
 
     private static int reportDianwanshidai(Spec spec, int times) {
-        // 0.1854②：按 XR 的 dianwanshidai 协议重写。code-invalid 根因：byff 把 authCode 发到了
-        // /user/login，但 XR 的登录包体根本不带 authCode（事件体：openId + eventId + channel +
-        // 日期 + SB_ 流水号），authCode 只在每次提交时新取一次、发给 /ZfbSop/behavior；
-        // 成功判定是 code "0"（不是 200）。旧的 3 套登录包体模板 + 缓存凭据 fallback 已删除。
+        // 2026-12-12 修正：0.1854② 把 XR dianwanshidai 的登录/提交包体读反了（闭包序号
+        // 与打印函数号差 2，按语义对齐：登录 buildData={userType:"31",appId,code:授权码}、
+        // 登录 extractor=code "0" 取顶层 openId、提交 buildData=事件体{openId,eventId,
+        // EventFinishChannel,AlipayUserId:"",EventFinishDate,OutBizNo:"SB_"+秒}、
+        // 提交 extractor=code "0"）。旧实现登录发事件体（无 code）被服务端判 code-invalid，
+        // 这关我很行分身连败 33 次、XR 主号同日正常。
         String base = "https://platformv2.dianwanshidai.com";
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Content-Type", "application/json");
@@ -435,12 +437,20 @@ public class GameCenterMiniGameReporter {
         headers.put("referer", referer(spec.appId, spec.version));
         headers.put("User-Agent", userAgent());
 
-        // 登录一次：XR 事件体，不带 authCode；成功 = code "0"，取 openId
-        String loginBody = dianwanshidaiLoginBody(spec);
+        // 登录一次：{userType:"31",appId,code:授权码}；成功 = code "0"，取顶层 openId
+        String loginCode = authCode(spec.appId);
+        if (loginCode.isEmpty()) {
+            Log.i("游戏中心🎮[" + spec.title + "]登录未取到authCode，跳过");
+            return 0;
+        }
+        String loginBody = dianwanshidaiLoginBody(spec.appId, loginCode);
         String loginResp = http(base + "/api_v2/v1/user/login", headers, loginBody, "POST");
         String openId = "";
         if (isCodeZero(loginResp)) {
-            openId = valueByPath(loginResp, "data", "openid");
+            openId = valueByPath(loginResp, "openId");
+            if (openId.isEmpty()) {
+                openId = valueByPath(loginResp, "data", "openid");
+            }
             if (openId.isEmpty()) {
                 openId = valueByPath(loginResp, "data", "openId");
             }
@@ -453,13 +463,8 @@ public class GameCenterMiniGameReporter {
         logLoginIdentity(spec, "openid", openId);
         int done = 0;
         for (int i = 0; i < times; i++) {
-            // 提交：每次新取一个 authCode（一次性），发给 /ZfbSop/behavior；成功 = code "0"
-            String code = authCode(spec.appId);
-            if (code.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]上报未取到authCode，跳过");
-                break;
-            }
-            String body = dianwanshidaiSubmitBody(spec.appId, code);
+            // 提交：事件体发给 /ZfbSop/behavior；成功 = code "0"
+            String body = dianwanshidaiSubmitBody(spec, openId);
             Log.i("游戏中心🎮[" + spec.title + "]上报请求：" + body
                     + " | headers=" + headers + " | base=" + base);
             String resp = http(base + "/api_v2/v1/ZfbSop/behavior", headers, body, "POST");
@@ -476,23 +481,22 @@ public class GameCenterMiniGameReporter {
         return done;
     }
 
-    /**
-     * dianwanshidai 登录包体（0.1854②，按 XR 的登录 buildData [210]）：
-     * 事件体，不带 authCode；openId 首登为空（XR 填的是上轮会话的 openId，mod 不缓存，首登恒为空）。
-     * EventFinishDate 格式为 yyyy-MM-dd（XR 的 DateUtil.formatDate()，未实证，见上机验证清单）；
-     * OutBizNo 为 "SB_" + 当前 unix 秒。
-     */
-    private static String dianwanshidaiLoginBody(Spec spec) {
-        String date = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date());
-        String outBizNo = "SB_" + (System.currentTimeMillis() / 1000);
-        return "{\"openId\":\"\",\"eventId\":\"" + spec.action + "\",\"EventFinishChannel\":\""
-                + channelOf(spec) + "\",\"AlipayUserId\":\"\",\"EventFinishDate\":\"" + date
-                + "\",\"OutBizNo\":\"" + outBizNo + "\"}";
+    /** dianwanshidai 登录包体（XR 登录 buildData）：{userType:"31",appId,code:授权码}。 */
+    private static String dianwanshidaiLoginBody(String appId, String code) {
+        return "{\"userType\":\"31\",\"appId\":\"" + appId + "\",\"code\":\"" + code + "\"}";
     }
 
-    /** dianwanshidai 提交包体（0.1854②，按 XR 的提交 buildData [212]）：每次提交新取的 authCode 放在这里。 */
-    private static String dianwanshidaiSubmitBody(String appId, String code) {
-        return "{\"userType\":\"31\",\"appId\":\"" + appId + "\",\"code\":\"" + code + "\"}";
+    /**
+     * dianwanshidai 提交包体（XR 提交 buildData）：事件体。
+     * EventFinishDate 为 DateUtil.formatDate() 无参形态 yyyy-MM-dd；OutBizNo 为 "SB_" + unix 秒。
+     */
+    private static String dianwanshidaiSubmitBody(Spec spec, String openId) {
+        String date = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date());
+        String outBizNo = "SB_" + (System.currentTimeMillis() / 1000);
+        return "{\"openId\":\"" + openId + "\",\"eventId\":\"" + spec.action
+                + "\",\"EventFinishChannel\":\"" + channelOf(spec)
+                + "\",\"AlipayUserId\":\"\",\"EventFinishDate\":\"" + date
+                + "\",\"OutBizNo\":\"" + outBizNo + "\"}";
     }
 
     /** 响应 code 是否为 "0"（字符串 "0" 或数字 0 都认，valueByPath 的 optString 会统一转成 "0"）。 */
