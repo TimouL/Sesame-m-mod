@@ -2036,9 +2036,19 @@ public class AntOrchard extends ModelTask {
             // 更新有滞后，同遍用旧任务对象领奖会报“任务未完成”或空响应（花园世界
             // 10:55 轮上报后空响应、progressed 假，领奖拖到下一轮）；置 progressed
             // 保下遍重查用新状态领奖，不必等下一轮。
+            String playFailKey = "farmPlayFail:" + title;
+            if (Status.getIntFlagToday(playFailKey) >= 5) {
+                logSkipOncePerRound("playcircuit:" + title,
+                        "⏭️[" + title + "]#今日已失败5轮，当日跳过");
+                continue;
+            }
             if (tryOptionalPlayVendor(task, bizInfo, title)) {
                 progressed = true;
-                claimOptionalPlayAward(task);
+                if (!claimOptionalPlayAward(task)) {
+                    Status.setIntFlagToday(playFailKey, Status.getIntFlagToday(playFailKey) + 1);
+                }
+            } else {
+                Status.setIntFlagToday(playFailKey, Status.getIntFlagToday(playFailKey) + 1);
             }
         }
         // 0.1944：遍数行移出（多遍合 1 行，见 queryOptionalPlay 轮末汇总）。
@@ -2069,7 +2079,7 @@ public class AntOrchard extends ModelTask {
                         "农场乐园[" + title + "]领奖响应异常#code=" + joReceived.optString("resultCode", "")
                                 + "#desc=" + joReceived.optString("resultDesc", "")
                                 + "#memo=" + joReceived.optString("memo", "") + "，下遍重查");
-                return true;
+                return false;
             }
             if (awardCount > 0) {
                 Log.farm("✅[" + title + "]+" + awardCount + "g");
@@ -4801,9 +4811,20 @@ public class AntOrchard extends ModelTask {
             Log.err(TAG, "finishOrchardTask err:", t);
             return false;
         }
+        // 当日熔断（2026-12-13）：同任务当天失败满 5 轮后当日跳过，
+        // 治待定任务每轮重报（如 ZHTC0 缺 token 全天 41 轮）。
+        String failKey = "farmTaskFail:" + taskId;
+        if (Status.getIntFlagToday(failKey) >= 5) {
+            logSkipOncePerRound("circuit:" + taskId,
+                    "⏭️[" + title + "]#今日已失败5轮，当日跳过");
+            return false;
+        }
         roundTasks++;
         int blacklistedBefore = roundBlacklisted;
         boolean ok = finishOrchardTaskInner(task, title, taskId);
+        if (!ok) {
+            Status.setIntFlagToday(failKey, Status.getIntFlagToday(failKey) + 1);
+        }
         if (ok) {
             // 0.1887：照 XR U [61]，分发成功就地领奖（内联 triggerTbTask），
             // 一条任务一条完成日志，不再等扫尾 sweep。领奖失败（任务还没翻转，
@@ -5949,9 +5970,12 @@ public class AntOrchard extends ModelTask {
      */
     private void handleCampTakeoverActivity(JSONObject activity) {
         try {
-            JSONObject extend = new JSONObject(activity.getString("extend"));
-            JSONObject currentInfo = extend.getJSONObject("currentActivityInfo");
-            String status = currentInfo.getString("activityStatus");
+            JSONObject extend = new JSONObject(activity.optString("extend", "{}"));
+            JSONObject currentInfo = extend.optJSONObject("currentActivityInfo");
+            if (currentInfo == null) {
+                return;
+            }
+            String status = currentInfo.optString("activityStatus");
 
             // 待选择奖励
             if ("TO_CHOOSE_PRIZE".equals(status)) {
@@ -5962,7 +5986,9 @@ public class AntOrchard extends ModelTask {
                         String result = AntOrchardRpcCall.choosePrize(prize.getString("sendOrderId"));
                         JSONObject jo = new JSONObject(result);
                         if (MessageUtil.checkResultCode(TAG, jo)) {
-                            String prizeName = jo.getJSONObject("currentActivityInfo").getJSONObject("currentPrize").getString("prizeName");
+                            JSONObject ci = jo.optJSONObject("currentActivityInfo");
+                            JSONObject cp = ci == null ? null : ci.optJSONObject("currentPrize");
+                            String prizeName = cp == null ? "" : cp.optString("prizeName");
                             Log.farm("速成奖励✨接受挑战#选择[" + prizeName + "]");
                         }
                         break;
