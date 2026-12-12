@@ -127,6 +127,15 @@ public class MagicBox extends ModelTask {
     private BooleanModelField promoprodClaimCompleted;
     private BooleanModelField consumeGoldPlay;
     private IntegerModelField consumeGoldIntervalHours;
+    private BooleanModelField videoRewardsPlay;
+    private IntegerModelField videoRewardsIntervalHours;
+    private IntegerModelField videoRewardsMinPlaybackSeconds;
+    private BooleanModelField videoRewardsReserve;
+    private BooleanModelField animalGuessPlay;
+    private BooleanModelField animalGuessCheckIn;
+    private BooleanModelField youthPrivilegePlay;
+    private IntegerModelField youthPrivilegeIntervalHours;
+    private BooleanModelField youthPrivilegeCheckIn;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
     private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
@@ -227,6 +236,16 @@ public class MagicBox extends ModelTask {
         modelFields.addField(promoprodClaimCompleted = new BooleanModelField("promoprodClaimCompleted", "领取服务端已完成奖励", false).setDescription("发现已完成任务时尝试领取；领取参数未确认前只记日志、不发送领取请求"));
         modelFields.addField(consumeGoldPlay = new BooleanModelField("consumeGoldPlay", "消费金", false).setDescription("消费金入口总开关：签到开箱、做任务领消费金、投币抽奖"));
         modelFields.addField(consumeGoldIntervalHours = new IntegerModelField("consumeGoldIntervalHours", "运行间隔(小时)", 6, 1, 24).setDescription("多久跑一轮消费金；F 原版固定 6 小时"));
+        // 视频红包/动物竞猜/青春特权（2026-12-13 从 F 原样移植）：入口开关默认关，内开关照 F 原样
+        modelFields.addField(videoRewardsPlay = new BooleanModelField("videoRewardsPlay", "视频红包", false).setDescription("视频红包入口总开关：关掉后不查询钱包、不预约任务"));
+        modelFields.addField(videoRewardsIntervalHours = new IntegerModelField("videoRewardsIntervalHours", "查询间隔(小时)", 6, 1, 24).setDescription("多久查一次视频红包钱包"));
+        modelFields.addField(videoRewardsMinPlaybackSeconds = new IntegerModelField("videoRewardsMinPlaybackSeconds", "最小真实播放时长(秒)", 15, 1, 3600).setDescription("F 原字段，真实播放校验未接线时仅保留配置"));
+        modelFields.addField(videoRewardsReserve = new BooleanModelField("videoRewardsReserve", "预约可用视频任务", false).setDescription("查询后预约可用视频任务"));
+        modelFields.addField(animalGuessPlay = new BooleanModelField("animalGuessPlay", "动物竞猜", false).setDescription("动物竞猜入口总开关：关掉后不登录不签到"));
+        modelFields.addField(animalGuessCheckIn = new BooleanModelField("animalGuessCheckIn", "动物竞猜 | 自动签到", false).setDescription("两项目动态登录后自动签到并查当前竞猜局"));
+        modelFields.addField(youthPrivilegePlay = new BooleanModelField("youthPrivilegePlay", "青春特权签到", false).setDescription("青春特权入口总开关：需学生认证，关掉后不查询不签到"));
+        modelFields.addField(youthPrivilegeIntervalHours = new IntegerModelField("youthPrivilegeIntervalHours", "查询间隔(小时)", 6, 1, 24).setDescription("多久查一次青春特权签到状态"));
+        modelFields.addField(youthPrivilegeCheckIn = new BooleanModelField("youthPrivilegeCheckIn", "领取签到奖励", false).setDescription("可签到时领取签到奖励，每天最多一次"));
         return modelFields;
     }
 
@@ -252,6 +271,9 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("luckCardPlay", "好运卡", "好运卡：查询任务状态"));
         units.add(new ExecUnit("promoprodPlay", "实体红包任务", "实体红包任务：查询问卷红包任务状态"));
         units.add(new ExecUnit("consumeGoldPlay", "消费金", "消费金：签到开箱、做任务、投币抽奖"));
+        units.add(new ExecUnit("videoRewardsPlay", "视频红包", "视频红包：查询钱包红包、预约视频任务"));
+        units.add(new ExecUnit("animalGuessPlay", "动物竞猜", "动物竞猜：动态登录、自动签到、查竞猜局"));
+        units.add(new ExecUnit("youthPrivilegePlay", "青春特权签到", "青春特权：学生签到领奖励"));
         return units;
     }
 
@@ -354,6 +376,18 @@ public class MagicBox extends ModelTask {
             if (consumeGoldPlay.getValue() && ExecContext.isSelected("consumeGoldPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("消费金");
                 new ConsumeGold(consumeGoldIntervalHours.getValue()).run();
+            }
+            if (videoRewardsPlay.getValue() && ExecContext.isSelected("videoRewardsPlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("视频红包");
+                new VideoRewards(videoRewardsIntervalHours.getValue(), videoRewardsReserve.getValue()).run();
+            }
+            if (animalGuessPlay.getValue() && ExecContext.isSelected("animalGuessPlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("动物竞猜");
+                new AntAnimalGuess(animalGuessCheckIn.getValue()).run();
+            }
+            if (youthPrivilegePlay.getValue() && ExecContext.isSelected("youthPrivilegePlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("青春特权签到");
+                new YouthPrivilege(youthPrivilegeCheckIn.getValue(), youthPrivilegeIntervalHours.getValue()).run();
             }
             if (expressPlay.getValue() && ExecContext.isSelected("expressPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("我的快递");

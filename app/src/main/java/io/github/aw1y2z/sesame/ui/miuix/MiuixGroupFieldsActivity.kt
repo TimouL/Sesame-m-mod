@@ -475,6 +475,24 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf("consumeGoldIntervalHours"),
         setOf("consumeGoldPlay"),
         switchCode = "consumeGoldPlay"
+    ),
+    MagicBoxSubpage(
+        "videorewards", "视频红包", "查钱包红包 · 预约任务",
+        setOf("videoRewardsIntervalHours", "videoRewardsMinPlaybackSeconds", "videoRewardsReserve"),
+        setOf("videoRewardsPlay"),
+        switchCode = "videoRewardsPlay"
+    ),
+    MagicBoxSubpage(
+        "animalguess", "动物竞猜", "动态登录 · 自动签到",
+        setOf("animalGuessCheckIn"),
+        setOf("animalGuessPlay"),
+        switchCode = "animalGuessPlay"
+    ),
+    MagicBoxSubpage(
+        "youthprivilege", "青春特权签到", "学生签到领奖励",
+        setOf("youthPrivilegeIntervalHours", "youthPrivilegeCheckIn"),
+        setOf("youthPrivilegePlay"),
+        switchCode = "youthPrivilegePlay"
     )
 )
 
