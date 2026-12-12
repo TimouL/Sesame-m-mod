@@ -5558,6 +5558,15 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
         // XR [181]：device 为空对象（发 "{}"）、openid 取登录标识、usertag 空串、uuid 为标准带连字符
         // UUID、versioncode 固定字符串 '20'。
+        // XR 厂商级 buildHeader [177]（channel/platform/umid）登录与上报都带，
+        // 上报头 [181] 是在此基础上叠加；mod 此前只给登录带，上报缺 platform 被服务端拒
+        // （消消来解压 2026-12-12 实测 Missing request header 'platform'）。
+        jsonHeaders.put("channel", "zhifubao");
+        jsonHeaders.put("platform", "1");
+        String umid = session.extra("umid");
+        if (umid != null && !umid.isEmpty()) {
+            jsonHeaders.put("umid", umid);
+        }
         jsonHeaders.put("device", "{}");
         jsonHeaders.put("openid", session.openId);
         jsonHeaders.put("usertag", "");
