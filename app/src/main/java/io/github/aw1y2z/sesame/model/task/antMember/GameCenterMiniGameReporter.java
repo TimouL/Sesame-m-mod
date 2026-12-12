@@ -445,11 +445,13 @@ public class GameCenterMiniGameReporter {
         }
         String loginBody = dianwanshidaiLoginBody(spec.appId, loginCode);
         String loginResp = http(base + "/api_v2/v1/user/login", headers, loginBody, "POST");
+        // 实证（2026-12-12 分身）：登录成功回 code 200、openid 在 data.openid；
+        // XR extractor 的 code "0" 判定与现行服务端不符，0/200 都认。
         String openId = "";
-        if (isCodeZero(loginResp)) {
-            openId = valueByPath(loginResp, "openId");
+        if (isCodeZero(loginResp) || isCode200(loginResp)) {
+            openId = valueByPath(loginResp, "data", "openid");
             if (openId.isEmpty()) {
-                openId = valueByPath(loginResp, "data", "openid");
+                openId = valueByPath(loginResp, "openId");
             }
             if (openId.isEmpty()) {
                 openId = valueByPath(loginResp, "data", "openId");
@@ -469,7 +471,7 @@ public class GameCenterMiniGameReporter {
                     + " | headers=" + headers + " | base=" + base);
             String resp = http(base + "/api_v2/v1/ZfbSop/behavior", headers, body, "POST");
             Log.i("游戏中心🎮[" + spec.title + "]上报响应：" + clip2(resp));
-            if (isCodeZero(resp)) {
+            if (isCodeZero(resp) || isCode200(resp)) {
                 done++;
                 progress(spec, done, times);
             } else {
@@ -505,6 +507,13 @@ public class GameCenterMiniGameReporter {
             return false;
         }
         return "0".equals(valueByPath(resp, "code"));
+    }
+
+    private static boolean isCode200(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return false;
+        }
+        return "200".equals(valueByPath(resp, "code"));
     }
 
     /**
