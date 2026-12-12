@@ -46,6 +46,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -455,6 +457,24 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf("dailyCashCheckIn", "dailyCashReceiveCash"),
         setOf("dailyCashPlay"),
         switchCode = "dailyCashPlay"
+    ),
+    MagicBoxSubpage(
+        "luckcard", "好运卡", "查询任务状态",
+        setOf("luckCardIntervalHours", "luckCardInspect"),
+        setOf("luckCardPlay"),
+        switchCode = "luckCardPlay"
+    ),
+    MagicBoxSubpage(
+        "promoprod", "实体红包任务", "问卷红包任务状态",
+        setOf("promoprodIntervalHours", "promoprodInspect", "promoprodClaimCompleted"),
+        setOf("promoprodPlay"),
+        switchCode = "promoprodPlay"
+    ),
+    MagicBoxSubpage(
+        "consumegold", "消费金", "签到开箱 · 做任务 · 投币抽奖",
+        setOf("consumeGoldIntervalHours"),
+        setOf("consumeGoldPlay"),
+        switchCode = "consumeGoldPlay"
     )
 )
 
@@ -494,11 +514,20 @@ private fun MagicBoxSubpageEntryRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = subpage.title,
-                fontSize = 16.sp,
-                color = MiuixTheme.colorScheme.onBackground
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = subpage.title,
+                    fontSize = 16.sp,
+                    color = MiuixTheme.colorScheme.onBackground
+                )
+                // 来源徽标：入口开关字段的来源（F 绿 / X 蓝）
+                subpage.switchCode?.let { code ->
+                    fieldOrigin(code)?.let { origin ->
+                        Spacer(Modifier.width(6.dp))
+                        OriginBadge(origin)
+                    }
+                }
+            }
             Text(
                 text = subpage.summary,
                 fontSize = 13.sp,
@@ -798,6 +827,8 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
             })
             // 搜索框（C4：点顶栏放大镜才显示；点叉收起并清空。与四级页 MiuixSelectionEditActivity 一致）
             if (showSearch) {
+                val searchFocusRequester = remember { FocusRequester() }
+                LaunchedEffect(Unit) { searchFocusRequester.requestFocus() }
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -808,7 +839,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         label = "",
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).focusRequester(searchFocusRequester),
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Filled.Search,

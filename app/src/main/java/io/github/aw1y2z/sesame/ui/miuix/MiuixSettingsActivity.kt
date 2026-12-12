@@ -842,6 +842,15 @@ fun FieldItem(
                 )
             }
         }
+        // 来源徽标（F 绿 / X 蓝）：行右侧、开关/箭头之前
+        fieldOrigin(field.code)?.let { origin ->
+            OriginBadge(
+                origin,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 14.dp, end = if (field.type == "BOOLEAN") 64.dp else 40.dp)
+            )
+        }
         if (disabled) {
             // 盖一层透明遮罩吞掉点击，置灰行不响应任何操作；点一下 Toast 说清原因
             // （与 KeepAliveSection 的 KeepAliveSwitchRow 同款做法）

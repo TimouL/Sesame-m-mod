@@ -118,6 +118,15 @@ public class MagicBox extends ModelTask {
     private BooleanModelField dailyCashPlay;
     private BooleanModelField dailyCashCheckIn;
     private BooleanModelField dailyCashReceiveCash;
+    private BooleanModelField luckCardPlay;
+    private IntegerModelField luckCardIntervalHours;
+    private BooleanModelField luckCardInspect;
+    private BooleanModelField promoprodPlay;
+    private IntegerModelField promoprodIntervalHours;
+    private BooleanModelField promoprodInspect;
+    private BooleanModelField promoprodClaimCompleted;
+    private BooleanModelField consumeGoldPlay;
+    private IntegerModelField consumeGoldIntervalHours;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
     private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
@@ -208,6 +217,16 @@ public class MagicBox extends ModelTask {
         modelFields.addField(dailyCashPlay = new BooleanModelField("dailyCashPlay", "天天赚现金", false).setDescription("天天赚现金入口总开关：关掉后签到和满5元领取都不跑"));
         modelFields.addField(dailyCashCheckIn = new BooleanModelField("dailyCashCheckIn", "每日签到", false).setDescription("搜索入口签到，用查询返回的场景码签"));
         modelFields.addField(dailyCashReceiveCash = new BooleanModelField("dailyCashReceiveCash", "累计满5元领取(每日最多一次)", false).setDescription("累计满5元自动领取到账"));
+        // 好运卡/实体红包/消费金（2026-12-12 从 F 原样移植）：入口开关默认关，内开关照 F 原样
+        modelFields.addField(luckCardPlay = new BooleanModelField("luckCardPlay", "好运卡", false).setDescription("好运卡入口总开关：关掉后不查询好运卡任务状态"));
+        modelFields.addField(luckCardIntervalHours = new IntegerModelField("luckCardIntervalHours", "查询间隔(小时)", 6, 1, 24).setDescription("多久查一次好运卡任务状态；只查询不做任务"));
+        modelFields.addField(luckCardInspect = new BooleanModelField("luckCardInspect", "查询任务状态", false).setDescription("查询好运卡任务总数、已完成、待处理并记日志；不自动做任务"));
+        modelFields.addField(promoprodPlay = new BooleanModelField("promoprodPlay", "实体红包任务", false).setDescription("实体红包（问卷红包）入口总开关：关掉后不查询任务状态"));
+        modelFields.addField(promoprodIntervalHours = new IntegerModelField("promoprodIntervalHours", "查询间隔(小时)", 6, 1, 24).setDescription("多久查一次实体红包任务状态"));
+        modelFields.addField(promoprodInspect = new BooleanModelField("promoprodInspect", "查询任务状态", false).setDescription("查询问卷红包任务总数与已完成数并记日志"));
+        modelFields.addField(promoprodClaimCompleted = new BooleanModelField("promoprodClaimCompleted", "领取服务端已完成奖励", false).setDescription("发现已完成任务时尝试领取；领取参数未确认前只记日志、不发送领取请求"));
+        modelFields.addField(consumeGoldPlay = new BooleanModelField("consumeGoldPlay", "消费金", false).setDescription("消费金入口总开关：签到开箱、做任务领消费金、投币抽奖"));
+        modelFields.addField(consumeGoldIntervalHours = new IntegerModelField("consumeGoldIntervalHours", "运行间隔(小时)", 6, 1, 24).setDescription("多久跑一轮消费金；F 原版固定 6 小时"));
         return modelFields;
     }
 
@@ -230,6 +249,9 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("threeHoursPlay", "3小时公益", "3小时公益：投票、捐步、益起读、写回复、派对爱能"));
         units.add(new ExecUnit("wsyhPlay", "网商银行", "网商银行：福利日/福利金任务、数币签到任务、过期福利金抽奖"));
         units.add(new ExecUnit("dailyCashPlay", "天天赚现金", "天天赚现金：每日签到、累计满5元领取"));
+        units.add(new ExecUnit("luckCardPlay", "好运卡", "好运卡：查询任务状态"));
+        units.add(new ExecUnit("promoprodPlay", "实体红包任务", "实体红包任务：查询问卷红包任务状态"));
+        units.add(new ExecUnit("consumeGoldPlay", "消费金", "消费金：签到开箱、做任务、投币抽奖"));
         return units;
     }
 
@@ -320,6 +342,18 @@ public class MagicBox extends ModelTask {
             if (dailyCashPlay.getValue() && ExecContext.isSelected("dailyCashPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("天天赚现金");
                 new DailyCash(dailyCashCheckIn.getValue(), dailyCashReceiveCash.getValue()).run();
+            }
+            if (luckCardPlay.getValue() && ExecContext.isSelected("luckCardPlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("好运卡");
+                new LuckCard(luckCardInspect.getValue(), luckCardIntervalHours.getValue()).run();
+            }
+            if (promoprodPlay.getValue() && ExecContext.isSelected("promoprodPlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("实体红包任务");
+                new PromoprodRewards(promoprodInspect.getValue(), promoprodClaimCompleted.getValue(), promoprodIntervalHours.getValue()).run();
+            }
+            if (consumeGoldPlay.getValue() && ExecContext.isSelected("consumeGoldPlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("消费金");
+                new ConsumeGold(consumeGoldIntervalHours.getValue()).run();
             }
             if (expressPlay.getValue() && ExecContext.isSelected("expressPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("我的快递");
