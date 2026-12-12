@@ -117,8 +117,9 @@ public final class SportsAuth {
         String token = loadCachedToken(scope);
         return "授权[" + (StringUtil.isEmpty(token) ? "无可用token" : "已缓存token(剩余"
                 + Math.max(0L, (cachedExpireAt - System.currentTimeMillis()) / 60000L) + "分钟)")
-                + ", uid=" + scope
-                + (StringUtil.isEmpty(lastAliuid) ? "" : ", aliuid=" + lastAliuid)
+                + ", uid=***" + (scope.length() > 4 ? scope.substring(scope.length() - 4) : "")
+                + (StringUtil.isEmpty(lastAliuid) ? "" : ", aliuid=***"
+                        + (lastAliuid.length() > 4 ? lastAliuid.substring(lastAliuid.length() - 4) : ""))
                 + "]";
     }
 

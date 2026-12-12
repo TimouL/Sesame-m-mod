@@ -60,21 +60,18 @@ internal fun fieldOrigin(code: String): FieldOrigin? = when (code) {
     else -> null
 }
 
-/** 实心圆徽标：F 绿底白字，X 蓝底白字 */
+/** 来源底色：F 透明绿 / XR 透明蓝（2026-12-12 用户定：标题整块底色，不带圆标） */
+internal fun originBlockColor(origin: FieldOrigin): Color =
+    if (origin == FieldOrigin.F) Color(0xFF2E9E4F).copy(alpha = 0.16f)
+    else Color(0xFF2F6FDE).copy(alpha = 0.16f)
+
+/** 标题块底色（垫在标题文字后面，宽度由调用方按标题实测传入） */
 @Composable
-internal fun OriginBadge(origin: FieldOrigin, modifier: Modifier = Modifier) {
+internal fun OriginTitleBlock(origin: FieldOrigin, width: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
-            .size(16.dp)
-            .clip(CircleShape)
-            .background(if (origin == FieldOrigin.F) Color(0xFF2E9E4F) else Color(0xFF2F6FDE)),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = if (origin == FieldOrigin.F) "F" else "X",
-            color = Color.White,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold
-        )
-    }
+            .size(width = width, height = 26.dp)
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+            .background(originBlockColor(origin))
+    )
 }

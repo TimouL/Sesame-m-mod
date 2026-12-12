@@ -199,7 +199,8 @@ JSONObject recv = requestString("com.alipay.yebscenebff.needle.incomePlus.receiv
 if (recv == null) {
 break;
 }
-log("领取+" + coin.opt("amount") + "金泡泡");
+String coinAmount = coin.optString("amount", coin.optString("coinAmount", ""));
+log("领取" + (coinAmount.isEmpty() ? "" : "+" + coinAmount) + "金泡泡");
 }
 }
 } catch (Throwable t) {

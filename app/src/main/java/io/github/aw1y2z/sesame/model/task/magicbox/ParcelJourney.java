@@ -458,7 +458,7 @@ public class ParcelJourney {
             infoDirect++;
             attempted++;
             // 先直接发奖（可能之前已报名），发不出去再走 报名 + 发奖
-            if (trigger(appletId, "send")) {
+            if (trigger(appletId, "send", true)) {
                 done++;
                 infoBeans += rewardOf(task);
                 Log.magicBox("包裹游历📦[攒芝麻粒][" + title + "]#成功(补发)");
@@ -487,6 +487,10 @@ public class ParcelJourney {
     }
 
     private boolean trigger(String appletId, String stageCode) {
+        return trigger(appletId, stageCode, false);
+    }
+
+    private boolean trigger(String appletId, String stageCode, boolean quiet) {
         JSONObject payload = json("appletId", appletId, "retryFlag", "true", "stageCode", stageCode, "taskCenInfo", TASK_CEN_INFO);
         JSONObject response = rpc(RPC_TRIGGER, payload);
         if (response == null) {
@@ -501,11 +505,12 @@ public class ParcelJourney {
         if (subMsg.isEmpty()) {
             subMsg = response.optString("msg");
         }
-        String rawText = response.toString();
-        if (rawText.length() > 400) {
-            rawText = rawText.substring(0, 400);
+        if (!quiet) {
+            // 不打完整响应（里面带 userId）；错误信息里的 userId 也抹掉
+            String safeMsg = subMsg.replaceAll("userId=[0-9]+", "userId=***");
+            Log.magicBox("包裹游历📦[攒芝麻粒]" + appletId + " " + stageCode + " 失败:"
+                    + response.optString("errorCode") + " " + status + safeMsg);
         }
-        Log.magicBox("包裹游历📦[攒芝麻粒]" + appletId + " " + stageCode + " 失败:" + status + subMsg + " 响应=" + rawText);
         return false;
     }
 

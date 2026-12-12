@@ -853,11 +853,12 @@ fun FieldItem(
             val titleWidthDp = with(density) {
                 textMeasurer.measure(field.name ?: "", TextStyle(fontSize = 16.sp)).size.width.toDp()
             }
-            OriginBadge(
+            OriginTitleBlock(
                 origin,
+                width = titleWidthDp + 20.dp,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(top = 11.dp, start = 16.dp + titleWidthDp + 6.dp)
+                    .padding(top = 6.dp, start = 6.dp)
             )
         }
         if (disabled) {

@@ -514,20 +514,19 @@ private fun MagicBoxSubpageEntryRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = subpage.title,
-                    fontSize = 16.sp,
-                    color = MiuixTheme.colorScheme.onBackground
-                )
-                // 来源徽标：入口开关字段的来源（F 绿 / X 蓝）
-                subpage.switchCode?.let { code ->
-                    fieldOrigin(code)?.let { origin ->
-                        Spacer(Modifier.width(6.dp))
-                        OriginBadge(origin)
-                    }
-                }
-            }
+            // 来源块底色：入口开关字段的来源（F 透明绿 / XR 透明蓝），标题整块垫底色
+            val entryOrigin = subpage.switchCode?.let { fieldOrigin(it) }
+            Text(
+                text = subpage.title,
+                fontSize = 16.sp,
+                color = MiuixTheme.colorScheme.onBackground,
+                modifier = if (entryOrigin != null) {
+                    Modifier
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+                        .background(originBlockColor(entryOrigin))
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                } else Modifier
+            )
             Text(
                 text = subpage.summary,
                 fontSize = 13.sp,
