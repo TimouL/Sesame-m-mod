@@ -254,6 +254,28 @@ private val SESAME_CREDIT_BLOCKS: Map<String, String> = mapOf(
 // 同归一卡“其他”。块表只覆盖有标题的字段。金豆夺宝已删：上游 aw1y2z 农场
 // 代码里没有金豆，金豆跑在金豆分组（见 spec-0.1972）。合种 7 字段在二级页，
 // 不进表（二级页本身已带“合种设置”标题）。
+// 运动分块（2026-12-12 用户定）：同步步数/行走捐 4 项一张卡，健康岛全部配置一张卡
+private val SPORTS_BLOCKS: Map<String, String> = mapOf(
+    "syncStepCount" to "同步步数与行走捐",
+    "earliestSyncStepTime" to "同步步数与行走捐",
+    "latestExchangeTime" to "同步步数与行走捐",
+    "minExchangeCount" to "同步步数与行走捐",
+    "neverLand" to "悦动健康岛",
+    "QUERY_SIGN" to "悦动健康岛",
+    "QUERY_TASK_CENTER" to "悦动健康岛",
+    "QUERY_BUBBLE_TASK" to "悦动健康岛",
+    "WALK_GRID" to "悦动健康岛",
+    "WALK_GRID_MAX" to "悦动健康岛",
+    "WALK_GRID_LIMIT" to "悦动健康岛",
+    "MapListSwitch" to "悦动健康岛",
+    "awardspecialActivityReceive" to "悦动健康岛",
+    "neverlandExchangeEnable" to "悦动健康岛",
+    "neverlandExchangeIntervalHours" to "悦动健康岛",
+    "neverlandExchangePieces" to "悦动健康岛",
+    "neverlandExchangePrizeId" to "悦动健康岛",
+    "neverlandExchangeMaxPieces" to "悦动健康岛"
+)
+
 private val ORCHARD_BLOCKS: Map<String, String> = mapOf(
     "orchardAutoPlant" to "种树",
     "orchardAutoChangeSeed" to "种树",
@@ -605,6 +627,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 val blocksForGroup = when (group) {
                     ModelGroup.SESAME_CREDIT -> SESAME_CREDIT_BLOCKS
                     ModelGroup.ORCHARD -> ORCHARD_BLOCKS
+                    ModelGroup.SPORTS -> SPORTS_BLOCKS
                     else -> null
                 }
                 if (blocksForGroup != null) {
