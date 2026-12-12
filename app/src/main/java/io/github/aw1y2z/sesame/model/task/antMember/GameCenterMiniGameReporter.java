@@ -489,16 +489,13 @@ public class GameCenterMiniGameReporter {
     }
 
     /**
-     * dianwanshidai 提交包体（XR 提交 buildData）：事件体。
-     * EventFinishDate 为 DateUtil.formatDate() 无参形态 yyyy-MM-dd；OutBizNo 为 "SB_" + unix 秒。
+     * dianwanshidai 提交包体：{openid,action_code,channel}。
+     * 事件体{openId,eventId,...}实证被服务端回「参数不全」（2026-12-12 分身这关我很行）；
+     * 本形态同日农场织织乐经 MiniGameVendorReporter 上报成功 8 次，服务端认。
      */
     private static String dianwanshidaiSubmitBody(Spec spec, String openId) {
-        String date = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date());
-        String outBizNo = "SB_" + (System.currentTimeMillis() / 1000);
-        return "{\"openId\":\"" + openId + "\",\"eventId\":\"" + spec.action
-                + "\",\"EventFinishChannel\":\"" + channelOf(spec)
-                + "\",\"AlipayUserId\":\"\",\"EventFinishDate\":\"" + date
-                + "\",\"OutBizNo\":\"" + outBizNo + "\"}";
+        return "{\"openid\":\"" + openId + "\",\"action_code\":\"" + spec.action
+                + "\",\"channel\":\"" + channelOf(spec) + "\"}";
     }
 
     /** 响应 code 是否为 "0"（字符串 "0" 或数字 0 都认，valueByPath 的 optString 会统一转成 "0"）。 */
