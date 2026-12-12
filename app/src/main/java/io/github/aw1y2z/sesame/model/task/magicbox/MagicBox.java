@@ -114,6 +114,10 @@ public class MagicBox extends ModelTask {
     private BooleanModelField wsyhPlay;
     private BooleanModelField wsyhTaskPlay;
     private BooleanModelField wsyhLotteryPlay;
+    // 天天赚现金（2026-12-12 原样移植自 Sesame-F DailyCash）：入口总开关 + 每日签到/满5元领取两个内开关
+    private BooleanModelField dailyCashPlay;
+    private BooleanModelField dailyCashCheckIn;
+    private BooleanModelField dailyCashReceiveCash;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
     private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
@@ -201,6 +205,9 @@ public class MagicBox extends ModelTask {
         modelFields.addField(wsyhPlay = new BooleanModelField("wsyhPlay", "网商银行", false).setDescription("网商银行入口总开关：关掉后福利日/福利金任务、数币签到任务、抽奖都不跑"));
         modelFields.addField(wsyhTaskPlay = new BooleanModelField("wsyhTaskPlay", "网商银行任务", false).setDescription("福利日/福利金任务、数币签到、数币任务领福利金"));
         modelFields.addField(wsyhLotteryPlay = new BooleanModelField("wsyhLotteryPlay", "过期福利金抽奖", false).setDescription("今天到期的福利金每 300 抽一次奖，每天只跑一次"));
+        modelFields.addField(dailyCashPlay = new BooleanModelField("dailyCashPlay", "天天赚现金", false).setDescription("天天赚现金入口总开关：关掉后签到和满5元领取都不跑"));
+        modelFields.addField(dailyCashCheckIn = new BooleanModelField("dailyCashCheckIn", "每日签到", false).setDescription("搜索入口签到，用查询返回的场景码签"));
+        modelFields.addField(dailyCashReceiveCash = new BooleanModelField("dailyCashReceiveCash", "累计满5元领取(每日最多一次)", false).setDescription("累计满5元自动领取到账"));
         return modelFields;
     }
 
@@ -222,6 +229,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("stickerWorldPlay", "贴纸世界", "贴纸世界：领贴纸、积木合成、章节奖励、贴纸升级"));
         units.add(new ExecUnit("threeHoursPlay", "3小时公益", "3小时公益：投票、捐步、益起读、写回复、派对爱能"));
         units.add(new ExecUnit("wsyhPlay", "网商银行", "网商银行：福利日/福利金任务、数币签到任务、过期福利金抽奖"));
+        units.add(new ExecUnit("dailyCashPlay", "天天赚现金", "天天赚现金：每日签到、累计满5元领取"));
         return units;
     }
 
@@ -308,6 +316,10 @@ public class MagicBox extends ModelTask {
             if (wsyhPlay.getValue() && ExecContext.isSelected("wsyhPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("网商银行");
                 new LoanPromoWeb(wsyhTaskPlay.getValue(), wsyhLotteryPlay.getValue()).run();
+            }
+            if (dailyCashPlay.getValue() && ExecContext.isSelected("dailyCashPlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("天天赚现金");
+                new DailyCash(dailyCashCheckIn.getValue(), dailyCashReceiveCash.getValue()).run();
             }
             if (expressPlay.getValue() && ExecContext.isSelected("expressPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("我的快递");
