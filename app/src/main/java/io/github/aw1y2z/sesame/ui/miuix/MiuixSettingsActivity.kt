@@ -857,7 +857,7 @@ fun FieldItem(
                 origin,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(top = 14.dp, start = 16.dp + titleWidthDp + 6.dp)
+                    .padding(top = 11.dp, start = 16.dp + titleWidthDp + 6.dp)
             )
         }
         if (disabled) {
