@@ -19,6 +19,7 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
+import io.github.aw1y2z.sesame.data.modelFieldExt.StringModelField;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.data.task.TaskAward;
@@ -89,6 +90,11 @@ public class AntSports extends ModelTask {
 
     private BooleanModelField awardspecialActivityReceive;
 
+    // 健康岛红包碎片兑换（F HealthIslandRewards 原样移植，2026-12-12）
+    private BooleanModelField neverlandExchangePieces;
+    private StringModelField neverlandExchangePrizeId;
+    private IntegerModelField neverlandExchangeMaxPieces;
+
     //private SelectModelField neverLandOptions;
     private ChoiceModelField energyStrategy;
 
@@ -140,6 +146,9 @@ public class AntSports extends ModelTask {
         modelFields.addField(WALK_GRID_LIMIT = new IntegerModelField("WALK_GRID_LIMIT", "健康岛 | 使用能量泵剩余能量值(低于该值停止使用)", 10000).setDependsOn("neverLand"));
         modelFields.addField(MapListSwitch = new BooleanModelField("MapListSwitch", "健康岛 | 自动切岛", false).setDependsOn("neverLand"));
         modelFields.addField(awardspecialActivityReceive = new BooleanModelField("awardspecialActivityReceive", "健康岛 | 领取活动岛奖励", false).setDependsOn("neverLand"));
+        modelFields.addField(neverlandExchangePieces = new BooleanModelField("neverlandExchangePieces", "健康岛 | 兑换即将到期的碎片", false).setDependsOn("neverLand"));
+        modelFields.addField(neverlandExchangePrizeId = new StringModelField("neverlandExchangePrizeId", "健康岛 | 指定兑换礼品ID", "").setDependsOn("neverLand"));
+        modelFields.addField(neverlandExchangeMaxPieces = new IntegerModelField("neverlandExchangeMaxPieces", "健康岛 | 单次最多消耗碎片", 500, 1, 100000).setDependsOn("neverLand"));
         return modelFields;
     }
 
@@ -2512,8 +2521,98 @@ public class AntSports extends ModelTask {
             if (MapListSwitch.getValue()) {
                 queryMapListSwitch();
             }
+            // 红包碎片兑换（F 原样：只换即将到期碎片、指定礼品、每日一次）
+            if (neverlandExchangePieces.getValue()) {
+                exchangeExpiringPieces();
+            }
         } catch (Exception e) {
             Log.err(TAG, "run err:", e);
+        }
+    }
+
+    /**
+     * 健康岛红包碎片兑换：原样移植 Sesame-F HealthIslandRewards（2026-12-12）。
+     * 适配：IsolatedRewardTask.Run.query -> AntSportsRpcCall 直调解析；
+     * onceToday -> Status.hasFlagToday/flagToday，仅兑换成功后置位；
+     * 日志文案照 F 原文（前缀改健康岛红包碎片兑换）。
+     * 注：F 原逻辑兑换开关关或未填礼品ID时仍拉目录报条目数；此处入口已由
+     * neverlandExchangePieces 把关，未填 ID 时保留该日志便于用户看目录规模。
+     */
+    private void exchangeExpiringPieces() {
+        try {
+            JSONObject data = new JSONObject(AntSportsRpcCall.neverlandQueryExchangeModule()).optJSONObject("data");
+            JSONObject mediumModule = data == null ? null : data.optJSONObject("mediumModule");
+            JSONObject exchangePrizeModule = data == null ? null : data.optJSONObject("exchangePrizeModule");
+            if (mediumModule == null || exchangePrizeModule == null) {
+                Log.record("健康岛红包碎片兑换：未返回完整兑换信息");
+                return;
+            }
+            String expiringAmount = mediumModule.optString("expiringAmount", "");
+            if (!expiringAmount.matches("[0-9]{1,9}")) {
+                Log.record("健康岛红包碎片兑换：到期碎片数量格式不明确");
+                return;
+            }
+            long expiring = Long.parseLong(expiringAmount);
+            JSONArray exchangePrizes = exchangePrizeModule.optJSONArray("exchangePrizes");
+            if (exchangePrizes == null || exchangePrizes.length() > 100) {
+                Log.record("健康岛红包碎片兑换：兑换目录格式不明确");
+                return;
+            }
+            if (expiring == 0) {
+                Log.record("健康岛红包碎片兑换：没有即将到期的红包碎片");
+                return;
+            }
+            String prizeId = neverlandExchangePrizeId.getValue();
+            if (prizeId == null || prizeId.isEmpty()) {
+                Log.record("健康岛红包碎片兑换：有到期碎片，尚未选择礼品；目录条目=" + exchangePrizes.length());
+                return;
+            }
+            if (prizeId.length() > 128) {
+                return;
+            }
+            JSONObject target = null;
+            for (int i = 0; i < exchangePrizes.length(); i++) {
+                JSONObject item = exchangePrizes.optJSONObject(i);
+                if (item != null && prizeId.equals(item.optString("prizeId"))) {
+                    if (target != null) {
+                        Log.record("健康岛红包碎片兑换：礼品ID重复，停止本轮");
+                        return;
+                    }
+                    target = item;
+                }
+            }
+            if (target == null) {
+                Log.record("健康岛红包碎片兑换：指定礼品不在当前目录");
+                return;
+            }
+            String statusCode = target.optString("statusCode", "");
+            String consumeAmount = target.optString("consumeMediumAmount", "");
+            if (statusCode.isEmpty() || "POINT_NOT_ENOUGH".equals(statusCode) || !consumeAmount.matches("[0-9]{1,9}")) {
+                Log.record("健康岛红包碎片兑换：礼品数量或状态不满足兑换条件");
+                return;
+            }
+            long consume = Long.parseLong(consumeAmount);
+            if (consume <= 0 || consume > expiring || consume > neverlandExchangeMaxPieces.getValue()) {
+                Log.record("健康岛红包碎片兑换：兑换消耗超出到期碎片或配置上限");
+                return;
+            }
+            String campId = exchangePrizeModule.optString("campId", "");
+            if (campId.isEmpty() || campId.length() > 128) {
+                return;
+            }
+            if (Status.hasFlagToday("neverlandExchangePieces")) {
+                Log.record("健康岛红包碎片兑换：今日已兑换过，跳过");
+                return;
+            }
+            JSONObject result = new JSONObject(AntSportsRpcCall.neverlandDoMediumExchangePrize(prizeId, campId));
+            if (!result.optBoolean("success")) {
+                Log.record("健康岛红包碎片兑换：兑换接口未成功");
+                return;
+            }
+            Status.flagToday("neverlandExchangePieces");
+            Log.record("健康岛红包碎片兑换：兑换接口返回成功，请核对官方奖励记录");
+        } catch (Exception e) {
+            Log.err(TAG, "exchangeExpiringPieces err:", e);
         }
     }
 

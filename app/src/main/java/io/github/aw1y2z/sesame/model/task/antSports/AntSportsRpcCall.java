@@ -374,6 +374,17 @@ public class AntSportsRpcCall {
         return ApplicationHook.requestString("com.alipay.neverland.biz.rpc.pickBubbleTaskEnergy", arg);
     }
     
+    // 健康岛红包碎片兑换（F HealthIslandRewards 原样，2026-12-12）
+    public static String neverlandQueryExchangeModule() {
+        String arg = "[{\"assetType\":\"RED_PACKAGE_PIECE\",\"source\":\"jkddicon\"}]";
+        return ApplicationHook.requestString("com.alipay.neverland.biz.rpc.queryExchangeModule", arg);
+    }
+
+    public static String neverlandDoMediumExchangePrize(String prizeId, String campId) {
+        String arg = "[{\"assetType\":\"RED_PACKAGE_PIECE\",\"prizeId\":\"" + prizeId + "\",\"campId\":\"" + campId + "\",\"source\":\"jkddicon\"}]";
+        return ApplicationHook.requestString("com.alipay.neverland.biz.rpc.doMediumExchangePrize", arg);
+    }
+
     public static String queryBaseinfo() {
         String arg = "[{}]";
         return ApplicationHook.requestString("com.alipay.neverland.biz.rpc.queryBaseinfo", arg);
