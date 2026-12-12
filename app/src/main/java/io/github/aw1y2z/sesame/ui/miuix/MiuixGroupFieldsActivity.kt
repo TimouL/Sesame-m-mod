@@ -421,6 +421,12 @@ internal val MAGICBOX_SUBPAGES = listOf(
             "threeHoursAiApiKey" to "AI 配置",
             "threeHoursTtsUrl" to "TTS 配置"
         )
+    ),
+    MagicBoxSubpage(
+        "wsyh", "网商银行", "福利日 · 福利金 · 数币签到任务",
+        setOf("wsyhTaskPlay", "wsyhLotteryPlay"),
+        setOf("wsyhPlay"),
+        switchCode = "wsyhPlay"
     )
 )
 
