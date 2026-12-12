@@ -4382,36 +4382,46 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
 
     private static Session loginDianwanshidai(Meta meta, String appId, String action,
                                               Map<String, String> headers) throws Exception {
-        String authCode = AuthCodeHelper.getAuthCode(appId);
-        if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
-            return null;
+        // 2026-12-12 探针：这关我很行 auth_base 码被厂商判 code-invalid（同厂商
+        // 农场织织乐正常、XR 主号正常），auth_base 登录失败时换 auth_user 码重试一次，
+        // 日志标明哪种范围通，验证后按结果收敛。
+        String[] scopes = {"auth_base", "auth_user"};
+        for (int i = 0; i < scopes.length; i++) {
+            String authCode = AuthCodeHelper.getAuthCode(appId, scopes[i]);
+            if (authCode == null || authCode.isEmpty()) {
+                Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码(scope=" + scopes[i] + ")，跳过厂商上报");
+                continue;
+            }
+            // 登录体 XR [218]：{openid:"", code:<授权码>, query:{channel:""}}
+            JSONObject login = new JSONObject();
+            login.put("openid", "");
+            login.put("code", authCode);
+            JSONObject query = new JSONObject();
+            query.put("channel", "");
+            login.put("query", query);
+            Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
+            loginHeaders.put("content-type", "application/json; charset=utf-8");
+            loginHeaders.put("appid", appId);
+            // XR [217]：app-id 取 bgid（不是应用编号）；bgid 即 meta.companyId。
+            loginHeaders.put("app-id", meta.companyId);
+            loginHeaders.put("bgid", meta.companyId);
+            String loginResp = post(tableUrl(appId, "login", 0,
+                            "https://platformv2.dianwanshidai.com/api_v2/v1/user/login"),
+                    login.toString(), loginHeaders);
+            String openId = findString(loginResp, "openid", "open_id", "openId");
+            // 成功判定 XR [219]：响应 code 为 200 才取 data.openid
+            if (!openId.isEmpty() && isCode200(loginResp)) {
+                if (i > 0) {
+                    Log.i("游戏任务🎮[" + meta.name + "]#dianwanshidai 登录成功(scope=" + scopes[i] + " 探针命中)");
+                }
+                Session session = new Session();
+                session.openId = openId;
+                return session;
+            }
+            Log.i("游戏任务⏭️[" + meta.name + "]#dianwanshidai 未取到 openid(scope=" + scopes[i]
+                    + ")，响应=" + maskedBody(loginResp, false));
         }
-        // 登录体 XR [218]：{openid:"", code:<授权码>, query:{channel:""}}
-        JSONObject login = new JSONObject();
-        login.put("openid", "");
-        login.put("code", authCode);
-        JSONObject query = new JSONObject();
-        query.put("channel", "");
-        login.put("query", query);
-        Map<String, String> loginHeaders = new LinkedHashMap<>(headers);
-        loginHeaders.put("content-type", "application/json; charset=utf-8");
-        loginHeaders.put("appid", appId);
-        // XR [217]：app-id 取 bgid（不是应用编号）；bgid 即 meta.companyId。
-        loginHeaders.put("app-id", meta.companyId);
-        loginHeaders.put("bgid", meta.companyId);
-        String loginResp = post(tableUrl(appId, "login", 0,
-                        "https://platformv2.dianwanshidai.com/api_v2/v1/user/login"),
-                login.toString(), loginHeaders);
-        String openId = findString(loginResp, "openid", "open_id", "openId");
-        // 成功判定 XR [219]：响应 code 为 200 才取 data.openid
-        if (openId.isEmpty() || !isCode200(loginResp)) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#dianwanshidai 未取到 openid，响应=" + maskedBody(loginResp, false));
-            return null;
-        }
-        Session session = new Session();
-        session.openId = openId;
-        return session;
+        return null;
     }
 
     private static boolean submitDianwanshidai(Session session, Meta meta, String appId, String action,
