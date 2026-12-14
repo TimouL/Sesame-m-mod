@@ -7,6 +7,7 @@ import io.github.aw1y2z.sesame.entity.AlipayAntFarmDrawMachineTaskList;
 import io.github.aw1y2z.sesame.entity.AlipayAntKitchenTaskList;
 import io.github.aw1y2z.sesame.entity.GameCenterMallItem;
 import io.github.aw1y2z.sesame.model.task.antGame.GameTask;
+import io.github.aw1y2z.sesame.model.task.antGame.LinkTaskAlternative;
 import io.github.aw1y2z.sesame.util.idMap.AntFarmDoFarmTaskListMap;
 import io.github.aw1y2z.sesame.util.idMap.AntFarmDrawMachineTaskListMap;
 import io.github.aw1y2z.sesame.util.idMap.GameCenterMallItemMap;
@@ -168,6 +169,7 @@ public class AntFarm extends ModelTask {
     private BooleanModelField aiKitchenCook;                   // 小鸡大厨 | 自动做美食
     private IntegerModelField makeSnackReserveFood;
     private IntegerModelField earliestMakeSnackTime;
+    private BooleanModelField enableLinkGameTask;
     private BooleanModelField farmFoodFullCustomEnabled;
     private IntegerModelField farmFoodFullMargin;
     private BooleanModelField aiKitchenFinishTask;             // 小鸡大厨 | 自动完成任务
@@ -267,6 +269,7 @@ public class AntFarm extends ModelTask {
         modelFields.addField(sleepTime = new StringModelField("sleepTime", "小鸡睡觉 | 时间", "2001").setDependsOn("enableSleep"));
         modelFields.addField(sleepMinutes = new IntegerModelField("sleepMinutes", "小鸡睡觉 | 时长(分钟)", 10 * 59, 1, 10 * 60).setDependsOn("enableSleep"));
         modelFields.addField(recordFarmGame = new BooleanModelField("recordFarmGame", "小鸡乐园 | 游戏改分(星星球、登山赛、飞行赛、揍小鸡)", false));
+        modelFields.addField(enableLinkGameTask = new BooleanModelField("enableLinkGameTask", "小鸡乐园 | 三毛/跳转任务增强(GR)", true).setDescription("饲料任务里的游戏跳转任务走替代申报，默认开"));
         List<String> farmGameTimeList = new ArrayList<>();
         farmGameTimeList.add("2200-2400");
         modelFields.addField(farmGameTime = new ListModelField.ListJoinCommaToStringModelField("farmGameTime", "小鸡乐园 " + "| 游戏时间(范围)", farmGameTimeList).setDependsOn("recordFarmGame"));
@@ -1918,6 +1921,23 @@ public class AntFarm extends ModelTask {
                     continue;
                 }
                 if (taskStatus == TaskStatus.RECEIVED || taskStatus != Mode) {
+                    continue;
+                }
+                String targetUrl = jo.optString("targetUrl", jo.optString("taskJumpUrl", jo.optString("link", "")));
+                String bizKey = jo.optString("bizKey", jo.optString("taskId"));
+                boolean gameLike = bizKey.contains("GAME") || bizKey.toUpperCase().contains("HEART_DONAT")
+                        || (title + jo.optString("desc", "")).contains("玩游戏得")
+                        || (title + jo.optString("desc", "")).contains("去玩");
+                if (taskStatus == TaskStatus.TODO && gameLike && !targetUrl.isEmpty()
+                        && enableLinkGameTask != null && Boolean.TRUE.equals(enableLinkGameTask.getValue())
+                        && LinkTaskAlternative.handleGameTask(new LinkTaskAlternative.GameTask(
+                        "AntFarmDoFarmTaskList", title, jo.optString("desc", ""), targetUrl, taskStatus.name())
+                        .bizKey(bizKey)
+                        .rights(jo.optInt("rightsTimes"), jo.optInt("rightsTimesLimit"))
+                        .taskSceneCode(jo.optString("sceneCode", "ANTFARM"))
+                        .scene(jo.optString("sceneCode", "ANTFARM"), "ANTFARM"))) {
+                    receiveFarmTaskAward(jo);
+                    TimeUtil.sleep(1000);
                     continue;
                 }
                 if (taskStatus == TaskStatus.TODO && !doFarmTask(jo)) {

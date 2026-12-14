@@ -142,6 +142,9 @@ public class Status {
     public static synchronized void incrCountToday(String tag) { setIntFlagToday(tag, getIntFlagToday(tag) + 1); }
     public static synchronized void setCountToday(String tag, int value) { setIntFlagToday(tag, value); }
 
+    public static synchronized int getGameTaskSubmitCountToday(String key) { return getIntFlagToday("gameTaskSubmit::" + key); }
+    public static synchronized void incrGameTaskSubmitToday(String key) { setIntFlagToday("gameTaskSubmit::" + key, getGameTaskSubmitCountToday(key) + 1); }
+
     // 清除单个指定Flag
     public static synchronized void clearFlag(String tag) {
         if (INSTANCE.flagLogList.contains(tag)) {

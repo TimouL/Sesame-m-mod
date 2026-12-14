@@ -5,6 +5,8 @@ import java.util.List;
 
 public class CustomOption extends IdAndName {
 
+    public String icon;
+
     public CustomOption(String i, String n) {
         id = i;
         name = n;

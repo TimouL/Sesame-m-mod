@@ -1225,4 +1225,12 @@ public class FileUtil {
         }
         return file.delete();
     }
+
+    public static File getMiniGameTaskListMapFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "miniGameTaskListMap.json");
+    }
+
+    public static File getMiniGameTaskIconMapFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "miniGameTaskIconMap.json");
+    }
 }

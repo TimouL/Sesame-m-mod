@@ -61,6 +61,10 @@ public class BaseModel extends Model {
     private static final IntegerModelField.MultiplyIntegerModelField waitWhenException = new IntegerModelField.MultiplyIntegerModelField("waitWhenException", "异常等待时间(分钟)", 60, 0, 24 * 60, 60_000);
     @Getter
     public static final IntegerModelField backupConfigDays = new IntegerModelField("backupConfigDays", "按天和修改备份配置保存数(滚动覆盖)", 5);
+    @Getter
+    private static final IntegerModelField maxGameTaskSubmitPerDay = new IntegerModelField("maxGameTaskSubmitPerDay", "游戏/跳转任务每日执行次数", 1).setDescription("每个游戏/跳转任务每天最多执行次数");
+    @Getter
+    private static final SelectModelField miniGameTaskBlackList = new SelectModelField("miniGameTaskBlackList", "游戏/跳转任务不执行黑名单", new LinkedHashSet<>(), MiniGameTaskListMap::getOptions, "选择不执行的游戏/跳转任务").setDescription("勾选的游戏/跳转任务不执行");
     /**
      * 0.1938：不支持的任务清单入口（只读页，不存值）。总数由分组字段页实时读文件算，
      * 渲染见 MiuixGroupFieldsActivity.GroupFieldRow 的 UNSUPPORTED_TASKS 分支。
@@ -189,6 +193,8 @@ public class BaseModel extends Model {
         // 字段早已声明并被 AntForestV2 / OldRpcBridge 读取，但漏了注册，导致界面无法修改、恒为默认 60 分钟
         modelFields.addField(waitWhenException);
         modelFields.addField(backupConfigDays);
+        modelFields.addField(maxGameTaskSubmitPerDay);
+        modelFields.addField(miniGameTaskBlackList);
         // 0.1938：不支持的任务清单入口（只读页；不存值，不参与配置回写）。
         modelFields.addField(unsupportedTasks);
         modelFields.addField(rpcRequestList);
@@ -202,6 +208,15 @@ public class BaseModel extends Model {
         return modelFields;
     }
     
+    public static IntegerModelField getMaxGameTaskSubmitPerDay() { return maxGameTaskSubmitPerDay; }
+
+    public static boolean isMiniGameTaskDisallowed(String taskTitle, String desc, String listTitle) {
+        java.util.Set<String> value = miniGameTaskBlackList.getValue();
+        if (value == null) return false;
+        return value.contains(MiniGameTaskListMap.key(MiniGameTaskListMap.name(taskTitle, desc), listTitle))
+                || value.contains(MiniGameTaskListMap.key(taskTitle, listTitle));
+    }
+
     public static void initData() {
         new Thread(() -> {
             try {
