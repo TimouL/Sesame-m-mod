@@ -98,6 +98,9 @@ public class Status {
      * 金豆，已领取奖励的任务ID
      */
     private final Set<String> goldenBeansTaskReceivedSet = new HashSet<>();
+
+    /** 装修商城兑换上次运行的年-周（XR TaskRecord.hasWeek('decoration')，跨天保留） */
+    private String decorationWeek = "";
     
     public static synchronized Boolean hasFlagToday(String tag) {
         // 读也要先对齐归属，否则会拿「别的账号/空的状态」判断
@@ -822,6 +825,23 @@ public class Status {
             Log.printStackTrace(TAG, e);
         }
     }
+
+    /** 装修商城兑换本周是否已跑（XR hasWeek('decoration')） */
+    public static synchronized boolean hasDecorationThisWeek() {
+        ensureLoadedForCurrentUid();
+        return currentWeekKey().equals(INSTANCE.decorationWeek);
+    }
+
+    public static synchronized void markDecorationThisWeek() {
+        ensureLoadedForCurrentUid();
+        INSTANCE.decorationWeek = currentWeekKey();
+        save();
+    }
+
+    private static String currentWeekKey() {
+        Calendar calendar = Calendar.getInstance();
+        return calendar.get(Calendar.YEAR) + "-" + TimeUtil.getWeekNumber(new Date());
+    }
     
     public static synchronized void save() {
         save(Calendar.getInstance());
@@ -907,7 +927,10 @@ public class Status {
     
     public static synchronized Boolean updateDay(Calendar nowCalendar) {
         if (TimeUtil.isLessThanSecondOfDays(INSTANCE.saveTime, nowCalendar.getTimeInMillis())) {
+            // 周标记跨天保留：每日重置只清当日状态（切号走 unload/load 不保值，防串号）
+            String decorationWeek = INSTANCE.decorationWeek;
             Status.unload();
+            INSTANCE.decorationWeek = decorationWeek;
             // 跨天：解禁超期的"自动拉黑"任务，给它们一次重试机会
             MessageUtil.sweepExpiredBlackList();
             // 跨天：释放原先预置拉黑的技术性不可自动化项，交给自动拉黑机制判定

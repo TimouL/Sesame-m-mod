@@ -4520,6 +4520,9 @@ public class AntFarm extends ModelTask {
                 }
             }
 
+            // 串门扭蛋（XR AntFamily：无独立开关，家庭一跑有就领，只记更新记录）
+            receiveFamilyVisitAwards(joenterFamily);
+
             // 家庭签到
             if (familySignTips && familyOptions.getValue().contains("familySign")) {
                 familySign();
@@ -4571,9 +4574,161 @@ public class AntFarm extends ModelTask {
             if (familyOptions.getValue().contains("shareToFriends")) {
                 familyShareToFriends(ownerGroupId, familyUserIds, notInviteList);
             }
+
+            // 装修商城兑换（XR FAMILY+12 开关对应 familyDecoration 选项，每周一次）
+            if (familyOptions.getValue().contains("familyDecoration")) {
+                String decorationCoinActivityId = joenterFamily.optString("decorationCoinActivityId");
+                if (!StringUtil.isEmpty(decorationCoinActivityId) && !Status.hasDecorationThisWeek()) {
+                    fitmentBoughtCategories = 0;
+                    fitmentExchange(decorationCoinActivityId, "", 0, false);
+                    Status.markDecorationThisWeek();
+                }
+            }
         } catch (Throwable t) {
             Log.err(TAG, "family err:", t);
         }
+    }
+
+    /** 串门扭蛋：遍历 familyDrawInfo.visitFamilyAnimalList 无条件领取（XR B bc1304-1467） */
+    private void receiveFamilyVisitAwards(JSONObject joenterFamily) {
+        try {
+            JSONObject familyDrawInfo = joenterFamily.optJSONObject("familyDrawInfo");
+            JSONArray visitList = familyDrawInfo == null ? null : familyDrawInfo.optJSONArray("visitFamilyAnimalList");
+            if (visitList == null) {
+                return;
+            }
+            for (int i = 0; i < visitList.length(); i++) {
+                JSONObject item = visitList.optJSONObject(i);
+                if (item == null) {
+                    continue;
+                }
+                AntFarmRpcCall.receiveFamilyVisitAward(item.optString("friendUserId"), item.optString("uniqueId"));
+                Log.farm("亲密家庭🏠领取好友[" + item.optString("friendUserNickName") + "]扭蛋");
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "receiveFamilyVisitAwards err:", t);
+        }
+    }
+
+    // 装修商城（XR E/H）：余额 F 与买到过的分类数 G 为跨分类全局
+    private double fitmentBalance;
+    private int fitmentBoughtCategories;
+
+    private void fitmentExchange(String activityId, String labelType, int startIndex, boolean bought) {
+        try {
+            String response = AntFarmRpcCall.fitmentItemList(activityId, labelType, startIndex);
+            if (StringUtil.isEmpty(response)) {
+                return;
+            }
+            JSONObject jo = new JSONObject(response);
+            if (!isFitmentSuccess(jo)) {
+                return;
+            }
+            JSONArray items = jo.optJSONArray("itemInfoVOList");
+            if (items == null) {
+                items = new JSONArray();
+            }
+            JSONObject mallAccount = jo.optJSONObject("mallAccountInfoVO");
+            JSONObject holdingCount = mallAccount == null ? null : mallAccount.optJSONObject("holdingCount");
+            fitmentBalance = holdingCount == null ? 0 : holdingCount.optDouble("amount", 0);
+            if (fitmentBalance <= 0) {
+                return;
+            }
+            boolean allCompleted = true;
+            for (int i = 0; i < items.length(); i++) {
+                JSONObject item = items.optJSONObject(i);
+                if (item == null || "REACH_LIMIT".equals(item.optString("itemStatus"))) {
+                    continue;
+                }
+                JSONArray skuList = item.optJSONArray("skuModelList");
+                if (skuList == null) {
+                    continue;
+                }
+                boolean itemBought = false;
+                boolean completed = true;
+                for (int j = 0; j < skuList.length(); j++) {
+                    JSONObject sku = skuList.optJSONObject(j);
+                    if (sku == null || "REACH_LIMIT".equals(sku.optString("skuRuleResult"))) {
+                        continue;
+                    }
+                    JSONObject price = sku.optJSONObject("price");
+                    double amount = price == null ? 0 : price.optDouble("amount", 0);
+                    boolean ok = false;
+                    if (fitmentBalance >= amount) {
+                        String result = AntFarmRpcCall.fitmentExchangeBenefit(activityId, sku.optString("spuId"), sku.optString("skuId"));
+                        if (!StringUtil.isEmpty(result) && isFitmentSuccess(new JSONObject(result))) {
+                            ok = true;
+                        }
+                    }
+                    if (!ok) {
+                        completed = false;
+                        break;
+                    }
+                    fitmentBalance -= amount;
+                    itemBought = true;
+                    Log.farm("亲密家庭🏠装修商城购买[" + sku.optString("skuName") + "]剩" + formatFitmentAmount(fitmentBalance) + "装修金");
+                }
+                bought = bought || itemBought;
+                if (!completed) {
+                    allCompleted = false;
+                }
+            }
+            if (allCompleted) {
+                return;
+            }
+            // XR sleep(executeIntervalInt)，已证实 2000ms（spec-0.1906）
+            TimeUtil.sleep(2000);
+            if (jo.optBoolean("hasMore")) {
+                fitmentExchange(activityId, labelType, startIndex + 10, bought);
+                return;
+            }
+            if (bought) {
+                fitmentBoughtCategories++;
+            }
+            if (fitmentBoughtCategories >= 3) {
+                return;
+            }
+            String currentLabel = StringUtil.isEmpty(labelType) ? jo.optString("itemLabelType") : labelType;
+            fitmentNextCategory(activityId, jo.optJSONArray("labelTypeList"), currentLabel);
+        } catch (Throwable t) {
+            Log.err(TAG, "fitmentExchange err:", t);
+        }
+    }
+
+    /** XR H：切到 labelTypeList 的下一个分类（bought 重置） */
+    private void fitmentNextCategory(String activityId, JSONArray labelTypeList, String currentLabel) {
+        if (labelTypeList == null || labelTypeList.length() == 0) {
+            return;
+        }
+        int index = -1;
+        for (int i = 0; i < labelTypeList.length(); i++) {
+            JSONObject label = labelTypeList.optJSONObject(i);
+            if (label != null && label.optString("labelId").equals(currentLabel)) {
+                index = i;
+                break;
+            }
+        }
+        if (index < 0 || index == labelTypeList.length() - 1) {
+            return;
+        }
+        JSONObject next = labelTypeList.optJSONObject(index + 1);
+        if (next == null) {
+            return;
+        }
+        Log.farm("亲密家庭🏠装修商城切换分类[" + next.optString("labelName") + "]");
+        fitmentExchange(activityId, next.optString("labelId"), 0, false);
+    }
+
+    /** antiep/commonweal 回包成功口径（同抽抽乐 IPexchangeBenefit 的 success/code 判断，XR 宿主回包为空即失败） */
+    private static boolean isFitmentSuccess(JSONObject jo) {
+        return jo.optBoolean("success", false)
+                || "100000000".equals(jo.optString("code"))
+                || "SUCCESS".equals(jo.optString("resultCode"))
+                || "SUCCESS".equals(jo.optString("memo"));
+    }
+
+    private static String formatFitmentAmount(double amount) {
+        return amount == Math.floor(amount) ? String.valueOf((long) amount) : String.valueOf(amount);
     }
 
     /**

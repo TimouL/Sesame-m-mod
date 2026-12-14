@@ -573,6 +573,25 @@ public class AntFarmRpcCall {
         return ApplicationHook.requestString("com.alipay.antfarm.receiveFamilyAward", args);
     }
 
+    /** 串门扭蛋（XR AntFamily B：无开关，friendUserId+uniqueId+z） */
+    public static String receiveFamilyVisitAward(String friendUserId, String uniqueId) {
+        String args = "[{\"friendUserId\":\"" + StringUtil.escapeJson(friendUserId) + "\",\"uniqueId\":\"" + StringUtil.escapeJson(uniqueId) + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"ANTFARM\"}]";
+        return ApplicationHook.requestString("com.alipay.antfarm.receiveFamilyVisitAward", args);
+    }
+
+    /** 装修商城商品列表（XR E：x("ANTFARM_FITMENT_MALL") 外框，勿与抽抽乐混） */
+    public static String fitmentItemList(String activityId, String labelType, int startIndex) {
+        String args = "[{\"activityId\":\"" + StringUtil.escapeJson(activityId) + "\",\"pageSize\":10,\"startIndex\":" + startIndex + ",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM_FITMENT_MALL\",\"source\":\"ANTFARM\",\"labelType\":\"" + StringUtil.escapeJson(labelType) + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antiep.itemList", args);
+    }
+
+    /** 装修商城兑换（XR E：requestId=Date.now()+"_"+RandomUtil.getRandom(17)） */
+    public static String fitmentExchangeBenefit(String activityId, String spuId, String skuId) {
+        String requestId = System.currentTimeMillis() + "_" + RandomUtil.getRandom(17);
+        String args = "[{\"context\":{\"activityId\":\"" + StringUtil.escapeJson(activityId) + "\"},\"spuId\":\"" + StringUtil.escapeJson(spuId) + "\",\"skuId\":\"" + StringUtil.escapeJson(skuId) + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM_FITMENT_MALL\",\"source\":\"ANTFARM\",\"requestId\":\"" + requestId + "\"}]";
+        return ApplicationHook.requestString("com.alipay.antcommonweal.exchange.h5.exchangeBenefit", args);
+    }
+
     public static String familySleep(String groupId) {
         String args = "[{\"groupId\":\"" + groupId + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\"," + "\"source\":\"H5\",\"spaceType\":\"ChickFamily\"}]";
         return ApplicationHook.requestString("com.alipay.antfarm.sleep", args);
