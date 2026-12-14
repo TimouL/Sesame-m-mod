@@ -499,6 +499,12 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf(),
         setOf("omegakoiTownPlay"),
         switchCode = "omegakoiTownPlay"
+    ),
+    MagicBoxSubpage(
+        "antbookread", "读书听书", "同步阅读 · 阅读任务 · 开宝箱",
+        setOf("readBook"),
+        setOf("antBookReadPlay"),
+        switchCode = "antBookReadPlay"
     )
 )
 

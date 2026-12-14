@@ -138,6 +138,8 @@ public class MagicBox extends ModelTask {
     private BooleanModelField youthPrivilegeCheckIn;
     // 小镇/读书听书/理财稳当当（2026-12-14 从 Lovesky 原样移植）：入口总闸新增，原开关保留
     private BooleanModelField omegakoiTownPlay;
+    private BooleanModelField antBookReadPlay;
+    private BooleanModelField readBook;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
     private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
@@ -249,6 +251,8 @@ public class MagicBox extends ModelTask {
         modelFields.addField(youthPrivilegeIntervalHours = new IntegerModelField("youthPrivilegeIntervalHours", "查询间隔(小时)", 6, 1, 24).setDescription("多久查一次青春特权签到状态"));
         modelFields.addField(youthPrivilegeCheckIn = new BooleanModelField("youthPrivilegeCheckIn", "领取签到奖励", false).setDescription("可签到时领取签到奖励，每天最多一次"));
         modelFields.addField(omegakoiTownPlay = new BooleanModelField("omegakoiTownPlay", "小镇", false).setDescription("小镇入口总开关：领任务奖励、每日签到、房屋产金满500收金，6小时跑一次"));
+        modelFields.addField(antBookReadPlay = new BooleanModelField("antBookReadPlay", "读书听书", false).setDescription("读书听书入口总开关：关掉后自动任务不跑"));
+        modelFields.addField(readBook = new BooleanModelField("readBook", "读书听书 | 自动任务", false).setDescription("8点后自动同步阅读进度、做阅读任务、开宝箱，6小时跑一次"));
         return modelFields;
     }
 
@@ -278,6 +282,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("animalGuessPlay", "动物竞猜", "动物竞猜：动态登录、自动签到、查竞猜局"));
         units.add(new ExecUnit("youthPrivilegePlay", "青春特权签到", "青春特权：学生签到领奖励"));
         units.add(new ExecUnit("omegakoiTownPlay", "小镇", "小镇：领任务奖励、签到、房屋收金"));
+        units.add(new ExecUnit("antBookReadPlay", "读书听书", "读书听书：同步阅读、阅读任务、开宝箱"));
         return units;
     }
 
@@ -396,6 +401,10 @@ public class MagicBox extends ModelTask {
             if (omegakoiTownPlay.getValue() && ExecContext.isSelected("omegakoiTownPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("小镇");
                 new OmegakoiTown().run();
+            }
+            if (antBookReadPlay.getValue() && ExecContext.isSelected("antBookReadPlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("读书听书");
+                new AntBookRead(readBook.getValue()).run();
             }
             if (expressPlay.getValue() && ExecContext.isSelected("expressPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("我的快递");
