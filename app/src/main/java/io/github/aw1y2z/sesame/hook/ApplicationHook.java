@@ -1653,6 +1653,20 @@ public class ApplicationHook extends XposedModule {
         rpcBridge = bridge;
     }
 
+    /**
+     * 手动拉库按需补 RPC 桥：总开关关时 runInit 在装桥前就返回，桥为 null，
+     * 拉库第一条 RPC 就 NPE。只装桥不跑任务循环，不改变总开关语义。
+     */
+    private synchronized void ensureRpcBridgeForManualRefresh() {
+        if (rpcBridge != null) {
+            return;
+        }
+        rpcBridge = AppConfig.INSTANCE.getNewRpc() ? new NewRpcBridge() : new OldRpcBridge();
+        rpcBridge.load();
+        rpcVersion = rpcBridge.getVersion();
+        Log.record("手动拉库补初始化 RPC 桥");
+    }
+
     public static String requestString(RpcEntity rpcEntity) {
         return rpcBridge.requestString(rpcEntity, 3, -1);
     }
@@ -1849,6 +1863,7 @@ public class ApplicationHook extends XposedModule {
                 // 权益列表刷新图标手动拉库：独立 op、独立频控，不被 execute 的 60 秒窗口挤掉；
                 // 只拉库不兑换（AntMember.run 认 memberBenefitRefresh 单元后直接返回）
                 if (StringUtil.isEmpty(userId) || Objects.equals(UserIdMap.getCurrentUid(), userId)) {
+                    hook.ensureRpcBridgeForManualRefresh();
                     io.github.aw1y2z.sesame.data.task.ExecContext.set(
                             new java.util.HashSet<>(java.util.Collections.singletonList("memberBenefitRefresh")), true);
                     hook.executeGroup(io.github.aw1y2z.sesame.data.ModelGroup.MEMBER.getCode(), true);

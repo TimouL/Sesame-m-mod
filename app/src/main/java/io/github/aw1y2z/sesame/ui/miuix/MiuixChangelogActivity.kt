@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.2079" to listOf(
+        "权益列表手动拉库补 RPC 桥初始化：总开关关时桥未装，拉库第一条请求就失败；现在点刷新先补装桥再拉库，只拉库不兑换、不开任务循环"
+    ),
     "0.2078" to listOf(
         "权益列表手动拉库不再被总开关挡：总开关（启用模块）关着点刷新也只拉库不兑换，也不停正在跑的其他任务。更新后需重启支付宝进程加载新版，否则旧进程不认刷新请求会报受控通道拒绝"
     ),
