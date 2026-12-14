@@ -63,7 +63,9 @@ internal val XR_ORIGIN_FIELD_CODES: Set<String> = setOf(
     "yebPlay", "yebExpGoldPlay", "yebFishPlay",
     "stickerWorldPlay",
     "threeHoursPlay", "threeHoursAiBaseUrl", "threeHoursAiModel", "threeHoursAiApiKey", "threeHoursTtsUrl",
-    "wsyhPlay", "wsyhTaskPlay", "wsyhLotteryPlay"
+    "wsyhPlay", "wsyhTaskPlay", "wsyhLotteryPlay",
+    // 购买家具（庄园家庭，XR 220012）
+    "buyFurniture"
 )
 
 internal val LOVESKY_ORIGIN_FIELD_CODES: Set<String> = setOf(

@@ -217,6 +217,7 @@ public class AntFarm extends ModelTask {
     private BooleanModelField family;
     private SelectModelField familyOptions;
     private SelectModelField notInviteList; // 新增：不邀请列表
+    private BooleanModelField buyFurniture; // XR 220012 购买家具
 
     @Override
     public ModelFields getFields() {
@@ -265,6 +266,8 @@ public class AntFarm extends ModelTask {
         modelFields.addField(family = new BooleanModelField("family", "亲密家庭 | 开启", false));
         modelFields.addField(familyOptions = new SelectModelField("familyOptions", "亲密家庭 | 选项", new LinkedHashSet<>(), CustomOption::getAntFarmFamilyOptions).setDependsOn("family"));
         modelFields.addField(notInviteList = new SelectModelField("notInviteList", "亲密家庭 | 不邀请列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("family"));
+        // XR 原配置（action 220012，庄园>家庭）：独立开关，标题/小字/默认开照 XR 原样
+        modelFields.addField(buyFurniture = new BooleanModelField("buyFurniture", "购买家具", true).setDependsOn("family").setDescription("自动购买装修家具，每周检查一次，直到没有装修金为止"));
         modelFields.addField(enableSleep = new BooleanModelField("enableSleep", "小鸡睡觉 | 允许睡觉", false));
         modelFields.addField(sleepTime = new StringModelField("sleepTime", "小鸡睡觉 | 时间", "2001").setDependsOn("enableSleep"));
         modelFields.addField(sleepMinutes = new IntegerModelField("sleepMinutes", "小鸡睡觉 | 时长(分钟)", 10 * 59, 1, 10 * 60).setDependsOn("enableSleep"));
@@ -4575,8 +4578,8 @@ public class AntFarm extends ModelTask {
                 familyShareToFriends(ownerGroupId, familyUserIds, notInviteList);
             }
 
-            // 装修商城兑换（XR FAMILY+12 开关对应 familyDecoration 选项，每周一次）
-            if (familyOptions.getValue().contains("familyDecoration")) {
+            // 购买家具（XR 220012 独立开关，每周一次）
+            if (buyFurniture.getValue()) {
                 String decorationCoinActivityId = joenterFamily.optString("decorationCoinActivityId");
                 if (!StringUtil.isEmpty(decorationCoinActivityId) && !Status.hasDecorationThisWeek()) {
                     fitmentBoughtCategories = 0;

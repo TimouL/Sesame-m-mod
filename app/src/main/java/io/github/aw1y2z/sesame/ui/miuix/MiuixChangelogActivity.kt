@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.2069" to listOf(
+        "购买家具按 XR 原配置界面改：从亲密家庭复选项移出，改为独立开关「购买家具」，小字说明与 XR 相同（自动购买装修家具，每周检查一次，直到没有装修金为止），默认开、亲密家庭开启后显示"
+    ),
     "0.2068" to listOf(
         "亲密家庭补串门扭蛋：按 XR 原样无独立开关，亲密家庭开启后家庭一跑、有串门扭蛋就自动领取",
         "亲密家庭选项新增装修商城兑换：按 XR 开关逻辑，勾选后每周用装修金自动兑换一次（逐分类购买，买到 3 个分类停）"
