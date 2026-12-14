@@ -532,18 +532,13 @@ private fun MagicBoxSubpageEntryRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            // 来源块底色：入口开关字段的来源（F 透明绿 / XR 透明蓝），标题整块垫底色
+            // 来源块底色：入口开关字段的来源（F 绿 / XR 蓝 / Lovesky 橙），标题整块垫底色，
+            // 文字在色块内纵向居中、换行时色块随行数变高（见 OriginTitleText）。
             val entryOrigin = subpage.switchCode?.let { fieldOrigin(it) }
-            Text(
+            OriginTitleText(
                 text = subpage.title,
-                fontSize = 16.sp,
-                color = MiuixTheme.colorScheme.onBackground,
-                modifier = if (entryOrigin != null) {
-                    Modifier
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-                        .background(originBlockColor(entryOrigin))
-                        .padding(horizontal = 10.dp, vertical = 3.dp)
-                } else Modifier
+                origin = entryOrigin,
+                color = MiuixTheme.colorScheme.onBackground
             )
             Text(
                 text = subpage.summary,
@@ -1027,6 +1022,8 @@ private fun GroupFieldRow(
                 val countSuffix = "（${selectedCount} 条）"
                 val selectSummary = if (field.description.isNullOrBlank()) countSuffix
                 else "${field.description}$countSuffix"
+                // SELECT 类不走 FieldItem，来源徽标在这里补（与字段行同一套居中口径）
+                Box(modifier = Modifier.fillMaxWidth()) {
                 ArrowPreference(
                     title = field.name ?: "",
                     summary = selectSummary,
@@ -1041,6 +1038,16 @@ private fun GroupFieldRow(
                         )
                     }
                 )
+                fieldOrigin(field.code)?.let { origin ->
+                    OriginTitleOverlay(
+                        origin = origin,
+                        title = field.name ?: "",
+                        hasSummary = true,
+                        endReserveDp = 16.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                }
             }
             "UNSUPPORTED_TASKS" -> {
                 // 0.1938：不支持的任务清单入口（只读页）。总数实时读文件 + 黑名单算，

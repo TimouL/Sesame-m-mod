@@ -2,22 +2,33 @@ package io.github.aw1y2z.sesame.ui.miuix
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 来源徽标（2026-12-12 用户定）：从 Sesame-F 移植的配置项后面加绿色实心圆白字 F，
- * 从 XR 移植的加蓝色实心圆白字 X，对来源的小小致敬。只标移植来的配置项，
- * mod 原有配置项不标；新移植时把字段码加进对应集合。
+ * 来源徽标（2026-12-12 用户定，12-14 补 Lovesky 橙）：标题整块带透明底色
+ * （F 绿 / XR 蓝 / Lovesky 橙），不带圆标，对来源的小小致敬。
+ * 只标移植来的配置项，mod 原有配置项不标；新移植时把字段码加进对应集合。
  */
 internal val F_ORIGIN_FIELD_CODES: Set<String> = setOf(
     // 体育游乐记（F + Lovesky 任务自动完成）
@@ -71,7 +82,7 @@ internal fun fieldOrigin(code: String): FieldOrigin? = when (code) {
     else -> null
 }
 
-/** 来源底色：F 透明绿 / XR 透明蓝（2026-12-12 用户定：标题整块底色，不带圆标） */
+/** 来源底色：F 透明绿 / XR 透明蓝 / Lovesky 透明橙（标题整块底色，不带圆标） */
 internal fun originBlockColor(origin: FieldOrigin): Color =
     when (origin) {
         FieldOrigin.F -> Color(0xFF2E9E4F).copy(alpha = 0.16f)
@@ -79,13 +90,111 @@ internal fun originBlockColor(origin: FieldOrigin): Color =
         FieldOrigin.LOVESKY -> Color(0xFFE07B24).copy(alpha = 0.16f)
     }
 
-/** 标题块底色（垫在标题文字后面，宽度由调用方按标题实测传入） */
+/*
+ * 色块与文字纵向居中（2026-12-14 用户指出：以往色块固定 26dp 高、顶偏移写死 6dp，
+ * 而 Miuix 行标题实际在 insideMargin 16dp 之下，色块整体偏上约 7dp，换行时更对不上）。
+ * 统一口径：色块上下各留 4dp、左右各留 10dp 包住文字本身，文字在色块内居中；
+ * 换行时色块高度随行数长，仍上下等距。
+ */
+internal val ORIGIN_TITLE_HORIZONTAL_PADDING: Dp = 10.dp
+internal val ORIGIN_TITLE_VERTICAL_PADDING: Dp = 4.dp
+
+/** Miuix BasicComponent 默认 insideMargin 四边 16dp、行最小高 56dp（库默认值）。 */
+private val PREFERENCE_INSIDE_MARGIN: Dp = 16.dp
+private val PREFERENCE_MIN_HEIGHT: Dp = 56.dp
+
+/**
+ * 自己渲染标题时用（魔盒入口行）：文字带底色，上下等距内边距保证纵向居中。
+ * 裁掉字体首尾额外行距（includeFontPadding=false + LineHeightStyle Trim.Both），
+ * 否则行盒比字形高且偏下，单行看着不居中、换行后首尾两行更明显。
+ */
 @Composable
-internal fun OriginTitleBlock(origin: FieldOrigin, width: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+internal fun OriginTitleText(
+    text: String,
+    origin: FieldOrigin?,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val titleStyle = MiuixTheme.textStyles.headline1.copy(
+        fontWeight = FontWeight.Medium,
+        lineHeight = 20.sp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.Both
+        )
+    )
+    if (origin == null) {
+        Text(text = text, style = titleStyle, color = color, modifier = modifier)
+        return
+    }
     Box(
         modifier = modifier
-            .size(width = width, height = 26.dp)
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
-            .background(originBlockColor(origin))
-    )
+            .clip(RoundedCornerShape(8.dp))
+            .background(originBlockColor(origin)),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Text(
+            text = text,
+            style = titleStyle,
+            color = color,
+            modifier = Modifier.padding(
+                horizontal = ORIGIN_TITLE_HORIZONTAL_PADDING,
+                vertical = ORIGIN_TITLE_VERTICAL_PADDING
+            )
+        )
+    }
+}
+
+/**
+ * 字段行用：Miuix Preference 只收标题字符串，没法给标题文字本身上底色，
+ * 只能在行上叠一块色块对准标题。按标题真实样式（headline1 17sp 中粗）
+ * 在可用宽度内实测（含换行行数与最长行宽），色块宽高 = 文字宽高 + 上下左右内边距，
+ * 顶边对齐「标题顶 - 4dp」，文字恰好落在色块正中；换行时色块随行数变高。
+ *
+ * @param hasSummary 行带摘要时标题顶就是 insideMargin 16dp；无摘要时行高被最小高
+ *   56dp 撑起、内容纵向居中，标题顶按 (56 - 标题高) / 2 算（不小于 16dp）。
+ * @param endReserveDp 行尾控件占宽（开关/箭头等），测换行宽度时扣掉，避免测得比实际宽。
+ */
+@Composable
+internal fun OriginTitleOverlay(
+    origin: FieldOrigin,
+    title: String,
+    hasSummary: Boolean,
+    endReserveDp: Dp,
+    modifier: Modifier = Modifier
+) {
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val titleStyle: TextStyle = MiuixTheme.textStyles.headline1.copy(fontWeight = FontWeight.Medium)
+    BoxWithConstraints(modifier = modifier) {
+        // 标题可用宽 = 行宽 - 左 insideMargin - 右 insideMargin - 行尾控件 - 标题与控件间距 8dp
+        val titleMaxWidth = (maxWidth - PREFERENCE_INSIDE_MARGIN * 2 - endReserveDp - 8.dp)
+            .coerceAtLeast(0.dp)
+        val layout = textMeasurer.measure(
+            text = title,
+            style = titleStyle,
+            constraints = Constraints(maxWidth = with(density) { titleMaxWidth.roundToPx() })
+        )
+        val textWidth = with(density) { layout.size.width.toDp() }
+        val textHeight = with(density) { layout.size.height.toDp() }
+        val titleTop = if (hasSummary) {
+            PREFERENCE_INSIDE_MARGIN
+        } else {
+            maxOf(PREFERENCE_INSIDE_MARGIN, (PREFERENCE_MIN_HEIGHT - textHeight) / 2)
+        }
+        Box(
+            modifier = Modifier
+                .offset(
+                    x = PREFERENCE_INSIDE_MARGIN - ORIGIN_TITLE_HORIZONTAL_PADDING,
+                    y = titleTop - ORIGIN_TITLE_VERTICAL_PADDING
+                )
+                .size(
+                    width = textWidth + ORIGIN_TITLE_HORIZONTAL_PADDING * 2,
+                    height = textHeight + ORIGIN_TITLE_VERTICAL_PADDING * 2
+                )
+                .clip(RoundedCornerShape(8.dp))
+                .background(originBlockColor(origin))
+        )
+    }
 }

@@ -62,10 +62,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -340,11 +337,22 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                     // 标题里已是「分组 | 字段名」，summary 再给模型名，两者合起来足以区分同名字段
                     CardColumn {
                         hits.forEach { hit ->
-                            ArrowPreference(
-                                title = hit.field.name ?: hit.field.code,
-                                summary = hit.modelName,
-                                onClick = { activity.openFieldHit(hit) }
-                            )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                ArrowPreference(
+                                    title = hit.field.name ?: hit.field.code,
+                                    summary = hit.modelName,
+                                    onClick = { activity.openFieldHit(hit) }
+                                )
+                                fieldOrigin(hit.field.code)?.let { origin ->
+                                    OriginTitleOverlay(
+                                        origin = origin,
+                                        title = hit.field.name ?: hit.field.code,
+                                        hasSummary = true,
+                                        endReserveDp = 16.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -845,20 +853,30 @@ fun FieldItem(
                 )
             }
         }
-        // 来源徽标（F 绿 / X 蓝）：标题同行、标题文字后面（2026-12-12 用户定）。
-        // 标题宽度用 TextMeasurer 按 16sp 实测，徽标紧跟标题尾巴；行内边距 16dp。
+        // 来源徽标（F 绿 / XR 蓝 / Lovesky 橙）：标题整块底色，与文字纵向居中
+        // （2026-12-14 修：旧版固定 26dp 高、顶偏移 6dp，色块偏上且换行对不上；
+        // 现在按标题真实样式实测宽高含换行，见 OriginTitleOverlay）。
         fieldOrigin(field.code)?.let { origin ->
-            val textMeasurer = rememberTextMeasurer()
-            val density = LocalDensity.current
-            val titleWidthDp = with(density) {
-                textMeasurer.measure(field.name ?: "", TextStyle(fontSize = 16.sp)).size.width.toDp()
+            // 行尾控件占宽：开关约 52dp（带跳转图标再加约 36dp），箭头约 16dp，
+            // 测标题换行宽度时扣掉，避免测得比实际可用宽、色块高度算少一行。
+            val endReserve = when {
+                field.type == "BOOLEAN" -> if (jumpUrl != null) 88.dp else 52.dp
+                else -> 16.dp
             }
-            OriginTitleBlock(
-                origin,
-                width = titleWidthDp + 20.dp,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(top = 6.dp, start = 6.dp)
+            // 有摘要时标题顶固定在 insideMargin 16dp；无摘要时行被最小高撑起居中。
+            val hasSummary = when (field.type) {
+                "BOOLEAN" -> !(summaryOverride ?: field.description).isNullOrBlank()
+                "EMPTY" -> false
+                "STRING", "TEXT", "READ_TEXT", "URL_TEXT" -> field.configValue.isNotBlank()
+                "LIST" -> true
+                else -> true
+            }
+            OriginTitleOverlay(
+                origin = origin,
+                title = field.name ?: "",
+                hasSummary = hasSummary,
+                endReserveDp = endReserve,
+                modifier = Modifier.fillMaxWidth()
             )
         }
         if (disabled) {
