@@ -4536,6 +4536,10 @@ public class AntFarm extends ModelTask {
             }
 
             // 道早安
+            if (familyOptions.getValue().contains("familyTaskAward")) {
+                familyTaskComplete();
+            }
+
             if (familyOptions.getValue().contains("deliverMsgSend")) {
                 deliverMsgSend(familyAnimalsExceptUser, familyUserIds);
             }
@@ -4569,6 +4573,114 @@ public class AntFarm extends ModelTask {
         } catch (Throwable t) {
             Log.err(TAG, "assignFamilyMember err:", t);
         }
+    }
+
+    private void familyTaskComplete() {
+        try {
+            JSONObject res = new JSONObject(AntFarmRpcCall.listFarmDrawTask("ANTFARM_FAMILY_TASK"));
+            if (!MessageUtil.checkMemo(TAG, res)) {
+                return;
+            }
+            JSONArray tasks = res.optJSONArray("farmTaskList");
+            if (tasks == null || tasks.length() == 0) {
+                tasks = res.optJSONArray("taskList");
+            }
+            if (tasks == null || tasks.length() == 0) {
+                tasks = res.optJSONArray("tasks");
+            }
+            if (tasks == null || tasks.length() == 0) {
+                return;
+            }
+            int done = 0;
+            for (int i = 0; i < tasks.length(); i++) {
+                JSONObject task = tasks.getJSONObject(i);
+                String status = task.optString("taskStatus");
+                String title = task.optString("title", task.optString("bizKey", ""));
+                String taskId = task.optString("taskId", "");
+                String bizKey = task.optString("bizKey", taskId);
+                try {
+                    if ("TODO".equals(status) && !StringUtil.isEmpty(bizKey)) {
+                        int rightsTimes = task.optInt("rightsTimes", 0);
+                        int rightsTimesLimit = task.optInt("rightsTimesLimit", 0);
+                        int times = familyTaskTimes(rightsTimes, rightsTimesLimit);
+                        int awardCount = task.optInt("awardCount", task.optInt("canReceiveAwardCount", 0));
+                        boolean allOk = true;
+                        for (int j = 0; j < times; j++) {
+                            boolean ok = false;
+                            for (int attempt = 0; attempt < 2; attempt++) {
+                                String resp = null;
+                                try {
+                                    resp = AntFarmRpcCall.doFamilyFarmTask(bizKey);
+                                } catch (Throwable ignored) {
+                                }
+                                if (resp != null) {
+                                    JSONObject jo = new JSONObject(resp);
+                                    if (MessageUtil.checkMemo(TAG, jo)) {
+                                        ok = true;
+                                        awardCount = jo.optInt("awardCount", awardCount);
+                                        Log.farm("家庭任务🏠完成[" + title + "](" + (j + 1) + "/" + times + ")");
+                                        break;
+                                    }
+                                    Log.record("家庭任务🏠完成失败[" + title + "] memo=" + jo.optString("memo"));
+                                } else {
+                                    Log.record("家庭任务🏠完成超时[" + title + "] attempt=" + (attempt + 1));
+                                }
+                                if (attempt == 0) {
+                                    TimeUtil.sleep(3000);
+                                }
+                            }
+                            if (!ok) {
+                                allOk = false;
+                                break;
+                            }
+                            if (j + 1 < times) {
+                                TimeUtil.sleep(3000);
+                            }
+                        }
+                        if (allOk && !StringUtil.isEmpty(taskId) && familyTaskAward(taskId, title, awardCount)) {
+                            done++;
+                        }
+                    } else if ("FINISHED".equals(status) && !StringUtil.isEmpty(taskId)) {
+                        if (familyTaskAward(taskId, title,
+                                task.optInt("awardCount", task.optInt("canReceiveAwardCount", 0)))) {
+                            done++;
+                        }
+                    }
+                } catch (Throwable t) {
+                    Log.printStackTrace("家庭任务🏠[" + title + "]异常:", t);
+                }
+                if (i + 1 < tasks.length()) {
+                    TimeUtil.sleep(1000);
+                }
+            }
+            if (done > 0) {
+                syncFamilyStatus(ownerGroupId);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "familyTaskComplete err:", t);
+        }
+    }
+
+    /** 多档任务还需完成的次数：至少 1 次，最多 10 次，避免服务端异常时死循环 */
+    private static int familyTaskTimes(int rightsTimes, int rightsTimesLimit) {
+        int times = rightsTimesLimit > rightsTimes ? rightsTimesLimit - rightsTimes : 1;
+        if (times < 1) {
+            return 1;
+        }
+        return Math.min(times, 10);
+    }
+
+    private boolean familyTaskAward(String taskId, String title, int awardCount) {
+        try {
+            JSONObject jo = new JSONObject(AntFarmRpcCall.familyReceiveFarmTaskAward(taskId));
+            if (MessageUtil.checkMemo(TAG, jo)) {
+                Log.farm("家庭任务🏠领取[" + title + "]" + (awardCount > 0 ? "#亲密值+" + awardCount : ""));
+                return true;
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "familyTaskAward err:", t);
+        }
+        return false;
     }
 
     private void familyEatTogether(String groupId, JSONArray EatTogetherUserIds) {
