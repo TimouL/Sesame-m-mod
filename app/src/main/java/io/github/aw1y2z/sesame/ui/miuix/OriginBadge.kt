@@ -55,18 +55,29 @@ internal val XR_ORIGIN_FIELD_CODES: Set<String> = setOf(
     "wsyhPlay", "wsyhTaskPlay", "wsyhLotteryPlay"
 )
 
-internal enum class FieldOrigin { F, XR }
+internal val LOVESKY_ORIGIN_FIELD_CODES: Set<String> = setOf(
+    // 翻倍卡路线 / 庄园编排（Lovesky）
+    "smartUseRobExpandCard", "robExpandCardPlanMode", "robExpandCardMaxRouteDays", "robExpandCardLimits",
+    "farmFoodFullCustomEnabled", "farmFoodFullMargin", "makeSnackReserveFood", "earliestMakeSnackTime",
+    "enableLinkGameTask", "maxGameTaskSubmitPerDay", "miniGameTaskBlackList"
+)
+
+internal enum class FieldOrigin { F, XR, LOVESKY }
 
 internal fun fieldOrigin(code: String): FieldOrigin? = when (code) {
     in F_ORIGIN_FIELD_CODES -> FieldOrigin.F
     in XR_ORIGIN_FIELD_CODES -> FieldOrigin.XR
+    in LOVESKY_ORIGIN_FIELD_CODES -> FieldOrigin.LOVESKY
     else -> null
 }
 
 /** 来源底色：F 透明绿 / XR 透明蓝（2026-12-12 用户定：标题整块底色，不带圆标） */
 internal fun originBlockColor(origin: FieldOrigin): Color =
-    if (origin == FieldOrigin.F) Color(0xFF2E9E4F).copy(alpha = 0.16f)
-    else Color(0xFF2F6FDE).copy(alpha = 0.16f)
+    when (origin) {
+        FieldOrigin.F -> Color(0xFF2E9E4F).copy(alpha = 0.16f)
+        FieldOrigin.XR -> Color(0xFF2F6FDE).copy(alpha = 0.16f)
+        FieldOrigin.LOVESKY -> Color(0xFFE07B24).copy(alpha = 0.16f)
+    }
 
 /** 标题块底色（垫在标题文字后面，宽度由调用方按标题实测传入） */
 @Composable
