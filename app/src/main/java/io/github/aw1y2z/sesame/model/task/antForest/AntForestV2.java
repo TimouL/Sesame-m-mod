@@ -255,10 +255,10 @@ public class AntForestV2 extends ModelTask {
         AntForestGame.addGameCenterFields(modelFields);
         modelFields.addField(CollectBombEnergyLimit = new IntegerModelField("CollectBombEnergyLimit", "单个炸弹能量大于该值收取", 0, 0, 100000));
         modelFields.addField(continuousUseCardOptions = new SelectAndCountModelField("continuousUseCardOptions", "连续兑换使用道具卡片", new LinkedHashMap<>(), CustomOption::getContinuousUseCardOptions, "请填写使用次数(每日,0不限)"));
-        modelFields.addField(smartUseRobExpandCard = new BooleanModelField("smartUseRobExpandCard", "翻倍卡 | 智能使用(Notatat新规则)", false).setDescription("开后翻倍卡按路线规划使用，旧连续逻辑的翻倍卡不再跑；关则照旧"));
-        modelFields.addField(robExpandCardPlanMode = new ChoiceModelField("robExpandCardPlanMode", "翻倍卡 | 使用方案", MultiplierCardPlanner.MODE_LONGEST, new String[]{"仅最后一张2倍", "每天2倍收尾", "最长时长"}).setDependsOn("smartUseRobExpandCard").setDescription("路线方案，默认最长时长"));
-        modelFields.addField(robExpandCardMaxRouteDays = new IntegerModelField("robExpandCardMaxRouteDays", "翻倍卡 | 路线最多天数(0不限)", 0, 0, 9999).setDependsOn("smartUseRobExpandCard").setDescription("0 表示不限天数"));
-        modelFields.addField(robExpandCardLimits = new SelectAndCountModelField("robExpandCardLimits", "翻倍卡 | 限制", defaultRobExpandCardLimits(), CustomOption::getRobExpandCardLimitOptions, "请填写每日使用次数(最大10)或天数上限", 0, 9999).setDependsOn("smartUseRobExpandCard").setDescription("每日次数与各倍率接替上限，未填用默认"));
+        modelFields.addField(smartUseRobExpandCard = new BooleanModelField("smartUseRobExpandCard", "翻倍卡 | 智能使用", false).setDescription("开：先把手里的翻倍卡排好顺序再用，尽量把翻倍时间拉长，旧的连续用卡不再用翻倍卡；关：照旧连续用卡"));
+        modelFields.addField(robExpandCardPlanMode = new ChoiceModelField("robExpandCardPlanMode", "翻倍卡 | 怎么排顺序", MultiplierCardPlanner.MODE_LONGEST, new String[]{"只在最后用一张2倍卡", "每天最后一张用2倍卡", "翻倍时间尽量拉到最长"}).setDependsOn("smartUseRobExpandCard").setDescription("默认选第三种：翻倍时间尽量拉到最长。第一种前面先用低倍卡垫、最后才上2倍；第二种每天收尾用2倍"));
+        modelFields.addField(robExpandCardMaxRouteDays = new IntegerModelField("robExpandCardMaxRouteDays", "翻倍卡 | 最多分几天用完(0不限)", 0, 0, 9999).setDependsOn("smartUseRobExpandCard").setDescription("整条路线最多分几天用，超出的卡先留着不用；填0就是不限制，想快点用完就填小一点"));
+        modelFields.addField(robExpandCardLimits = new SelectAndCountModelField("robExpandCardLimits", "翻倍卡 | 每天用几张和各倍率上限", defaultRobExpandCardLimits(), CustomOption::getRobExpandCardLimitOptions, "请填写张数或天数", 0, 9999).setDependsOn("smartUseRobExpandCard").setDescription("一般不用改，默认已填好：每天最多用10张；当前倍率剩太久时先不换下一张，2倍总时长最多88天"));
         modelFields.addField(autoUseShieldCard = new BooleanModelField("autoUseShieldCard", "自动续用保护罩", false));
         modelFields.addField(continuousUseShieldHour = new IntegerModelField("continuousUseShieldHour", "自动续用保护罩(小时)", 24, 1, 168).setDependsOn("autoUseShieldCard"));
         //modelFields.addField(doubleClickType = new ChoiceModelField("doubleClickType", "双击卡 | " + "自动使用", UsePropType.CLOSE, UsePropType.nickNames));

@@ -30,13 +30,13 @@ public class CustomOption extends IdAndName {
 
     public static List<CustomOption> getRobExpandCardLimitOptions() {
         List<CustomOption> list = new ArrayList<>();
-        list.add(new CustomOption("dailyLimit", "每日使用次数(最大10)"));
-        list.add(new CustomOption("rate11", "1.1倍接替前上限(天)"));
-        list.add(new CustomOption("rate12", "1.2倍接替前上限(天)"));
-        list.add(new CustomOption("rate13", "1.3倍接替前上限(天)"));
-        list.add(new CustomOption("rate15", "1.5倍接替前上限(天)"));
-        list.add(new CustomOption("doubleBefore", "2倍接替前上限(天)"));
-        list.add(new CustomOption("doubleEnd", "2倍终点(天)"));
+        list.add(new CustomOption("dailyLimit", "每天最多用几张(最大10)"));
+        list.add(new CustomOption("rate11", "1.1倍还剩多少天以内才换下一张"));
+        list.add(new CustomOption("rate12", "1.2倍还剩多少天以内才换下一张"));
+        list.add(new CustomOption("rate13", "1.3倍还剩多少天以内才换下一张"));
+        list.add(new CustomOption("rate15", "1.5倍还剩多少天以内才换下一张"));
+        list.add(new CustomOption("doubleBefore", "2倍还剩多少天以内才换下一张"));
+        list.add(new CustomOption("doubleEnd", "2倍总时长最多多少天"));
         return list;
     }
 
