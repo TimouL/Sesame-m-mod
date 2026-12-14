@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.2074" to listOf(
+        "魔盒新增好家无忧卡入口（按 Lovesky 原样移植，橙色来源徽标）：入口开关与原好家无忧卡开关都默认关、两开才跑；每日签到、做生活缴费任务，任务间隔防限流，含流量/话费/理财/保险等标题的任务自动跳过"
+    ),
     "0.2073" to listOf(
         "魔盒新增小镇、读书听书、理财稳当当签到三个入口（按 Lovesky 原样移植，橙色来源徽标）：入口开关默认关；读书听书原自动任务开关、理财稳当当原查询间隔与每日签到开关都原样保留在二级页，小镇原版无内开关"
     ),

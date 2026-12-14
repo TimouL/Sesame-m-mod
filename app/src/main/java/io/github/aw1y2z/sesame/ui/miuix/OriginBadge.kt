@@ -75,7 +75,9 @@ internal val LOVESKY_ORIGIN_FIELD_CODES: Set<String> = setOf(
     "enableLinkGameTask", "maxGameTaskSubmitPerDay", "miniGameTaskBlackList",
     // 小镇 / 读书听书 / 理财稳当当（Lovesky）
     "omegakoiTownPlay", "antBookReadPlay", "readBook",
-    "dayDaySavePlay", "dayDaySaveIntervalHours", "dayDaySaveCheckIn"
+    "dayDaySavePlay", "dayDaySaveIntervalHours", "dayDaySaveCheckIn",
+    // 好家无忧卡（Lovesky）
+    "haojiaWuyouPlay", "haojiaWuyou"
 )
 
 internal enum class FieldOrigin { F, XR, LOVESKY }

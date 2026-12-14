@@ -143,6 +143,9 @@ public class MagicBox extends ModelTask {
     private BooleanModelField dayDaySavePlay;
     private IntegerModelField dayDaySaveIntervalHours;
     private BooleanModelField dayDaySaveCheckIn;
+    // 好家无忧卡（2026-12-14 从 Lovesky 原样移植）：入口总闸新增，原开关 haojiaWuyou 保留
+    private BooleanModelField haojiaWuyouPlay;
+    private BooleanModelField haojiaWuyou;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
     private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
@@ -259,6 +262,8 @@ public class MagicBox extends ModelTask {
         modelFields.addField(dayDaySavePlay = new BooleanModelField("dayDaySavePlay", "理财稳当当签到", false).setDescription("理财稳当当入口总开关：关掉后不查询不签到"));
         modelFields.addField(dayDaySaveIntervalHours = new IntegerModelField("dayDaySaveIntervalHours", "查询间隔(小时)", 6, 1, 24).setDescription("多久查一次理财稳当当签到状态"));
         modelFields.addField(dayDaySaveCheckIn = new BooleanModelField("dayDaySaveCheckIn", "每日签到", false).setDescription("未签到时自动签到，每天最多尝试一次；关着只报未签到不签"));
+        modelFields.addField(haojiaWuyouPlay = new BooleanModelField("haojiaWuyouPlay", "好家无忧卡", false).setDescription("好家无忧卡入口总开关：关掉后签到和任务都不跑"));
+        modelFields.addField(haojiaWuyou = new BooleanModelField("haojiaWuyou", "好家无忧卡", false).setDescription("每日签到、做生活缴费任务；含流量/话费/理财/保险等标题的任务自动跳过"));
         return modelFields;
     }
 
@@ -290,6 +295,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("omegakoiTownPlay", "小镇", "小镇：领任务奖励、签到、房屋收金"));
         units.add(new ExecUnit("antBookReadPlay", "读书听书", "读书听书：同步阅读、阅读任务、开宝箱"));
         units.add(new ExecUnit("dayDaySavePlay", "理财稳当当签到", "理财稳当当：查签到状态、每日签到"));
+        units.add(new ExecUnit("haojiaWuyouPlay", "好家无忧卡", "好家无忧卡：每日签到、做生活缴费任务"));
         return units;
     }
 
@@ -416,6 +422,13 @@ public class MagicBox extends ModelTask {
             if (dayDaySavePlay.getValue() && ExecContext.isSelected("dayDaySavePlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("理财稳当当");
                 new DayDaySave(dayDaySaveCheckIn.getValue(), dayDaySaveIntervalHours.getValue()).run();
+            }
+            if (haojiaWuyouPlay.getValue() && ExecContext.isSelected("haojiaWuyouPlay")) {
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("好家无忧卡");
+                // 入口总开关只管入口是否跑，原开关管具体做不做：两处都开才跑
+                if (haojiaWuyou.getValue()) {
+                    new HaoJia().run();
+                }
             }
             if (expressPlay.getValue() && ExecContext.isSelected("expressPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("我的快递");
