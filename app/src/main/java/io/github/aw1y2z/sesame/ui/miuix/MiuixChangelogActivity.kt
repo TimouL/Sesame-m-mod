@@ -80,7 +80,7 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
-    "0.2072" to listOf(
+    "0.2073" to listOf(
         "魔盒新增小镇、读书听书、理财稳当当签到三个入口（按 Lovesky 原样移植，橙色来源徽标）：入口开关默认关；读书听书原自动任务开关、理财稳当当原查询间隔与每日签到开关都原样保留在二级页，小镇原版无内开关"
     ),
     "0.2069" to listOf(

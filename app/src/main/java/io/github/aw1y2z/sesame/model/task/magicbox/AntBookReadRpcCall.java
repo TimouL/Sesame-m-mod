@@ -46,6 +46,8 @@ public class AntBookReadRpcCall {
                 "[{\"bookId\":\"" + bookId
                         + "\",\"chInfo\":\"ch_appcenter__chsub_9patch\",\"isInit\":true,\"miniClientVersion\":\"1.0.0\",\"queryRecommend\":false,\"yuyanVersion\":\""
                         + VERSION + "\"}]");
+    }
+
     public static String queryTreasureBox() {
         return ApplicationHook.requestString("com.alipay.antbookpromo.taskcenter.queryTreasureBox",
                 "[{\"chInfo\":\"ch_appcenter__chsub_9patch\",\"miniClientVersion\":\"1.0.0\",\"yuyanVersion\":\"1.0.1397\"}]");
