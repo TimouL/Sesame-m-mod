@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.2076" to listOf(
+        "权益列表刷新回读：手动拉库后重新打开权益列表即可看到新权益（此前要退回设置首页才刷新）"
+    ),
     "0.2075" to listOf(
         "会员积分兑换按 Lovesky 完善版移植（橙色来源徽标）：全量拉权益库、按名称额外兑换、整点秒杀（默认关，时间点默认 10:00,20:00）、混合支付商品拉起收银台需手动付现金部分；原兑换权益与权益列表保留，权益列表标题后加刷新图标可手动拉库"
     ),

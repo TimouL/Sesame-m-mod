@@ -55,6 +55,7 @@ import io.github.aw1y2z.sesame.entity.IdAndName
 import io.github.aw1y2z.sesame.entity.SyntheticIdAndName
 import io.github.aw1y2z.sesame.entity.KVNode
 import io.github.aw1y2z.sesame.util.Log
+import io.github.aw1y2z.sesame.util.idMap.MemberBenefitIdMap
 import io.github.aw1y2z.sesame.util.MessageUtil
 import io.github.aw1y2z.sesame.util.ToastUtil
 import top.yukonga.miuix.kmp.basic.Scaffold
@@ -174,6 +175,10 @@ fun SelectionEditContent(
     // dirty 时不重算、不覆盖用户正在编的勾选。
     val configVersion = activity.configVersion
     val initialState = remember(modelCode, field.code, configVersion) {
+        // 权益列表手动拉库后宿主写磁盘、UI 内存 map 是旧的：进选择页先重读再取候选
+        if (field.code == "memberPointExchangeBenefitList" && userId != null) {
+            MemberBenefitIdMap.load(userId)
+        }
         @Suppress("UNCHECKED_CAST")
         val options: List<IdAndName> = (smf?.expandValue ?: emptyList<Any>()) as List<IdAndName>
         val v = liveField.value
