@@ -70,7 +70,15 @@ public final class ExecContext {
         return INSTANCE.selectedKeys == null;
     }
 
-    /** 弹窗的「强制执行」：跳过当日已完成标记与状态检查 */
+    /**
+     * 强制执行忽略开关：选中的功能单元其入口/子开关关着也跑。
+     * 总开关（启用模块）不在此列，由界面提示与宿主 executeGroup 拦截。
+     */
+    public static boolean switchOn(boolean value, String unitKey) {
+        return value || (isForce() && isExplicitlySelected(unitKey));
+    }
+
+    /** 弹窗的「强制执行」：忽略开关（除总开关）、跳过当日已完成标记与状态检查 */
     public static boolean isForce() {
         return INSTANCE.force;
     }

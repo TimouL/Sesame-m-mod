@@ -5,6 +5,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import io.github.aw1y2z.sesame.data.ConfigV2;
+import io.github.aw1y2z.sesame.data.MemberBenefitRefreshState;
 import io.github.aw1y2z.sesame.data.ModelFields;
 
 import io.github.aw1y2z.sesame.data.ModelGroup;
@@ -156,8 +157,18 @@ public class AntMember extends BaseAntMember {
         return modelFields;
     }
     
+    /** 权益列表刷新图标手动拉库：绕过模块开关与收能量时段，点了就跑（只拉库不兑换） */
+    @Override
+    protected boolean allowManualBypass() {
+        return ExecContext.isExplicitlySelected("memberBenefitRefresh");
+    }
+
     @Override
     public Boolean check() {
+        // 强制执行/手动拉库不被收能量时段挡住（用户明确点了）
+        if (ExecContext.isForce() || ExecContext.isExplicitlySelected("memberBenefitRefresh")) {
+            return true;
+        }
         if (TaskCommon.IS_ENERGY_TIME) {
             Log.i("任务暂停⏸️蚂蚁会员:当前为仅收能量时间");
             return false;
@@ -170,9 +181,20 @@ public class AntMember extends BaseAntMember {
         try {
             // 权益列表标题刷新图标手动拉库：只拉库，不跑其他会员任务
             if (ExecContext.isExplicitlySelected("memberBenefitRefresh")) {
+                String uid = UserIdMap.getCurrentUid();
+                MemberBenefitIdMap.load(uid);
+                int before = MemberBenefitIdMap.getMap().size();
+                MemberBenefitRefreshState.markRunning(uid);
                 Log.record("会员积分[手动刷新权益列表]#开始拉库");
-                AntMemberExchange.fetchDynamicBenefits();
-                Log.record("会员积分[手动刷新权益列表]#拉库完成，权益数=" + MemberBenefitIdMap.getMap().size());
+                boolean ok = AntMemberExchange.fetchDynamicBenefits();
+                int total = MemberBenefitIdMap.getMap().size();
+                if (ok) {
+                    MemberBenefitRefreshState.markDone(uid, total, Math.max(0, total - before));
+                    Log.record("会员积分[手动刷新权益列表]#拉库完成，权益数=" + total);
+                } else {
+                    MemberBenefitRefreshState.markFailed(uid, "拉库失败，看日志");
+                    Log.record("会员积分[手动刷新权益列表]#拉库失败");
+                }
                 return;
             }
             // 映射是进程内存态，重启后为空，每轮先按账号载入（当天不会重复拉列表）
@@ -228,7 +250,8 @@ public class AntMember extends BaseAntMember {
                 runQueryAllStatusTaskList(true, AntMemberAdTaskList.getValue());
             }
             
-            if (!Status.hasFlagToday("MemberTask::memberPointExchangeBenefitDone")) {
+            // 强制执行跳过当日已跑标记，重新拉库+兑换；普通/定时照旧每天一次
+            if (ExecContext.isForce() || !Status.hasFlagToday("MemberTask::memberPointExchangeBenefitDone")) {
                 if (memberPointExchangeBenefit()) {
                     Status.flagToday("MemberTask::memberPointExchangeBenefitDone");
                 }
@@ -1686,7 +1709,7 @@ public class AntMember extends BaseAntMember {
     private boolean memberPointExchangeBenefit() {
         try {
             AntMemberExchange.fetchDynamicBenefits();
-            if (!memberPointExchangeBenefit.getValue()) {
+            if (!memberPointExchangeBenefit.getValue() && !ExecContext.isForce()) {
                 Log.i(TAG, "会员积分兑换开关已关闭，仅更新权益库");
                 return true;
             }

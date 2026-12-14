@@ -247,12 +247,21 @@ public abstract class ModelTask extends Model {
      * 线程自己，不像实例锁那样把整轮时间压给 {@link #stopTask()} 的调用方（宿主 onDestroy 在主线程）。
      * <p>抢槽在本方法内完成，故返回值如实反映「是否真的开始跑」：抢不到返回 false。
      */
+    /**
+     * 手动一次性动作（如权益列表刷新图标拉库）绕过模块开关与 check 的门：
+     * 用户点了就必须跑，不能因为模块没开启/收能量时段静默没反应。默认不绕过。
+     */
+    protected boolean allowManualBypass() {
+        return false;
+    }
+
     public Boolean startTask(Boolean force) {
         if (force) {
             stopTask();
         }
         try {
-            if (!isEnable() || !check()) {
+            // 强制执行忽略模块开关与 check（如收能量时段）；总开关由宿主 executeGroup 拦截
+            if (!allowManualBypass() && !ExecContext.isForce() && (!isEnable() || !check())) {
                 return false;
             }
         } catch (Exception e) {

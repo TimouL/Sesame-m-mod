@@ -69,9 +69,12 @@ public class AntMemberExchange {
      * 流程：导航分类 → 各专区/闪蝶 → 积分区间流 → 全积分兜底流 →
      * 天天兑宝贝专区 → 热门商品 → 详情补全 → 搜索频道补充。
      */
-    public static void fetchDynamicBenefits() {
+    /** @return true=拉库跑完且权益库已落盘；false=顶层异常（单个专区/搜索失败内部跳过不算失败） */
+    public static boolean fetchDynamicBenefits() {
         try {
             String userId = UserIdMap.getCurrentUid();
+            // 先载入已有库：新增数才算得准，落盘也不会把旧权益冲掉
+            MemberBenefitIdMap.load(userId);
             Set<String> crawled = new LinkedHashSet<>();
 
             // 1) 导航分类：逐个爬取专区与闪蝶（deliveryIdList 是数组，非单值）
@@ -280,10 +283,12 @@ public class AntMemberExchange {
                 Log.i(TAG, "搜索频道补充收录 " + searchAdded + " 件");
             }
 
-            MemberBenefitIdMap.save(userId);
+            boolean saved = MemberBenefitIdMap.save(userId);
             Log.i(TAG, "拉库完成，累计权益 " + MemberBenefitIdMap.getMap().size());
+            return saved;
         } catch (Throwable t) {
             Log.err(TAG, "fetchDynamicBenefits err:", t);
+            return false;
         }
     }
 
@@ -566,7 +571,9 @@ public class AntMemberExchange {
                 if (benefitId == null || benefitId.isEmpty()) {
                     continue;
                 }
-                if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
+                // 强制执行跳过当日已兑换记录（服务端限购仍由回包判定）；定时/普通执行照旧防重复
+                if (!io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
+                        && !Status.canMemberPointExchangeBenefitToday(benefitId)) {
                     continue;
                 }
                 String name = MemberBenefitIdMap.getRealName(benefitId);

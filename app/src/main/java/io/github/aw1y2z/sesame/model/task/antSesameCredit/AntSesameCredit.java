@@ -130,42 +130,42 @@ public class AntSesameCredit extends ModelTask {
             MemberCreditSesameTaskListMap.load();
             //初始任务列表
             if (!Status.hasFlagToday("BlackList::initSesameCredit")) {
-                initSesameTaskListMap(AutoMemberCreditSesameTaskList.getValue(), collectSesame.getValue(), sesameAlchemyGrainTask.getValue() && ExecContext.isSelected("sesameAlchemyGrainTask"));
+                initSesameTaskListMap(AutoMemberCreditSesameTaskList.getValue(), collectSesame.getValue(), ExecContext.switchOn(sesameAlchemyGrainTask.getValue(), "sesameAlchemyGrainTask"));
                 Status.flagToday("BlackList::initSesameCredit");
             } else if (MemberCreditSesameTaskListMap.getMap().isEmpty() && !Status.hasFlagToday("BlackList::initSesameCreditRecover")) {
                 // 当天已初始化过、映射却为空：补拉一次，否则配置页候选项会一直是空的
                 Status.flagToday("BlackList::initSesameCreditRecover");
-                initSesameTaskListMap(AutoMemberCreditSesameTaskList.getValue(), collectSesame.getValue(), sesameAlchemyGrainTask.getValue() && ExecContext.isSelected("sesameAlchemyGrainTask"));
+                initSesameTaskListMap(AutoMemberCreditSesameTaskList.getValue(), collectSesame.getValue(), ExecContext.switchOn(sesameAlchemyGrainTask.getValue(), "sesameAlchemyGrainTask"));
             }
 
-            if (collectSesame.getValue() && ExecContext.isSelected("collectSesame")) {
+            if (ExecContext.switchOn(collectSesame.getValue(), "collectSesame")) {
                 CheckInTaskRpcManager();
                 collectSesame();
             }
 
             //芝麻积攒进度
-            if (SesameGrowthBehavior.getValue() && ExecContext.isSelected("SesameGrowthBehavior")) {
+            if (ExecContext.switchOn(SesameGrowthBehavior.getValue(), "SesameGrowthBehavior")) {
                 handleGrowthGuideTasks();
                 queryAndCollect();
             }
 
-            if (sesameTree.getValue() && ExecContext.isSelected("sesameTree")) {
+            if (ExecContext.switchOn(sesameTree.getValue(), "sesameTree")) {
                 runSesameTree();
             }
 
-            if (sesameTravelogue.getValue() && ExecContext.isSelected("sesameTravelogue")) {
+            if (ExecContext.switchOn(sesameTravelogue.getValue(), "sesameTravelogue")) {
                 runTravelogue();
             }
 
             //芝麻炼金（签到 + 限时补贴 + 炼金循环 + 阶段奖励），金豆部分在 GoldenBeans，不在这里
             // 手动执行只跑勾选的子项；定时轮次 ExecContext.isSelected 全为 true，行为不变
-            if ((sesameAlchemySign.getValue() && ExecContext.isSelected("sesameAlchemySign"))
-                    || (sesameAlchemy.getValue() && ExecContext.isSelected("sesameAlchemy"))) {
+            if ((ExecContext.switchOn(sesameAlchemySign.getValue(), "sesameAlchemySign"))
+                    || (ExecContext.switchOn(sesameAlchemy.getValue(), "sesameAlchemy"))) {
                 runSesameAlchemy();
             }
 
             //芝麻积分宝箱
-            if (pointTreasureBox.getValue() && ExecContext.isSelected("pointTreasureBox")) {
+            if (ExecContext.switchOn(pointTreasureBox.getValue(), "pointTreasureBox")) {
                 runPointTreasureBox();
             }
         } catch (Throwable t) {
@@ -2102,7 +2102,7 @@ public class AntSesameCredit extends ModelTask {
             // 0.1880：炼金页攒粒任务（此前只同步标题进黑名单候选、从未执行）。
             // 受「芝麻粒|芝麻炼金任务」开关控制；与主列表同一套 join→反馈→完成流程。
             // 放在主列表回读校验之后、一键收取之前，本轮炼金任务的奖励随一键收取一起领。
-            if (sesameAlchemyGrainTask.getValue() && ExecContext.isSelected("sesameAlchemyGrainTask")) {
+            if (ExecContext.switchOn(sesameAlchemyGrainTask.getValue(), "sesameAlchemyGrainTask")) {
                 collectAlchemyGrainTasks();
             }
             jo = new JSONObject(AntSesameCreditRpcCall.queryCreditFeedback());
@@ -2445,7 +2445,7 @@ public class AntSesameCredit extends ModelTask {
     private void runSesameAlchemy() {
         try {
             // 每日签到（场景码 alchemy，独立去重防重复请求）
-            if (sesameAlchemySign.getValue() && ExecContext.isSelected("sesameAlchemySign") && !Status.hasFlagToday("SesameAlchemy::alchemySign")) {
+            if (ExecContext.switchOn(sesameAlchemySign.getValue(), "sesameAlchemySign") && !Status.hasFlagToday("SesameAlchemy::alchemySign")) {
                 if (alchemySign()) {
                     Status.flagToday("SesameAlchemy::alchemySign");
                 }
@@ -2453,7 +2453,7 @@ public class AntSesameCredit extends ModelTask {
             }
 
             // 自动炼金（每轮检查，无当日标记）
-            if (sesameAlchemy.getValue() && ExecContext.isSelected("sesameAlchemy")) {
+            if (ExecContext.switchOn(sesameAlchemy.getValue(), "sesameAlchemy")) {
                 // 限时补贴任务（早/中/晚饭，时段内完成，跟随自动炼金执行）
                 if (!Status.hasFlagToday("SesameAlchemy::timeLimited")) {
                     if (timeLimitedTask()) {
@@ -2465,7 +2465,7 @@ public class AntSesameCredit extends ModelTask {
             }
 
             // 阶段奖励（炼金次数达标后的次日礼包）
-            if (sesameAlchemy.getValue() && ExecContext.isSelected("sesameAlchemy") && !Status.hasFlagToday("SesameAlchemy::stageAward")) {
+            if (ExecContext.switchOn(sesameAlchemy.getValue(), "sesameAlchemy") && !Status.hasFlagToday("SesameAlchemy::stageAward")) {
                 if (claimStageAward()) {
                     Status.flagToday("SesameAlchemy::stageAward");
                 }

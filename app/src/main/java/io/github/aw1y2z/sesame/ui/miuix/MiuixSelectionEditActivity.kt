@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.aw1y2z.sesame.data.ConfigV2
+import io.github.aw1y2z.sesame.data.MemberBenefitRefreshState
+import kotlinx.coroutines.delay
 import io.github.aw1y2z.sesame.data.Model
 import io.github.aw1y2z.sesame.data.ModelField
 import io.github.aw1y2z.sesame.data.ModelFields
@@ -174,7 +176,23 @@ fun SelectionEditContent(
     // 这里重算一次，从重载后的 ConfigV2 里读最新值；sel 本身不跟这个键走（见下面 LaunchedEffect），
     // dirty 时不重算、不覆盖用户正在编的勾选。
     val configVersion = activity.configVersion
-    val initialState = remember(modelCode, field.code, configVersion) {
+    // 权益列表：拉库在本页打开期间完成时，候选列表随新库刷新（轮询状态文件 finishedAt 变化）
+    var benefitLibraryVersion by remember(field.code, userId) { mutableStateOf(0L) }
+    if (field.code == "memberPointExchangeBenefitList") {
+        LaunchedEffect(field.code, userId) {
+            var lastFinished = MemberBenefitRefreshState.readFresh(userId)?.finishedAt ?: 0L
+            while (true) {
+                delay(1000)
+                val finished = MemberBenefitRefreshState.readFresh(userId)
+                    ?.takeIf { it.isDone }?.finishedAt ?: 0L
+                if (finished > lastFinished) {
+                    lastFinished = finished
+                    benefitLibraryVersion = finished
+                }
+            }
+        }
+    }
+    val initialState = remember(modelCode, field.code, configVersion, benefitLibraryVersion) {
         // 权益列表手动拉库后宿主写磁盘、UI 内存 map 是旧的：进选择页先重读再取候选
         if (field.code == "memberPointExchangeBenefitList" && userId != null) {
             MemberBenefitIdMap.load(userId)

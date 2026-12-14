@@ -150,7 +150,7 @@ public class ApplicationHook extends XposedModule {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "manualSwitch"));
+            "restart", "reloadConfig", "execute", "memberBenefitRefresh", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "manualSwitch"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -1788,6 +1788,8 @@ public class ApplicationHook extends XposedModule {
                 return CONTROL_MIN_INTERVAL_STATUS;
             case "execute":
                 return CONTROL_MIN_INTERVAL_EXECUTE;
+            case "memberBenefitRefresh":
+                return CONTROL_MIN_INTERVAL_RESTART;
             case "openProfile":
                 return CONTROL_MIN_INTERVAL_OPEN_PROFILE;
             case "restart":
@@ -1841,6 +1843,15 @@ public class ApplicationHook extends XposedModule {
                 // 与 restart 同理：带 userId 时只在切到该账号后才跑，避免切号后旧账号的请求跑新账号任务
                 if (StringUtil.isEmpty(userId) || Objects.equals(UserIdMap.getCurrentUid(), userId)) {
                     hook.executeGroup(group);
+                }
+                return null;
+            case "memberBenefitRefresh":
+                // 权益列表刷新图标手动拉库：独立 op、独立频控，不被 execute 的 60 秒窗口挤掉；
+                // 只拉库不兑换（AntMember.run 认 memberBenefitRefresh 单元后直接返回）
+                if (StringUtil.isEmpty(userId) || Objects.equals(UserIdMap.getCurrentUid(), userId)) {
+                    io.github.aw1y2z.sesame.data.task.ExecContext.set(
+                            new java.util.HashSet<>(java.util.Collections.singletonList("memberBenefitRefresh")), true);
+                    hook.executeGroup(io.github.aw1y2z.sesame.data.ModelGroup.MEMBER.getCode());
                 }
                 return null;
             case "manualSwitch":
@@ -2025,6 +2036,12 @@ public class ApplicationHook extends XposedModule {
         new Thread(() -> {
             try {
                 ConfigV2.load(UserIdMap.getCurrentUid());
+                // 总开关（启用模块）关闭时手动/强制执行都不跑；其余开关强制执行可忽略
+                if (!Boolean.TRUE.equals(Model.getModel(BaseModel.class).getEnableField().getValue())) {
+                    Log.record("总开关已关闭（启用模块），不执行");
+                    Toast.show("总开关已关闭，先打开启用模块");
+                    return;
+                }
                 if (StringUtil.isEmpty(groupCode)) {
                     initHandler(false);
                 } else if (ModelGroup.BASE == ModelGroup.getByCode(groupCode)) {

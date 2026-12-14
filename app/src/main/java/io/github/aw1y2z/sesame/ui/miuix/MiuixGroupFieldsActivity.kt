@@ -5,6 +5,11 @@ import io.github.aw1y2z.sesame.ui.HostBridge
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.focus.FocusRequester
@@ -64,6 +70,9 @@ import io.github.aw1y2z.sesame.data.ConfigV2
 import io.github.aw1y2z.sesame.data.AccountSwitchConfig
 import io.github.aw1y2z.sesame.data.ActivityFertilizerDailyStats
 import io.github.aw1y2z.sesame.data.MagicBoxP2eStats
+import io.github.aw1y2z.sesame.data.MemberBenefitRefreshState
+import io.github.aw1y2z.sesame.data.RunType
+import io.github.aw1y2z.sesame.data.ViewAppInfo
 import io.github.aw1y2z.sesame.data.SesameTreeStats
 import io.github.aw1y2z.sesame.entity.SesameTreeExchangeStrategy
 import kotlinx.coroutines.delay
@@ -1048,7 +1057,50 @@ private fun GroupFieldRow(
                     else -> if ((field.value as? KVNode<*, *>)?.key == null) 0 else 1
                 }
                 val countSuffix = "（${selectedCount} 条）"
-                val selectSummary = if (field.description.isNullOrBlank()) countSuffix
+                // 权益列表行：摘要带拉库状态（库条数/更新时间/拉库中），每秒轮询状态文件；
+                // 点刷新后等状态文件 done/failed 再弹完成提示，不再只发气泡没下文
+                val isBenefitList = field.code == "memberPointExchangeBenefitList"
+                var benefitState by remember(field.code, userId) {
+                    mutableStateOf(if (isBenefitList) MemberBenefitRefreshState.readFresh(userId) else null)
+                }
+                var benefitClickAt by remember(field.code, userId) { mutableStateOf(0L) }
+                if (isBenefitList) {
+                    LaunchedEffect(field.code, userId) {
+                        while (true) {
+                            delay(1000)
+                            val fresh = MemberBenefitRefreshState.readFresh(userId)
+                            val prev = benefitState
+                            benefitState = fresh
+                            if (benefitClickAt > 0L && fresh != null && !fresh.isRunning
+                                    && fresh.finishedAt >= benefitClickAt) {
+                                benefitClickAt = 0L
+                                if (fresh.isDone) {
+                                    ToastUtil.show(activity, "拉库完成，共 ${fresh.total} 件，新增 ${fresh.added} 件")
+                                } else if (fresh.isFailed) {
+                                    ToastUtil.show(activity, "拉库失败，看日志")
+                                }
+                            } else if (benefitClickAt > 0L
+                                    && System.currentTimeMillis() - benefitClickAt > 180_000L) {
+                                benefitClickAt = 0L
+                                ToastUtil.show(activity, "拉库超时，看日志（支付宝没在跑时拉不了）")
+                            }
+                            @Suppress("UNUSED_VARIABLE") val unusedPrev = prev
+                        }
+                    }
+                }
+                val benefitRefreshing = isBenefitList && (benefitClickAt > 0L || benefitState?.isRunning == true)
+                val selectSummary = if (isBenefitList) {
+                    val st = benefitState
+                    when {
+                        benefitRefreshing -> "已选 ${selectedCount} 条 · 拉库中…"
+                        st != null && st.isDone && st.finishedAt > 0L ->
+                            "已选 ${selectedCount} 条 · 库 ${st.total} 件 · " +
+                                java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
+                                    .format(java.util.Date(st.finishedAt)) + " 更新"
+                        st != null && st.isFailed -> "已选 ${selectedCount} 条 · 上次拉库失败，点刷新重试"
+                        else -> "已选 ${selectedCount} 条 · 点标题后刷新图标拉库"
+                    }
+                } else if (field.description.isNullOrBlank()) countSuffix
                 else "${field.description}$countSuffix"
                 // SELECT 类不走 FieldItem，来源徽标在这里补（与字段行同一套居中口径）
                 Box(modifier = Modifier.fillMaxWidth()) {
@@ -1085,21 +1137,29 @@ private fun GroupFieldRow(
                     }
                     IconButton(
                         onClick = {
-                            HostBridge.sendExecuteSelection(
-                                activity, ModelGroup.MEMBER.getCode(), "memberBenefitRefresh", true
-                            )
-                            ToastUtil.show(activity, "已发送刷新权益列表请求，拉库完成后重新打开列表")
+                            if (benefitRefreshing) {
+                                ToastUtil.show(activity, "拉库中，稍等")
+                            } else {
+                                benefitClickAt = System.currentTimeMillis()
+                                // 独立 op：不被 execute 60 秒频控挤掉；宿主写状态文件回执
+                                HostBridge.send(activity, "memberBenefitRefresh", userId, null, false)
+                                ToastUtil.show(activity, "开始拉库，完成后提示")
+                            }
                         },
                         modifier = Modifier
                             .offset(x = 16.dp + titleWidth + 6.dp, y = 8.dp)
                             .size(36.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "刷新权益列表",
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        if (benefitRefreshing) {
+                            SpinningRefreshIcon()
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "刷新权益列表",
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
                 }
@@ -1240,6 +1300,17 @@ private fun ExecSheetDialog(group: ModelGroup, unitKeys: Set<String>? = null, on
 
     fun sendBroadcast(force: Boolean) {
         if (!hasSelection) return
+        // 插件未激活/总开关关闭时点了也不会跑，先提示不发请求（强制执行同样受总开关约束）
+        if (ViewAppInfo.getRunType() != RunType.MODEL) {
+            ToastUtil.show(context, "插件未激活，先在 LSPosed 启用并打开支付宝")
+            return
+        }
+        val masterOn = (Model.getGroupModelConfig(ModelGroup.BASE)["BaseModel"]
+            ?.getModelField("enable") as? BooleanModelField)?.value
+        if (masterOn != true) {
+            ToastUtil.show(context, "总开关已关闭，先打开启用模块")
+            return
+        }
         try {
             // 经 HostBridge 受控通道发送（带配对令牌），units/force 由宿主侧写入 ExecContext
             HostBridge.sendExecuteSelection(context, group.getCode(), selected.joinToString(","), force)
@@ -1381,4 +1452,26 @@ private fun ExecSheetDialog(group: ModelGroup, unitKeys: Set<String>? = null, on
             }
         }
     }
+}
+
+
+/** 拉库中旋转的刷新图标 */
+@Composable
+private fun SpinningRefreshIcon() {
+    val transition = rememberInfiniteTransition(label = "benefitRefreshSpin")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "benefitRefreshAngle"
+    )
+    Icon(
+        imageVector = Icons.Filled.Refresh,
+        contentDescription = "拉库中",
+        tint = MiuixTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp).rotate(angle)
+    )
 }

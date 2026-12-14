@@ -551,6 +551,11 @@ public class FileUtil {
     public static File getMemberBenefitIdMapFile(String userId) {
         return getFile(getUserDataDirectoryFile(userId), "memberBenefit.json");
     }
+
+    /** 会员权益手动拉库状态文件（宿主写、设置页轮询读），与权益库同账号目录 */
+    public static File getMemberBenefitRefreshStateFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "memberBenefitRefresh.json");
+    }
     
     public static File getPromiseSimpleTemplateIdMapFile(String userId) {
         return getFile(getUserDataDirectoryFile(userId), "promiseSimpleTemplate.json");
