@@ -1657,11 +1657,15 @@ public class ApplicationHook extends XposedModule {
      * 手动拉库按需补 RPC 桥：总开关关时 runInit 在装桥前就返回，桥为 null，
      * 拉库第一条 RPC 就 NPE。只装桥不跑任务循环，不改变总开关语义。
      */
-    private synchronized void ensureRpcBridgeForManualRefresh() {
+    private void ensureRpcBridgeForManualRefresh() {
         if (rpcBridge != null) {
             return;
         }
-        rpcBridge = AppConfig.INSTANCE.getNewRpc() ? new NewRpcBridge() : new OldRpcBridge();
+        if (AppConfig.INSTANCE.getNewRpc()) {
+            rpcBridge = new NewRpcBridge();
+        } else {
+            rpcBridge = new OldRpcBridge();
+        }
         rpcBridge.load();
         rpcVersion = rpcBridge.getVersion();
         Log.record("手动拉库补初始化 RPC 桥");
