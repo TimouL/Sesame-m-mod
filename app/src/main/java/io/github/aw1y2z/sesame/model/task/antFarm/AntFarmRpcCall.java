@@ -333,6 +333,11 @@ public class AntFarmRpcCall {
         return ApplicationHook.requestString("com.alipay.antfarm.enterKitchen", "[{\"requestType\":\"RPC\"," + "\"sceneCode\":\"ANTFARM\",\"source\":\"antfarmzuofanrw\",\"userId\":\"" + userId + "\",\"version" + "\":\"unknown\"}]");
     }
 
+    public static String makeSnack(int count) {
+        return ApplicationHook.requestString("com.alipay.antfarm.makeSnack",
+                "[{\"count\":" + count + ",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"version\":\"" + VERSION + "\"}]");
+    }
+
     public static String collectDailyFoodMaterial(int dailyFoodMaterialAmount) {
         return ApplicationHook.requestString("com.alipay.antfarm.collectDailyFoodMaterial", "[{\"collectDailyFoodMaterialAmount\":" + dailyFoodMaterialAmount + ",\"requestType\":\"RPC\"," + "\"sceneCode\":\"ANTFARM\",\"source\":\"antfarmzuofanrw\",\"version\":\"unknown\"}]");
     }

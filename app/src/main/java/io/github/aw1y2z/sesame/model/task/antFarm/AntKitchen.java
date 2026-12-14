@@ -481,4 +481,39 @@ public class AntKitchen {
         }
         return stock;
     }
+
+    /** 零食机做面包：超出保留值的饲料制作，只做一批不补领（Lovesky原样） */
+    public static boolean makeSnackByFeed(String userId, int reserveFood) {
+        if (reserveFood >= 1710) return false;
+        try {
+            JSONObject jo = new JSONObject(AntFarmRpcCall.enterKitchen(userId));
+            if (!MessageUtil.checkMemo(TAG, jo)) return false;
+            JSONObject snackMachineInfo = jo.optJSONObject("snackMachineInfo");
+            if (snackMachineInfo == null || !snackMachineInfo.optBoolean("enabled", false)) {
+                Log.i(TAG, "零食机未解锁，跳过做面包");
+                return false;
+            }
+            int foodStock = jo.optInt("foodStock", 0);
+            int costFood = snackMachineInfo.optInt("costFood", 90);
+            if (costFood <= 0) return false;
+            int excess = foodStock - reserveFood;
+            if (excess < costFood) {
+                Log.i(TAG, "饲料[" + foodStock + "g]未超过保留值[" + reserveFood + "g]+单片消耗[" + costFood + "g]，跳过做面包");
+                return false;
+            }
+            int breadCount = excess / costFood;
+            JSONObject res = new JSONObject(AntFarmRpcCall.makeSnack(breadCount));
+            if (!MessageUtil.checkMemo(TAG, res)) {
+                Log.i(TAG, "制作面包未成功：" + res);
+                return false;
+            }
+            int made = res.optInt("snackCount", breadCount);
+            Log.farm("小鸡厨房👨🏻‍🍳制作面包[" + made + "]片#消耗饲料[" + (made * costFood) + "g]#剩余[" + Math.max(0, foodStock - made * costFood) + "g]");
+            TimeUtil.sleep(1200);
+            return true;
+        } catch (Throwable t) {
+            Log.err(TAG, "makeSnackByFeed err:", t);
+            return false;
+        }
+    }
 }
