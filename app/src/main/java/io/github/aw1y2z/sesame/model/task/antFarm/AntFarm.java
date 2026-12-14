@@ -2776,6 +2776,9 @@ public class AntFarm extends ModelTask {
         }
         try {
             String cookbookId = cuisine.getString("cookbookId");
+            if (cookbookId.startsWith("AIKitchen")) {
+                return true;
+            }
             String cuisineId = cuisine.getString("cuisineId");
             String name = cuisine.getString("name");
             int count = cuisine.getInt("count");

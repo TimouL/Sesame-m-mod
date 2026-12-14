@@ -300,6 +300,17 @@ public class AntForestRpcCall {
     public static String queryPropList(boolean onlyGive) {
         return ApplicationHook.requestString("alipay.antforest.forest.h5.queryPropList", "[{\"onlyGive\":\"" + (onlyGive ? "Y" : "") + "\",\"source\":\"chInfo_ch_appcenter__chsub_9patch\"," + "\"version\":\"" + VERSION + "\"}]");
     }
+
+    public static String queryPropList(boolean onlyGive, String nextCursor) {
+        StringBuilder args = new StringBuilder();
+        args.append("[{\"onlyGive\":\"").append(onlyGive ? "Y" : "").append("\"");
+        if (nextCursor != null && !nextCursor.isEmpty()) {
+            args.append(",\"nextCursor\":\"").append(nextCursor).append("\"");
+        }
+        args.append(",\"pageQuery\":true,\"source\":\"chInfo_ch_appcenter__chsub_9patch\"")
+                .append(",\"version\":\"").append(VERSION).append("\"}]");
+        return ApplicationHook.requestString("alipay.antforest.forest.h5.queryPropList", args.toString());
+    }
     
     // 查询可派遣伙伴（分页，nextCursor 为空查第一页）
     public static String queryAnimalPropList(String nextCursor) {

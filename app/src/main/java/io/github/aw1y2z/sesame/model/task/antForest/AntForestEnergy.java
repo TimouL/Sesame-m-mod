@@ -679,6 +679,9 @@ final class AntForestEnergy {
                     startTime = System.currentTimeMillis();
                     host.collectEnergyLockLimit.setForce(startTime);
                 }
+                if (Status.hasFlagToday(AntForestV2.FLAG_FOREST_PUNISHED)) {
+                    return;
+                }
                 ApplicationHook.requestObject(rpcEntity, 0, 0);
                 long spendTime = System.currentTimeMillis() - startTime;
                 if (host.balanceNetworkDelay.getValue()) {

@@ -258,7 +258,7 @@ public class AntForestV2 extends ModelTask {
         modelFields.addField(smartUseRobExpandCard = new BooleanModelField("smartUseRobExpandCard", "翻倍卡 | 智能使用(Notatat新规则)", false).setDescription("开后翻倍卡按路线规划使用，旧连续逻辑的翻倍卡不再跑；关则照旧"));
         modelFields.addField(robExpandCardPlanMode = new ChoiceModelField("robExpandCardPlanMode", "翻倍卡 | 使用方案", MultiplierCardPlanner.MODE_LONGEST, new String[]{"仅最后一张2倍", "每天2倍收尾", "最长时长"}).setDependsOn("smartUseRobExpandCard").setDescription("路线方案，默认最长时长"));
         modelFields.addField(robExpandCardMaxRouteDays = new IntegerModelField("robExpandCardMaxRouteDays", "翻倍卡 | 路线最多天数(0不限)", 0, 0, 9999).setDependsOn("smartUseRobExpandCard").setDescription("0 表示不限天数"));
-        modelFields.addField(robExpandCardLimits = new SelectAndCountModelField("robExpandCardLimits", "翻倍卡 | 限制", defaultRobExpandCardLimits(), CustomOption::getRobExpandCardLimitOptions, "请填写每日使用次数(最大10)或天数上限").setDependsOn("smartUseRobExpandCard").setDescription("每日次数与各倍率接替上限，未填用默认"));
+        modelFields.addField(robExpandCardLimits = new SelectAndCountModelField("robExpandCardLimits", "翻倍卡 | 限制", defaultRobExpandCardLimits(), CustomOption::getRobExpandCardLimitOptions, "请填写每日使用次数(最大10)或天数上限", 0, 9999).setDependsOn("smartUseRobExpandCard").setDescription("每日次数与各倍率接替上限，未填用默认"));
         modelFields.addField(autoUseShieldCard = new BooleanModelField("autoUseShieldCard", "自动续用保护罩", false));
         modelFields.addField(continuousUseShieldHour = new IntegerModelField("continuousUseShieldHour", "自动续用保护罩(小时)", 24, 1, 168).setDependsOn("autoUseShieldCard"));
         //modelFields.addField(doubleClickType = new ChoiceModelField("doubleClickType", "双击卡 | " + "自动使用", UsePropType.CLOSE, UsePropType.nickNames));
@@ -309,6 +309,10 @@ public class AntForestV2 extends ModelTask {
 
     @Override
     public Boolean check() {
+        if (Status.hasFlagToday(FLAG_FOREST_PUNISHED)) {
+            Log.record("蚂蚁森林今日被封控静默，暂不执行森林任务");
+            return false;
+        }
         if (RuntimeInfo.getInstance().getLong(RuntimeInfo.RuntimeInfoKey.ForestPauseTime) > System.currentTimeMillis()) {
             Log.record("异常等待中，暂不执行检测！");
             return false;

@@ -563,12 +563,18 @@ final class AntForestProp {
     static JSONArray getForestPropVOList() {
         JSONArray forestPropVOList = new JSONArray();
         try {
-            JSONObject jo = new JSONObject(AntForestRpcCall.queryPropList(false));
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            String nextCursor = "";
+            for (int page = 0; page < 10; page++) {
+                JSONObject jo = new JSONObject(AntForestRpcCall.queryPropList(false, nextCursor));
+                if (!MessageUtil.checkResultCode(TAG, jo)) break;
                 JSONArray propList = jo.optJSONArray("forestPropVOList");
-                if (propList != null) {
-                    forestPropVOList = propList;
-                }
+                if (propList == null || propList.length() == 0) break;
+                for (int i = 0; i < propList.length(); i++) forestPropVOList.put(propList.get(i));
+                if (!jo.optBoolean("hasMore", false)) break;
+                String cursor = jo.optString("nextCursor", "");
+                if (cursor.isEmpty() || cursor.equals(nextCursor)) break;
+                nextCursor = cursor;
+                TimeUtil.sleep(300);
             }
         } catch (Throwable th) {
             Log.err(TAG, "getForestPropVOList err:", th);
