@@ -219,6 +219,10 @@ public final class AntForestTeam {
             } else if (MessageUtil.checkResultCode(TAG, waterJo) || MessageUtil.checkSuccess(TAG, waterJo)) {
                 Log.forest("组队合种🚿[合种浇水]#" + finalWaterAmount + "g");
                 Toast.show("组队合种🚿给合种浇水" + finalWaterAmount + "g");
+            } else if ("USER_HAS_BEEN_PUNISHED".equals(waterJo.optString("resultCode"))) {
+                Status.flagToday(AntForestV2.FLAG_FOREST_PUNISHED, UserIdMap.getCurrentUid());
+                accountWater = false;
+                Log.forest("蚂蚁森林被封控，今日静默跳过能量任务");
             } else {
                 // 服务端明确未返回成功（今日已浇过 / 额度用尽 / 结构不符）：不记账，
                 // 避免没浇上却占掉当日额度；保留响应原文便于排查

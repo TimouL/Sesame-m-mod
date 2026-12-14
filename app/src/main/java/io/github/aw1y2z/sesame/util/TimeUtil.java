@@ -14,6 +14,12 @@ import java.util.List;
  */
 public class TimeUtil {
 
+    /** 蚂蚁森林收能量高峰：每天 7:00-7:30（Lovesky 原样） */
+    public static boolean isEnergyPeakTime() {
+        Calendar c = Calendar.getInstance();
+        return c.get(Calendar.HOUR_OF_DAY) == 7 && c.get(Calendar.MINUTE) < 30;
+    }
+
     public static Boolean checkNowInTimeRange(String timeRange) {
         return checkInTimeRange(System.currentTimeMillis(), timeRange);
     }

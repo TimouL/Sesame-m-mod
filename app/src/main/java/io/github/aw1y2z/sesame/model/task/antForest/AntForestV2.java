@@ -61,6 +61,9 @@ public class AntForestV2 extends ModelTask {
 
     private static final String TAG = AntForestV2.class.getSimpleName();
 
+    /** XR 天级封控静默标记（按账号当天，次日失效） */
+    static final String FLAG_FOREST_PUNISHED = "forest::punished";
+
     /**
      * 活力兑换遇「系统繁忙」当日最多重试几次。
      * <p>「系统繁忙」是临时故障（服务端文案为"请稍后再试"），打整日标记会放弃当天剩余可兑额度，
@@ -358,6 +361,10 @@ public class AntForestV2 extends ModelTask {
         try {
             taskCount.set(0);
             selfId = UserIdMap.getCurrentUid();
+            if (Status.hasFlagToday(FLAG_FOREST_PUNISHED)) {
+                Log.forest("蚂蚁森林今日被封控静默，跳过本轮");
+                return;
+            }
             hasErrorWait = false;
             // 通知标题同步当前账号模式：小号开关开 = 小号，关 = 大号
             NotificationUtil.setAccountMode(onlyCollectRevivedSelfEnergy.getValue());

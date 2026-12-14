@@ -707,10 +707,23 @@ final class AntForestEnergy {
                 String resultCode = jo.getString("resultCode");
                 if (!"SUCCESS".equalsIgnoreCase(resultCode)) {
                     if ("PARAM_ILLEGAL2".equals(resultCode)) {
-                        Log.forest("[" + username + "]" + "能量已被收取,取消重试 错误:" + jo.getString("resultDesc"));
+                        Log.forest("[" + username + "]" + "能量已被收取,取消重试 错误:" + jo.optString("resultDesc", ""));
                         return;
                     }
-                    Log.forest("[" + username + "]" + jo.getString("resultDesc"));
+                    if ("USER_HAS_BEEN_PUNISHED".equals(resultCode)) {
+                        // XR 天级封控静默：当天森林能量组停跑，次日自动恢复
+                        Status.flagToday(AntForestV2.FLAG_FOREST_PUNISHED, UserIdMap.getCurrentUid());
+                        Log.forest("蚂蚁森林被封控，今日静默跳过能量任务");
+                        return;
+                    }
+                    String resultDesc = jo.optString("resultDesc", "");
+                    if (resultDesc.contains("手速") || resultDesc.contains("太频繁") || resultDesc.contains("稍后再试")) {
+                        boolean peak = TimeUtil.isEnergyPeakTime();
+                        long coolDown = peak ? 4500L + RandomUtil.nextInt(0, 3000) : 2500L + RandomUtil.nextInt(0, 2000);
+                        Log.forest("[" + username + "]限流提示[" + resultDesc + "]#冷却" + (coolDown / 1000) + "秒后重试");
+                        TimeUtil.sleep(coolDown);
+                    }
+                    Log.forest("[" + username + "]" + resultDesc);
                     if (tryCount < host.tryCountInt) {
                         collectEnergyEntity.setNeedRetry();
                         collectEnergy(collectEnergyEntity, username);
