@@ -493,6 +493,12 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf("youthPrivilegeIntervalHours", "youthPrivilegeCheckIn"),
         setOf("youthPrivilegePlay"),
         switchCode = "youthPrivilegePlay"
+    ),
+    MagicBoxSubpage(
+        "omegakoitown", "小镇", "领任务奖励 · 签到 · 房屋收金",
+        setOf(),
+        setOf("omegakoiTownPlay"),
+        switchCode = "omegakoiTownPlay"
     )
 )
 

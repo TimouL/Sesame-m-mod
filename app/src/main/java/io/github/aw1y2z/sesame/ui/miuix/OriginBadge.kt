@@ -72,7 +72,9 @@ internal val LOVESKY_ORIGIN_FIELD_CODES: Set<String> = setOf(
     // 翻倍卡路线 / 庄园编排（Lovesky）
     "smartUseRobExpandCard", "robExpandCardPlanMode", "robExpandCardMaxRouteDays", "robExpandCardLimits",
     "farmFoodFullCustomEnabled", "farmFoodFullMargin", "makeSnackReserveFood", "earliestMakeSnackTime",
-    "enableLinkGameTask", "maxGameTaskSubmitPerDay", "miniGameTaskBlackList"
+    "enableLinkGameTask", "maxGameTaskSubmitPerDay", "miniGameTaskBlackList",
+    // 小镇 / 读书听书 / 理财稳当当（Lovesky）
+    "omegakoiTownPlay"
 )
 
 internal enum class FieldOrigin { F, XR, LOVESKY }
