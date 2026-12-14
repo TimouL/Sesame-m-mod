@@ -544,6 +544,10 @@ public class FileUtil {
         return getFile(getUserDataDirectoryFile(userId), "farmOrnaments.json");
     }
     
+    public static File getMemberBenefitDetailMapFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "memberBenefitDetail.json");
+    }
+
     public static File getMemberBenefitIdMapFile(String userId) {
         return getFile(getUserDataDirectoryFile(userId), "memberBenefit.json");
     }

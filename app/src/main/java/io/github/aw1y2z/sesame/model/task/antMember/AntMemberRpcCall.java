@@ -3,6 +3,9 @@ package io.github.aw1y2z.sesame.model.task.antMember;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.List;
+import java.util.UUID;
+
 import io.github.aw1y2z.sesame.entity.RpcEntity;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.model.base.TaskAlternative;
@@ -451,6 +454,239 @@ public class AntMemberRpcCall {
                 "[{\"benefitId\":\"" + benefitId + "\",\"cityCode\":\"\",\"exchangeType\":\"POINT_PAY\",\"itemId\":\"" + itemId + "\",\"miniAppId\":\"\",\"orderSource\":\"\",\"requestId\":\"" + requestId + "\",\"requestSourceInfo\":\"\",\"sourcePassMap\":{\"alipayClientVersion\":\"" + alipayClientVersion + "\",\"innerSource\":\"\",\"mobileOsType\":\"Android\",\"source\":\"\",\"unid\":\"\"},\"userOutAccount\":\"\"}]";
         return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.exchange.h5.exchangeBenefit", args);
     }
+
+    /**
+     * 会员积分兑换（带支付策略）
+     *
+     * @param benefitId    权益ID
+     * @param itemId       商品ID
+     * @param strategyType POINT_PAY / POINT_CASH_PAY
+     * @return 结果
+     */
+    public static String exchangeMemberBenefit(String benefitId, String itemId, String strategyType) {
+        String requestId = "requestId" + System.currentTimeMillis();
+        String alipayClientVersion = ApplicationHook.getAlipayVersion().getVersionString();
+        String exchangeType = "POINT_PAY".equals(strategyType) ? "POINT_PAY" : "POINT_CASH_PAY";
+        String args =
+                "[{\"benefitId\":\"" + benefitId + "\",\"cityCode\":\"510100\",\"exchangeType\":\"" + exchangeType + "\",\"itemId\":\"" + itemId + "\",\"miniAppId\":\"\",\"orderSource\":\"\",\"requestId\":\"" + requestId + "\",\"requestSourceInfo\":\"SID:|5\",\"sourcePassMap\":{\"alipayClientVersion\":\"" + alipayClientVersion + "\",\"innerSource\":\"a159.b52659\",\"mobileOsType\":\"Android\",\"source\":\"\",\"unid\":\"" + UUID.randomUUID().toString() + "\"},\"userOutAccount\":\"\"}]";
+        return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.exchange.h5.exchangeBenefit", args);
+    }
+
+    /**
+     * 查询会员信息（积分余额）
+     * @return 结果，data.pointBalance 为可用积分
+     */
+    public static String queryMemberInfo() {
+        return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.member.h5.queryMemberInfo", "[{\"needGrade\":true,\"needPoint\":true,\"sourcePassMap\":{\"innerSource\":\"\",\"source\":\"\",\"unid\":\"\"}}]");
+    }
+
+    /**
+     * 按关键词搜索会员权益
+     */
+    public static String searchMemberBenefit(String keyword, int pageNo, int pageSize) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("cityCode", "510100");
+            obj.put("clientOs", "Android");
+            obj.put("clientVersion", "12.12.20.8000");
+            obj.put("pageNum", pageNo);
+            obj.put("pageSize", pageSize);
+            obj.put("paramsMap", new JSONObject());
+            obj.put("prePageAllZeroStock", false);
+            obj.put("previewCopyDbId", "");
+            obj.put("query", keyword);
+            obj.put("recommend", false);
+            obj.put("searchId", String.valueOf(System.currentTimeMillis()));
+            obj.put("sessionId", "session_" + System.currentTimeMillis());
+            JSONObject spm = new JSONObject();
+            spm.put("innerSource", "");
+            spm.put("source", "");
+            spm.put("unid", "");
+            obj.put("sourcePassMap", spm);
+            JSONArray arr = new JSONArray();
+            arr.put(obj);
+            return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.benefitSearchV2", arr.toString());
+        } catch (Throwable t) {
+            Log.printStackTrace("AntMemberRpcCall", t);
+            return "{}";
+        }
+    }
+
+    /**
+     * 查询单个权益详情
+     */
+    public static String querySingleBenefitDetail(String benefitId) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("benefitId", benefitId);
+            obj.put("cityCode", "510100");
+            obj.put("miniAppId", "");
+            obj.put("requestSourceInfo", "SID:|5");
+            JSONObject spm = new JSONObject();
+            spm.put("innerSource", "a159.b52659");
+            spm.put("source", "");
+            spm.put("unid", UUID.randomUUID().toString());
+            obj.put("sourcePassMap", spm);
+            JSONArray arr = new JSONArray();
+            arr.put(obj);
+            return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.querySingleBenefitDetail", arr.toString());
+        } catch (Throwable t) {
+            Log.printStackTrace("AntMemberRpcCall", t);
+            return "{}";
+        }
+    }
+
+    /**
+     * 查询下单确认信息
+     */
+    public static String queryPromoBenefitOrderConfirmInfo(String benefitId) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("benefitId", benefitId);
+            obj.put("requestSourceInfo", "SID:|5");
+            JSONObject spm = new JSONObject();
+            spm.put("innerSource", "a159.b52659");
+            spm.put("source", "");
+            spm.put("unid", UUID.randomUUID().toString());
+            obj.put("sourcePassMap", spm);
+            JSONArray arr = new JSONArray();
+            arr.put(obj);
+            return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.queryPromoBenefitOrderConfirmInfo", arr.toString());
+        } catch (Throwable t) {
+            Log.printStackTrace("AntMemberRpcCall", t);
+            return "{}";
+        }
+    }
+
+    /**
+     * 查询导航分类（无参）
+     *
+     * @return 结果，data.naviInfoList 为分类列表
+     */
+    public static String queryNavigationWithFilter() {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("exposeChannel", "antmember");
+            JSONArray arr = new JSONArray();
+            arr.put(obj);
+            return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.queryNavigationWithFilter", arr.toString());
+        } catch (Throwable t) {
+            Log.printStackTrace("AntMemberRpcCall", t);
+            return "{}";
+        }
+    }
+
+    /**
+     * 查询单个分类下的权益列表
+     */
+    public static String queryDeliveryZoneDetail(String deliveryId) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("deliveryId", deliveryId);
+            obj.put("cityCode", "510100");
+            JSONArray arr = new JSONArray();
+            arr.put(obj);
+            return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.queryDeliveryZoneDetail", arr.toString());
+        } catch (Throwable t) {
+            Log.printStackTrace("AntMemberRpcCall", t);
+            return "{}";
+        }
+    }
+
+    /**
+     * 查询导航权益流
+     *
+     * @param naviCode      分类码，可为空
+     * @param withPointRange 是否按积分区间过滤
+     * @param lowerPoint    积分下限
+     * @param upperPoint    积分上限
+     * @param pageNum       页码
+     * @param pageSize      每页条数
+     */
+    public static String queryIndexNaviBenefitFlowV2(String naviCode, boolean withPointRange, int lowerPoint, int upperPoint, int pageNum, int pageSize) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("exposeChannel", "antmember");
+            obj.put("naviCode", naviCode == null ? "" : naviCode);
+            obj.put("benefitFlowSource", "REC");
+            obj.put("withPointRange", withPointRange);
+            obj.put("lowerPoint", lowerPoint);
+            obj.put("upperPoint", upperPoint);
+            obj.put("pageNum", pageNum);
+            obj.put("pageSize", pageSize);
+            obj.put("cityCode", "510100");
+            obj.put("sortStrategy", "INTELLIGENT_SORT");
+            obj.put("requestSourceInfo", "-|feeds");
+            JSONObject spm = new JSONObject();
+            spm.put("source", "");
+            spm.put("passInfo", "");
+            spm.put("dhNewItem", "true");
+            obj.put("sourcePassMap", spm);
+            JSONArray arr = new JSONArray();
+            arr.put(obj);
+            return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.queryIndexNaviBenefitFlowV2", arr.toString());
+        } catch (Throwable t) {
+            Log.printStackTrace("AntMemberRpcCall", t);
+            return "{}";
+        }
+    }
+
+    /** 全积分区间第 1 页 */
+    public static String queryIndexNaviBenefitFlowV2(int pageNum, int pageSize) {
+        return queryIndexNaviBenefitFlowV2("", false, 0, 99999999, pageNum, pageSize);
+    }
+
+    /**
+     * 查询闪蝶专区实体列表
+     *
+     * @param deliveryIds deliveryId 列表（与 entityIds 二选一）
+     * @param entityIds   实体ID列表（与 deliveryIds 二选一）
+     * @param topIds      置顶ID列表，可为空
+     * @param pageNum     页码
+     * @param pageSize    每页条数
+     */
+    public static String queryShandieEntityList(List<String> deliveryIds, List<String> entityIds, List<String> topIds, int pageNum, int pageSize) {
+        try {
+            JSONObject obj = new JSONObject();
+            if (deliveryIds != null && !deliveryIds.isEmpty()) {
+                obj.put("queryType", "DELIVERY_ID_LIST");
+                JSONArray arr = new JSONArray();
+                for (String s : deliveryIds) {
+                    arr.put(s);
+                }
+                obj.put("deliveryIdList", arr);
+            } else if (entityIds != null && !entityIds.isEmpty()) {
+                obj.put("queryType", "ENTITY_ID_LIST");
+                JSONArray arr = new JSONArray();
+                for (String s : entityIds) {
+                    arr.put(s);
+                }
+                obj.put("entityIdList", arr);
+            }
+            if (topIds != null && !topIds.isEmpty()) {
+                JSONArray arr = new JSONArray();
+                for (String s : topIds) {
+                    arr.put(s);
+                }
+                obj.put("topIds", arr);
+            }
+            obj.put("cityCode", "510100");
+            obj.put("pageNum", pageNum);
+            obj.put("pageSize", pageSize);
+            obj.put("filterStockNoEnough", false);
+            obj.put("filterPointNoEnough", false);
+            obj.put("filterExchangeTime", false);
+            obj.put("filterTimesLimit", false);
+            obj.put("filterTimesLimitForPromo", false);
+            JSONArray arr = new JSONArray();
+            arr.put(obj);
+            return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.queryShandieEntityList", arr.toString());
+        } catch (Throwable t) {
+            Log.printStackTrace("AntMemberRpcCall", t);
+            return "{}";
+        }
+    }
+
 
     // 我的快递任务
     public static String queryRecommendTask() {

@@ -80,6 +80,9 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
+    "0.2075" to listOf(
+        "会员积分兑换按 Lovesky 完善版移植（橙色来源徽标）：全量拉权益库、按名称额外兑换、整点秒杀（默认关，时间点默认 10:00,20:00）、混合支付商品拉起收银台需手动付现金部分；原兑换权益与权益列表保留，权益列表标题后加刷新图标可手动拉库"
+    ),
     "0.2074" to listOf(
         "魔盒新增好家无忧卡入口（按 Lovesky 原样移植，橙色来源徽标）：入口开关与原好家无忧卡开关都默认关、两开才跑；每日签到、做生活缴费任务，任务间隔防限流，含流量/话费/理财/保险等标题的任务自动跳过"
     ),

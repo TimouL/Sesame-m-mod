@@ -11,6 +11,8 @@ import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
+import io.github.aw1y2z.sesame.data.modelFieldExt.StringModelField;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.data.task.TaskAward;
@@ -82,6 +84,21 @@ public class AntMember extends BaseAntMember {
     private ChoiceModelField stockMarketGuessStrategy;
     private BooleanModelField memberPointExchangeBenefit;
     private SelectModelField memberPointExchangeBenefitList;
+    private BooleanModelField memberPointExchangeSecKill;
+    private StringModelField memberPointExchangeSecKillTimes;
+    private StringModelField memberPointExchangeCustom;
+
+    public StringModelField getMemberPointExchangeCustom() {
+        return memberPointExchangeCustom;
+    }
+
+    public BooleanModelField getMemberPointExchangeSecKill() {
+        return memberPointExchangeSecKill;
+    }
+
+    public StringModelField getMemberPointExchangeSecKillTimes() {
+        return memberPointExchangeSecKillTimes;
+    }
     
     private BooleanModelField promise;
     private SelectModelField promiseList;
@@ -119,6 +136,9 @@ public class AntMember extends BaseAntMember {
                 .setDescription("每天用会员积分投注猜大盘涨跌，档位自动选能负担的最大档（XR 原样）；猜错积分不返还"));
         modelFields.addField(memberPointExchangeBenefit = new BooleanModelField("memberPointExchangeBenefit", "会员积分 | 兑换权益", false));
         modelFields.addField(memberPointExchangeBenefitList = new SelectModelField("memberPointExchangeBenefitList", "会员积分 | 权益列表", new LinkedHashSet<>(), MemberBenefit::getList).setDependsOn("memberPointExchangeBenefit"));
+        modelFields.addField(memberPointExchangeSecKill = new BooleanModelField("memberPointExchangeSecKill", "会员积分 | 整点秒杀", false));
+        modelFields.addField(memberPointExchangeSecKillTimes = new StringModelField("memberPointExchangeSecKillTimes", "会员积分 | 秒杀时间点", "10:00,20:00").setDependsOn("memberPointExchangeSecKill"));
+        modelFields.addField(memberPointExchangeCustom = new StringModelField("memberPointExchangeCustom", "会员积分 | 额外兑换(名称)", ""));
         modelFields.addField(enableGameCenter = new BooleanModelField("enableGameCenter", "游戏中心 | 得乐园豆", false));
         //modelFields.addField(promise = new BooleanModelField("promise", "生活记录 | 坚持做", false));
         //modelFields.addField(promiseList = new SelectModelField("promiseList", "生活记录 | 坚持做列表", new LinkedHashSet<>(), PromiseSimpleTemplate::getList));
@@ -148,6 +168,13 @@ public class AntMember extends BaseAntMember {
     @Override
     public void run() {
         try {
+            // 权益列表标题刷新图标手动拉库：只拉库，不跑其他会员任务
+            if (ExecContext.isExplicitlySelected("memberBenefitRefresh")) {
+                Log.record("会员积分[手动刷新权益列表]#开始拉库");
+                AntMemberExchange.fetchDynamicBenefits();
+                Log.record("会员积分[手动刷新权益列表]#拉库完成，权益数=" + MemberBenefitIdMap.getMap().size());
+                return;
+            }
             // 映射是进程内存态，重启后为空，每轮先按账号载入（当天不会重复拉列表）
             AntMemberTaskListMap.load();
             AntMemberAdTaskListMap.load();
@@ -206,6 +233,7 @@ public class AntMember extends BaseAntMember {
                     Status.flagToday("MemberTask::memberPointExchangeBenefitDone");
                 }
             }
+            AntMemberExchange.scheduleSecKill(this, memberPointExchangeSecKillTimes.getValue(), memberPointExchangeSecKill.getValue());
             // 我的快递福利加已搬进魔盒「我的快递」入口（2026-12-11），不在会员组跑了
             if (enableGoldTicketTask.getValue()) {
                 goldTicket();
@@ -1654,191 +1682,23 @@ public class AntMember extends BaseAntMember {
         }
     }
     */
-    // 会员积分兑换 - 获取权益列表（无条件）+ 兑换（受开关控制）
+    // 会员积分兑换（Lovesky 完善版：全量拉库无条件、兑换受开关控制）
     private boolean memberPointExchangeBenefit() {
         try {
-            String userId = UserIdMap.getCurrentUid();
-            // 依次尝试多个 deliveryId，找到可用的分类
-            String[] deliveryIds = {"94000SR2023102305988003", "94000SR2024011106752003", "94000SR2024071108523003", "94000SR2024071808609003"};
-            JSONObject jo = null;
-            for (String deliveryId : deliveryIds) {
-                String raw = AntMemberRpcCall.queryDeliveryZoneDetail(userId, deliveryId);
-                jo = new JSONObject(raw);
-                if (MessageUtil.checkResultCode(TAG, jo)) {
-                    JSONArray entityInfoList = jo.optJSONArray("entityInfoList");
-                    if (entityInfoList != null && entityInfoList.length() > 0) {
-                        Log.i(TAG, "queryDeliveryZoneDetail deliveryId=" + deliveryId + " 成功，权益数=" + entityInfoList.length());
-                        break;
-                    }
-                }
-                Log.i(TAG, "queryDeliveryZoneDetail deliveryId=" + deliveryId + " 失败，尝试下一个");
-                jo = null;
-            }
-            if (jo == null) {
-                // 所有 deliveryId 都失败，尝试备用接口
-                Log.i(TAG, "queryDeliveryZoneDetail 全部失败，尝试备用接口");
-                fetchBenefitsFromNavi(userId);
-                MemberBenefitIdMap.save(userId);
-                return true;
-            }
-            JSONArray entityInfoList = jo.optJSONArray("entityInfoList");
-            if (entityInfoList == null || entityInfoList.length() == 0) {
-                Log.record("会员积分[当前分类无可兑换权益，尝试备用接口]");
-                fetchBenefitsFromNavi(userId);
-                MemberBenefitIdMap.save(userId);
-                return true;
-            }
-            // 无条件保存权益列表（供用户勾选）
-            java.util.Set<String> selectedIds = memberPointExchangeBenefitList.getValue();
-            for (int i = 0; i < entityInfoList.length(); i++) {
-                JSONObject entityInfo = entityInfoList.getJSONObject(i);
-                JSONObject benefitInfo = entityInfo.getJSONObject("benefitInfo");
-                JSONObject pricePresentation = benefitInfo.getJSONObject("pricePresentation");
-                if (!"POINT_PAY".equals(pricePresentation.optString("strategyType"))) {
-                    continue;
-                }
-                String name = benefitInfo.getString("name");
-                String benefitId = benefitInfo.getString("benefitId");
-                MemberBenefitIdMap.add(benefitId, name);
-            }
-            MemberBenefitIdMap.save(userId);
-
-            // 开关关闭则不兑换
+            AntMemberExchange.fetchDynamicBenefits();
             if (!memberPointExchangeBenefit.getValue()) {
-                Log.i(TAG, "会员积分兑换开关已关闭，仅更新权益列表");
+                Log.i(TAG, "会员积分兑换开关已关闭，仅更新权益库");
                 return true;
             }
-            if (selectedIds.isEmpty()) {
-                Log.i(TAG, "会员积分兑换已开启，请在列表中选择要兑换的权益");
-            }
-            for (int i = 0; i < entityInfoList.length(); i++) {
-                JSONObject entityInfo = entityInfoList.getJSONObject(i);
-                JSONObject benefitInfo = entityInfo.getJSONObject("benefitInfo");
-                JSONObject pricePresentation = benefitInfo.getJSONObject("pricePresentation");
-                if (!"POINT_PAY".equals(pricePresentation.optString("strategyType"))) {
-                    continue;
-                }
-                String name = benefitInfo.getString("name");
-                String benefitId = benefitInfo.getString("benefitId");
-                // 只兑换用户在列表中勾选的权益
-                if (!selectedIds.contains(benefitId)) {
-                    continue;
-                }
-                if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
-                    continue;
-                }
-                String itemId = benefitInfo.getString("itemId");
-                if (exchangeBenefit(benefitId, itemId)) {
-                    String point = pricePresentation.getString("point");
-                    Log.other("会员积分🎐兑换[" + name + "]#花费[" + point + "积分]");
-                }
-            }
+            java.util.Set<String> selectedIds = memberPointExchangeBenefitList.getValue();
+            AntMemberExchange.exchangeSelected(selectedIds, 300);
+            AntMemberExchange.exchangeCustom(memberPointExchangeCustom.getValue(), 300);
             return true;
         }
         catch (Throwable t) {
             Log.err(TAG, "memberPointExchangeBenefit err:", t);
             return false;
         }
-    }
-
-    // 备用接口：通过导航分类码查询权益列表（支持分页）
-    private void fetchBenefitsFromNavi(String userId) {
-        try {
-            // 依次尝试各导航分类码：特色(14)、出行(1)、美食(11)、日用(12)
-            String[] naviCodes = {"14", "1", "11", "12", "13", "bb82b", ""};
-            for (String naviCode : naviCodes) {
-                int pageNum = 1;
-                int totalPages = 1;
-                Log.i(TAG, "fetchBenefitsFromNavi start naviCode=" + naviCode);
-                do {
-                    String raw = AntMemberRpcCall.queryIndexNaviBenefitFlowV2(userId, naviCode, pageNum);
-                    JSONObject jo = new JSONObject(raw);
-                    if (!MessageUtil.checkResultCode(TAG, jo)) {
-                        Log.i(TAG, "queryIndexNaviBenefitFlowV2 naviCode=" + naviCode + " pageNum=" + pageNum + " resultCode=" + jo.optString("resultCode") + " desc=" + jo.optString("desc"));
-                        break;
-                    }
-                    JSONArray benefitList = jo.optJSONArray("entityInfoList");
-                    if (benefitList == null || benefitList.length() == 0) {
-                        benefitList = jo.optJSONObject("data") != null ? jo.getJSONObject("data").optJSONArray("entityInfoList") : null;
-                    }
-                    if (benefitList == null || benefitList.length() == 0) {
-                        Log.i(TAG, "queryIndexNaviBenefitFlowV2 naviCode=" + naviCode + " pageNum=" + pageNum + " 无权益数据，raw=" + raw.substring(0, Math.min(300, raw.length())));
-                        break;
-                    }
-                    // 获取总页数
-                    if (pageNum == 1) {
-                        int next = jo.optInt("nextPageNum", 0);
-                        int adNext = jo.optInt("nextAdPageNum", 0);
-                        Log.i(TAG, "queryIndexNaviBenefitFlowV2 naviCode=" + naviCode + " pageNum=" + pageNum + " nextPageNum=" + next + " nextAdPageNum=" + adNext);
-                        if (next > 1) {
-                            totalPages = next;
-                        } else if (adNext > 1) {
-                            totalPages = adNext;
-                        }
-                    }
-                    // 从 entityInfoList 解析完整权益信息
-                    int saved = 0, skipped = 0;
-                    for (int i = 0; i < benefitList.length(); i++) {
-                        JSONObject entity = benefitList.getJSONObject(i);
-                        JSONObject benefitInfo = entity.optJSONObject("benefitInfo");
-                        if (benefitInfo == null) { skipped++; continue; }
-                        JSONObject pricePresentation = benefitInfo.optJSONObject("pricePresentation");
-                        if (pricePresentation == null) { skipped++; continue; }
-                        String strategyType = pricePresentation.optString("strategyType");
-                        if (!"POINT_PAY".equals(strategyType)) {
-                            Log.i(TAG, "  跳过[" + benefitInfo.optString("name") + "] strategyType=" + strategyType);
-                            skipped++;
-                            continue;
-                        }
-                        String name = benefitInfo.optString("name");
-                        String benefitId = benefitInfo.optString("benefitId");
-                        if (benefitId.isEmpty()) { skipped++; continue; }
-                        Log.i(TAG, "  保存[" + name + "] benefitId=" + benefitId);
-                        MemberBenefitIdMap.add(benefitId, name);
-                        saved++;
-                    }
-                    // 从 extInfo 补充 entityInfoList 中缺失的 benefitId
-                    JSONObject extInfo = jo.optJSONObject("extInfo");
-                    if (extInfo != null && extInfo.length() > 0) {
-                        int extAdded = 0;
-                        for (Iterator<String> it = extInfo.keys(); it.hasNext(); ) {
-                            String key = it.next();
-                            // 跳过非 benefitId 的元数据 key
-                            if ("promoSceneCode".equals(key) || key.startsWith("AMS") == false && key.length() < 10) {
-                                continue;
-                            }
-                            if (!MemberBenefitIdMap.getMap().containsKey(key)) {
-                                Log.i(TAG, "  补充[extInfo] benefitId=" + key);
-                                MemberBenefitIdMap.add(key, "会员积分权益");
-                                extAdded++;
-                            }
-                        }
-                        if (extAdded > 0) {
-                            Log.i(TAG, "queryIndexNaviBenefitFlowV2 naviCode=" + naviCode + " extInfo补充" + extAdded + "个");
-                        }
-                    }
-                    Log.i(TAG, "queryIndexNaviBenefitFlowV2 naviCode=" + naviCode + " 保存" + saved + "个，补充" + (extInfo != null ? extInfo.length() : 0) + "个，累计" + MemberBenefitIdMap.getMap().size());
-                    pageNum++;
-                } while (pageNum <= totalPages);
-            }
-        }
-        catch (Throwable t) {
-            Log.err(TAG, "fetchBenefitsFromNavi err:", t);
-        }
-    }
-    
-    private Boolean exchangeBenefit(String benefitId, String itemId) {
-        try {
-            JSONObject jo = new JSONObject(AntMemberRpcCall.exchangeBenefit(benefitId, itemId));
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                Status.memberPointExchangeBenefitToday(benefitId);
-                return true;
-            }
-        }
-        catch (Throwable t) {
-            Log.err(TAG, "exchangeBenefit err:", t);
-        }
-        return false;
     }
 
     /**

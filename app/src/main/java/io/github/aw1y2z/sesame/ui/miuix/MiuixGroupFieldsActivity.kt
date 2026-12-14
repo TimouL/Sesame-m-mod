@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -33,6 +34,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,7 +51,9 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1070,6 +1074,33 @@ private fun GroupFieldRow(
                         endReserveDp = 16.dp,
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+                // 权益列表标题后刷新图标：手动拉库（只拉库不兑换），点图标不进选择页
+                if (field.code == "memberPointExchangeBenefitList") {
+                    val density = LocalDensity.current
+                    val textMeasurer = rememberTextMeasurer()
+                    val titleStyle = MiuixTheme.textStyles.headline1.copy(fontWeight = FontWeight.Medium)
+                    val titleWidth = with(density) {
+                        textMeasurer.measure(field.name ?: "", titleStyle).size.width.toDp()
+                    }
+                    IconButton(
+                        onClick = {
+                            HostBridge.sendExecuteSelection(
+                                activity, ModelGroup.MEMBER.getCode(), "memberBenefitRefresh", true
+                            )
+                            ToastUtil.show(activity, "已发送刷新权益列表请求，拉库完成后重新打开列表")
+                        },
+                        modifier = Modifier
+                            .offset(x = 16.dp + titleWidth + 6.dp, y = 8.dp)
+                            .size(36.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "刷新权益列表",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
                 }
             }
