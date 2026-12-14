@@ -1851,7 +1851,7 @@ public class ApplicationHook extends XposedModule {
                 if (StringUtil.isEmpty(userId) || Objects.equals(UserIdMap.getCurrentUid(), userId)) {
                     io.github.aw1y2z.sesame.data.task.ExecContext.set(
                             new java.util.HashSet<>(java.util.Collections.singletonList("memberBenefitRefresh")), true);
-                    hook.executeGroup(io.github.aw1y2z.sesame.data.ModelGroup.MEMBER.getCode());
+                    hook.executeGroup(io.github.aw1y2z.sesame.data.ModelGroup.MEMBER.getCode(), true);
                 }
                 return null;
             case "manualSwitch":
@@ -2033,11 +2033,17 @@ public class ApplicationHook extends XposedModule {
 
     /** 跑一轮任务；执行前必须重载配置，否则「刚开启的模块点了执行却不跑」 */
     private void executeGroup(String groupCode) {
+        executeGroup(groupCode, false);
+    }
+
+    private void executeGroup(String groupCode, boolean manualBenefitRefresh) {
         new Thread(() -> {
             try {
                 ConfigV2.load(UserIdMap.getCurrentUid());
-                // 总开关（启用模块）关闭时手动/强制执行都不跑；其余开关强制执行可忽略
-                if (!Boolean.TRUE.equals(Model.getModel(BaseModel.class).getEnableField().getValue())) {
+                // 总开关（启用模块）关闭时手动/强制执行都不跑；其余开关强制执行可忽略。
+                // 例外：权益列表刷新图标只拉库不兑换，用户点了就拉，不受总开关挡。
+                if (!manualBenefitRefresh
+                        && !Boolean.TRUE.equals(Model.getModel(BaseModel.class).getEnableField().getValue())) {
                     Log.record("总开关已关闭（启用模块），不执行");
                     Toast.show("总开关已关闭，先打开启用模块");
                     return;
@@ -2050,7 +2056,9 @@ public class ApplicationHook extends XposedModule {
                     Log.record("开始执行全部任务");
                     ModelTask.startAllTask(false);
                 } else {
-                    ModelTask.stopAllTask();
+                    if (!manualBenefitRefresh) {
+                        ModelTask.stopAllTask();
+                    }
                     // 先打"开始"再启动：森林 isSync=true 会同步阻塞到跑完，放在后面会晚很久才出现
                     Log.record("开始执行分组【" + ModelGroup.getName(groupCode) + "】任务");
                     int count = ModelTask.startGroupTask(groupCode);
