@@ -80,7 +80,7 @@ private fun ChangelogScreen(activity: MiuixChangelogActivity) {
 
 /** 版本号 + 面向用户的短句。版本号按发版顺序倒序（最新在最上）。 */
 private val CHANGELOG: List<Pair<String, List<String>>> = listOf(
-    "0.2080" to listOf(
+    "0.2081" to listOf(
         "权益列表手动拉库补 RPC 桥初始化：总开关关时桥未装，拉库第一条请求就失败；现在点刷新先补装桥再拉库，只拉库不兑换、不开任务循环"
     ),
     "0.2078" to listOf(

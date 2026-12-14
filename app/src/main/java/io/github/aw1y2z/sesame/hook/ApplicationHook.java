@@ -1666,7 +1666,11 @@ public class ApplicationHook extends XposedModule {
         } else {
             rpcBridge = new OldRpcBridge();
         }
-        rpcBridge.load();
+        try {
+            rpcBridge.load();
+        } catch (Exception e) {
+            Log.printStackTrace(TAG, e);
+        }
         rpcVersion = rpcBridge.getVersion();
         Log.record("手动拉库补初始化 RPC 桥");
     }
