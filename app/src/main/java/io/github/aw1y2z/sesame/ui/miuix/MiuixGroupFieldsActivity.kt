@@ -505,6 +505,12 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf("readBook"),
         setOf("antBookReadPlay"),
         switchCode = "antBookReadPlay"
+    ),
+    MagicBoxSubpage(
+        "daydaysave", "理财稳当当签到", "查签到状态 · 每日签到",
+        setOf("dayDaySaveIntervalHours", "dayDaySaveCheckIn"),
+        setOf("dayDaySavePlay"),
+        switchCode = "dayDaySavePlay"
     )
 )
 
