@@ -1,5 +1,7 @@
 package io.github.aw1y2z.sesame.model.task.antForest;
 
+import java.util.Map;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -39,8 +41,21 @@ final class AntForestProp {
     void continuousUseCardOptions() {
         //双击卡
         continuousUseAndExchangeCard("doubleClick", "SK20240805004754");
-        //收能量倍卡
-        continuousUseAndExchangeCard("robExpandCard", "");
+        //收能量倍卡：智能使用开走路线规划，关照旧连续逻辑（原开关保留）
+        if (host.smartUseRobExpandCard != null && host.smartUseRobExpandCard.getValue()) {
+            Map<String, Integer> limits = host.robExpandCardLimits.getValue();
+            MultiplierCardPlanner.planAndUse(MultiplierCardPlanner.defaultConfig(
+                    host.robExpandCardPlanMode.getValue(), host.robExpandCardMaxRouteDays.getValue(),
+                    AntForestV2.robExpandCardLimit(limits, "dailyLimit", 10),
+                    AntForestV2.robExpandCardLimit(limits, "rate11", 770),
+                    AntForestV2.robExpandCardLimit(limits, "rate12", 390),
+                    AntForestV2.robExpandCardLimit(limits, "rate13", 263),
+                    AntForestV2.robExpandCardLimit(limits, "rate15", 162),
+                    AntForestV2.robExpandCardLimit(limits, "doubleBefore", 45),
+                    AntForestV2.robExpandCardLimit(limits, "doubleEnd", 88)));
+        } else {
+            continuousUseAndExchangeCard("robExpandCard", "");
+        }
         //保护罩：自动续用为独立开关，不受「连续兑换使用道具卡片」选项限制
         if (host.autoUseShieldCard.getValue()) {
             continuousUseAndExchangeCard("shield", "CR20230516000370");

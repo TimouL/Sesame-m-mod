@@ -350,6 +350,14 @@ public class MessageUtil {
         return false;
     }
 
+    public static boolean isSecurityVerify(JSONObject jo) {
+        if (jo == null) return false;
+        String text = jo.toString();
+        return text.contains("风险") || text.contains("验证后继续") || text.contains("操作存在风险")
+                || text.contains("账号存在风险") || text.contains("访问被拒绝")
+                || text.contains("被限制") || text.contains("封禁");
+    }
+
     public static Boolean checkResultCode(JSONObject jo) {
         return checkResultCode(UNKNOWN_TAG, jo);
     }

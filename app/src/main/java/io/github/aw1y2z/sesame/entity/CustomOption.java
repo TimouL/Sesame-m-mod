@@ -26,6 +26,18 @@ public class CustomOption extends IdAndName {
         return list;
     }
 
+    public static List<CustomOption> getRobExpandCardLimitOptions() {
+        List<CustomOption> list = new ArrayList<>();
+        list.add(new CustomOption("dailyLimit", "每日使用次数(最大10)"));
+        list.add(new CustomOption("rate11", "1.1倍接替前上限(天)"));
+        list.add(new CustomOption("rate12", "1.2倍接替前上限(天)"));
+        list.add(new CustomOption("rate13", "1.3倍接替前上限(天)"));
+        list.add(new CustomOption("rate15", "1.5倍接替前上限(天)"));
+        list.add(new CustomOption("doubleBefore", "2倍接替前上限(天)"));
+        list.add(new CustomOption("doubleEnd", "2倍终点(天)"));
+        return list;
+    }
+
     public static List<CustomOption> getUseAccelerateToolOptions() {
         List<CustomOption> list = new ArrayList<>();
         list.add(new CustomOption("useAccelerateToolContinue", "连续使用"));

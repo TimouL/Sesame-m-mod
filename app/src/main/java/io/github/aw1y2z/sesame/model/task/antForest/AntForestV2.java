@@ -213,6 +213,10 @@ public class AntForestV2 extends ModelTask {
     private SelectModelField ForestHuntHelpList;
 
     SelectAndCountModelField continuousUseCardOptions;
+    BooleanModelField smartUseRobExpandCard;
+    ChoiceModelField robExpandCardPlanMode;
+    IntegerModelField robExpandCardMaxRouteDays;
+    SelectAndCountModelField robExpandCardLimits;
 
     BooleanModelField autoUseShieldCard;
     IntegerModelField continuousUseShieldHour;
@@ -251,6 +255,10 @@ public class AntForestV2 extends ModelTask {
         AntForestGame.addGameCenterFields(modelFields);
         modelFields.addField(CollectBombEnergyLimit = new IntegerModelField("CollectBombEnergyLimit", "单个炸弹能量大于该值收取", 0, 0, 100000));
         modelFields.addField(continuousUseCardOptions = new SelectAndCountModelField("continuousUseCardOptions", "连续兑换使用道具卡片", new LinkedHashMap<>(), CustomOption::getContinuousUseCardOptions, "请填写使用次数(每日,0不限)"));
+        modelFields.addField(smartUseRobExpandCard = new BooleanModelField("smartUseRobExpandCard", "翻倍卡 | 智能使用(Notatat新规则)", false).setDescription("开后翻倍卡按路线规划使用，旧连续逻辑的翻倍卡不再跑；关则照旧"));
+        modelFields.addField(robExpandCardPlanMode = new ChoiceModelField("robExpandCardPlanMode", "翻倍卡 | 使用方案", MultiplierCardPlanner.MODE_LONGEST, new String[]{"仅最后一张2倍", "每天2倍收尾", "最长时长"}).setDependsOn("smartUseRobExpandCard").setDescription("路线方案，默认最长时长"));
+        modelFields.addField(robExpandCardMaxRouteDays = new IntegerModelField("robExpandCardMaxRouteDays", "翻倍卡 | 路线最多天数(0不限)", 0, 0, 9999).setDependsOn("smartUseRobExpandCard").setDescription("0 表示不限天数"));
+        modelFields.addField(robExpandCardLimits = new SelectAndCountModelField("robExpandCardLimits", "翻倍卡 | 限制", defaultRobExpandCardLimits(), CustomOption::getRobExpandCardLimitOptions, "请填写每日使用次数(最大10)或天数上限").setDependsOn("smartUseRobExpandCard").setDescription("每日次数与各倍率接替上限，未填用默认"));
         modelFields.addField(autoUseShieldCard = new BooleanModelField("autoUseShieldCard", "自动续用保护罩", false));
         modelFields.addField(continuousUseShieldHour = new IntegerModelField("continuousUseShieldHour", "自动续用保护罩(小时)", 24, 1, 168).setDependsOn("autoUseShieldCard"));
         //modelFields.addField(doubleClickType = new ChoiceModelField("doubleClickType", "双击卡 | " + "自动使用", UsePropType.CLOSE, UsePropType.nickNames));
@@ -945,5 +953,19 @@ public class AntForestV2 extends ModelTask {
         int BELOW_THRESHOLD = 2;
 
         String[] nickNames = {"所有", "大于阈值", "小于阈值"};
+    }
+
+    static Map<String, Integer> defaultRobExpandCardLimits() {
+        Map<String, Integer> limits = new LinkedHashMap<>();
+        limits.put("dailyLimit", 10); limits.put("rate11", 770); limits.put("rate12", 390);
+        limits.put("rate13", 263); limits.put("rate15", 162); limits.put("doubleBefore", 45);
+        limits.put("doubleEnd", 88);
+        return limits;
+    }
+
+    static int robExpandCardLimit(Map<String, Integer> limits, String key, int def) {
+        if (limits == null) return def;
+        Integer v = limits.get(key);
+        return v == null || v <= 0 ? def : v;
     }
 }

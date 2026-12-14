@@ -138,6 +138,10 @@ public class Status {
         save();
     }
     
+    public static synchronized int getCountToday(String tag) { return getIntFlagToday(tag); }
+    public static synchronized void incrCountToday(String tag) { setIntFlagToday(tag, getIntFlagToday(tag) + 1); }
+    public static synchronized void setCountToday(String tag, int value) { setIntFlagToday(tag, value); }
+
     // 清除单个指定Flag
     public static synchronized void clearFlag(String tag) {
         if (INSTANCE.flagLogList.contains(tag)) {
