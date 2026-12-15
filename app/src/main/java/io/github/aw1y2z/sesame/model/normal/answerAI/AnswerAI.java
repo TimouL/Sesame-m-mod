@@ -111,7 +111,8 @@ public class AnswerAI extends Model {
             }
             // 2 种子/服务端预览题库
             String seed = bankEnabled ? AnswerBank.lookupSeed(text, answerList) : null;
-            if (seed == null) {
+            if (seed == null && bankEnabled) {
+                // 服务端预览同属题库层：题库开关关时不用预览直答
                 String preview = TokenConfig.getAnswer(text);
                 if (preview != null && answerList.contains(preview)) seed = preview;
             }
@@ -121,13 +122,24 @@ public class AnswerAI extends Model {
             }
             // 3 AI答（排除选项不选）
             if (Boolean.TRUE.equals(enable) && customAI != null) {
-                Integer answer = customAI.getAnswer(text, answerList);
+                Integer answer = customAI.getAnswer(text, answerList, excluded, false);
+                if (answer != null && answer >= 0 && answer < answerList.size()
+                        && excluded.contains(answerList.get(answer))) {
+                    // AI 选了已排除项：带强约束重问一次，仍选排除项才降随机
+                    Log.record("AI🧠选了已排除选项，强约束重问");
+                    answer = customAI.getAnswer(text, answerList, excluded, true);
+                }
                 if (answer != null && answer >= 0 && answer < answerList.size()
                         && !excluded.contains(answerList.get(answer))) {
                     Log.record("智能回答🧠[" + answerList.get(answer) + "]");
                     return answerList.get(answer);
                 }
                 Log.record("AI🧠未返回有效答案");
+            }
+            if (!bankEnabled) {
+                // 随机兜底同属题库四级保障：题库开关关时不随机，取首项
+                Log.record("题库已关闭且AI未答出，取第一个选项🤖[" + answerList.get(0) + "]");
+                return answerList.get(0);
             }
             // 4 选择性随机：只在未排除选项里随机，不写死第一个
             java.util.List<String> candidates = new java.util.ArrayList<>();
@@ -140,6 +152,21 @@ public class AnswerAI extends Model {
             Log.printStackTrace(TAG, t);
             return answerList.isEmpty() ? "" : answerList.get(0);
         }
+    }
+
+    /** 服务端预览题登记（受题库开关控制） */
+    public static void savePreview(String text, List<String> answerList, String answer, String source) {
+        if (bankEnabled) AnswerBank.savePreview(text, answerList, answer, source);
+    }
+
+    /** 服务端已知正确答案落库记来源（芝麻分等，答法不变；受题库开关控制） */
+    public static void recordKnown(String text, List<String> answerList, String answer, String source) {
+        if (bankEnabled) AnswerBank.recordKnown(text, answerList, answer, source);
+    }
+
+    /** 只记题干来源不臆造答案（动物竞猜等；受题库开关控制） */
+    public static void recordSourceOnly(String text, String source) {
+        if (bankEnabled) AnswerBank.recordSourceOnly(text, source);
     }
 
     /** 提交后回传对错供题库学习；correct=null 未知不学习 */

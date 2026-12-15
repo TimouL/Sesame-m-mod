@@ -72,9 +72,28 @@ Log.record("本地题库保存失败，不影响答题");
 }
 }
 
-/** 归一化只去空白标点，保留汉字数字：题干近似永不直答，只精确相等命中 */
+/** 归一化去空白与普通标点，保留汉字/字母/数字与有数学含义的符号（+-./%×÷=<>），
+ * 否则「1+1」与「11」、「-5」与「5」、「3.14」与「314」会撞键误答。全角转半角、统一小写。
+ * 题干近似永不直答，只精确相等命中。 */
 static String normalize(String s) {
-return s == null? "": s.replaceAll("[\\s\\p{Punct}，。？！、；：·…—「」『』（）《》]", "");
+if (s == null) return "";
+StringBuilder sb = new StringBuilder(s.length());
+for (int i = 0; i < s.length(); i++) {
+char c = s.charAt(i);
+if (c >= '！' && c <= '～') c -= 0xFEE0;
+if (c == '　') continue;
+if (Character.isLetterOrDigit(c) || "+-./%×÷=<>".indexOf(c) >= 0) {
+sb.append(Character.toLowerCase(c));
+}
+}
+return sb.toString();
+}
+
+/** 选项归一化额外剥序号前缀（A.北京 / 1、北京 与 北京同指纹） */
+static String normalizeOption(String s) {
+String t = s == null ? "" : s.trim().replaceFirst("^[A-Da-d][.、)]\\s*", "")
+.replaceFirst("^\\d+[.、)]\\s*", "");
+return normalize(t);
 }
 
 private static String hash(String s) {
@@ -90,7 +109,7 @@ return String.valueOf(s.hashCode());
 
 static String key(String question, List<String> options) {
 List<String> sorted = new ArrayList<>();
-for (String o: options) sorted.add(normalize(o));
+for (String o: options) sorted.add(normalizeOption(o));
 Collections.sort(sorted);
 return hash(normalize(question)) + ":" + hash(String.join("|", sorted));
 }
@@ -167,6 +186,20 @@ if (!exists) ex.put(answer);
 e.put("excluded", ex);
 e.put("wrong", e.optInt("wrong") + 1);
 }
+// 种子条目随回传转正/作废：答对才算确认，答错立即删种子不再直答
+String seedKey = hash(normalize(question)) + ":seed";
+JSONObject seed = root.optJSONObject(seedKey);
+if (seed != null && answer.equals(seed.optString("correct", ""))) {
+if (correct) {
+seed.put("confirmed", true);
+seed.put("updatedAt", System.currentTimeMillis());
+} else {
+root.remove(seedKey);
+}
+} else if (seed != null && correct && !seed.optString("correct", "").isEmpty()) {
+// 已确认答案与种子冲突：以本机答对为准，种子丢弃
+root.remove(seedKey);
+}
 save();
 } catch (Throwable t) {
 Log.record("本地题库学习失败，不影响答题");
@@ -178,36 +211,83 @@ public static void savePreview(String question, List<String> options, String ans
 report(question, options, answer, true, source);
 }
 
-/** 导入 txt 逐行「题目|答案」：不覆盖本地已确认，与排除冲突丢弃；返回 [成功,失败] */
-public static synchronized int[] importTxt(String text, String source) {
-int ok = 0, fail = 0;
-if (text == null) return new int[]{0, 0};
-for (String line: text.split("\n")) {
-String t = line.trim();
+/** 导入结果：成功/失败数 + 失败行清单（行号+原因），界面逐行回报不中断整批 */
+public static final class ImportResult {
+public int ok;
+public int fail;
+public final java.util.List<String> failures = new java.util.ArrayList<>();
+}
+
+/** 导入 txt 逐行「题目|答案」（第一个 | 分隔）：种子未确认状态入池，答对才转正；
+ * 与已确认答案/已有种子/排除名单冲突的行直接丢弃并计入失败清单。 */
+public static synchronized ImportResult importTxtDetailed(String text, String source) {
+ImportResult result = new ImportResult();
+if (text == null) return result;
+String[] lines = text.split("\n", -1);
+for (int i = 0; i < lines.length; i++) {
+String t = lines[i].trim();
 if (t.isEmpty()) continue;
-int idx = t.lastIndexOf('|');
-if (idx <= 0 || idx == t.length() - 1) { fail++; continue;}
+int idx = t.indexOf('|');
+if (idx <= 0 || idx == t.length() - 1) {
+result.fail++;
+result.failures.add("第" + (i + 1) + "行：格式不对（应为 题目|答案）");
+continue;
+}
 String q = t.substring(0, idx).trim();
 String a = t.substring(idx + 1).trim();
 try {
 JSONObject root = load();
-String k = hash(normalize(q)) + ":seed";
-JSONObject e = root.optJSONObject(k);
-if (e!= null &&!e.optString("correct", "").isEmpty()) { fail++; continue;}
-e = new JSONObject();
+String conflict = importConflict(root, q, a);
+if (conflict != null) {
+result.fail++;
+result.failures.add("第" + (i + 1) + "行：" + conflict);
+continue;
+}
+JSONObject e = new JSONObject();
 e.put("question", q);
 e.put("correct", a);
 e.put("options", new JSONArray());
-if (source!= null) e.put("source", source);
+if (source != null) e.put("source", source);
 e.put("seed", true);
-root.put(k, e);
-ok++;
+e.put("confirmed", false);
+e.put("updatedAt", System.currentTimeMillis());
+root.put(hash(normalize(q)) + ":seed", e);
+result.ok++;
 } catch (Throwable th) {
-fail++;
+result.fail++;
+result.failures.add("第" + (i + 1) + "行：写入失败");
 }
 }
 save();
-return new int[]{ok, fail};
+return result;
+}
+
+/** 导入冲突判定：同题已有不同答案（确认/种子）或导入答案在排除名单里，返回丢弃原因 */
+private static String importConflict(JSONObject root, String q, String a) {
+String nq = normalize(q);
+java.util.Iterator<String> it = root.keys();
+while (it.hasNext()) {
+JSONObject e = root.optJSONObject(it.next());
+if (e == null || !nq.equals(normalize(e.optString("question", "")))) continue;
+JSONArray ex = e.optJSONArray("excluded");
+if (ex != null) {
+for (int i = 0; i < ex.length(); i++) {
+if (a.equals(ex.optString(i))) return "答案已被本机排除，丢弃";
+}
+}
+String correct = e.optString("correct", "");
+if (!correct.isEmpty()) {
+if (correct.equals(a)) return "与已有条目重复，跳过";
+return e.optBoolean("seed", false) && !e.optBoolean("confirmed", false)
+? "与已有未确认种子冲突，丢弃" : "与已确认答案冲突，丢弃";
+}
+}
+return null;
+}
+
+public static synchronized int[] importTxt(String text, String source) {
+ImportResult r = importTxtDetailed(text, source);
+return new int[]{r.ok, r.fail};
 }
 
 /** 种子/导入条目按题干精确匹配（选项集未知时），答对后才算确认 */
@@ -215,6 +295,8 @@ public static synchronized String lookupSeed(String question, List<String> optio
 try {
 JSONObject e = load().optJSONObject(hash(normalize(question)) + ":seed");
 if (e == null) return null;
+long expire = e.optLong("expireAt", 0);
+if (expire > 0 && System.currentTimeMillis() > expire) return null;
 String correct = e.optString("correct", "");
 return options.contains(correct)? correct: null;
 } catch (Throwable t) {
@@ -231,7 +313,9 @@ while (it.hasNext()) {
 JSONObject e = root.optJSONObject(it.next());
 if (e == null) continue;
 String correct = e.optString("correct", "");
-if (!correct.isEmpty()) {
+// 未确认种子不导出，防未经本机验证的答案扩散到别的设备
+boolean confirmed = !e.optBoolean("seed", false) || e.optBoolean("confirmed", false);
+if (!correct.isEmpty() && confirmed) {
 sb.append(e.optString("question", "")).append('|').append(correct).append('\n');
 }
 }
@@ -240,32 +324,119 @@ sb.append(e.optString("question", "")).append('|').append(correct).append('\n');
 return sb.toString();
 }
 
-/** 维护界面列表：[题目, 答案]，只列有正确答案的条目 */
+/** 维护界面列表：[题目, 答案, 已排除, 来源, 状态]，含无正确答案/只有排除记录的条目 */
 public static synchronized java.util.List<String[]> entries() {
-java.util.List<String[]> out = new ArrayList<>();
+java.util.List<JSONObject> all = new ArrayList<>();
 try {
 JSONObject root = load();
 java.util.Iterator<String> it = root.keys();
 while (it.hasNext()) {
 JSONObject e = root.optJSONObject(it.next());
-if (e == null) continue;
-String q = e.optString("question", "");
-String a = e.optString("correct", "");
-if (!q.isEmpty() && !a.isEmpty()) out.add(new String[]{q, a});
+if (e != null && !e.optString("question", "").isEmpty()) all.add(e);
 }
 } catch (Throwable ignored) {}
+all.sort((x, y) -> Long.compare(y.optLong("updatedAt", 0), x.optLong("updatedAt", 0)));
+java.util.List<String[]> out = new ArrayList<>();
+for (JSONObject e : all) {
+String correct = e.optString("correct", "");
+StringBuilder excluded = new StringBuilder();
+JSONArray ex = e.optJSONArray("excluded");
+if (ex != null) {
+for (int i = 0; i < ex.length(); i++) {
+if (excluded.length() > 0) excluded.append("、");
+excluded.append(ex.optString(i));
+}
+}
+String status;
+if (correct.isEmpty()) status = excluded.length() > 0 ? "无正确答案（已排除" + (ex == null ? 0 : ex.length()) + "项）" : "无正确答案";
+else if (e.optBoolean("seed", false) && !e.optBoolean("confirmed", false)) status = "种子未确认";
+else status = "已确认";
+out.add(new String[]{e.optString("question", ""), correct, excluded.toString(),
+e.optString("source", ""), status});
+}
 return out;
 }
 
-public static synchronized void upsert(String question, String answer, String source) {
-importTxt(question + "|" + answer, source);
-// 已有种子条目时 importTxt 不覆盖，手动维护须能改：直接改同题种子/精确条目
+/** 服务端已知正确答案落库（芝麻分等）：有选项走精确条目，无选项走已确认种子条目 */
+public static synchronized void recordKnown(String question, java.util.List<String> options,
+String answer, String source) {
+if (question == null || question.isEmpty() || answer == null || answer.isEmpty()) return;
+if (options != null && options.size() > 1) {
+report(question, options, answer, true, source);
+return;
+}
 try {
 JSONObject root = load();
+String k = hash(normalize(question)) + ":seed";
+JSONObject e = root.optJSONObject(k);
+if (e == null) e = new JSONObject();
+e.put("question", question);
+e.put("correct", answer);
+if (!e.has("options")) e.put("options", new JSONArray());
+if (source != null) e.put("source", source);
+e.put("seed", true);
+e.put("confirmed", true);
+e.put("updatedAt", System.currentTimeMillis());
+root.put(k, e);
+save();
+} catch (Throwable ignored) {
+}
+}
+
+/** 只记题干与来源、不臆造答案（动物竞猜局/视频问答无正确答案时） */
+public static synchronized void recordSourceOnly(String question, String source) {
+if (question == null || question.isEmpty()) return;
+try {
+JSONObject root = load();
+String k = hash(normalize(question)) + ":seed";
+JSONObject e = root.optJSONObject(k);
+if (e == null) {
+e = new JSONObject();
+e.put("question", question);
+e.put("options", new JSONArray());
+root.put(k, e);
+}
+if (source != null) e.put("source", source);
+e.put("updatedAt", System.currentTimeMillis());
+save();
+} catch (Throwable ignored) {
+}
+}
+
+public static synchronized void upsert(String question, String answer, String source) {
+// 手动维护是用户明确意愿：直接写已确认条目，并清掉该答案的排除记录
+try {
+JSONObject root = load();
+String nq = normalize(question);
+boolean found = false;
 java.util.Iterator<String> it = root.keys();
 while (it.hasNext()) {
 JSONObject e = root.optJSONObject(it.next());
-if (e != null && question.equals(e.optString("question", ""))) e.put("correct", answer);
+if (e == null || !nq.equals(normalize(e.optString("question", "")))) continue;
+found = true;
+e.put("correct", answer);
+if (e.optBoolean("seed", false)) e.put("confirmed", true);
+if (source != null) e.put("source", source);
+e.put("updatedAt", System.currentTimeMillis());
+JSONArray ex = e.optJSONArray("excluded");
+if (ex != null) {
+JSONArray kept = new JSONArray();
+for (int i = 0; i < ex.length(); i++) {
+if (!answer.equals(ex.optString(i))) kept.put(ex.optString(i));
+}
+e.put("excluded", kept);
+}
+}
+if (!found) {
+JSONObject e = new JSONObject();
+e.put("question", question);
+e.put("correct", answer);
+e.put("options", new JSONArray());
+if (source != null) e.put("source", source);
+e.put("seed", true);
+e.put("confirmed", true);
+e.put("updatedAt", System.currentTimeMillis());
+root.put(hash(nq) + ":seed", e);
 }
 save();
 } catch (Throwable ignored) {}

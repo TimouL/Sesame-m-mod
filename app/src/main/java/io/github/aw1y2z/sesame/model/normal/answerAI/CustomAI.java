@@ -199,7 +199,13 @@ public class CustomAI {
      * @return 选项下标，未获取到返回 -1
      */
     public Integer getAnswer(String title, List<String> answerList) {
-        String answerResult = getAnswerStr(buildQuestionPrompt(title, answerList));
+        return getAnswer(title, answerList, null, false);
+    }
+
+    /** 带已排除选项提问：排除项明确告知不要选；strongRetry 为选了排除项后的强约束重问 */
+    public Integer getAnswer(String title, List<String> answerList,
+                             java.util.Set<String> excluded, boolean strongRetry) {
+        String answerResult = getAnswerStr(buildQuestionPrompt(title, answerList, excluded, strongRetry));
         Integer index = parseAnswerIndex(answerResult, answerList);
         if (index != null) {
             return index;
@@ -211,17 +217,30 @@ public class CustomAI {
     }
 
     /** 组装单选题提问：要求只回一个 JSON，键名只是建议，解析侧并不依赖它 */
-    private static String buildQuestionPrompt(String title, List<String> answerList) {
+    private static String buildQuestionPrompt(String title, List<String> answerList,
+                                              java.util.Set<String> excluded, boolean strongRetry) {
         StringBuilder optionText = new StringBuilder();
         for (int i = 0, size = answerList.size(); i < size; i++) {
-            optionText.append(i + 1).append(".[").append(answerList.get(i)).append("]\n");
+            optionText.append(i + 1).append(".[").append(answerList.get(i)).append("]");
+            if (excluded != null && excluded.contains(answerList.get(i))) {
+                optionText.append("（已确认错误，不要选）");
+            }
+            optionText.append("\n");
         }
-        return "请回答下面这道单选题。\n"
-                + "只输出一个 JSON，例如：{\"choice\":1}，其中 choice 是正确选项的编号（从 1 开始）。\n"
-                + "除这个 JSON 之外不要输出任何其它内容。\n\n"
-                + "题目：" + title + "\n"
-                + "选项：\n"
-                + optionText;
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("请回答下面这道单选题。\n");
+        prompt.append("只输出一个 JSON，例如：{\"choice\":1}，其中 choice 是正确选项的编号（从 1 开始）。\n");
+        prompt.append("除这个 JSON 之外不要输出任何其它内容。\n");
+        if (excluded != null && !excluded.isEmpty()) {
+            prompt.append("以下选项已确认错误，绝对不要选：").append(excluded).append("\n");
+            if (strongRetry) {
+                prompt.append("注意：你上一次选了已排除的选项，这次必须在未排除的选项里选。\n");
+            }
+        }
+        prompt.append("当前日期：").append(new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+                .format(new java.util.Date())).append("\n\n");
+        prompt.append("题目：").append(title).append("\n选项：\n").append(optionText);
+        return prompt.toString();
     }
 
     /**
@@ -378,7 +397,8 @@ public class CustomAI {
         return hit;
     }
 
-    /** 归一化：全角转半角、只保留字母与数字、统一小写，最大限度消除标点与空白的干扰 */
+    /** 归一化：全角转半角、保留字母数字与数学符号（+-./%×÷=<>）、统一小写；
+     * 符号不能丢，否则「3.14」与「314」、「-5」与「5」会误判为同一选项 */
     private static String normalize(String text) {
         if (text == null) {
             return "";
@@ -392,11 +412,11 @@ public class CustomAI {
             } else if (c >= 'ａ' && c <= 'ｚ') {
                 // 全角小写字母 a-z
                 c -= 0xFEE0;
-            } else if (c >= '０' && c <= '９') {
-                // 全角数字 0-9
+            } else if (c >= '！' && c <= '～') {
+                // 全角 ASCII（含数字与 ＋－．％／＝ 等符号）
                 c -= 0xFEE0;
             }
-            if (Character.isLetterOrDigit(c)) {
+            if (Character.isLetterOrDigit(c) || "+-./%×÷=<>".indexOf(c) >= 0) {
                 sb.append(Character.toLowerCase(c));
             }
         }
