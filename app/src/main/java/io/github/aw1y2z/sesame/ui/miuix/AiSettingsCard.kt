@@ -1,10 +1,9 @@
 package io.github.aw1y2z.sesame.ui.miuix
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.DropdownMenu
+import androidx.compose.material.DropdownMenuItem
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
@@ -12,7 +11,6 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -79,12 +77,21 @@ fun AiCustomCard() {
     }
     var showToken by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf<List<String>>(emptyList()) }
+    var modelsExpanded by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
+    // 不自动保存：输入/选模型/测试都只改当前输入，点「保存」才写配置，
+    // 测一个坏地址不会把原来能用的配置冲掉
+    var savedSnapshot by remember {
+        mutableStateOf(listOf(url, model, token, maxTokens.roundToInt().toString()))
+    }
+    val dirty = savedSnapshot != listOf(url, model, token, maxTokens.roundToInt().toString())
     fun save() {
         aiField("customAIUrl")?.setObjectValue(url)
         aiField("customAIModel")?.setObjectValue(model)
         aiField("customAIKey")?.setObjectValue(token)
         aiField("customAIMaxTokens")?.setObjectValue(maxTokens.roundToInt())
+        savedSnapshot = listOf(url, model, token, maxTokens.roundToInt().toString())
+        status = "已保存"
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -94,7 +101,7 @@ fun AiCustomCard() {
         }
         Spacer(Modifier.height(8.dp))
         Text("接口地址", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        TextField(value = url, onValueChange = { url = it; save() }, label = "", modifier = Modifier.fillMaxWidth())
+        TextField(value = url, onValueChange = { url = it }, label = "", modifier = Modifier.fillMaxWidth())
         val normalized = normalizeAiBase(url)
         if (normalized.isNotEmpty()) {
             Text(normalized, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
@@ -102,7 +109,7 @@ fun AiCustomCard() {
         Spacer(Modifier.height(8.dp))
         Text("模型名", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextField(value = model, onValueChange = { model = it; save() }, label = "", modifier = Modifier.weight(1f))
+            TextField(value = model, onValueChange = { model = it }, label = "", modifier = Modifier.weight(1f))
             IconButton(onClick = {
                 scope.launch {
                     status = "拉取模型中…"
@@ -141,19 +148,22 @@ fun AiCustomCard() {
             })
         }
         if (models.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                models.take(50).forEach { m ->
-                    Text(m, fontSize = 12.sp, color = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier.clip(RoundedCornerShape(12.dp))
-                            .clickable { model = m; save() }.padding(horizontal = 8.dp, vertical = 4.dp))
+            Box {
+                TextButton(text = "选择模型（共 ${models.size} 个）", onClick = { modelsExpanded = true })
+                DropdownMenu(expanded = modelsExpanded, onDismissRequest = { modelsExpanded = false },
+                    modifier = Modifier.heightIn(max = 320.dp)) {
+                    models.forEach { m ->
+                        DropdownMenuItem(onClick = { model = m; modelsExpanded = false }) {
+                            Text(m, fontSize = 13.sp)
+                        }
+                    }
                 }
             }
         }
         Spacer(Modifier.height(8.dp))
         Text("令牌", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         TextField(
-            value = token, onValueChange = { token = it; save() }, label = "",
+            value = token, onValueChange = { token = it }, label = "",
             modifier = Modifier.fillMaxWidth(),
             visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
@@ -175,9 +185,15 @@ fun AiCustomCard() {
             showKeyPoints = true,
             keyPoints = listOf(512f, 1024f, 2048f),
             steps = 0,
-            onValueChange = { maxTokens = it },
-            onValueChangeFinished = { save() }
+            onValueChange = { maxTokens = it }
         )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(text = "保存", onClick = { save() })
+            if (dirty) {
+                Text("有未保存的修改（测试用的是当前输入，不会自动保存）",
+                    fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            }
+        }
         if (status.isNotEmpty()) {
             Text(status, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
@@ -196,9 +212,10 @@ fun AnswerBankCard() {
     var newQuestion by remember { mutableStateOf("") }
     var newAnswer by remember { mutableStateOf("") }
     var importText by remember { mutableStateOf("") }
+    var importFailures by remember { mutableStateOf<List<String>>(emptyList()) }
     val entries = remember(refresh, query) {
         AnswerBank.entries().filter {
-            query.isBlank() || it[0].contains(query, true) || it[1].contains(query, true)
+            query.isBlank() || it.any { cell -> cell.contains(query, true) }
         }.take(100)
     }
     Column(Modifier.fillMaxWidth()) {
@@ -213,10 +230,21 @@ fun AnswerBankCard() {
             entries.forEach {
                 val q = it[0]
                 val a = it[1]
+                val excluded = it.getOrElse(2) { "" }
+                val source = it.getOrElse(3) { "" }
+                val entryStatus = it.getOrElse(4) { "" }
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(q, fontSize = 13.sp, color = MiuixTheme.colorScheme.onBackground)
-                        Text(a, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        Text(if (a.isEmpty()) "（无正确答案）" else a,
+                            fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        val meta = listOf(entryStatus, source,
+                            if (excluded.isEmpty()) "" else "已排除：$excluded")
+                            .filter { s -> s.isNotEmpty() }.joinToString(" · ")
+                        if (meta.isNotEmpty()) {
+                            Text(meta, fontSize = 11.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        }
                     }
                     TextButton(text = "编辑", onClick = { newQuestion = q; newAnswer = a })
                     TextButton(text = "删除", onClick = { AnswerBank.removeByQuestion(q); refresh++ })
@@ -241,10 +269,15 @@ fun AnswerBankCard() {
             }
             TextField(value = importText, onValueChange = { importText = it }, label = "导入：逐行 题目|答案", modifier = Modifier.fillMaxWidth())
             TextButton(text = "导入", onClick = {
-                val r = AnswerBank.importTxt(importText, "手动导入")
-                ToastUtil.show(context, "导入成功 ${r[0]} 条，失败 ${r[1]} 条")
-                importText = ""; refresh++
+                val r = AnswerBank.importTxtDetailed(importText, "手动导入")
+                ToastUtil.show(context, "导入成功 ${r.ok} 条，失败 ${r.fail} 条")
+                importFailures = r.failures
+                if (r.fail == 0) importText = ""
+                refresh++
             })
+            importFailures.forEach { failure ->
+                Text(failure, fontSize = 12.sp, color = MiuixTheme.colorScheme.error)
+            }
         }
     }
 }

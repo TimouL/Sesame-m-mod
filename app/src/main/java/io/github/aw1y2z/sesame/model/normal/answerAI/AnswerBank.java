@@ -57,10 +57,12 @@ private static synchronized void save() {
 try {
 JSONObject root = load();
 while (root.length() > MAX_ENTRIES) {
-root.remove(root.keys().next());
+evictOldest(root);
 }
 File f = file();
-File tmp = new File(f.getParentFile(), "answer_bank.json.tmp");
+// tmp 带进程+线程后缀：UI 进程与宿主进程同写固定 tmp 会互相踩坏/rename 错位
+File tmp = new File(f.getParentFile(), "answer_bank.json."
++ android.os.Process.myPid() + "." + Thread.currentThread().getId() + ".tmp");
 Files.write(tmp.toPath(), root.toString().getBytes(StandardCharsets.UTF_8));
 if (!tmp.renameTo(f)) {
 Files.write(f.toPath(), root.toString().getBytes(StandardCharsets.UTF_8));
@@ -70,6 +72,26 @@ cacheMtime = f.lastModified();
 } catch (Throwable t) {
 Log.record("本地题库保存失败，不影响答题");
 }
+}
+
+/** 超限淘汰最旧：按 updatedAt 最旧先走（未确认种子同龄优先淘汰），不随机删 */
+private static void evictOldest(JSONObject root) {
+String victim = null;
+long victimAt = Long.MAX_VALUE;
+boolean victimUnconfirmed = false;
+java.util.Iterator<String> it = root.keys();
+while (it.hasNext()) {
+String k = it.next();
+JSONObject e = root.optJSONObject(k);
+long at = e == null ? 0 : e.optLong("updatedAt", 0);
+boolean unconfirmed = e != null && e.optBoolean("seed", false) && !e.optBoolean("confirmed", false);
+if (at < victimAt || (at == victimAt && unconfirmed && !victimUnconfirmed)) {
+victim = k;
+victimAt = at;
+victimUnconfirmed = unconfirmed;
+}
+}
+if (victim != null) root.remove(victim);
 }
 
 /** 归一化去空白与普通标点，保留汉字/字母/数字与有数学含义的符号（+-./%×÷=<>），
