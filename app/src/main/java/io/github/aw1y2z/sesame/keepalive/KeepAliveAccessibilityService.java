@@ -52,6 +52,7 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
     public void onServiceConnected() {
         super.onServiceConnected();
         sEnabled = true;
+        KeepAliveStore.setAccessibilityWasEnabled(this);
         Log.other("保活#无障碍服务已连接，唤醒走无障碍档");
         attachKeepAliveOverlay();
     }

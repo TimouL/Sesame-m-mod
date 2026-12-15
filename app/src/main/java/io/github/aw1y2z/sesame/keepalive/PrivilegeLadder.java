@@ -3,6 +3,7 @@ package io.github.aw1y2z.sesame.keepalive;
 import android.content.Context;
 import android.content.pm.PackageManager;
 
+import io.github.aw1y2z.sesame.data.AccountSwitchConfig;
 import io.github.aw1y2z.sesame.util.Log;
 
 import java.io.BufferedReader;
@@ -187,6 +188,39 @@ public final class PrivilegeLadder {
         } catch (Throwable ignored) {
         }
         return sb.toString();
+    }
+
+    /**
+     * 强停 mod 会被系统摘掉无障碍授权（2026-12-15 红米实证：划掉后台自动重连，
+     * 强停后 enabled_accessibility_services 里被移除、重开不恢复）。
+     * root 档自愈：仅当用户曾授权启用过、保活总开关与无障碍唤醒开关开着、
+     * 当前不在启用列表时，把本组件**追加**回列表（绝不覆盖，列表里还有别人的服务）。
+     * 从未授权过的不替用户首开。无 root 无法自恢复，只能提示手动重开。
+     */
+    public static void restoreAccessibilityIfDropped(Context ctx) {
+        try {
+            if (!AccountSwitchConfig.isKeepAliveEnabled()
+                    || !AccountSwitchConfig.isKeepAliveWakeAccessibilityEnabled()
+                    || !KeepAliveStore.wasAccessibilityEnabled(ctx)
+                    || Boolean.TRUE.equals(KeepAliveStatus.isAccessibilityServiceEnabled(ctx))
+                    || tier(ctx, true) != Tier.ROOT) {
+                return;
+            }
+            String comp = ctx.getPackageName() + "/"
+                    + KeepAliveAccessibilityService.class.getName();
+            String cur = runSu("settings get secure enabled_accessibility_services");
+            cur = cur == null ? "" : cur.trim();
+            if ("null".equals(cur)) cur = "";
+            if (cur.contains(comp)) return;
+            String next = cur.isEmpty() ? comp : cur + ":" + comp;
+            // 组件名与冒号无 shell 特殊字符，单引号包裹防解析
+            String out = runSu("settings put secure enabled_accessibility_services '"
+                    + next + "' && settings put secure accessibility_enabled 1 && echo OK");
+            Log.other("保活#无障碍授权被强停摘掉，root 自愈"
+                    + (out != null && out.contains("OK") ? "已恢复" : "失败，请去系统设置手动重开"));
+        } catch (Throwable t) {
+            Log.other("保活#无障碍 root 自愈异常：" + t);
+        }
     }
 
     /**

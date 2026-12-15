@@ -186,6 +186,15 @@ public final class KeepAliveStore {
         putInt(context, "hardPullExhaustedNotified_" + userId, notified ? 1 : 0);
     }
 
+    /** 无障碍曾被用户授权启用过（连接成功即记）：强停掉授权后 root 自愈只恢复曾授权的，不替用户首开 */
+    public static boolean wasAccessibilityEnabled(Context context) {
+        return getInt(context, "accessibilityWasEnabled") == 1;
+    }
+
+    public static void setAccessibilityWasEnabled(Context context) {
+        putInt(context, "accessibilityWasEnabled", 1);
+    }
+
     /** 心跳验收通过：清该 user 硬拉失败计数、待验收与停手通知标记 */
     public static void clearHardPullState(Context context, int userId) {
         try {

@@ -243,7 +243,7 @@
         <!-- 保活：无障碍服务（只监听窗口状态变化；启用后守护服务才能在后台拉起支付宝） -->
         <service
             android:name=".keepalive.KeepAliveAccessibilityService"
-            android:exported="false"
+            android:exported="true"
             android:label="smm 保活"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>

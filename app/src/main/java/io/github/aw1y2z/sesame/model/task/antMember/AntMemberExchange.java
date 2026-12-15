@@ -472,7 +472,10 @@ public class AntMemberExchange {
             }
             // 开抢时间读商品顶层 nextExchangeStartTime 完整时间戳，不读 pricePresentation.grabHour（408件全-1）
             String nextExchangeStartTime = String.valueOf(benefitInfo.optLong("nextExchangeStartTime", 0));
-            MemberBenefitIdMap.addBenefitDetail(benefitId, name, itemId, strategyType, point, yuan, grabHour, extractPicUrl(benefitInfo), nextExchangeStartTime);
+            // 库存真实字段 reserve（2026-12-15 实包：reserve=0 即无库存），供分类 grid「只看有货」
+            String reserve = benefitInfo.has("reserve")
+                    ? String.valueOf(benefitInfo.optInt("reserve", 0)) : "";
+            MemberBenefitIdMap.addBenefitDetail(benefitId, name, itemId, strategyType, point, yuan, grabHour, extractPicUrl(benefitInfo), nextExchangeStartTime, reserve);
         } catch (Throwable t) {
             Log.err(TAG, "addBenefitFromInfo err:", t);
         }

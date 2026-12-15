@@ -60,6 +60,11 @@ public class MemberBenefitIdMap {
     /** 含开抢时间戳版：nextExchangeStartTime 为商品顶层完整时间戳（2026-12-15 关键字段），
      * 无时间戳来源不得覆盖已知开抢时间。detail 格式追加第7段。 */
     public static void addBenefitDetail(String benefitId, String name, String itemId, String strategyType, String point, String yuan, String grabHour, String pic, String nextExchangeStartTime) {
+        addBenefitDetail(benefitId, name, itemId, strategyType, point, yuan, grabHour, pic, nextExchangeStartTime, "");
+    }
+
+    /** 含库存 reserve 版：第8段。reserve=0 即无库存（2026-12-15 实包证实），空=未知不覆盖已知。 */
+    public static void addBenefitDetail(String benefitId, String name, String itemId, String strategyType, String point, String yuan, String grabHour, String pic, String nextExchangeStartTime, String reserve) {
         if (benefitId == null || benefitId.isEmpty()) {
             return;
         }
@@ -73,7 +78,11 @@ public class MemberBenefitIdMap {
         if (next.isEmpty() || "-1".equals(next) || "0".equals(next)) {
             next = getNextExchangeStartTime(benefitId); // 防无时间戳来源覆盖已知开抢时间
         }
-        DETAIL_STORE.add(benefitId, safe(itemId) + SEP + safe(strategyType) + SEP + safe(point) + SEP + safe(yuan) + SEP + safe(grabHour) + SEP + safe(pic) + SEP + next);
+        String res = safe(reserve);
+        if (res.isEmpty()) {
+            res = getReserve(benefitId); // 无库存字段来源不覆盖已知库存
+        }
+        DETAIL_STORE.add(benefitId, safe(itemId) + SEP + safe(strategyType) + SEP + safe(point) + SEP + safe(yuan) + SEP + safe(grabHour) + SEP + safe(pic) + SEP + next + SEP + res);
     }
 
     public static void remove(String key) {
@@ -159,6 +168,11 @@ public class MemberBenefitIdMap {
     /** 开抢时间戳 nextExchangeStartTime（毫秒，可能为空） */
     public static String getNextExchangeStartTime(String benefitId) {
         return detailPart(benefitId, 6);
+    }
+
+    /** 库存 reserve（可能为空=未知；0=无库存） */
+    public static String getReserve(String benefitId) {
+        return detailPart(benefitId, 7);
     }
 
     /** 商品图片 URL（可能为空） */

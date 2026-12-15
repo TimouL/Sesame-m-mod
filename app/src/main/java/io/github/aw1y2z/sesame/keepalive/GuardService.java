@@ -75,6 +75,9 @@ public class GuardService extends Service {
             }
             // 守护服务活跃打点：设置页的状态卡据此判断服务是否还活着
             KeepAliveStore.setLastGuardTick(this, System.currentTimeMillis());
+            // 强停掉无障碍授权的 root 自愈（后台线程跑 su，不堵主线程）
+            new Thread(() -> PrivilegeLadder.restoreAccessibilityIfDropped(this),
+                    "Sesame-A11yRestore").start();
             scheduleHeartbeatAlarm(this);
             doWakeCheck();
             try {

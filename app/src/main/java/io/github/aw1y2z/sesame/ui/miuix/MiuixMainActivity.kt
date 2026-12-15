@@ -326,6 +326,11 @@ class MiuixMainActivity : MiuixBaseActivity() {
         }
         // 回到前台补一次配对：首次启动时宿主多半没在跑，用户开完支付宝再回来就通了
         HostBridge.ensurePaired(this)
+        // 强停后重开自愈：守护只在开机/拨开关时启动，重开 mod 必须把守护拉回来，
+        // 否则无障碍 root 自愈与唤醒检查都不会跑（2026-12-15 秒掉放大项）
+        if (io.github.aw1y2z.sesame.data.AccountSwitchConfig.isKeepAliveEnabled()) {
+            io.github.aw1y2z.sesame.keepalive.GuardService.startGuard(this)
+        }
         probeRunType()
         checkPermissionAndRefresh()
     }
@@ -704,10 +709,9 @@ fun HomeTab(activity: MiuixMainActivity) {
             text = "当前档位：$tierLabel。支付宝活着发重启广播，死了按档位冷启；正在执行的轮次会中断。确认吗？",
             onConfirm = {
                 showRestartDialog = false
-                // 重启广播只达主应用：按主应用心跳判活，分身活着不算数
-                val lastSeen = KeepAliveStatus.snapshot(context).lastAlipaySeenMain
-                val alive = lastSeen > 0 && (System.currentTimeMillis() - lastSeen <=
-                        io.github.aw1y2z.sesame.keepalive.KeepAlive.WAKE_STALE_MILLIS)
+                // 即时判活：宿主主进程持 host.lock 文件锁，进程死内核即释放；
+                // 心跳 5 分钟一发、判死阈值 6 分钟，退出后最长 6 分钟假活，不能拿来判手动重启
+                val alive = io.github.aw1y2z.sesame.util.FileUtil.isHostRunning()
                 if (alive) {
                     val sent = HostBridge.send(context, "restart", null, null, false)
                     ToastUtil.show(context, if (sent) {

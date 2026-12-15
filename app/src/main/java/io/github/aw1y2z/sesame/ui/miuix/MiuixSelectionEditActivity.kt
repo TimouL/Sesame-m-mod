@@ -328,9 +328,36 @@ fun SelectionEditContent(
         }
     }
 
-    val filteredOptions = remember(options, searchQuery) {
-        if (searchQuery.isBlank()) options
-        else options.filter { it.name.contains(searchQuery, ignoreCase = true) || it.id.contains(searchQuery) }
+    // 分类 grid（预览定稿漏项补回）：全部/0元纯积分/含现金/只看有货/10点开抢/20点开抢，
+    // 带计数、单选互斥、与搜索叠加。开抢按 nextExchangeStartTime 小时判，不用 grabHour（全-1）；
+    // 有货按拉库落盘 reserve>0 判，未知库存不算有货。
+    var benefitCategory by remember(field.code) { mutableStateOf(0) }
+    fun benefitInCategory(id: String, cat: Int): Boolean {
+        if (cat == 0) return true
+        val yuan = MemberBenefitIdMap.getYuan(id)
+        val cash = yuan.isNotEmpty() && yuan != "0"
+        return when (cat) {
+            1 -> !cash
+            2 -> cash
+            3 -> (MemberBenefitIdMap.getReserve(id).toIntOrNull() ?: 0) > 0
+            4, 5 -> {
+                val grab = MemberBenefitIdMap.getNextExchangeStartTime(id).toLongOrNull() ?: 0L
+                grab > System.currentTimeMillis() &&
+                    java.util.Calendar.getInstance().apply { timeInMillis = grab }
+                        .get(java.util.Calendar.HOUR_OF_DAY) == if (cat == 4) 10 else 20
+            }
+            else -> true
+        }
+    }
+    val benefitCategoryCounts = remember(options, benefitLibraryVersion) {
+        if (!isBenefit) emptyList()
+        else (0..5).map { cat -> options.count { benefitInCategory(it.id, cat) } }
+    }
+    val filteredOptions = remember(options, searchQuery, benefitCategory, isBenefit) {
+        val byCategory = if (!isBenefit || benefitCategory == 0) options
+            else options.filter { benefitInCategory(it.id, benefitCategory) }
+        if (searchQuery.isBlank()) byCategory
+        else byCategory.filter { it.name.contains(searchQuery, ignoreCase = true) || it.id.contains(searchQuery) }
     }
 
     // 选中项自动置顶；权益列表已选按勾选顺序（即优先级）排，序号自上而下 1..n，
@@ -540,6 +567,38 @@ fun SelectionEditContent(
                 }
             }
             if (isBenefit) {
+                // 分类 grid：3 列 × 2 行等宽格子，选中高亮
+                val categoryLabels = listOf("全部", "0元纯积分", "含现金", "只看有货", "10点开抢", "20点开抢")
+                Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+                    for (rowIdx in 0..1) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (colIdx in 0..2) {
+                                val cat = rowIdx * 3 + colIdx
+                                val selectedCat = benefitCategory == cat
+                                Box(
+                                    modifier = Modifier.weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (selectedCat) MiuixTheme.colorScheme.primaryContainer
+                                            else MiuixTheme.colorScheme.surfaceContainer
+                                        )
+                                        .clickable { benefitCategory = cat }
+                                        .padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "${categoryLabels[cat]} (${benefitCategoryCounts.getOrElse(cat) { 0 }})",
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        color = if (selectedCat) MiuixTheme.colorScheme.onPrimaryContainer
+                                            else MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                }
+                            }
+                        }
+                        if (rowIdx == 0) Spacer(Modifier.height(6.dp))
+                    }
+                }
                 Text(
                     "已选 ${sel.size} 件 · 勾选顺序即优先级（序号越小越先兑）· 能兑现在兑，不能兑进许愿池",
                     fontSize = 12.sp,
