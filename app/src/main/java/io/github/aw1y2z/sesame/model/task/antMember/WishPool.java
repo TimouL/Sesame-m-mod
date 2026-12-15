@@ -19,6 +19,7 @@ import java.nio.file.Files;
 public final class WishPool {
 
     private static JSONObject cache;
+    private static long cacheMtime = -1L;
 
     private WishPool() {
     }
@@ -28,13 +29,16 @@ public final class WishPool {
     }
 
     public static synchronized JSONObject load() {
-        if (cache != null) return cache;
         try {
             File f = file();
             if (f.isFile()) {
+                long mtime = f.lastModified();
+                if (cache != null && mtime == cacheMtime) return cache;
                 cache = new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+                cacheMtime = mtime;
                 return cache;
             }
+            if (cache != null) return cache;
         } catch (Throwable t) {
             Log.record("许愿池文件损坏，已自愈重建");
         }
@@ -59,6 +63,7 @@ public final class WishPool {
                 Files.write(f.toPath(), load().toString().getBytes(StandardCharsets.UTF_8));
                 tmp.delete();
             }
+            cacheMtime = f.lastModified();
         } catch (Throwable t) {
             Log.record("许愿池保存失败");
         }
@@ -88,6 +93,14 @@ public final class WishPool {
     /** 入池（已在池只更新）；mode: once/daily */
     public static synchronized void add(String benefitId, String name, String mode) {
         try {
+            JSONArray removed = load().optJSONArray("removedIds");
+            if (removed != null) {
+                JSONArray keptRemoved = new JSONArray();
+                for (int i = 0; i < removed.length(); i++) {
+                    if (!benefitId.equals(removed.optString(i))) keptRemoved.put(removed.optString(i));
+                }
+                load().put("removedIds", keptRemoved);
+            }
             JSONArray ja = items();
             for (int i = 0; i < ja.length(); i++) {
                 JSONObject e = ja.optJSONObject(i);
@@ -112,6 +125,22 @@ public final class WishPool {
         }
     }
 
+    /** 旧选中列表迁移入池：已在池不改模式，用户移除过的不自动加回 */
+    public static synchronized void addIfAbsent(String benefitId, String name) {
+        JSONArray removed = load().optJSONArray("removedIds");
+        if (removed != null) {
+            for (int i = 0; i < removed.length(); i++) {
+                if (benefitId.equals(removed.optString(i))) return;
+            }
+        }
+        JSONArray ja = items();
+        for (int i = 0; i < ja.length(); i++) {
+            JSONObject e = ja.optJSONObject(i);
+            if (e != null && benefitId.equals(e.optString("benefitId"))) return;
+        }
+        add(benefitId, name, "once");
+    }
+
     public static synchronized void remove(String benefitId) {
         try {
             JSONArray ja = items();
@@ -121,6 +150,14 @@ public final class WishPool {
                 if (e != null && !benefitId.equals(e.optString("benefitId"))) kept.put(e);
             }
             load().put("items", kept);
+            JSONArray removed = load().optJSONArray("removedIds");
+            if (removed == null) removed = new JSONArray();
+            boolean exists = false;
+            for (int i = 0; i < removed.length(); i++) {
+                if (benefitId.equals(removed.optString(i))) exists = true;
+            }
+            if (!exists) removed.put(benefitId);
+            load().put("removedIds", removed);
             save();
         } catch (Throwable ignored) {
         }

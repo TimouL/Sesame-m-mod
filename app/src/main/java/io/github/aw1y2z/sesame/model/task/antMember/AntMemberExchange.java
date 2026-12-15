@@ -718,7 +718,7 @@ public class AntMemberExchange {
             // 混合支付付完才算完成：只记待付，不记今日完成，取消/超时留许愿池
             Log.memberExchange("会员积分[" + name + "]待付现：" + point + "积分" + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "") + "，请手动完成支付");
             WishPool.setState(benefitId, "待付现");
-            return point;
+            return -Math.max(point, 1);
         } catch (Throwable t) {
             Log.err(TAG, "startMixedPayment err:", t);
         }
@@ -943,8 +943,8 @@ public class AntMemberExchange {
                 if (e != null && !e.optBoolean("paused")) list.add(e);
             }
             if (WishPool.preferSecKill()) {
-                list.sort((a, b) -> Long.compare(grabTime(b.optString("benefitId")) > 0 ? 0 : 1,
-                        grabTime(a.optString("benefitId")) > 0 ? 0 : 1));
+                list.sort((a, b) -> Long.compare(grabTime(a.optString("benefitId")) > 0 ? 0 : 1,
+                        grabTime(b.optString("benefitId")) > 0 ? 0 : 1));
             }
             for (org.json.JSONObject e : list) {
                 String benefitId = e.optString("benefitId");
@@ -967,7 +967,11 @@ public class AntMemberExchange {
                     continue;
                 }
                 int consumed = exchangeSingleTarget(name, pointBalance, executeInterval);
-                if (consumed > 0) {
+                if (consumed < 0) {
+                    // 混合支付待付现：预留积分防本轮超支，不移除、不算完成
+                    pointBalance += consumed;
+                    WishPool.setState(benefitId, "待付现");
+                } else if (consumed > 0) {
                     pointBalance -= consumed;
                     if ("once".equals(e.optString("mode", "once"))) {
                         WishPool.remove(benefitId);
@@ -990,6 +994,8 @@ public class AntMemberExchange {
     }
 
     /** 秒杀按商品开抢时间自动排独立线程预热，不堵主排程，无开关无时间配置 */
+    private static volatile long scheduledSecKillAt = 0L;
+
     public static void scheduleWishPoolSecKill() {
         try {
             org.json.JSONArray items = WishPool.items();
@@ -1001,7 +1007,8 @@ public class AntMemberExchange {
                 long grab = grabTime(e.optString("benefitId"));
                 if (grab > now && grab < best) best = grab;
             }
-            if (best == Long.MAX_VALUE) return;
+            if (best == Long.MAX_VALUE || best == scheduledSecKillAt) return;
+            scheduledSecKillAt = best;
             final long at = best;
             new Thread(() -> {
                 try {
@@ -1011,6 +1018,7 @@ public class AntMemberExchange {
                     long wait = at - System.currentTimeMillis();
                     if (wait > 0) Thread.sleep(wait);
                     processWishPool(100);
+                    scheduledSecKillAt = 0L;
                     scheduleWishPoolSecKill();
                 } catch (Throwable t) {
                     Log.err(TAG, "wishPoolSecKill err:", t);

@@ -1718,7 +1718,7 @@ public class AntMember extends BaseAntMember {
             // 选中即入许愿池（顺序即优先级），池内每天处理一次
             for (String id : selectedIds) {
                 String nm = io.github.aw1y2z.sesame.util.idMap.MemberBenefitIdMap.getRealName(id);
-                WishPool.add(id, nm == null ? id : nm, "once");
+                WishPool.addIfAbsent(id, nm == null ? id : nm);
             }
             AntMemberExchange.processWishPool(300);
             return true;
