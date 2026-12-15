@@ -1668,6 +1668,32 @@ public class AntSesameCredit extends ModelTask {
         }
     }
 
+    /** 从 questionVo 里 defensive 提取选项文本（回包有才有，没有返回空表不预设字段） */
+    private static java.util.List<String> quizOptions(JSONObject qVo) {
+        java.util.List<String> options = new java.util.ArrayList<>();
+        if (qVo == null) return options;
+        for (String key : new String[]{"options", "answerList", "answers", "optionList", "labels"}) {
+            JSONArray arr = qVo.optJSONArray(key);
+            if (arr == null || arr.length() == 0) continue;
+            for (int i = 0; i < arr.length(); i++) {
+                Object item = arr.opt(i);
+                String text = "";
+                if (item instanceof String) {
+                    text = (String) item;
+                } else if (item instanceof JSONObject) {
+                    JSONObject o = (JSONObject) item;
+                    for (String k : new String[]{"answerContent", "content", "title", "text", "label"}) {
+                        text = o.optString(k, "");
+                        if (!text.isEmpty()) break;
+                    }
+                }
+                if (!text.isEmpty() && !options.contains(text)) options.add(text);
+            }
+            if (!options.isEmpty()) break;
+        }
+        return options;
+    }
+
     /**
      * 芝麻分任务处理（每日问答、公益任务、芭芭农场施肥等）
      */
@@ -1793,6 +1819,15 @@ public class AntSesameCredit extends ModelTask {
 
                     if (bizDate <= 0 || questionId.isEmpty() || answerId.isEmpty()) {
                         continue;
+                    }
+
+                    // 同每日问答只落库记来源；rightAnswer 为空时只记题干、不臆造答案
+                    if (!answerContent.isEmpty()) {
+                        io.github.aw1y2z.sesame.model.normal.answerAI.AnswerAI.recordKnown(
+                                questionContent, quizOptions(qVo), answerContent, "芝麻分视频问答");
+                    } else {
+                        io.github.aw1y2z.sesame.model.normal.answerAI.AnswerAI.recordSourceOnly(
+                                questionContent, "芝麻分视频问答");
                     }
 
                     // 提交答案

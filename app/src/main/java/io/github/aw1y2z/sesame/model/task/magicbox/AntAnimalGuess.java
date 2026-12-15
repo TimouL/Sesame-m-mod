@@ -150,6 +150,11 @@ public class AntAnimalGuess {
             if (raceData != null) {
                 Log.magicBox(DISPLAY_NAME + "当前竞猜局: " + raceData.optString("raceNumber")
                         + "，赛程 " + raceData.optString("startTime") + " ~ " + raceData.optString("endTime"));
+                // 竞猜无题目/正确答案概念：只把竞猜局标识落题库记来源，不臆造答案、不改签到查局行为
+                io.github.aw1y2z.sesame.model.normal.answerAI.AnswerAI.recordSourceOnly(
+                        "动物竞猜局 " + raceData.optString("raceNumber") + " "
+                                + raceData.optString("startTime") + "~" + raceData.optString("endTime"),
+                        "动物竞猜");
             }
         } catch (Throwable t) {
             Log.printStackTrace(t);

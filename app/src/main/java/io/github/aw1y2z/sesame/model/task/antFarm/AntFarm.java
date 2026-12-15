@@ -2138,11 +2138,20 @@ public class AntFarm extends ModelTask {
                 if (Objects.equals(type, "PREVIEW_QUESTION")) {
                     String question = jo.getString("title");
                     JSONArray ja = new JSONArray(jo.getString("actionTitle"));
+                    java.util.List<String> options = new java.util.ArrayList<>();
+                    String correctTitle = null;
                     for (int j = 0; j < ja.length(); j++) {
                         jo = ja.getJSONObject(j);
+                        options.add(jo.getString("title"));
                         if (jo.getBoolean("correct")) {
-                            TokenConfig.saveAnswer(question, jo.getString("title"));
+                            correctTitle = jo.getString("title");
+                            TokenConfig.saveAnswer(question, correctTitle);
                         }
+                    }
+                    // 预览正确答案同时落本地题库（带选项集+来源），受题库开关控制
+                    if (correctTitle != null) {
+                        io.github.aw1y2z.sesame.model.normal.answerAI.AnswerAI.savePreview(
+                                question, options, correctTitle, "庄园预览");
                     }
                 }
             }
