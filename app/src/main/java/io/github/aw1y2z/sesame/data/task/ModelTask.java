@@ -122,7 +122,12 @@ public abstract class ModelTask extends Model {
             ScriptRunState.publish(true);
             ModelGroup group = task.getGroup();
             String prevModule = Log.beginModule(group == null ? null : group.getCode());
-            Log.record("执行开始-" + task.getName());
+            long startAt = System.currentTimeMillis();
+            Log.beginBreadcrumb(group == null ? task.getName() : group.getName());
+            Log.resetResultCounter();
+            Log.resetTaskFailed();
+            Log.moduleSummary(Log.breadcrumb() + " 开始"
+                    + (io.github.aw1y2z.sesame.data.task.ExecContext.isForce() ? "（强制）" : ""));
             // 风控归属：本轮的风控事件记到这个分组 / 模块名下；收尾时清空
             io.github.aw1y2z.sesame.util.RiskControlLogger.setTask(
                     group == null ? "" : group.getName(), task.getName());
@@ -147,11 +152,16 @@ public abstract class ModelTask extends Model {
                 Log.restoreDroppedStaleLogCount(droppedPrev);
                 // 还原而非清空：isSync 会在同一线程嵌套起跑，清掉会抹掉外层令牌
                 RunGeneration.restore(prevGen);
-                // 模块收尾汇总：按「是否还有未处理任务」与「本轮是否有动作」给状态
+                // 轮次结束行按 XR 简洁样式中文化；有失败/异常不得假完成
+                long costSec = Math.max(0, (System.currentTimeMillis() - startAt) / 1000);
+                String summary = Log.resultSummary();
                 Log.moduleSummary(task.getName()
-                        + (Log.isUnresolved() ? "⏳仍有待完成或待领取任务"
-                        : (Log.stopModuleLogCount() == 0 ? "✅本轮无操作" : "✅本轮完成")));
-                Log.record("执行结束-" + task.getName());
+                        + (Log.isUnresolved() ? " ⏳仍有待完成或待领取任务"
+                        : Log.isTaskFailed() ? " ⚠️本轮部分完成"
+                        : (Log.stopModuleLogCount() == 0 ? " ✅本轮无操作" : " ✅本轮完成"))
+                        + (summary.isEmpty() ? "" : "：" + summary)
+                        + "；耗时" + costSec + "秒");
+                Log.endBreadcrumb();
                 Log.endModule(prevModule);
                 io.github.aw1y2z.sesame.util.RiskControlLogger.clear();
                 // 身份化移除：只删本代登记的那条，避免旧代收尾误删新一代条目

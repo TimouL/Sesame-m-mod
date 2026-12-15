@@ -193,10 +193,51 @@ public class Log {
                     .flattener(new PatternFlattener("{d HH:mm:ss.SSS} {t}: {m}"))
                     .build()).build();
 
+    /** 会员兑换独立日志：固定名不跨天清，容量轮转保留最新（2026-12-15 定稿） */
+    private static final Logger memberExchangeLogger = XLog.tag("MEMBEREXCHANGE").printers(
+            new FilePrinter.Builder(FileUtil.LOG_DIRECTORY_FILE.getPath())
+                    .fileNameGenerator(new FixedFileNameGenerator("memberexchange.log"))
+                    .backupStrategy(new NeverBackupStrategy())
+                    .cleanStrategy(new NeverCleanStrategy())
+                    .flattener(new PatternFlattener("{d yyyy-MM-dd HH:mm:ss} {t}: {m}"))
+                    .build()).build();
+
+    /** 写会员兑换日志并双写运行；只记结果与可读异常，拉库流水不进这里 */
+    public static void memberExchange(String s) {
+        countModuleLog();
+        try {
+            rotateIfTooLarge(new java.io.File(FileUtil.LOG_DIRECTORY_FILE, "memberexchange.log"), 8L * 1024 * 1024);
+            memberExchangeLogger.i(withUser(s));
+        } catch (Throwable ignored) {
+        }
+        runtimeWrite(s);
+    }
+
+    static void rotateIfTooLarge(java.io.File f, long maxBytes) {
+        try {
+            if (f == null || !f.isFile() || f.length() <= maxBytes) return;
+            byte[] all = java.nio.file.Files.readAllBytes(f.toPath());
+            int keep = (int) (maxBytes / 2);
+            int from = all.length - keep;
+            while (from < all.length && all[from] != '\n') from++;
+            if (from < all.length) from++;
+            java.nio.file.Files.write(f.toPath(), java.util.Arrays.copyOfRange(all, from, all.length));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static class FixedFileNameGenerator implements FileNameGenerator {
+        private final String name;
+        public FixedFileNameGenerator(String name) { this.name = name; }
+        @Override public boolean isFileNameChangeable() { return false; }
+        @Override public String generateFileName(int logLevel, long timestamp) { return name; }
+    }
+
     /** 写风控任务日志：账号已由调用方写进正文（字段里），这里不再补 [账号N] 前缀，避免重复。 */
     public static void riskControl(String s) {
         try {
             riskControlLogger.i(s);
+            runtimeWrite("风控事件：" + (s == null ? "" : s.split("\n", 2)[0]));
         } catch (Throwable ignored) {
             // 日志写入失败也不影响任务
         }
@@ -267,15 +308,14 @@ public class Log {
     }
 
     /**
-     * 模块结果日志：只写各自的分类文件。
-     * <p>运行日志不再双写一份——它只承载流程（模块线程的流程日志由 {@link #beginModule} 决定 tag），
-     * 模块结果统一到分类页查看。
+     * 模块结果日志双写（2026-12-15 定稿）：专项文件简洁结果 + 运行日志完整时间线。
+     * 专项开关只管专项文件，关专项不影响运行完整；运行开关只管运行那份。
      */
     private static void writeModuleLog(String s, boolean toFile, Logger fileTarget) {
-        if (!toFile) {
-            return;
+        if (toFile) {
+            fileTarget.i(withUser(s));
         }
-        fileTarget.i(withUser(s));
+        runtimeWrite(s);
     }
 
     /** 本线程在「代际作废」期间被静音的错误日志条数 */
@@ -298,7 +338,8 @@ public class Log {
     }
 
     /**
-     * 错误日志双写（异常日志 + 运行日志）：消息统一带 uid 前缀。
+     * 异常分工（2026-12-15 定稿）：完整材料只进异常日志，运行日志只留一行人话摘要；
+     * 两边同诊断编号对应。关异常时运行摘要注明诊断已关闭。
      */
     private static void writeError(String s) {
         // 本代已作废：此后本线程的错误日志都是收尾噪音（成片 catch(Throwable) 各打一行），整段静音；
@@ -312,13 +353,19 @@ public class Log {
         if (!toError && !toRuntime) {
             return;
         }
-        String msg = withUser(s);
+        String id = nextDiagnosisId();
+        String crumb = breadcrumb();
+        String head = "[诊断 " + id + "]" + (crumb.isEmpty() ? "" : " " + crumb);
         if (toError) {
-            errorLogger.i(msg);
+            errorLogger.i(withUser(head + "\n" + s));
         }
         if (toRuntime) {
-            runtimeLoggerOf(MODULE_TAG.get()).i(msg);
+            String first = s == null ? "" : s.split("\n", 2)[0];
+            if (first.length() > 200) first = first.substring(0, 200) + "…";
+            runtimeLoggerOf(MODULE_TAG.get()).i(withUser(head + " 失败：" + first
+                    + (toError ? "（详情见异常日志）" : "（异常诊断已关闭）")));
         }
+        markTaskFailed();
     }
 
     public static void i(String s) {
@@ -533,6 +580,121 @@ public class Log {
         }
         timeStamp = d.getTime();
         return timeStamp;
+    }
+
+
+    // ===== 三层面包屑与失败诊断框架（2026-12-15 日志定稿）=====
+    private static final ThreadLocal<java.util.Deque<String>> BREADCRUMB = ThreadLocal.withInitial(java.util.ArrayDeque::new);
+    private static final ThreadLocal<int[]> RESULT_COUNTER = new ThreadLocal<>(); // 成功/失败/跳过/待处理
+    private static final ThreadLocal<java.util.Map<String, Long>> REWARD_COUNTER = new ThreadLocal<>();
+    private static final java.util.concurrent.atomic.AtomicLong DIAGNOSIS_SEQ = new java.util.concurrent.atomic.AtomicLong();
+
+    public static String nextDiagnosisId() {
+        return Long.toHexString(DIAGNOSIS_SEQ.incrementAndGet() & 0xFFFFF).toUpperCase(Locale.ROOT);
+    }
+
+    public static void beginBreadcrumb(String name) {
+        if (!StringUtil.isEmpty(name)) BREADCRUMB.get().addLast(name);
+    }
+
+    public static void endBreadcrumb() {
+        java.util.Deque<String> d = BREADCRUMB.get();
+        if (!d.isEmpty()) d.removeLast();
+    }
+
+    public static String breadcrumb() {
+        return String.join(" › ", BREADCRUMB.get());
+    }
+
+    public static void resetResultCounter() {
+        RESULT_COUNTER.set(new int[4]);
+        REWARD_COUNTER.set(new java.util.LinkedHashMap<>());
+    }
+
+    /** 内部任务一行最终结果：成功带服务端确认奖励，失败带人话原因；同时计数供汇总 */
+    public static void taskResult(String task, boolean success, String detail) {
+        int[] c = RESULT_COUNTER.get();
+        if (c != null) c[success ? 0 : 1]++;
+        String crumb = breadcrumb();
+        moduleSummary((crumb.isEmpty() ? "" : crumb + " › ") + task + (success ? " 成功" : " 失败")
+                + (StringUtil.isEmpty(detail) ? "" : "：" + detail));
+    }
+
+    public static void taskSkipped(String task, String reason) {
+        int[] c = RESULT_COUNTER.get();
+        if (c != null) c[2]++;
+        String crumb = breadcrumb();
+        moduleSummary((crumb.isEmpty() ? "" : crumb + " › ") + task + " 跳过：" + reason);
+    }
+
+    public static void addReward(String currency, long amount) {
+        java.util.Map<String, Long> m = REWARD_COUNTER.get();
+        if (m != null && !StringUtil.isEmpty(currency)) m.merge(currency, amount, Long::sum);
+    }
+
+    public static String resultSummary() {
+        int[] c = RESULT_COUNTER.get();
+        if (c == null) return "";
+        StringBuilder sb = new StringBuilder("成功").append(c[0]).append("、失败").append(c[1])
+                .append("、跳过").append(c[2]).append("、待处理").append(c[3]);
+        java.util.Map<String, Long> m = REWARD_COUNTER.get();
+        sb.append("；收益 ");
+        if (m == null || m.isEmpty()) sb.append("0");
+        else {
+            boolean first = true;
+            for (java.util.Map.Entry<String, Long> e : m.entrySet()) {
+                if (!first) sb.append("、");
+                sb.append(e.getKey()).append(e.getValue());
+                first = false;
+            }
+        }
+        return sb.toString();
+    }
+
+    private static final ThreadLocal<Boolean> TASK_FAILED = ThreadLocal.withInitial(() -> false);
+    public static void resetTaskFailed() { TASK_FAILED.set(false); }
+    public static void markTaskFailed() { TASK_FAILED.set(true); }
+    public static boolean isTaskFailed() { Boolean v = TASK_FAILED.get(); return v != null && v; }
+
+    /** 脱敏：令牌/Cookie/授权/签名/密钥/完整标识/手机号掩码，递归处理文本中的键值与 URL 参数 */
+    public static String desensitize(String s) {
+        if (s == null) return "";
+        String out = s.replaceAll("(?i)(token|cookie|authorization|sign|secret|password|api[_-]?key|openid|uid|userId)(\\s*[:=]\\s*|\\s*:\\s*\")([^\",\\s}&]+)", "$1$2***");
+        out = out.replaceAll("1[3-9]\\d{9}", "***手机号***");
+        return out;
+    }
+
+    /** 截断原始返回：统一约 4KB，截断写明原长 */
+    public static String truncateRaw(String s) {
+        if (s == null) return "";
+        String d = desensitize(s);
+        if (d.length() <= 4096) return d;
+        return d.substring(0, 4096) + "…（原始返回共 " + s.length() + " 字符，已截断）";
+    }
+
+    /**
+     * 统一失败诊断入口：模块自判失败/MTOP/厂商/RPC success=false 都交这里。
+     * 运行留一行摘要，异常留完整材料，同诊断编号；预期业务失败只记结果不进异常。
+     */
+    public static void diagnosis(String stage, String api, String errorCode, String message,
+                                 String rawResponse, String decision, boolean expected) {
+        String crumb = breadcrumb();
+        if (expected) {
+            moduleSummary((crumb.isEmpty() ? "" : crumb + " ") + "失败：" + message);
+            return;
+        }
+        String id = nextDiagnosisId();
+        String head = "[诊断 " + id + "]" + (crumb.isEmpty() ? "" : " " + crumb);
+        boolean toError = io.github.aw1y2z.sesame.data.AppConfig.INSTANCE.getEnableViewErrorLog();
+        if (toError) {
+            errorLogger.i(withUser(head + "\n阶段：" + stage + "\n接口：" + api
+                    + "\n错误码：" + errorCode + "\n服务端文案：" + message
+                    + "\n原始返回：" + truncateRaw(rawResponse)
+                    + "\n处理决定：" + decision));
+        }
+        runtimeWrite(head + " 失败：" + message + "；接口=" + api + "；错误码=" + errorCode
+                + "；处理=" + decision + (toError ? "（详情见异常日志）" : "（异常诊断已关闭）"));
+        markTaskFailed();
     }
 
     public static class CustomDateFileNameGenerator implements FileNameGenerator {
