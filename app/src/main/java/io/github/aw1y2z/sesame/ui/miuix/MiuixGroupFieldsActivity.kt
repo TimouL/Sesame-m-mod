@@ -503,12 +503,6 @@ internal val MAGICBOX_SUBPAGES = listOf(
         switchCode = "videoRewardsPlay"
     ),
     MagicBoxSubpage(
-        "animalguess", "动物竞猜", "动态登录 · 自动签到",
-        setOf("animalGuessCheckIn"),
-        setOf("animalGuessPlay"),
-        switchCode = "animalGuessPlay"
-    ),
-    MagicBoxSubpage(
         "youthprivilege", "青春特权签到", "学生签到领奖励",
         setOf("youthPrivilegeIntervalHours", "youthPrivilegeCheckIn"),
         setOf("youthPrivilegePlay"),
