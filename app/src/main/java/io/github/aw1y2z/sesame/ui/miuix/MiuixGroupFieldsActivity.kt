@@ -1270,7 +1270,7 @@ private fun GroupFieldRow(
                     }
                 }
                 if (renderAiCard) {
-                    AiCustomCard()
+                    AiCustomCard(userId)
                 } else if (field.code in setOf("customAIUrl", "customAIModel", "customAIKey", "customAIMaxTokens")) {
                     // 已并入自定义AI卡，不重复渲染
                 } else if (field.code == "enableAnswerBank") {

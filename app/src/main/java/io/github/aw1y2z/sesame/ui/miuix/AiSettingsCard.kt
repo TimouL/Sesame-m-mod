@@ -141,7 +141,7 @@ private fun AiStatusText(status: String) {
  * 与本地题库是两张独立卡（见 MiuixGroupFieldsActivity 的 ANSWER_AI_BLOCKS）。
  */
 @Composable
-fun AiCustomCard() {
+fun AiCustomCard(userId: String? = null) {
     val scope = rememberCoroutineScope()
     var url by remember { mutableStateOf(aiField("customAIUrl")?.value?.toString() ?: "") }
     var model by remember { mutableStateOf(aiField("customAIModel")?.value?.toString() ?: "") }
@@ -152,6 +152,7 @@ fun AiCustomCard() {
     var showToken by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf<List<String>>(emptyList()) }
     var modelsOpen by remember { mutableStateOf(false) }
+    var modelQuery by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     // 不自动保存：输入/选模型/测试都只改当前输入，点「保存」才写配置，
@@ -165,8 +166,10 @@ fun AiCustomCard() {
         aiField("customAIModel")?.setObjectValue(model)
         aiField("customAIKey")?.setObjectValue(token)
         aiField("customAIMaxTokens")?.setObjectValue(maxTokens.roundToInt())
+        // 立即落盘：只写内存靠退出保存会被宿主重载冲掉（地址恢复默认的根因）
+        val ok = userId != null && ConfigV2.save(userId, true)
         savedSnapshot = listOf(url, model, token, maxTokens.roundToInt().toString())
-        status = "已保存"
+        status = if (ok) "已保存" else "保存失败：未获取到账号或写盘失败"
     }
     Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
         Text(
@@ -260,8 +263,12 @@ fun AiCustomCard() {
                 )
             }
             if (modelsOpen) {
+                TextField(
+                    value = modelQuery, onValueChange = { modelQuery = it }, label = "搜索模型",
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                )
                 Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
-                    models.forEach { m ->
+                    models.filter { modelQuery.isBlank() || it.contains(modelQuery, true) }.forEach { m ->
                         RadioButtonPreference(
                             title = m,
                             selected = model == m,

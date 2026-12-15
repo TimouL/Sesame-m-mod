@@ -736,7 +736,7 @@ fun HomeTab(activity: MiuixMainActivity) {
                                 tier == PrivilegeLadder.Tier.SHIZUKU -> {
                                     // Shizuku 不可用如实降级：打开主应用前台
                                     openAlipayForeground(context,
-                                        "Shizuku 不可用，已打开支付宝前台（分身需手动打开）")
+                                        "Shizuku/Sui 冷启失败，已打开支付宝前台（分身需手动打开）")
                                 }
                                 tier == PrivilegeLadder.Tier.NONE -> openAlipayForeground(context,
                                     "无特权不能后台冷启，已打开支付宝前台")

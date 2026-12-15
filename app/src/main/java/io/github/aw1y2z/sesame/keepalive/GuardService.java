@@ -315,7 +315,7 @@ public class GuardService extends Service {
         }
         KeepAliveStore.setLastWakeAttempt(this, userId, now);
 
-        if (tier == PrivilegeLadder.Tier.ROOT
+        if (tier != PrivilegeLadder.Tier.NONE
                 && KeepAliveStore.getHardPullFailCount(this, userId)
                         < PrivilegeLadder.MAX_HARD_PULL) {
             PrivilegeLadder.PullResult result = PrivilegeLadder.hardPullUser(this, userId);
@@ -328,13 +328,6 @@ public class GuardService extends Service {
                 return;
             }
             // NOT_ROOT：档位刚变，落到下面降级
-        }
-        if (tier == PrivilegeLadder.Tier.SHIZUKU) {
-            Log.other("保活#Shizuku 不可用（未启动/未授权或未接入），" + label
-                    + "降级广播/无障碍唤醒");
-            notifyAlertThrottled("shizuku", NOTIFICATION_ID_SHIZUKU,
-                    "保活：Shizuku 不可用",
-                    "Shizuku 未启动/未授权，已降级广播/无障碍唤醒，不能后台冷启");
         }
         wakeByLowerRungs(userId, label, snap, tier);
     }

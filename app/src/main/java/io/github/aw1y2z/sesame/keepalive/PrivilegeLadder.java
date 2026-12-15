@@ -60,7 +60,7 @@ public final class PrivilegeLadder {
             return cachedTier;
         }
         if (hasRoot()) cachedTier = Tier.ROOT;
-        else if (shizukuInstalled(ctx)) cachedTier = Tier.SHIZUKU;
+        else if (shizukuReady()) cachedTier = Tier.SHIZUKU;
         else cachedTier = Tier.NONE;
         cachedTierAt = now;
         return cachedTier;
@@ -73,7 +73,7 @@ public final class PrivilegeLadder {
     public static String tierLabel(Context ctx, boolean forceRefresh) {
         switch (tier(ctx, forceRefresh)) {
             case ROOT: return "root 后台拉起";
-            case SHIZUKU: return "Shizuku 不可用（未启动/未授权或未接入），降级广播/无障碍";
+            case SHIZUKU: return "Shizuku/Sui 后台拉起";
             default: return "无特权（不能后台冷启，只能广播/无障碍闪前台）";
         }
     }
@@ -116,6 +116,34 @@ public final class PrivilegeLadder {
     private static boolean hasRoot() {
         String out = runSu("id");
         return out != null && out.contains("uid=0");
+    }
+
+    /** Shizuku/Sui 真通道：binder 活着且已授权才算可用（Sui 走同一 API） */
+    public static boolean shizukuReady() {
+        try {
+            if (!rikka.shizuku.Shizuku.pingBinder()) return false;
+            if (rikka.shizuku.Shizuku.checkSelfPermission()
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED) return true;
+            rikka.shizuku.Shizuku.requestPermission(1001);
+            return false;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static String runShizuku(String cmd) {
+        try {
+            Process p = rikka.shizuku.Shizuku.newProcess(
+                    new String[]{"sh", "-c", cmd}, null, null);
+            if (!p.waitFor(SU_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return null;
+            }
+            String out = readAll(p);
+            return p.exitValue() == 0 ? out : null;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static boolean shizukuInstalled(Context ctx) {
@@ -231,15 +259,18 @@ public final class PrivilegeLadder {
      * 手动重启也走这里，但不占自动硬拉额度（调用方不计数）。
      */
     public static synchronized PullResult hardPullUser(Context ctx, int userId) {
-        if (tier(ctx, true) != Tier.ROOT) {
+        Tier t = tier(ctx, true);
+        if (t == Tier.NONE) {
             return PullResult.NOT_ROOT;
         }
+        boolean useRoot = t == Tier.ROOT;
         boolean initiated = false;
         for (String svc : new String[]{
                 "com.alipay.dexaop.power.RuntimePowerService",
                 "com.alipay.android.launcher.service.LauncherService"}) {
-            String out = runSu("am startservice --user " + userId
-                    + " -n " + KeepAlive.HOST_PACKAGE_NAME + "/" + svc);
+            String cmd = "am startservice --user " + userId
+                    + " -n " + KeepAlive.HOST_PACKAGE_NAME + "/" + svc;
+            String out = useRoot ? runSu(cmd) : runShizuku(cmd);
             // am 失败时退出码可能仍为 0、只在输出里报 Error，一并判掉
             if (out != null && !out.contains("Error") && !out.contains("not found")) {
                 initiated = true;
@@ -249,7 +280,7 @@ public final class PrivilegeLadder {
             }
         }
         if (initiated) {
-            Log.other("保活#root 后台拉起已发起 " + userLabel(userId)
+            Log.other("保活#" + (useRoot ? "root" : "Shizuku/Sui") + " 后台拉起已发起 " + userLabel(userId)
                     + "（user=" + userId + "，不跳界面），等心跳验收");
             return PullResult.INITIATED;
         }
