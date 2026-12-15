@@ -794,7 +794,10 @@ public class AntMemberExchange {
                 return point;
             }
 
-            // 不静默纯积分转混合（2026-12-15 定稿），失败分类记兑换日志
+            // 不静默纯积分转混合（2026-12-15 定稿），失败分类记兑换日志；
+            // resultCode 取服务端真实返回（可能是字符串或数字，原样记；缺失记空不编造）
+            String resultCode = jo.has("resultCode") && !jo.isNull("resultCode")
+                    ? String.valueOf(jo.opt("resultCode")) : "";
             Log.memberExchange("会员积分兑换[" + name + "]失败 " + resultCode + " " + jo.optString("desc"));
             Log.i(TAG, "[" + name + "] 兑换失败 " + resultCode + " " + jo.optString("desc"));
         } catch (Throwable t) {
