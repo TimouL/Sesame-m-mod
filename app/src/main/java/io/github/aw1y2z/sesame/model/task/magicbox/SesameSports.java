@@ -82,6 +82,8 @@ public class SesameSports {
     private String currentTaskActivityId = SesameSportsRpcCall.TASK_ACTIVITY_ID;
     private int roundEventGain;
     private int roundCashFen;
+    private int roundClaimedGain;
+    private int roundClaimedKabi;
     private boolean roundCityFinished;
 
     private StringBuilder debugDump;
@@ -123,6 +125,8 @@ public class SesameSports {
             // 任务对象跨轮复用，本轮汇总字段每轮清零，避免上一轮事件体力/现金/走完标记串到本轮
             roundEventGain = 0;
             roundCashFen = 0;
+            roundClaimedGain = 0;
+            roundClaimedKabi = 0;
             roundCityFinished = false;
             Log.magicBox("体育游乐记: 开始 | " + SportsAuth.stateText());
             debug("base", SportsAuth.stateText());
@@ -353,6 +357,10 @@ public class SesameSports {
             Log.err(TAG, "run err:", t);
             debug("exception", String.valueOf(t));
             flushDebug(-1, -1, -1);
+        } finally {
+            if (roundEventGain + roundClaimedGain > 0) Log.addReward("体力", roundEventGain + roundClaimedGain);
+            if (roundClaimedKabi > 0) Log.addReward("卡币", roundClaimedKabi);
+            if (roundCashFen > 0) Log.addReward("现金分", roundCashFen);
         }
     }
 
@@ -501,10 +509,10 @@ public class SesameSports {
                 int p = SesameSportsRpcCall.claimedPoints(claim);
                 int k = SesameSportsRpcCall.claimedKabi(claim);
                 if (p > 0) {
-                    gotPoints += p;
+                    gotPoints += p; roundClaimedGain += p;
                 }
                 if (k > 0) {
-                    gotKabi += k;
+                    gotKabi += k; roundClaimedKabi += k;
                 }
                 Log.magicBox("体育游乐记: 已领取任务奖励 " + (p >= 0 ? p + "体力" : "?")
                         + (k > 0 ? " + " + k + "卡币" : "") + "(" + task.title + ", 任务卡面额 "
