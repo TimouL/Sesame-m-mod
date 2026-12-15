@@ -1632,6 +1632,91 @@ public class AntMemberExchange {
         Log.i(TAG, "许愿池每日检查已排程 " + new java.util.Date(at));
     }
 
+    /**
+     * 批量提交宿主处理（用户确认即明确指令，不受每日标记/兑换开关/整池暂停挡）：
+     * 按提交顺序逐件，能兑现在兑、未到开抢留池等秒杀、积分不足/价格未知留池、
+     * 风控停全批。池外商品不碰。处理完由调用方重排秒杀与每日检查。
+     */
+    public static synchronized void processBatch(List<String> benefitIds) {
+        if (benefitIds == null || benefitIds.isEmpty()) {
+            return;
+        }
+        beginExchangeRound();
+        try {
+            MemberBenefitIdMap.load(UserIdMap.getCurrentUid());
+            int pointBalance = queryPointBalance();
+            if (pointBalance < 0) {
+                Log.memberExchange("批量提交待处理：积分余额未知，已入许愿池");
+                return;
+            }
+            if (Status.hasFlagToday(FLAG_RISK_STOP)) {
+                Log.memberExchange("批量提交遇今日风控停池，已入许愿池，今日不再自动试");
+                return;
+            }
+            java.util.Set<String> seen = new java.util.HashSet<>();
+            for (String benefitId : benefitIds) {
+                if (benefitId == null || benefitId.isEmpty() || !seen.add(benefitId)) {
+                    continue;
+                }
+                String name = MemberBenefitIdMap.getRealName(benefitId);
+                if (name == null || name.isEmpty()) name = benefitId;
+                if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
+                    WishPool.setState(benefitId, "今日已完成");
+                    continue;
+                }
+                long grab = grabTime(benefitId);
+                if (grab > System.currentTimeMillis()) {
+                    WishPool.setState(benefitId, "等开抢 " + new java.text.SimpleDateFormat(
+                            "MM-dd HH:mm", java.util.Locale.CHINA).format(new java.util.Date(grab)));
+                    continue;
+                }
+                int point = parsePositive(MemberBenefitIdMap.getPoint(benefitId));
+                if (point <= 0) {
+                    WishPool.setState(benefitId, "待处理：价格未知");
+                    Log.memberExchange("会员积分[" + name + "]待处理：价格未知，已入许愿池");
+                    Log.taskPending("会员兑换[" + name + "]", "价格未知");
+                    if (WishPool.strictOrder()) break;
+                    continue;
+                }
+                if (point > pointBalance) {
+                    WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
+                    Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差"
+                            + (point - pointBalance) + "分，已入许愿池");
+                    Log.taskPending("会员兑换[" + name + "]", "积分不足，差" + (point - pointBalance) + "分");
+                    if (WishPool.strictOrder()) break;
+                    continue;
+                }
+                ExchangeResult r = exchangeByBenefitId(benefitId, name, pointBalance, 300, true);
+                pointBalance = r.applyToBalance(pointBalance);
+                if (r.kind == ExchangeKind.RISK) {
+                    Log.memberExchange("批量提交遇风控停全池，今日不再自动试");
+                    break;
+                }
+                if (r.kind == ExchangeKind.SUCCESS) {
+                    // 模式以池内记录为准；不在池（异常）按仅一次处理不留尾巴
+                    org.json.JSONArray items = WishPool.items();
+                    String mode = "once";
+                    for (int i = 0; i < items.length(); i++) {
+                        org.json.JSONObject e = items.optJSONObject(i);
+                        if (e != null && benefitId.equals(e.optString("benefitId"))) {
+                            mode = e.optString("mode", "once");
+                            break;
+                        }
+                    }
+                    if ("once".equals(mode)) {
+                        WishPool.remove(benefitId);
+                    } else {
+                        WishPool.setState(benefitId, "今日已完成");
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "processBatch err:", t);
+        } finally {
+            endExchangeRound();
+        }
+    }
+
     private static long grabTime(String benefitId) {
         try {
             return Long.parseLong(MemberBenefitIdMap.getNextExchangeStartTime(benefitId));

@@ -278,7 +278,6 @@ fun SelectionEditContent(
     var showBenefitInfo by remember { mutableStateOf(false) }
     var showBatch by remember { mutableStateOf(false) }
     var batchOrder by remember { mutableStateOf(listOf<String>()) }
-    var onlyPoolIds by remember { mutableStateOf(setOf<String>()) }
     // 批量弹窗实时预览：打开时请求宿主刷新真实余额/价格/库存/开抢，轮询状态文件
     var batchPreview by remember { mutableStateOf<MemberBenefitPreviewState?>(null) }
     var batchOpenedAt by remember { mutableStateOf(0L) }
@@ -626,7 +625,7 @@ fun SelectionEditContent(
                     onClick = {
                         if (sel.isEmpty()) ToastUtil.show(activity, "先选商品")
                         else {
-                            batchOrder = sel.toList(); onlyPoolIds = emptySet()
+                            batchOrder = sel.toList()
                             batchPreview = null; batchOpenedAt = System.currentTimeMillis()
                             showBatch = true
                             // 请求宿主刷新真实积分/价格/库存/开抢时间（只查不兑）
@@ -657,7 +656,7 @@ fun SelectionEditContent(
         val now = System.currentTimeMillis()
         val preview = batchPreview?.takeIf { it.isDone }
         val balance = preview?.pointBalance ?: -1
-        // 积分分配按顺序逐行扣：仅入池/疑似下架/无库存不占当前分配，秒杀预留
+        // 积分分配按顺序逐行扣：疑似下架/无库存/价格未知不占当前分配，秒杀预留
         var remaining = balance
         var cumulative = 0
         // 严格顺序策略下积分不足挡后面（与宿主处理口径一致）
@@ -678,17 +677,18 @@ fun SelectionEditContent(
             val stock = preview?.stockOf(id) ?: -1
             val delisted = preview != null && !preview.unknownOf(id) && !preview.foundOf(id)
             val kind = when {
-                id in onlyPoolIds -> "仅入许愿池"
                 delisted -> "入池（疑似下架）"
                 grab > now -> "定时秒杀"
                 stock == 0 -> "入池（等补货）"
                 strictBlocked -> "入池（严格顺序）"
+                point <= 0 -> "入池（价格未知）"
                 balance >= 0 && point > remaining -> "入池（积分不足）"
+                balance < 0 -> "立即兑换（宿主确认余额）"
                 else -> "立即兑换"
             }
-            if (strictOrder && kind == "入池（积分不足）") strictBlocked = true
-            when (kind) { "定时秒杀" -> timed++; "立即兑换" -> immediate++; else -> pool++ }
-            val allocText = if (kind == "立即兑换" || kind == "定时秒杀") {
+            if (strictOrder && (kind == "入池（积分不足）" || kind == "入池（价格未知）")) strictBlocked = true
+            when (kind) { "定时秒杀" -> timed++; "立即兑换", "立即兑换（宿主确认余额）" -> immediate++; else -> pool++ }
+            val allocText = if (kind.startsWith("立即兑换") || kind == "定时秒杀") {
                 cumulative += point
                 if (balance >= 0) {
                     remaining -= point
@@ -732,7 +732,6 @@ fun SelectionEditContent(
                                 if (idx < batchOrder.lastIndex) batchOrder = batchOrder.toMutableList().also { java.util.Collections.swap(it, idx, idx + 1) }
                             })
                             TextButton(text = "移除", onClick = { batchOrder = batchOrder - id })
-                            TextButton(text = "仅入池", onClick = { onlyPoolIds = onlyPoolIds + id })
                         }
                     }
                 }
@@ -742,15 +741,28 @@ fun SelectionEditContent(
                     TextButton(text = "确认：立即$immediate 秒杀$timed 入池$pool", onClick = {
                         sel = batchOrder.toSet()
                         dirty = true
-                        // 许愿池按账号分文件：入池前绑本页账号，防串到别的账号池
+                        // 许愿池按账号分文件：入池前绑本页账号，防串到别的账号池；
+                        // 入池价用宿主刷新价（查到才算），没查到用本地库价
                         io.github.aw1y2z.sesame.model.task.antMember.WishPool.bindUser(userId)
                         batchOrder.forEach { id ->
                             val name = options.firstOrNull { it.id == id }?.name ?: id
-                            io.github.aw1y2z.sesame.model.task.antMember.WishPool.add(id, name, benefitModes[id] ?: "once")
+                            val previewFound = preview?.foundOf(id) == true
+                            val entryPoint = if (previewFound) preview!!.pointOf(id).coerceAtLeast(0)
+                                else MemberBenefitIdMap.getPoint(id).toIntOrNull() ?: 0
+                            val entryYuan = if (previewFound) preview!!.yuanOf(id)
+                                else MemberBenefitIdMap.getYuan(id)
+                            io.github.aw1y2z.sesame.model.task.antMember.WishPool.add(
+                                id, name, benefitModes[id] ?: "once", entryPoint, entryYuan)
                         }
                         applyAndSave()
+                        // 发宿主立即处理本批（顺序即优先级）并重排秒杀/每日检查，
+                        // 不再只是入池等下一轮；宿主没配对时如实提示已入池待处理
+                        val paired = HostBridge.isPaired(activity)
+                        HostBridge.send(activity, "memberBenefitBatch", userId, null,
+                            batchOrder.joinToString(","), false)
                         showBatch = false
-                        ToastUtil.show(activity, "已提交，宿主按许愿池处理")
+                        ToastUtil.show(activity,
+                            if (paired) "已提交宿主处理" else "已入许愿池，宿主未运行，下次打开支付宝后处理")
                     })
                 }
             }

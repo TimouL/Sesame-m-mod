@@ -151,7 +151,7 @@ public class ApplicationHook extends XposedModule {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "memberBenefitRefresh", "memberBenefitPreview", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "manualSwitch"));
+            "restart", "reloadConfig", "execute", "memberBenefitRefresh", "memberBenefitPreview", "memberBenefitBatch", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "manualSwitch"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -1858,6 +1858,8 @@ public class ApplicationHook extends XposedModule {
                 return CONTROL_MIN_INTERVAL_RESTART;
             case "memberBenefitPreview":
                 return CONTROL_MIN_INTERVAL_STATUS;
+            case "memberBenefitBatch":
+                return CONTROL_MIN_INTERVAL_RESTART;
             case "openProfile":
                 return CONTROL_MIN_INTERVAL_OPEN_PROFILE;
             case "restart":
@@ -1939,6 +1941,33 @@ public class ApplicationHook extends XposedModule {
                         new Thread(() -> io.github.aw1y2z.sesame.model.task.antMember.AntMemberExchange
                                 .refreshBatchPreview(previewIds), "Sesame-BenefitPreview").start();
                     }
+                }
+                return null;
+            case "memberBenefitBatch":
+                // 批量提交确认：data 为逗号分隔 benefitId（顺序即优先级），宿主立即处理
+                // 本批（能兑现在兑、秒杀等开抢、不能兑留池），处理完重排秒杀与每日检查。
+                // 账号对不上绝不处理，防切号后旧账号的批量打到新账号池里。
+                if (StringUtil.isEmpty(userId) || Objects.equals(UserIdMap.getCurrentUid(), userId)) {
+                    hook.ensureRpcBridgeForManualRefresh();
+                    final java.util.List<String> batchIds = new java.util.ArrayList<>();
+                    if (data != null) {
+                        for (String id : data.split(",")) {
+                            String trimmed = id.trim();
+                            if (!trimmed.isEmpty() && !batchIds.contains(trimmed)) batchIds.add(trimmed);
+                        }
+                    }
+                    if (!batchIds.isEmpty()) {
+                        new Thread(() -> {
+                            io.github.aw1y2z.sesame.model.task.antMember.AntMemberExchange
+                                    .processBatch(batchIds);
+                            io.github.aw1y2z.sesame.model.task.antMember.AntMemberExchange
+                                    .scheduleWishPoolSecKill();
+                            io.github.aw1y2z.sesame.model.task.antMember.AntMemberExchange
+                                    .scheduleWishPoolDailyCheck();
+                        }, "Sesame-BenefitBatch").start();
+                    }
+                } else {
+                    Log.i(TAG, "memberBenefitBatch 跳过：账号不一致");
                 }
                 return null;
             case "manualSwitch":
