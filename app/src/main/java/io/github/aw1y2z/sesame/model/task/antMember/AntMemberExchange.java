@@ -9,6 +9,7 @@ import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
+import io.github.aw1y2z.sesame.util.NotificationUtil;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 import io.github.aw1y2z.sesame.util.idMap.MemberBenefitIdMap;
@@ -863,6 +864,15 @@ public class AntMemberExchange {
      * 下架保留/拥堵有限重试），调用方据 kind 决定停池还是继续。
      */
     public static ExchangeResult exchangeSingleTarget(String name, int pointBalance, int executeInterval) {
+        return exchangeSingleTarget(name, pointBalance, executeInterval, true);
+    }
+
+    /**
+     * @param refreshDetail 兑换前刷一遍本件详情拿现价（涨价比较/下架判定用）；
+     *                      秒杀到点传 false，预热阶段已刷过，到点不耽误抢
+     */
+    public static ExchangeResult exchangeSingleTarget(String name, int pointBalance,
+                                                      int executeInterval, boolean refreshDetail) {
         String benefitId = null;
         int point = 0;
         try {
@@ -883,21 +893,15 @@ public class AntMemberExchange {
                 return ExchangeResult.of(ExchangeKind.OTHER, "", name, 0, "未收录");
             }
 
-            // 详情缺失时补详情；接口正常返回却查不到本件 = 疑似下架，保留提示不移除
-            if (MemberBenefitIdMap.getItemId(benefitId).isEmpty() || MemberBenefitIdMap.getStrategyType(benefitId).isEmpty()) {
-                String raw = AntMemberRpcCall.querySingleBenefitDetail(benefitId);
-                if (raw != null && !raw.trim().isEmpty()) {
-                    JSONObject root = new JSONObject(raw);
-                    JSONObject node = findBenefitNode(root, benefitId);
-                    if (node != null) {
-                        parseAndAddBenefitObject(node);
-                    } else if (root.optBoolean("success", false)
-                            || Boolean.TRUE.equals(MessageUtil.checkResultCode(TAG, root))) {
-                        WishPool.setState(benefitId, "疑似下架，保留");
-                        Log.memberExchange("会员积分[" + name + "]疑似下架，保留在许愿池");
-                        Log.taskPending("会员兑换[" + name + "]", "疑似下架，保留");
-                        return ExchangeResult.of(ExchangeKind.DELISTED, benefitId, name, 0, "疑似下架");
-                    }
+            // 兑换前刷本件详情拿现价；接口正常返回却查不到本件 = 疑似下架，保留提示不移除。
+            // 刷新拿不到响应时用缓存价继续，不因一次查询失败误判下架或挡兑换。
+            if (refreshDetail || MemberBenefitIdMap.getItemId(benefitId).isEmpty()
+                    || MemberBenefitIdMap.getStrategyType(benefitId).isEmpty()) {
+                if (refreshBenefitDetail(benefitId) == ExchangeKind.DELISTED) {
+                    WishPool.setState(benefitId, "疑似下架，保留");
+                    Log.memberExchange("会员积分[" + name + "]疑似下架，保留在许愿池");
+                    Log.taskPending("会员兑换[" + name + "]", "疑似下架，保留");
+                    return ExchangeResult.of(ExchangeKind.DELISTED, benefitId, name, 0, "疑似下架");
                 }
             }
 
@@ -930,6 +934,7 @@ public class AntMemberExchange {
                 WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
                 return ExchangeResult.of(ExchangeKind.INSUFFICIENT, benefitId, name, point, "积分不足，差" + (point - pointBalance) + "分");
             }
+            checkPriceRise(benefitId, name, point, yuan);
             if ("POINT_CASH_PAY".equalsIgnoreCase(strategyType) || isPositiveAmount(yuan)) {
                 // 混合支付：需现金（yuan>0）或 POINT_CASH_PAY 策略，走官方 LinkMall 收银台调起
                 return startMixedPayment(name, benefitId, itemId, point, pointBalance);
@@ -952,6 +957,7 @@ public class AntMemberExchange {
                             + (attempt > 1 ? "（第" + attempt + "次尝试）" : ""));
                     Log.taskResult("会员兑换[" + name + "]", true, "花费" + point + "积分");
                     if (point != 0) Log.addReward("积分花费", point);
+                    WishPool.updateEntryPriceAfterExchange(benefitId, point, yuan);
                     return new ExchangeResult(ExchangeKind.SUCCESS, point, benefitId, name, point, "成功");
                 }
                 resultCode = resultCodeOf(jo);
@@ -1030,6 +1036,69 @@ public class AntMemberExchange {
         return ExchangeResult.of(ExchangeKind.OTHER, benefitId == null ? "" : benefitId, name, point, "异常");
     }
 
+    /**
+     * 刷单件详情并同步权益库。返回 DELISTED 表示接口正常返回却查不到本件（疑似下架）；
+     * 响应拿不到/解析失败返回 null，调用方用缓存继续，不误判。
+     */
+    static ExchangeKind refreshBenefitDetail(String benefitId) {
+        try {
+            String raw = AntMemberRpcCall.querySingleBenefitDetail(benefitId);
+            if (raw == null || raw.trim().isEmpty()) {
+                return null;
+            }
+            JSONObject root = new JSONObject(raw);
+            JSONObject node = findBenefitNode(root, benefitId);
+            if (node != null) {
+                parseAndAddBenefitObject(node);
+                return null;
+            }
+            if (root.optBoolean("success", false)
+                    || Boolean.TRUE.equals(MessageUtil.checkResultCode(TAG, root))) {
+                return ExchangeKind.DELISTED;
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "refreshBenefitDetail err benefitId=" + benefitId, t);
+        }
+        return null;
+    }
+
+    /**
+     * 涨价照兑（定稿）：现价高于入池价时记兑换日志并通知栏提醒，仍继续兑换。
+     * 入池价未记录（0）不比较、不编造；同件同现价当天只通知一次。
+     */
+    private static void checkPriceRise(String benefitId, String name, int point, String yuan) {
+        try {
+            int entryPoint = WishPool.entryPoint(benefitId);
+            String entryYuan = WishPool.entryYuan(benefitId);
+            boolean pointRise = entryPoint > 0 && point > entryPoint;
+            boolean yuanRise = parseAmount(yuan) > parseAmount(entryYuan) + 0.0001
+                    && parseAmount(entryYuan) > 0;
+            if (!pointRise && !yuanRise) {
+                return;
+            }
+            String text = "会员积分[" + name + "]涨价照兑：入池价 " + entryPoint + "分"
+                    + (isPositiveAmount(entryYuan) ? " + ¥" + entryYuan : "")
+                    + "，现价 " + point + "分"
+                    + (isPositiveAmount(yuan) ? " + ¥" + yuan : "");
+            Log.memberExchange(text);
+            if (WishPool.priceNoticeDue(benefitId, point, yuan)) {
+                NotificationUtil.notifyReward(text, "");
+                WishPool.markPriceNoticed(benefitId, point, yuan);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "checkPriceRise err:", t);
+        }
+    }
+
+    private static double parseAmount(String s) {
+        if (s == null || s.trim().isEmpty()) return 0;
+        try {
+            return Double.parseDouble(s.trim());
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     /* ==================== 混合支付（LinkMall 收银台调起） ==================== */
 
     /** 判断现金金额是否非 0（null/空/0/0.0/0.00 视为纯积分）。 */
@@ -1076,6 +1145,7 @@ public class AntMemberExchange {
             Log.taskPending("会员兑换[" + name + "]", "待付现，请手动完成支付");
             Log.memberExchange("会员积分[" + name + "]待付现：" + point + "积分" + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "") + "，请手动完成支付");
             WishPool.setState(benefitId, "待付现");
+            WishPool.updateEntryPriceAfterExchange(benefitId, point, yuan);
             return new ExchangeResult(ExchangeKind.MIXED_PENDING, -Math.max(point, 1), benefitId, name, point, "待付现");
         } catch (Throwable t) {
             Log.err(TAG, "startMixedPayment err:", t);

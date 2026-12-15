@@ -2,6 +2,7 @@ package io.github.aw1y2z.sesame.model.task.antMember;
 
 import io.github.aw1y2z.sesame.util.FileUtil;
 import io.github.aw1y2z.sesame.util.Log;
+import io.github.aw1y2z.sesame.util.idMap.MemberBenefitIdMap;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 
 import org.json.JSONArray;
@@ -144,8 +145,24 @@ public final class WishPool {
         return load().optBoolean("strictOrder", true);
     }
 
-    /** 入池（已在池只更新）；mode: once/daily */
+    /** 入池（已在池只更新）；mode: once/daily。入池价取当前权益库价格落盘，涨价比较以此为准 */
     public static synchronized void add(String benefitId, String name, String mode) {
+        int entryPoint = 0;
+        String entryYuan = "";
+        try {
+            entryPoint = Integer.parseInt(MemberBenefitIdMap.getPoint(benefitId).trim());
+        } catch (Throwable ignored) {
+        }
+        try {
+            entryYuan = MemberBenefitIdMap.getYuan(benefitId);
+        } catch (Throwable ignored) {
+        }
+        add(benefitId, name, mode, entryPoint, entryYuan);
+    }
+
+    /** 入池并指定入池价（批量弹窗拿到宿主刷新价时用刷新价，不用本地旧库价） */
+    public static synchronized void add(String benefitId, String name, String mode,
+                                        int entryPoint, String entryYuan) {
         try {
             JSONArray removed = load().optJSONArray("removedIds");
             if (removed != null) {
@@ -161,6 +178,12 @@ public final class WishPool {
                 if (e != null && benefitId.equals(e.optString("benefitId"))) {
                     e.put("name", name);
                     if (mode != null) e.put("mode", mode);
+                    // 已有入池价绝不覆盖（那是涨价比较的基准）；缺失才补
+                    if (e.optInt("entryPoint", 0) <= 0 && entryPoint > 0) {
+                        e.put("entryPoint", entryPoint);
+                        e.put("entryYuan", entryYuan == null ? "" : entryYuan);
+                        e.put("entryAt", System.currentTimeMillis());
+                    }
                     save();
                     return;
                 }
@@ -171,6 +194,9 @@ public final class WishPool {
             e.put("mode", mode == null ? "once" : mode);
             e.put("paused", false);
             e.put("state", "等待处理");
+            e.put("entryPoint", entryPoint);
+            e.put("entryYuan", entryYuan == null ? "" : entryYuan);
+            e.put("entryAt", System.currentTimeMillis());
             ja.put(e);
             load().put("items", ja);
             save();
@@ -233,6 +259,70 @@ public final class WishPool {
             }
             save();
         } catch (Throwable ignored) {}
+    }
+
+    private static JSONObject findItem(String benefitId) {
+        JSONArray ja = items();
+        for (int i = 0; i < ja.length(); i++) {
+            JSONObject e = ja.optJSONObject(i);
+            if (e != null && benefitId.equals(e.optString("benefitId"))) return e;
+        }
+        return null;
+    }
+
+    public static synchronized boolean contains(String benefitId) {
+        return findItem(benefitId) != null;
+    }
+
+    /** 入池积分价；未记录/不在池返回 0（不拿 0 当基准比涨价） */
+    public static synchronized int entryPoint(String benefitId) {
+        JSONObject e = findItem(benefitId);
+        return e == null ? 0 : e.optInt("entryPoint", 0);
+    }
+
+    public static synchronized String entryYuan(String benefitId) {
+        JSONObject e = findItem(benefitId);
+        return e == null ? "" : e.optString("entryYuan", "");
+    }
+
+    /** 同一件同一种现价当天只通知一次涨价，防每轮刷通知栏 */
+    public static synchronized boolean priceNoticeDue(String benefitId, int point, String yuan) {
+        JSONObject e = findItem(benefitId);
+        if (e == null) return false;
+        String today = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+                .format(new java.util.Date());
+        return !(today.equals(e.optString("priceNoticedDay", ""))
+                && e.optInt("priceNoticedPoint", -1) == point
+                && (yuan == null ? "" : yuan).equals(e.optString("priceNoticedYuan", "")));
+    }
+
+    public static synchronized void markPriceNoticed(String benefitId, int point, String yuan) {
+        try {
+            JSONObject e = findItem(benefitId);
+            if (e == null) return;
+            e.put("priceNoticedDay", new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+                    .format(new java.util.Date()));
+            e.put("priceNoticedPoint", point);
+            e.put("priceNoticedYuan", yuan == null ? "" : yuan);
+            save();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 兑换/拉收银台后把入池价基准更新为本次价格：每天一次的商品明天再涨才再报，
+     * 不会天天拿入池那天的旧价重复报涨价。仅一次的商品兑完即移除，不更新。
+     */
+    public static synchronized void updateEntryPriceAfterExchange(String benefitId, int point, String yuan) {
+        try {
+            JSONObject e = findItem(benefitId);
+            if (e == null || !"daily".equals(e.optString("mode", "once"))) return;
+            if (point > 0) e.put("entryPoint", point);
+            e.put("entryYuan", yuan == null ? "" : yuan);
+            e.put("entryAt", System.currentTimeMillis());
+            save();
+        } catch (Throwable ignored) {
+        }
     }
 
     public static synchronized void setState(String benefitId, String state) {
