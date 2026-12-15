@@ -1,9 +1,10 @@
 package io.github.aw1y2z.sesame.ui.miuix
 
 import androidx.compose.foundation.clickable
-import androidx.compose.material.DropdownMenu
-import androidx.compose.material.DropdownMenuItem
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
@@ -11,8 +12,10 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -25,11 +28,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -64,10 +70,72 @@ private fun httpJson(url: String, token: String, body: String?): Pair<Int, Strin
     return code to text
 }
 
-/** 自定义AI卡（2026-12-15 定稿）：地址识别、拉模型下拉、测试、令牌眼睛、输出上限定位点。 */
+/**
+ * 卡内小节标签：与偏好行（ArrowPreference/SwitchPreference）同一左距（16dp）、
+ * 标题 15sp + 可选小字摘要，不再自绘大标题（卡名由分组页 SmallTitle 给）。
+ */
+@Composable
+private fun AiSectionLabel(title: String, summary: String? = null) {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp)) {
+        Text(title, fontSize = 15.sp, color = MiuixTheme.colorScheme.onBackground)
+        if (summary != null) {
+            Text(summary, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        }
+    }
+}
+
+/**
+ * 无边框文字动作（同许愿池「展开/收起」、搜索行「×」的做法）：
+ * 行内次要动作不叠 TextButton 的药片底色，避免一排按钮与偏好行风格打架；
+ * 主动作（保存）才用 Button 主色按钮，确认弹窗仍用 ConfirmDialog 的 TextButton。
+ */
+@Composable
+private fun AiTextAction(text: String, danger: Boolean = false, onClick: () -> Unit) {
+    Text(
+        text,
+        fontSize = 14.sp,
+        color = if (danger) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.primary,
+        modifier = Modifier.clickable { onClick() }.padding(horizontal = 12.dp, vertical = 8.dp)
+    )
+}
+
+/** 主动作按钮：同协议页 Button 主色/灰底分主次，整行宽、48dp 高。 */
+@Composable
+private fun AiPrimaryButton(text: String, primary: Boolean, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(48.dp),
+        colors = if (primary) ButtonDefaults.buttonColorsPrimary() else ButtonDefaults.buttonColors()
+    ) {
+        Text(
+            text = text,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (primary) Color.White else MiuixTheme.colorScheme.onBackground
+        )
+    }
+}
+
+@Composable
+private fun AiStatusText(status: String) {
+    if (status.isNotEmpty()) {
+        Text(
+            status,
+            fontSize = 12.sp,
+            color = if (status.contains("失败")) MiuixTheme.colorScheme.error
+            else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+        )
+    }
+}
+
+/**
+ * 自定义AI卡（2026-12-15 定稿，卡名「自定义AI」由分组页分块 SmallTitle 给）：
+ * 地址识别、拉模型单选列表、测试、令牌眼睛、输出上限定位点、显式保存。
+ * 与本地题库是两张独立卡（见 MiuixGroupFieldsActivity 的 ANSWER_AI_BLOCKS）。
+ */
 @Composable
 fun AiCustomCard() {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var url by remember { mutableStateOf(aiField("customAIUrl")?.value?.toString() ?: "") }
     var model by remember { mutableStateOf(aiField("customAIModel")?.value?.toString() ?: "") }
@@ -77,7 +145,8 @@ fun AiCustomCard() {
     }
     var showToken by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf<List<String>>(emptyList()) }
-    var modelsExpanded by remember { mutableStateOf(false) }
+    var modelsOpen by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     // 不自动保存：输入/选模型/测试都只改当前输入，点「保存」才写配置，
     // 测一个坏地址不会把原来能用的配置冲掉
@@ -93,24 +162,36 @@ fun AiCustomCard() {
         savedSnapshot = listOf(url, model, token, maxTokens.roundToInt().toString())
         status = "已保存"
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("自定义AI", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = MiuixTheme.colorScheme.onBackground)
-            Spacer(Modifier.width(8.dp))
-            Text("仅支持 OpenAI 兼容模式", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        }
-        Spacer(Modifier.height(8.dp))
-        Text("接口地址", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        TextField(value = url, onValueChange = { url = it }, label = "", modifier = Modifier.fillMaxWidth())
+    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
+        Text(
+            "仅支持 OpenAI 兼容模式",
+            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)
+        )
+        AiSectionLabel("接口地址")
+        TextField(
+            value = url, onValueChange = { url = it }, label = "",
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        )
         val normalized = normalizeAiBase(url)
-        if (normalized.isNotEmpty()) {
-            Text(normalized, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        }
-        Spacer(Modifier.height(8.dp))
-        Text("模型名", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            if (normalized.isEmpty()) "只填域名即可，自动补 /v1；误填 /chat/completions 会自动剥掉"
+            else "识别为：$normalized/chat/completions",
+            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp)
+        )
+        HorizontalDivider(modifier = Modifier.padding(start = 16.dp, top = 12.dp))
+        AiSectionLabel("模型名", "点刷新图标拉模型列表点选，也可以直接手填")
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             TextField(value = model, onValueChange = { model = it }, label = "", modifier = Modifier.weight(1f))
             IconButton(onClick = {
+                if (busy) return@IconButton
+                busy = true
                 scope.launch {
                     status = "拉取模型中…"
                     try {
@@ -124,13 +205,21 @@ fun AiCustomCard() {
                             data.optJSONObject(i)?.optString("id")?.takeIf { it.isNotEmpty() }?.let { list.add(it) }
                         }
                         models = list
+                        modelsOpen = list.isNotEmpty()
                         status = if (list.isEmpty()) "未拉到模型，可手填" else "已拉到 ${list.size} 个模型，点选或手填"
                     } catch (e: Exception) { status = "拉模型失败：${e.message}" }
+                    finally { busy = false }
                 }
             }) {
-                Icon(Icons.Filled.Refresh, contentDescription = "拉取模型", tint = MiuixTheme.colorScheme.primary)
+                Icon(
+                    Icons.Filled.Refresh, contentDescription = "拉取模型",
+                    tint = if (busy) MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    else MiuixTheme.colorScheme.primary
+                )
             }
-            TextButton(text = "测试", onClick = {
+            AiTextAction("测试") {
+                if (busy) return@AiTextAction
+                busy = true
                 scope.launch {
                     status = "测试中…"
                     val started = System.currentTimeMillis()
@@ -144,28 +233,45 @@ fun AiCustomCard() {
                         val ms = System.currentTimeMillis() - started
                         status = if (code in 200..299) "连通正常，耗时 ${ms}ms" else "测试失败：HTTP $code，耗时 ${ms}ms"
                     } catch (e: Exception) { status = "测试失败：${e.message}" }
+                    finally { busy = false }
                 }
-            })
+            }
         }
         if (models.isNotEmpty()) {
-            Box {
-                TextButton(text = "选择模型（共 ${models.size} 个）", onClick = { modelsExpanded = true })
-                DropdownMenu(expanded = modelsExpanded, onDismissRequest = { modelsExpanded = false },
-                    modifier = Modifier.heightIn(max = 320.dp)) {
+            // 同 CHOICE 字段的展开单选（RadioButtonPreference），不用 Material 下拉菜单
+            Row(
+                Modifier.fillMaxWidth().clickable { modelsOpen = !modelsOpen }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "模型列表（共 ${models.size} 个）", fontSize = 14.sp,
+                    color = MiuixTheme.colorScheme.onBackground, modifier = Modifier.weight(1f)
+                )
+                Text(
+                    if (modelsOpen) "收起" else "展开", fontSize = 14.sp,
+                    color = MiuixTheme.colorScheme.primary
+                )
+            }
+            if (modelsOpen) {
+                Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
                     models.forEach { m ->
-                        DropdownMenuItem(onClick = { model = m; modelsExpanded = false }) {
-                            Text(m, fontSize = 13.sp)
-                        }
+                        RadioButtonPreference(
+                            title = m,
+                            selected = model == m,
+                            onClick = { model = m }
+                        )
                     }
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text("令牌", fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        HorizontalDivider(modifier = Modifier.padding(start = 16.dp, top = 12.dp))
+        AiSectionLabel("令牌")
         TextField(
             value = token, onValueChange = { token = it }, label = "",
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             trailingIcon = {
                 IconButton(onClick = { showToken = !showToken }) {
                     Icon(
@@ -187,20 +293,26 @@ fun AiCustomCard() {
             steps = 0,
             onValueChange = { maxTokens = it }
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(text = "保存", onClick = { save() })
-            if (dirty) {
-                Text("有未保存的修改（测试用的是当前输入，不会自动保存）",
-                    fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            }
+        AiStatusText(status)
+        if (dirty) {
+            Text(
+                "有未保存的修改（测试用的是当前输入，不会自动保存）",
+                fontSize = 12.sp,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
         }
-        if (status.isNotEmpty()) {
-            Text(status, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        AiPrimaryButton(text = if (dirty) "保存修改" else "保存", primary = dirty) {
+            if (dirty) save() else status = "没有未保存的修改"
         }
     }
 }
 
-/** 本地题库卡：开关在顶部，搜索/新增/编辑/删除/清空、导入导出 txt。 */
+/**
+ * 本地题库卡（与自定义AI分开两张卡，卡名「本地题库」由分组页分块 SmallTitle 给）：
+ * 开关在卡顶部，搜索/列表（题干/答案/来源/状态）、新增/编辑/删除（确认）、
+ * 清空（确认）、导入导出 txt（逐行 题目|答案，失败行回报）。
+ */
 @Composable
 fun AnswerBankCard() {
     // 题库不分账号：主目录单文件，只分主/分身存储，root 到位后合并共享
@@ -209,75 +321,189 @@ fun AnswerBankCard() {
     var enabled by remember { mutableStateOf(field?.value as? Boolean ?: true) }
     var query by remember { mutableStateOf("") }
     var refresh by remember { mutableIntStateOf(0) }
-    var newQuestion by remember { mutableStateOf("") }
-    var newAnswer by remember { mutableStateOf("") }
+    var formQuestion by remember { mutableStateOf("") }
+    var formAnswer by remember { mutableStateOf("") }
+    // 正在编辑的原题干；null = 新增。改题干保存时删旧条目，不留两条
+    var editingQuestion by remember { mutableStateOf<String?>(null) }
     var importText by remember { mutableStateOf("") }
     var importFailures by remember { mutableStateOf<List<String>>(emptyList()) }
-    val entries = remember(refresh, query) {
+    var pendingDelete by remember { mutableStateOf<String?>(null) }
+    var pendingClear by remember { mutableStateOf(false) }
+    val filtered = remember(refresh, query) {
         AnswerBank.entries().filter {
             query.isBlank() || it.any { cell -> cell.contains(query, true) }
-        }.take(100)
+        }
     }
-    Column(Modifier.fillMaxWidth()) {
+    val entries = filtered.take(100)
+    Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
         SwitchPreference(
             title = "启用本地题库",
             summary = "本地题库→种子题库→AI答→选择性随机；共 ${AnswerBank.size()} 条",
             checked = enabled,
             onCheckedChange = { enabled = it; field?.setObjectValue(it) }
         )
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-            TextField(value = query, onValueChange = { query = it }, label = "搜索题目/答案", modifier = Modifier.fillMaxWidth())
-            entries.forEach {
-                val q = it[0]
-                val a = it[1]
-                val excluded = it.getOrElse(2) { "" }
-                val source = it.getOrElse(3) { "" }
-                val entryStatus = it.getOrElse(4) { "" }
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(q, fontSize = 13.sp, color = MiuixTheme.colorScheme.onBackground)
-                        Text(if (a.isEmpty()) "（无正确答案）" else a,
-                            fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        val meta = listOf(entryStatus, source,
-                            if (excluded.isEmpty()) "" else "已排除：$excluded")
-                            .filter { s -> s.isNotEmpty() }.joinToString(" · ")
-                        if (meta.isNotEmpty()) {
-                            Text(meta, fontSize = 11.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        }
-                    }
-                    TextButton(text = "编辑", onClick = { newQuestion = q; newAnswer = a })
-                    TextButton(text = "删除", onClick = { AnswerBank.removeByQuestion(q); refresh++ })
+        HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+        AiSectionLabel("题库条目", "答对登记正确、答错登记排除；来源只作记录")
+        TextField(
+            value = query, onValueChange = { query = it }, label = "搜索题目 / 答案 / 来源",
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    Text(
+                        "×", fontSize = 16.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(end = 12.dp).clickable { query = "" }
+                    )
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            TextField(value = newQuestion, onValueChange = { newQuestion = it }, label = "题目", modifier = Modifier.fillMaxWidth())
-            TextField(value = newAnswer, onValueChange = { newAnswer = it }, label = "答案", modifier = Modifier.fillMaxWidth())
-            Row {
-                TextButton(text = "新增/保存", onClick = {
-                    if (newQuestion.isNotBlank() && newAnswer.isNotBlank()) {
-                        AnswerBank.upsert(newQuestion.trim(), newAnswer.trim(), "手动维护")
-                        newQuestion = ""; newAnswer = ""; refresh++
+        )
+        Text(
+            when {
+                filtered.isEmpty() && query.isNotBlank() -> "没有匹配「$query」的条目"
+                filtered.isEmpty() -> "题库为空，在下方新增或导入后在这里维护"
+                filtered.size > entries.size -> "共 ${filtered.size} 条，只显示前 ${entries.size} 条，搜索可缩小范围"
+                query.isNotBlank() -> "匹配 ${filtered.size} 条"
+                else -> "共 ${filtered.size} 条"
+            },
+            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+        )
+        entries.forEachIndexed { index, entry ->
+            val q = entry[0]
+            val a = entry[1]
+            val excluded = entry.getOrElse(2) { "" }
+            val source = entry.getOrElse(3) { "" }
+            val entryStatus = entry.getOrElse(4) { "" }
+            if (index > 0) HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
+            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 2.dp)) {
+                Text(q, fontSize = 15.sp, color = MiuixTheme.colorScheme.onBackground)
+                Text(
+                    if (a.isEmpty()) "（无正确答案）" else a, fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+                val meta = listOf(
+                    entryStatus,
+                    source.ifEmpty { "手动导入" },
+                    if (excluded.isEmpty()) "" else "已排除：$excluded"
+                ).filter { it.isNotEmpty() }.joinToString(" · ")
+                if (meta.isNotEmpty()) {
+                    Text(meta, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    AiTextAction("编辑") {
+                        editingQuestion = q; formQuestion = q; formAnswer = a
                     }
-                })
-                TextButton(text = "清空", onClick = { AnswerBank.clear(); refresh++ })
-                TextButton(text = "导出", onClick = {
-                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("answer_bank", AnswerBank.exportTxt()))
-                    ToastUtil.show(context, "题库已复制到剪贴板（题目|答案）")
-                })
+                    AiTextAction("删除", danger = true) { pendingDelete = q }
+                }
             }
-            TextField(value = importText, onValueChange = { importText = it }, label = "导入：逐行 题目|答案", modifier = Modifier.fillMaxWidth())
-            TextButton(text = "导入", onClick = {
+        }
+        HorizontalDivider(modifier = Modifier.padding(start = 16.dp, top = 12.dp))
+        AiSectionLabel(
+            if (editingQuestion == null) "新增条目" else "编辑条目",
+            if (editingQuestion == null) null else "保存后按新题干/答案更新，取消则不改动"
+        )
+        TextField(
+            value = formQuestion, onValueChange = { formQuestion = it }, label = "题目",
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+        TextField(
+            value = formAnswer, onValueChange = { formAnswer = it }, label = "答案",
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+        )
+        Spacer(Modifier.height(10.dp))
+        AiPrimaryButton(
+            text = if (editingQuestion == null) "新增到题库" else "保存修改",
+            primary = formQuestion.isNotBlank() && formAnswer.isNotBlank()
+        ) {
+            if (formQuestion.isBlank() || formAnswer.isBlank()) {
+                ToastUtil.show(context, "题目和答案都要填")
+                return@AiPrimaryButton
+            }
+            val old = editingQuestion
+            AnswerBank.upsert(formQuestion.trim(), formAnswer.trim(), "手动维护")
+            if (old != null && old != formQuestion.trim()) AnswerBank.removeByQuestion(old)
+            ToastUtil.show(context, if (old == null) "已新增" else "已保存修改")
+            editingQuestion = null; formQuestion = ""; formAnswer = ""; refresh++
+        }
+        if (editingQuestion != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                AiTextAction("取消编辑") {
+                    editingQuestion = null; formQuestion = ""; formAnswer = ""
+                }
+            }
+        }
+        HorizontalDivider(modifier = Modifier.padding(start = 16.dp, top = 12.dp))
+        AiSectionLabel("导入 / 导出", "逐行「题目|答案」；导出复制到剪贴板，导入把文本粘贴到下方")
+        TextField(
+            value = importText, onValueChange = { importText = it },
+            label = "导入文本（题目|答案，一行一条）",
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            singleLine = false, maxLines = 6
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AiTextAction("导入") {
+                if (importText.isBlank()) {
+                    ToastUtil.show(context, "先把要导入的文本粘贴到上方")
+                    return@AiTextAction
+                }
                 val r = AnswerBank.importTxtDetailed(importText, "手动导入")
                 ToastUtil.show(context, "导入成功 ${r.ok} 条，失败 ${r.fail} 条")
                 importFailures = r.failures
                 if (r.fail == 0) importText = ""
                 refresh++
-            })
-            importFailures.forEach { failure ->
-                Text(failure, fontSize = 12.sp, color = MiuixTheme.colorScheme.error)
             }
+            AiTextAction("导出到剪贴板") {
+                val text = AnswerBank.exportTxt()
+                if (text.isEmpty()) {
+                    ToastUtil.show(context, "没有可导出的条目（需有已确认答案）")
+                    return@AiTextAction
+                }
+                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                    as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("answer_bank", text))
+                ToastUtil.show(context, "题库已复制到剪贴板（题目|答案，共 ${text.count { it == '\n' }} 条）")
+            }
+            Spacer(Modifier.weight(1f))
+            AiTextAction("清空题库", danger = true) { pendingClear = true }
         }
+        importFailures.forEach { failure ->
+            Text(
+                failure, fontSize = 12.sp, color = MiuixTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+            )
+        }
+    }
+    pendingDelete?.let { q ->
+        ConfirmDialog(
+            title = "删除这条？",
+            text = if (q.length > 80) q.take(80) + "…" else q,
+            onConfirm = {
+                AnswerBank.removeByQuestion(q)
+                if (editingQuestion == q) {
+                    editingQuestion = null; formQuestion = ""; formAnswer = ""
+                }
+                pendingDelete = null; refresh++
+                ToastUtil.show(context, "已删除")
+            },
+            onDismiss = { pendingDelete = null }
+        )
+    }
+    if (pendingClear) {
+        ConfirmDialog(
+            title = "清空题库？",
+            text = "共 ${AnswerBank.size()} 条（含未确认种子），清空后无法恢复，建议先导出到剪贴板留底。",
+            onConfirm = {
+                AnswerBank.clear()
+                editingQuestion = null; formQuestion = ""; formAnswer = ""
+                pendingClear = false; refresh++
+                ToastUtil.show(context, "题库已清空")
+            },
+            onDismiss = { pendingClear = false }
+        )
     }
 }

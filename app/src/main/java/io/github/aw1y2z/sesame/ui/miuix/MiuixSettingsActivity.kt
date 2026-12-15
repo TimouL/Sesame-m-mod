@@ -99,15 +99,14 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 import top.yukonga.miuix.kmp.preference.SliderPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 class MiuixSettingsActivity : MiuixBaseActivity() {
@@ -337,27 +336,14 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                     // 标题里已是「分组 | 字段名」，summary 再给模型名，两者合起来足以区分同名字段
                     CardColumn {
                         hits.forEach { hit ->
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                              Column(modifier = Modifier.fillMaxWidth()) {
-                                ArrowPreference(
-                                    title = hit.field.name ?: hit.field.code,
-                                    summary = if (fieldOrigin(hit.field.code) != null) null else hit.modelName,
-                                    onClick = { activity.openFieldHit(hit) }
-                                )
-                                if (fieldOrigin(hit.field.code) != null) {
-                                    OriginSummaryText(hit.modelName)
-                                }
-                              }
-                                fieldOrigin(hit.field.code)?.let { origin ->
-                                    OriginTitleOverlay(
-                                        origin = origin,
-                                        title = hit.field.name ?: hit.field.code,
-                                        hasSummary = false,
-                                        endReserveDp = 16.dp,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                            }
+                            // 标题（色块包住）+ 模型名小字同一列，箭头对整列居中
+                            OriginPreferenceRow(
+                                title = hit.field.name ?: hit.field.code,
+                                origin = fieldOrigin(hit.field.code),
+                                summary = hit.modelName,
+                                onClick = { activity.openFieldHit(hit) },
+                                endContent = { OriginRowArrow() }
+                            )
                         }
                     }
                 }
@@ -820,34 +806,33 @@ private fun buildFieldHits(query: String): List<FieldHit> {
  * @param disabled 互斥父开关开着：整行置灰、不可操作，值保留不重置；点灰掉的行 Toast 提示原因。
  * @param disabledReason 置灰时显示的原因文案。
  */
-/** 非BOOLEAN 字段的值摘要（徽标行移到行下渲染时用，与 FieldItemBody 各分支口径一致） */
-private fun fieldValueSummary(field: ModelField<*>, summaryOverride: String?): String? {
-    if (!summaryOverride.isNullOrEmpty()) return summaryOverride
-    return when (field.type) {
-        "INTEGER", "MULTIPLY_INTEGER" -> {
-            val imf = field as? IntegerModelField
-            val current = (field as? IntegerModelField.MultiplyIntegerModelField)
-                ?.getConfigValue()?.toInt() ?: (field.value as? Int ?: 0)
-            val lowerLimit = imf?.minLimit
-            val maxLimit = imf?.maxLimit
-            val limitHint = when {
-                lowerLimit == null && maxLimit == null -> ""
-                lowerLimit != null && lowerLimit < 0 -> "（-1 表示按最大额度）"
-                lowerLimit != null && maxLimit != null -> "（${lowerLimit}~${maxLimit}）"
-                maxLimit != null -> "（上限 ${maxLimit}）"
-                else -> "（下限 ${lowerLimit}）"
-            }
-            if (limitHint.isEmpty()) current.toString() else "$current$limitHint"
-        }
-        "STRING", "TEXT", "READ_TEXT", "URL_TEXT", "ACCOUNT_LIST" ->
-            field.configValue?.takeIf { it.isNotBlank() }
-        "PASSWORD" -> if (field.configValue.isNullOrEmpty()) "未设置" else "••••••••"
-        "LIST" -> (field.value as? List<*>)?.mapNotNull { it?.toString() }
-            ?.joinToString(",")?.takeIf { it.isNotEmpty() }
-        "CHOICE" -> (field as? ChoiceModelField)?.expandKey
-            ?.getOrNull(field.value as? Int ?: 0)
-        else -> null
-    }
+/** 小字多段合并（值摘要 / 说明 / 置灰原因）：去空去重，一段一行，同列渲染。 */
+private fun mergedSummary(vararg parts: String?): String? =
+    parts.flatMap { it?.split("\n") ?: emptyList() }
+        .filter { it.isNotBlank() }
+        .distinct()
+        .joinToString("\n")
+        .ifEmpty { null }
+
+/**
+ * 配置字段行（标题色块 + 小字同列 + 右侧控件整列居中，见 OriginPreferenceRow）。
+ * 各字段分支只给标题/小字/点击/右侧控件，排版口径全在这里，不许分支自排。
+ */
+@Composable
+private fun FieldPreferenceRow(
+    field: ModelField<*>,
+    summary: String?,
+    extraSummary: String?,
+    onClick: (() -> Unit)? = null,
+    endContent: @Composable () -> Unit = { OriginRowArrow() }
+) {
+    OriginPreferenceRow(
+        title = field.name ?: "",
+        origin = fieldOrigin(field.code),
+        summary = mergedSummary(summary, extraSummary),
+        onClick = onClick,
+        endContent = endContent
+    )
 }
 
 @Composable
@@ -864,53 +849,26 @@ fun FieldItem(
     configVersion: Int = 0
 ) {
     val context = LocalContext.current
-    val badgeOrigin = fieldOrigin(field.code)
+    // 小字全部进标题同一列（2026-12-15 用户纠正：移出行外单独成行不对，
+    // 右侧开关/箭头要对标题+小字整列居中）：分支给值摘要，这里补说明与置灰原因。
+    // BOOLEAN 分支小字已是 summaryOverride ?: 说明，补说明只在有覆盖摘要时（免重复）；
+    // 施肥次数滑条小字已是说明，只补置灰原因。
+    val description = field.description?.takeIf { it.isNotBlank() }
+    val extraSummary = when {
+        field.code == "orchardSpreadManureCount" ->
+            if (disabled) mergedSummary(disabledReason) else null
+        field.type == "BOOLEAN" ->
+            mergedSummary(
+                if (summaryOverride.isNullOrBlank()) null else description,
+                if (disabled) disabledReason else null
+            )
+        else ->
+            mergedSummary(description, if (disabled) disabledReason else null)
+    }
     Box(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth().alpha(if (disabled) 0.45f else 1f)) {
-            // 带徽标的行（BOOLEAN 与非BOOLEAN 一样）：摘要不进 Preference summary
-            // （色块下沿会压小字），改在行下单独渲染，间隔共用入口行口径
-            // （OriginSummaryText：上 2dp 下 6dp，2026-12-15 定稿）
             FieldItemBody(field, onFieldChanged, onGlobalChanged, jumpUrl,
-                if (badgeOrigin != null) "" else summaryOverride, disabled, configVersion)
-            val description = field.description
-            if (badgeOrigin != null) {
-                val belowSummary = if (field.type == "BOOLEAN") {
-                    summaryOverride ?: description
-                } else {
-                    listOfNotNull(fieldValueSummary(field, summaryOverride),
-                        description?.takeIf { it.isNotBlank() })
-                        .joinToString("\n").ifEmpty { null }
-                }
-                if (!belowSummary.isNullOrBlank()) OriginSummaryText(belowSummary)
-            } else if (field.type != "BOOLEAN" && field.code != "orchardSpreadManureCount"
-                && !description.isNullOrBlank()) {
-                // 无徽标非BOOLEAN 说明同样行下渲染、共用间隔；施肥次数说明由 SliderPreference 承载
-                OriginSummaryText(description)
-            }
-            // 置灰原因单独一行（BOOLEAN 也显示，开关自身的 summary 不承载它）
-            if (disabled && !disabledReason.isNullOrBlank()) {
-                OriginSummaryText(disabledReason)
-            }
-        }
-        // 来源徽标（F 绿 / XR 蓝 / Lovesky 橙）：标题整块底色，与文字纵向居中
-        // （2026-12-14 修：旧版固定 26dp 高、顶偏移 6dp，色块偏上且换行对不上；
-        // 现在按标题真实样式实测宽高含换行，见 OriginTitleOverlay）。
-        fieldOrigin(field.code)?.let { origin ->
-            // 行尾控件占宽：开关约 52dp（带跳转图标再加约 36dp），箭头约 16dp，
-            // 测标题换行宽度时扣掉，避免测得比实际可用宽、色块高度算少一行。
-            val endReserve = when {
-                field.type == "BOOLEAN" -> if (jumpUrl != null) 88.dp else 52.dp
-                else -> 16.dp
-            }
-            // 徽标行摘要全在行下，标题按无摘要居中对齐色块（BOOLEAN/非BOOLEAN 同口径）
-            val hasSummary = false
-            OriginTitleOverlay(
-                origin = origin,
-                title = field.name ?: "",
-                hasSummary = hasSummary,
-                endReserveDp = endReserve,
-                modifier = Modifier.fillMaxWidth()
-            )
+                summaryOverride, extraSummary, disabled, configVersion)
         }
         if (disabled) {
             // 盖一层透明遮罩吞掉点击，置灰行不响应任何操作；点一下 Toast 说清原因
@@ -931,6 +889,8 @@ private fun FieldItemBody(
     onGlobalChanged: (() -> Unit)? = null,
     jumpUrl: String? = null,
     summaryOverride: String? = null,
+    // 说明/置灰原因（FieldItem 算好）：与分支的值摘要合并进标题同列小字
+    extraSummary: String? = null,
     // 置灰时：开关本身 enabled=false；展开类行不展开（开着的编辑器也收起），
     // 各 onClick/onCheckedChange 再守一道，防外层遮罩被将来重构拿掉后误写值。
     disabled: Boolean = false,
@@ -956,21 +916,28 @@ private fun FieldItemBody(
             // 开关拨动会立即写回 field，重置读到的是同一值，不丢改动。
             var checked by remember(field.code, configVersion) { mutableStateOf(field.value as? Boolean ?: false) }
             val jumpContext = LocalContext.current
-            SwitchPreference(
-                title = field.name ?: "",
+            fun toggle(value: Boolean) {
+                if (disabled) return
+                checked = value
+                if (globalField != null) applyGlobal(value) else field.setObjectValue(value)
+                onFieldChanged?.invoke()
+            }
+            FieldPreferenceRow(
+                field = field,
                 summary = summaryOverride ?: field.description,
-                checked = checked,
-                enabled = !disabled,
-                endActions = {
-                    if (jumpUrl != null) {
-                        JumpToAlipayIcon(jumpContext, jumpUrl)
+                extraSummary = extraSummary,
+                onClick = { toggle(!checked) },
+                endContent = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (jumpUrl != null) {
+                            JumpToAlipayIcon(jumpContext, jumpUrl)
+                        }
+                        Switch(
+                            checked = checked,
+                            onCheckedChange = { toggle(it) },
+                            enabled = !disabled
+                        )
                     }
-                },
-                onCheckedChange = {
-                    if (disabled) return@SwitchPreference
-                    checked = it
-                    if (globalField != null) applyGlobal(it) else field.setObjectValue(it)
-                    onFieldChanged?.invoke()
                 }
             )
         }
@@ -991,7 +958,7 @@ private fun FieldItemBody(
                 }
                 SliderPreference(
                     title = field.name ?: "",
-                    summary = field.description,
+                    summary = mergedSummary(field.description, extraSummary),
                     value = sliderValue,
                     valueRange = 0f..219f,
                     valueText = sliderValue.roundToInt().toString(),
@@ -1027,14 +994,15 @@ private fun FieldItemBody(
                 expanded = false
                 expandedFieldKey = null
             }
-            ArrowPreference(
-                title = field.name ?: "",
-                summary = if (summaryOverride == "") null
-                    else if (limitHint.isEmpty()) current.toString() else "$current$limitHint",
+            FieldPreferenceRow(
+                field = field,
+                summary = if (limitHint.isEmpty()) current.toString() else "$current$limitHint",
+                extraSummary = extraSummary,
                 onClick = {
-                    if (disabled) return@ArrowPreference
-                    expanded = !expanded
-                    expandedFieldKey = fieldKey
+                    if (!disabled) {
+                        expanded = !expanded
+                        expandedFieldKey = fieldKey
+                    }
                 }
             )
             if (expanded && !disabled) {
@@ -1069,13 +1037,15 @@ private fun FieldItemBody(
                 expanded = false
                 expandedFieldKey = null
             }
-            ArrowPreference(
-                title = field.name ?: "",
-                summary = if (summaryOverride == "") null else field.configValue,
+            FieldPreferenceRow(
+                field = field,
+                summary = field.configValue,
+                extraSummary = extraSummary,
                 onClick = {
-                    if (disabled) return@ArrowPreference
-                    expanded = !expanded
-                    expandedFieldKey = fieldKey
+                    if (!disabled) {
+                        expanded = !expanded
+                        expandedFieldKey = fieldKey
+                    }
                 }
             )
             if (expanded && !disabled) {
@@ -1109,13 +1079,15 @@ private fun FieldItemBody(
                 expandedFieldKey = null
             }
             val hasValue = !field.configValue.isNullOrEmpty()
-            ArrowPreference(
-                title = field.name ?: "",
-                summary = if (summaryOverride == "") null else if (hasValue) "••••••••" else "未设置",
+            FieldPreferenceRow(
+                field = field,
+                summary = if (hasValue) "••••••••" else "未设置",
+                extraSummary = extraSummary,
                 onClick = {
-                    if (disabled) return@ArrowPreference
-                    expanded = !expanded
-                    expandedFieldKey = fieldKey
+                    if (!disabled) {
+                        expanded = !expanded
+                        expandedFieldKey = fieldKey
+                    }
                 }
             )
             if (expanded && !disabled) {
@@ -1141,19 +1113,24 @@ private fun FieldItemBody(
         }
 
         field.type == "READ_TEXT" || field.type == "URL_TEXT" -> {
-            ArrowPreference(title = field.name ?: "",
-                summary = if (summaryOverride == "") null else field.configValue)
+            FieldPreferenceRow(
+                field = field,
+                summary = field.configValue,
+                extraSummary = extraSummary
+            )
         }
 
         field.type == "ACCOUNT_LIST" -> {
             // 账号顺序有专门的编辑页（上下移动 + 保存）
             val context = LocalContext.current
-            ArrowPreference(
-                title = field.name ?: "",
-                summary = if (summaryOverride == "") null else summaryOverride ?: field.configValue,
+            FieldPreferenceRow(
+                field = field,
+                summary = summaryOverride ?: field.configValue,
+                extraSummary = extraSummary,
                 onClick = {
-                    if (disabled) return@ArrowPreference
-                    context.startActivity(Intent(context, MiuixAccountOrderActivity::class.java))
+                    if (!disabled) {
+                        context.startActivity(Intent(context, MiuixAccountOrderActivity::class.java))
+                    }
                 }
             )
         }
@@ -1161,7 +1138,12 @@ private fun FieldItemBody(
         field.type in listOf("SELECT", "SELECT_ONE", "SELECT_AND_COUNT", "SELECT_AND_COUNT_ONE") -> {} // 由 GroupFieldsPage 处理
         field.type == "EMPTY" -> {
             val emf = field as? EmptyModelField
-            ArrowPreference(title = field.name ?: "", onClick = { if (!disabled) emf?.clickRunner?.run() })
+            FieldPreferenceRow(
+                field = field,
+                summary = null,
+                extraSummary = extraSummary,
+                onClick = { if (!disabled) emf?.clickRunner?.run() }
+            )
         }
 
         field.type == "LIST" -> {
@@ -1170,13 +1152,15 @@ private fun FieldItemBody(
                 expanded = false
                 expandedFieldKey = null
             }
-            ArrowPreference(
-                title = field.name ?: "",
-                summary = if (summaryOverride == "") null else list.joinToString(","),
+            FieldPreferenceRow(
+                field = field,
+                summary = list.joinToString(","),
+                extraSummary = extraSummary,
                 onClick = {
-                    if (disabled) return@ArrowPreference
-                    expanded = !expanded
-                    expandedFieldKey = fieldKey
+                    if (!disabled) {
+                        expanded = !expanded
+                        expandedFieldKey = fieldKey
+                    }
                 }
             )
             if (expanded && !disabled) {
@@ -1210,13 +1194,15 @@ private fun FieldItemBody(
                 expanded = false
                 expandedFieldKey = null
             }
-            ArrowPreference(
-                title = field.name ?: "",
-                summary = if (summaryOverride == "") null else choiceArray.getOrNull(current),
+            FieldPreferenceRow(
+                field = field,
+                summary = choiceArray.getOrNull(current),
+                extraSummary = extraSummary,
                 onClick = {
-                    if (disabled) return@ArrowPreference
-                    expanded = !expanded
-                    expandedFieldKey = fieldKey
+                    if (!disabled) {
+                        expanded = !expanded
+                        expandedFieldKey = fieldKey
+                    }
                 }
             )
             if (expanded && !disabled) {

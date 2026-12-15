@@ -1934,12 +1934,19 @@ fun SettingsTab(activity: MiuixMainActivity) {
 @Composable
 fun LogSettingsControls() {
     var logViewLines by remember { mutableFloatStateOf((AppConfig.INSTANCE.logViewLines ?: 500).coerceIn(100, 5000).toFloat()) }
+    // 快速定位点 + 磁吸（与 AI 输出上限、施肥次数同款库机制）：轨道小圆点标
+    // 500（默认）/1000/2000/5000，拖近即吸住。magnetThreshold 按量程比例算：
+    // 量程 4900 的 1% ≈ 49，约半个步进（100），吸得住定位点又不拉走相邻档
+    // （400/600 等照样选得到）；库默认约 2% ≈ 98 会把相邻档一起吸走，故写死 0.01f。
     SliderPreference(
         title = "日志窗口显示条数",
-        summary = "日志页一次最多显示多少行",
+        summary = "日志页一次最多显示多少行（500 / 1000 / 2000 / 5000 为定位点）",
         value = logViewLines,
         valueRange = 100f..5000f,
         valueText = logViewLines.roundToInt().toString(),
+        showKeyPoints = true,
+        keyPoints = listOf(500f, 1000f, 2000f, 5000f),
+        magnetThreshold = 0.01f,
         steps = 48,
         onValueChange = {
             logViewLines = ((it / 100f).roundToInt() * 100).coerceIn(100, 5000).toFloat()

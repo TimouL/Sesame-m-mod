@@ -1,28 +1,32 @@
 package io.github.aw1y2z.sesame.ui.miuix
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -110,36 +114,24 @@ internal val ORIGIN_TITLE_HORIZONTAL_PADDING: Dp = 10.dp
 internal val ORIGIN_TITLE_VERTICAL_PADDING: Dp = 4.dp
 
 /**
- * 色块行摘要共用间隔（入口行口径）：摘要一律在行下，距标题块 2dp、下留 6dp。
- * 魔盒入口行、BOOLEAN/非BOOLEAN 字段行、SELECT 行、搜索结果行共用这一套，
- * 不许各写各的 padding。
+ * 标题块与小字的间隔：小字与标题在同一列里（标题块下 2dp），不许再把小字
+ * 移出行外单独成行——那样右侧开关/箭头只对着标题行，整列看着是散的
+ * （2026-12-15 用户纠正）。魔盒入口行、字段行、SELECT 行、搜索行共用
+ * [OriginPreferenceRow] 这一套，不许各写各的 padding。
  */
 internal val ORIGIN_SUMMARY_TOP_PADDING: Dp = 2.dp
-internal val ORIGIN_SUMMARY_BOTTOM_PADDING: Dp = 6.dp
 
-/** 行下摘要小字（字段行/SELECT/搜索共用；入口行在自带横向 padding 内只借上下间隔） */
-@Composable
-internal fun OriginSummaryText(text: String) {
-    Text(
-        text = text,
-        style = MiuixTheme.textStyles.body2,
-        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        modifier = Modifier.fillMaxWidth().padding(
-            start = 16.dp, end = 16.dp,
-            top = ORIGIN_SUMMARY_TOP_PADDING, bottom = ORIGIN_SUMMARY_BOTTOM_PADDING
-        )
-    )
-}
-
-
-/** Miuix BasicComponent 默认 insideMargin 四边 16dp、行最小高 56dp（库默认值）。 */
-private val PREFERENCE_INSIDE_MARGIN: Dp = 16.dp
-private val PREFERENCE_MIN_HEIGHT: Dp = 56.dp
+/** 行文字左缩进：标题字形与小字都从 16dp 起，与无徽标行对齐（色块向左溢出到 6dp）。 */
+private val ORIGIN_ROW_TEXT_START: Dp = 16.dp
+private val ORIGIN_ROW_MIN_HEIGHT: Dp = 56.dp
 
 /**
- * 自己渲染标题时用（魔盒入口行）：文字带底色，上下等距内边距保证纵向居中。
+ * 标题本身：有来源时色块真实包住文字（不是在 Preference 上叠一块猜位置的色块），
+ * 上下等距内边距保证文字在色块内纵向居中；无来源时补同样的上下内边距，
+ * 使有/无徽标两类行的标题高、小字位置、整列高度一致。
  * 裁掉字体首尾额外行距（includeFontPadding=false + LineHeightStyle Trim.Both），
  * 否则行盒比字形高且偏下，单行看着不居中、换行后首尾两行更明显。
+ * 长标题在列宽内换行，色块高度随行数长，仍上下等距。
  */
 @Composable
 internal fun OriginTitleText(
@@ -158,7 +150,12 @@ internal fun OriginTitleText(
         )
     )
     if (origin == null) {
-        Text(text = text, style = titleStyle, color = color, modifier = modifier)
+        Text(
+            text = text,
+            style = titleStyle,
+            color = color,
+            modifier = modifier.padding(vertical = ORIGIN_TITLE_VERTICAL_PADDING)
+        )
         return
     }
     Box(
@@ -180,54 +177,80 @@ internal fun OriginTitleText(
 }
 
 /**
- * 字段行用：Miuix Preference 只收标题字符串，没法给标题文字本身上底色，
- * 只能在行上叠一块色块对准标题。按标题真实样式（headline1 17sp 中粗）
- * 在可用宽度内实测（含换行行数与最长行宽），色块宽高 = 文字宽高 + 上下左右内边距，
- * 顶边对齐「标题顶 - 4dp」，文字恰好落在色块正中；换行时色块随行数变高。
+ * 标题 + 小字 + 右侧控件的共用行（魔盒入口行 / 配置字段行 / SELECT 行 / 搜索行）。
  *
- * @param hasSummary 行带摘要时标题顶就是 insideMargin 16dp；无摘要时行高被最小高
- *   56dp 撑起、内容纵向居中，标题顶按 (56 - 标题高) / 2 算（不小于 16dp）。
- * @param endReserveDp 行尾控件占宽（开关/箭头等），测换行宽度时扣掉，避免测得比实际宽。
+ * 布局由真实排版保证，不再叠色块猜 Preference 内部位置：
+ * - 左列（weight 占满剩余宽）：标题（有来源时色块包住）+ 小字，同一列上下排，
+ *   小字左缘与标题字形对齐（都从 16dp 起，色块向左溢出到 6dp）；
+ * - 右侧控件（开关/箭头/跳转图标）与左列整列纵向居中对齐——小字再多行、
+ *   标题再换行，控件都对着整列的中间，不只对着标题行；
+ * - 左列与控件之间固定留 8dp，长标题/长小字只在左列内换行，
+ *   不会钻到控件底下，也不会被色块下沿压住（色块是标题自身的背景，
+ *   小字排在色块下方 2dp，结构上不重叠）。
+ *
+ * @param summary 小字（值摘要/说明/置灰原因合并后的文本，可多行）；为空不占行。
+ * @param summaryFontSize 入口行小字 13sp 时传，其余用 body2 原字号。
+ * @param onClick 整行点击；为空时整行不可点（右侧控件自身仍可点）。
+ * @param endContent 右侧控件，自身消费触摸（开关只拨开关、跳转图标只跳转）。
  */
 @Composable
-internal fun OriginTitleOverlay(
-    origin: FieldOrigin,
+internal fun OriginPreferenceRow(
     title: String,
-    hasSummary: Boolean,
-    endReserveDp: Dp,
-    modifier: Modifier = Modifier
+    origin: FieldOrigin?,
+    summary: String?,
+    modifier: Modifier = Modifier,
+    summaryFontSize: TextUnit? = null,
+    onClick: (() -> Unit)? = null,
+    endContent: @Composable () -> Unit = {}
 ) {
-    val textMeasurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-    val titleStyle: TextStyle = MiuixTheme.textStyles.headline1.copy(fontWeight = FontWeight.Medium)
-    BoxWithConstraints(modifier = modifier) {
-        // 标题可用宽 = 行宽 - 左 insideMargin - 右 insideMargin - 行尾控件 - 标题与控件间距 8dp
-        val titleMaxWidth = (maxWidth - PREFERENCE_INSIDE_MARGIN * 2 - endReserveDp - 8.dp)
-            .coerceAtLeast(0.dp)
-        val layout = textMeasurer.measure(
-            text = title,
-            style = titleStyle,
-            constraints = Constraints(maxWidth = with(density) { titleMaxWidth.roundToPx() })
-        )
-        val textWidth = with(density) { layout.size.width.toDp() }
-        val textHeight = with(density) { layout.size.height.toDp() }
-        val titleTop = if (hasSummary) {
-            PREFERENCE_INSIDE_MARGIN
-        } else {
-            maxOf(PREFERENCE_INSIDE_MARGIN, (PREFERENCE_MIN_HEIGHT - textHeight) / 2)
-        }
-        Box(
-            modifier = Modifier
-                .offset(
-                    x = PREFERENCE_INSIDE_MARGIN - ORIGIN_TITLE_HORIZONTAL_PADDING,
-                    y = titleTop - ORIGIN_TITLE_VERTICAL_PADDING
-                )
-                .size(
-                    width = textWidth + ORIGIN_TITLE_HORIZONTAL_PADDING * 2,
-                    height = textHeight + ORIGIN_TITLE_VERTICAL_PADDING * 2
-                )
-                .clip(RoundedCornerShape(8.dp))
-                .background(originBlockColor(origin))
-        )
+    var rowModifier = modifier.fillMaxWidth().heightIn(min = ORIGIN_ROW_MIN_HEIGHT)
+    if (onClick != null) {
+        rowModifier = rowModifier.clickable { onClick() }
     }
+    Row(
+        modifier = rowModifier.padding(
+            // 有色块时列左缘是色块左缘（6dp），字形/小字仍从 16dp 起；
+            // 无色块时列左缘就是字形左缘（16dp）。两类行文字左缘一致。
+            start = if (origin != null) ORIGIN_ROW_TEXT_START - ORIGIN_TITLE_HORIZONTAL_PADDING
+                    else ORIGIN_ROW_TEXT_START,
+            end = ORIGIN_ROW_TEXT_START,
+            top = 12.dp,
+            bottom = 12.dp
+        ),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            OriginTitleText(
+                text = title,
+                origin = origin,
+                color = MiuixTheme.colorScheme.onBackground
+            )
+            if (!summary.isNullOrBlank()) {
+                val summaryStyle = MiuixTheme.textStyles.body2
+                Text(
+                    text = summary,
+                    style = if (summaryFontSize == null) summaryStyle
+                            else summaryStyle.copy(fontSize = summaryFontSize),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(
+                        start = if (origin != null) ORIGIN_TITLE_HORIZONTAL_PADDING else 0.dp,
+                        top = ORIGIN_SUMMARY_TOP_PADDING
+                    )
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        endContent()
+    }
+}
+
+/** 行尾右箭头（与 ArrowPreference / 魔盒入口行同款：Material KeyboardArrowRight，16dp）。 */
+@Composable
+internal fun OriginRowArrow() {
+    Icon(
+        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+        contentDescription = null,
+        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        modifier = Modifier.size(16.dp)
+    )
 }

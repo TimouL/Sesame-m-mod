@@ -291,6 +291,16 @@ private val SPORTS_BLOCKS: Map<String, String> = mapOf(
     "neverlandExchangeMaxPieces" to "悦动健康岛"
 )
 
+// AI答分块（2026-12-15）：自定义AI 与本地题库两张独立卡，各带 SmallTitle；
+// 四个 customAI 字段在卡内合并渲染（见 AiSettingsCard），题库开关在题库卡顶部。
+private val ANSWER_AI_BLOCKS: Map<String, String> = mapOf(
+    "customAIUrl" to "自定义AI",
+    "customAIModel" to "自定义AI",
+    "customAIKey" to "自定义AI",
+    "customAIMaxTokens" to "自定义AI",
+    "enableAnswerBank" to "本地题库"
+)
+
 private val ORCHARD_BLOCKS: Map<String, String> = mapOf(
     "orchardAutoPlant" to "种树",
     "orchardAutoChangeSeed" to "种树",
@@ -561,61 +571,52 @@ private fun MagicBoxSubpageEntryRow(
             putExtra(MiuixGroupFieldsActivity.EXTRA_SUBPAGE, subpage.id)
         })
     }
-    Row(
-        modifier = Modifier.fillMaxWidth().clickable { openSubpage() }.padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            // 来源块底色：入口开关字段的来源（F 绿 / XR 蓝 / Lovesky 橙），标题整块垫底色，
-            // 文字在色块内纵向居中、换行时色块随行数变高（见 OriginTitleText）。
-            val entryOrigin = subpage.switchCode?.let { fieldOrigin(it) }
-            OriginTitleText(
-                text = subpage.title,
-                origin = entryOrigin,
-                color = MiuixTheme.colorScheme.onBackground
-            )
-            Text(
-                text = subpage.summary,
-                fontSize = 13.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(top = ORIGIN_SUMMARY_TOP_PADDING)
-            )
-        }
-        // 跳转图标：36×24dp 盒子、36×36dp 可点区，本身也可点进二级页（与行点击同去向）
-        Box(
-            modifier = Modifier.size(width = 36.dp, height = 24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier.requiredSize(36.dp).clickable { openSubpage() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "打开${subpage.title}",
-                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-        if (switchField != null) {
-            var checked by remember(subpage.id, activity.configVersion) {
-                mutableStateOf(switchField.value as? Boolean ?: false)
-            }
-            Box(
-                modifier = Modifier.size(width = 44.dp, height = 24.dp).padding(start = 4.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                CustomSmallSwitch(
-                    checked = checked,
-                    onCheckedChange = {
-                        checked = it
-                        switchField.setObjectValue(it)
+    OriginPreferenceRow(
+        title = subpage.title,
+        // 来源块底色：入口开关字段的来源（F 绿 / XR 蓝 / Lovesky 橙）
+        origin = subpage.switchCode?.let { fieldOrigin(it) },
+        summary = subpage.summary,
+        summaryFontSize = 13.sp,
+        onClick = { openSubpage() },
+        endContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // 跳转图标：36×24dp 盒子、36×36dp 可点区，本身也可点进二级页（与行点击同去向）
+                Box(
+                    modifier = Modifier.size(width = 36.dp, height = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier.requiredSize(36.dp).clickable { openSubpage() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "打开${subpage.title}",
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
-                )
+                }
+                if (switchField != null) {
+                    var checked by remember(subpage.id, activity.configVersion) {
+                        mutableStateOf(switchField.value as? Boolean ?: false)
+                    }
+                    Box(
+                        modifier = Modifier.size(width = 44.dp, height = 24.dp).padding(start = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CustomSmallSwitch(
+                            checked = checked,
+                            onCheckedChange = {
+                                checked = it
+                                switchField.setObjectValue(it)
+                            }
+                        )
+                    }
+                }
             }
         }
-    }
+    )
 }
 
 /**
@@ -703,6 +704,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                     ModelGroup.SESAME_CREDIT -> SESAME_CREDIT_BLOCKS
                     ModelGroup.ORCHARD -> ORCHARD_BLOCKS
                     ModelGroup.SPORTS -> SPORTS_BLOCKS
+                    ModelGroup.ANSWER_AI -> ANSWER_AI_BLOCKS
                     else -> null
                 }
                 if (blocksForGroup != null) {
@@ -932,6 +934,11 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                         Spacer(Modifier.height(12.dp))
                     }
                     CardColumn {
+                        // 自定义AI卡锚点：本卡第一个 customAI 字段行渲染整卡，其余三行不重复渲染；
+                        // 搜索只命中模型名/令牌/输出上限时卡也不会丢（旧写法只认 customAIUrl 行）
+                        val aiCardAnchorKey = fields.firstOrNull {
+                            it.field.code in setOf("customAIUrl", "customAIModel", "customAIKey", "customAIMaxTokens")
+                        }?.key
                         fields.forEachIndexed { fieldIndex, fieldRow ->
                             // 分块内各行之间加分隔线（芝麻信用 C2 + 农场 0.1971，照 XR 的做法）。
                             // Miuix 的 Card/行本身不画分隔线，这里用 HorizontalDivider，左端对齐行标题起始（16.dp）。
@@ -947,7 +954,8 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                                     highlight = highlightKey == fieldRow.key,
                                     onHighlightConsumed = { highlightKey = null },
                                     onDependencyChanged =
-                                        if (dependencyCodes.contains(fieldRow.field.code)) bumpDependency else null
+                                        if (dependencyCodes.contains(fieldRow.field.code)) bumpDependency else null,
+                                    renderAiCard = fieldRow.key == aiCardAnchorKey
                                 )
                             }
                         }
@@ -1006,7 +1014,9 @@ private fun GroupFieldRow(
     row: GroupFieldsRow.Field,
     highlight: Boolean = false,
     onHighlightConsumed: (() -> Unit)? = null,
-    onDependencyChanged: (() -> Unit)?
+    onDependencyChanged: (() -> Unit)?,
+    // 本行是否为自定义AI卡的锚点行（整卡只渲染一次，见调用处）
+    renderAiCard: Boolean = false
 ) {
     // 搜索跳进来的高亮：行进入视口后精确定位（bringIntoView），背景带闪一下（先亮后淡）。
     // 行在屏外时本 effect 尚未运行，高亮保持待命；用户翻到它时再闪，不会丢。
@@ -1099,12 +1109,13 @@ private fun GroupFieldRow(
                     }
                 } else if (field.description.isNullOrBlank()) countSuffix
                 else "${field.description}$countSuffix"
-                // SELECT 类不走 FieldItem，来源徽标在这里补（与字段行同一套居中口径）
+                // SELECT 类不走 FieldItem：标题色块+小字同列、箭头整列居中（与字段行同一套口径）
                 Box(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                ArrowPreference(
+                OriginPreferenceRow(
                     title = field.name ?: "",
-                    summary = if (fieldOrigin(field.code) != null) null else selectSummary,
+                    origin = fieldOrigin(field.code),
+                    summary = selectSummary,
                     onClick = {
                         activity.startActivity(
                             Intent(activity, MiuixSelectionEditActivity::class.java).apply {
@@ -1114,11 +1125,9 @@ private fun GroupFieldRow(
                                 putExtra(MiuixSelectionEditActivity.EXTRA_MODEL_CODE, row.modelCode)
                             }
                         )
-                    }
+                    },
+                    endContent = { OriginRowArrow() }
                 )
-                if (fieldOrigin(field.code) != null) {
-                    OriginSummaryText(selectSummary)
-                }
                 if (isBenefitList) {
                     // 许愿池按账号分文件：读数量前绑本页账号，进页也把账号带过去
                     io.github.aw1y2z.sesame.model.task.antMember.WishPool.bindUser(userId)
@@ -1140,16 +1149,9 @@ private fun GroupFieldRow(
                     )
                 }
                 }
-                fieldOrigin(field.code)?.let { origin ->
-                    OriginTitleOverlay(
-                        origin = origin,
-                        title = field.name ?: "",
-                        hasSummary = false,
-                        endReserveDp = 16.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-                // 权益列表标题后刷新图标：手动拉库（只拉库不兑换），点图标不进选择页
+                // 权益列表标题后刷新图标：手动拉库（只拉库不兑换），点图标不进选择页。
+                // 标题字形从 16dp 起（共用行口径，有无色块一致），图标紧跟标题字宽；
+                // 行顶 padding 12dp + 标题块高 28dp，36dp 图标盒顶偏移 8dp 时与标题块同中心。
                 if (field.code == "memberPointExchangeBenefitList") {
                     val density = LocalDensity.current
                     val textMeasurer = rememberTextMeasurer()
@@ -1273,9 +1275,9 @@ private fun GroupFieldRow(
                         }
                     }
                 }
-                if (field.code == "customAIUrl") {
+                if (renderAiCard) {
                     AiCustomCard()
-                } else if (field.code in setOf("customAIModel", "customAIKey", "customAIMaxTokens")) {
+                } else if (field.code in setOf("customAIUrl", "customAIModel", "customAIKey", "customAIMaxTokens")) {
                     // 已并入自定义AI卡，不重复渲染
                 } else if (field.code == "enableAnswerBank") {
                     AnswerBankCard()
