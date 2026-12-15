@@ -210,9 +210,15 @@ public abstract class ModelTask extends Model {
                 RunGeneration.restore(prevGen);
                 // 轮次结束行按 XR 简洁样式中文化；有失败/异常不得假完成
                 long costSec = Math.max(0, (System.currentTimeMillis() - startAt) / 1000);
+                int moduleLogs = Log.stopModuleLogCount();
+                int[] counts0 = Log.resultCounts();
+                // 旧分组未上报内部计数：有日志且未失败时框架补记成功1，汇总不再恒0
+                if (counts0[0] + counts0[1] + counts0[2] + counts0[3] == 0
+                        && moduleLogs > 0 && !Log.isTaskFailed() && !Log.isTaskInterrupted()) {
+                    Log.countSuccess();
+                }
                 String summary = Log.resultSummary();
                 int[] counts = Log.resultCounts();
-                int moduleLogs = Log.stopModuleLogCount();
                 boolean failed = Log.isTaskFailed() || counts[1] > 0;
                 boolean pending = Log.isUnresolved() || counts[3] > 0;
                 Log.moduleSummary(task.getName()
