@@ -114,7 +114,10 @@ public class MtopCaller {
             }
             put.invoke(map, "headers", headersObj);
 
+            long startAt = System.currentTimeMillis();
             Object ret = XHelpers.callMethod(svc, "syncRequestFastJson", map);
+            Log.capture("MTOP", "记录\n时间: " + startAt + "\n方法: MTOP " + apiName + " v" + apiVersion
+                    + "\n参数: " + dataText + "\n数据: " + String.valueOf(ret) + "\n");
             if (ret == null) {
                 Log.i(TAG, "call 返回 null，api=" + apiName);
                 return null;

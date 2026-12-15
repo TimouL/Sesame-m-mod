@@ -93,9 +93,7 @@ public final class MiniProgramHook {
     public static synchronized void install(ClassLoader classLoader, String processName) {
         sClassLoader = classLoader;
         sProcessName = processName == null ? "" : processName;
-        if (!miniDebugEnabled()) {
-            return;
-        }
+        // 常驻钩子（2026-12-15）：开关决定记不记，开启立即生效
         tryHookMiniNetworkClass(MINI_RESP_CLASS);
         tryHookMiniNetworkClass(ASYNC_REQUEST_HANDLER_CLASS);
         installDeferredNetworkHook();
@@ -181,7 +179,7 @@ public final class MiniProgramHook {
             methodLine = "MINI ? " + url;
             params = "";
         }
-        Log.debug("记录\n时间: " + time + "\n方法: " + methodLine + "\n参数: " + params + "\n数据: " + body + "\n");
+        Log.capture("小程序HTTP", "记录\n时间: " + time + "\n方法: " + methodLine + "\n参数: " + params + "\n数据: " + body + "\n");
     }
 
     /**

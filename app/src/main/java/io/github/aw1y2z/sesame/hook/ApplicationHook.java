@@ -1135,6 +1135,12 @@ public class ApplicationHook extends XposedModule {
                         // 诊断完成后本行与 H5CaptureHook.java 整体移除。
                         H5CaptureHook.install(cl, proc);
                         Log.debug("【:lite 探针】小程序抓包已安装，抓包开关=" + AppConfig.INSTANCE.getEnableDebugLog() + " 进程=" + proc);
+                        // 小程序进程热开启：轮询开关文件，开启后不用重启小程序进程（2026-12-15）
+                        new Thread(() -> {
+                            while (true) {
+                                try { Thread.sleep(15000); AppConfig.load(); } catch (Throwable ignored) { }
+                            }
+                        }, "Sesame-CapturePoll").start();
                     } catch (Throwable t) {
                         try {
                             Log.debug("【:lite 探针】安装失败: " + t);
@@ -1156,9 +1162,7 @@ public class ApplicationHook extends XposedModule {
      * <p>老接口没有 RpcBridgeExtension.rpc，故要求「使用新接口」开着；重复调用不叠加 hook。
      */
     private static synchronized void installRpcRecordHook() {
-        if (!AppConfig.INSTANCE.getEnableDebugLog()) {
-            return;
-        }
+        // 常驻钩子（2026-12-15）：开关决定记不记，开启立即生效不用重启
         if (!AppConfig.INSTANCE.getNewRpc()) {
             Log.i(TAG, "抓包需要开启「使用新接口」，已跳过");
             return;
@@ -1172,6 +1176,7 @@ public class ApplicationHook extends XposedModule {
                 @SuppressLint("WakelockTimeout")
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                    if (!AppConfig.INSTANCE.getEnableDebugLog()) return;
                     Object[] args = param.args;
                     Object object = args[15];
                     Object[] recordArray = new Object[4];
@@ -1187,7 +1192,7 @@ public class ApplicationHook extends XposedModule {
                     Object object = param.args[15];
                     Object[] recordArray = rpcHookMap.remove(object);
                     if (recordArray != null) {
-                        Log.debug("记录\n时间: " + recordArray[0] + "\n方法: " + recordArray[1] + "\n参数: " + recordArray[2] + "\n数据: " + recordArray[3] + "\n");
+                        Log.capture("RPC", "记录\n时间: " + recordArray[0] + "\n方法: " + recordArray[1] + "\n参数: " + recordArray[2] + "\n数据: " + recordArray[3] + "\n");
                     } else {
                         Log.debug("删除记录ID: " + object.hashCode());
                     }
@@ -2039,11 +2044,8 @@ public class ApplicationHook extends XposedModule {
                 if (!mirrorToken.isEmpty()) {
                     syncLegacyHttpToken(mirrorToken);
                 }
-            } else {
-                uninstallRpcRecordHook();
-                MiniProgramHook.uninstall();
-                H5CaptureHook.uninstall();
             }
+            // 常驻钩子不卸载：关开关只不记，再开立即生效
             // 令牌副本跟随抓包开关：关掉调试就立刻删副本，不留到进程重启
             if (!Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog())) {
                 removeMirrorTokenFile();

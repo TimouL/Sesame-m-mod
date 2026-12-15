@@ -496,10 +496,19 @@ public class Log {
     }
 
     public static void debug(String s) {
+        capture("其他", s);
+    }
+
+    /**
+     * 抓包记录（2026-12-15 定稿）：只按支付宝来源六类 RPC/MTOP/小程序HTTP/H5页面/原生HTTP/WebSocket，
+     * 分类结构化存文件（控制符包裹），界面剥离不显示只靠筛选；旧日志无类别归「其他」。
+     * 常驻钩子开关决定记不记，开启立即生效不用重启。
+     */
+    public static void capture(String category, String s) {
         if (!io.github.aw1y2z.sesame.data.AppConfig.INSTANCE.getEnableDebugLog()) {
             return;
         }
-        debugLogger.d(withUser(s));
+        debugLogger.d(withUser("\u0001" + category + "\u0001" + s));
     }
 
     public static void error(String s) {

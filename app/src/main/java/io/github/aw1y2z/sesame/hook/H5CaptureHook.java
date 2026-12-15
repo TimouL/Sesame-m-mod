@@ -87,9 +87,7 @@ Collections.synchronizedList(new ArrayList<XC_MethodHook.Unhook>());
 public static synchronized void install(ClassLoader classLoader, String processName) {
 sClassLoader = classLoader;
 sProcessName = processName == null? "": processName;
-if (!h5DebugEnabled()) {
-return;
-}
+// 常驻钩子（2026-12-15）：开关决定记不记，开启立即生效
 tryHookAll();
 installDeferredHook();
 Log.debug("H5抓包已安装，抓包开关=" + h5DebugEnabled() + " 进程=" + sProcessName);
@@ -271,7 +269,7 @@ private static void logH5(String method, String url) {
 String line = "记录\n时间: " + System.currentTimeMillis()
 + "\n方法: H5 " + method + " " + clip(url)
 + "\n参数: \n数据: \n";
-Log.debug(line);
+Log.capture("H5页面", line);
 }
 
 private static String clip(String s) {
