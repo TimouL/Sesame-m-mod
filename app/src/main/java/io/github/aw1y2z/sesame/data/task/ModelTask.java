@@ -97,6 +97,50 @@ public abstract class ModelTask extends Model {
 
     private ChildTaskExecutor childTaskExecutor;
 
+    /** 上轮中断持久标记：分组开始写标记文件、正常结束删；进程被杀标记留存，
+     * 下次进程首轮该分组开始时补记「上轮中断」。同分组并发模型用引用计数，
+     * 最后一个结束才删标记。 */
+    private static final Map<String, Integer> GROUP_RUNNING_REFS = new ConcurrentHashMap<>();
+    private static final java.util.Set<String> GROUP_MARKER_CHECKED =
+            Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private static volatile String lastTriggerLabel = "定时";
+
+    private static java.io.File groupMarkerFile(String groupCode) {
+        return new java.io.File(FileUtil.CONFIG_DIRECTORY_FILE,
+                "round_running_" + groupCode.replaceAll("[^A-Za-z0-9_]", "_") + ".mark");
+    }
+
+    private static void groupRoundBegin(ModelGroup group) {
+        if (group == null) return;
+        String code = group.getCode();
+        try {
+            java.io.File marker = groupMarkerFile(code);
+            if (GROUP_MARKER_CHECKED.add(code) && marker.isFile()) {
+                Log.moduleSummary("上轮中断：" + group.getName() + "未正常结束（标记于"
+                        + new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault())
+                        .format(new java.util.Date(marker.lastModified())) + "）");
+            }
+            GROUP_RUNNING_REFS.merge(code, 1, Integer::sum);
+            FileUtil.write2File(String.valueOf(System.currentTimeMillis()), marker);
+        } catch (Throwable ignored) {
+            // 标记失败不影响任务
+        }
+    }
+
+    private static void groupRoundEnd(ModelGroup group) {
+        if (group == null) return;
+        String code = group.getCode();
+        try {
+            Integer refs = GROUP_RUNNING_REFS.compute(code,
+                    (k, v) -> v == null || v <= 1 ? null : v - 1);
+            if (refs == null) {
+                java.io.File marker = groupMarkerFile(code);
+                if (marker.isFile()) marker.delete();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Getter
     private final Runnable mainRunnable = new Runnable() {
 
@@ -127,8 +171,14 @@ public abstract class ModelTask extends Model {
             Log.resetResultCounter();
             Log.resetTaskFailed();
             Log.resetTaskInterrupted();
+            String trigger = io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
+                    ? "强制执行" : lastTriggerLabel;
+            Log.setTrigger(trigger);
+            groupRoundBegin(group);
+            String account = Log.getThreadAccountLabel();
             Log.moduleSummary(Log.breadcrumb() + " 开始"
-                    + (io.github.aw1y2z.sesame.data.task.ExecContext.isForce() ? "（强制）" : ""));
+                    + (account == null ? "" : "（" + account + "）")
+                    + "（触发方式：" + trigger + "）");
             // 风控归属：本轮的风控事件记到这个分组 / 模块名下；收尾时清空
             io.github.aw1y2z.sesame.util.RiskControlLogger.setTask(
                     group == null ? "" : group.getName(), task.getName());
@@ -172,6 +222,7 @@ public abstract class ModelTask extends Model {
                         : (moduleLogs == 0 ? " ✅本轮无操作" : " ✅本轮完成"))
                         + (summary.isEmpty() ? "" : "：" + summary)
                         + "；耗时" + costSec + "秒");
+                groupRoundEnd(group);
                 Log.endBreadcrumb();
                 Log.endModule(prevModule);
                 io.github.aw1y2z.sesame.util.RiskControlLogger.clear();
@@ -360,6 +411,8 @@ public abstract class ModelTask extends Model {
     }
 
     public static void startAllTask(Boolean force) {
+        lastTriggerLabel = force ? "强制执行"
+                : io.github.aw1y2z.sesame.data.task.ExecContext.triggerLabel();
         // 整轮开始：清零本轮收取能量。单分组执行（startGroupTask）不算整轮，故不在此清零
         NotificationUtil.startRound();
         // 新一轮：轮次号递增，派发的模型都归到这一轮（分组轮次计数与风控归属用）
@@ -430,6 +483,8 @@ public abstract class ModelTask extends Model {
         if (targets.isEmpty()) {
             return 0;
         }
+        lastTriggerLabel = io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
+                ? "强制执行" : "手动";
         // 手动执行分组也算新一轮：先清零本轮收取能量，再起跑
         NotificationUtil.startRound();
         // 新一轮：轮次号递增（与 startAllTask 同款语义）

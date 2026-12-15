@@ -674,6 +674,10 @@ public class Log {
         return sb.toString();
     }
 
+    private static final ThreadLocal<String> TRIGGER = new ThreadLocal<>();
+    public static void setTrigger(String trigger) { TRIGGER.set(trigger); }
+    public static String getTrigger() { String t = TRIGGER.get(); return t == null ? "" : t; }
+
     private static final ThreadLocal<Boolean> TASK_INTERRUPTED = ThreadLocal.withInitial(() -> false);
     public static void resetTaskInterrupted() { TASK_INTERRUPTED.set(false); }
     public static void markTaskInterrupted() { TASK_INTERRUPTED.set(true); }

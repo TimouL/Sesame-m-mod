@@ -328,145 +328,152 @@ public class MagicBox extends ModelTask {
         return true;
     }
 
+    /**
+     * 魔盒统一入口分发（三层接线）：入口开关关只计数跳过不记行（关着不记）；
+     * 开则面包屑入栈、记开始，跑完记完成行带本入口真实计数增量与耗时；
+     * 入口内抛异常标失败不拖垮后续入口。内部任务结果由各入口 taskResult/addReward 上报。
+     */
+    private void entry(String name, String code, boolean on, Runnable body) {
+        if (!on) {
+            Log.countSkipped();
+            return;
+        }
+        io.github.aw1y2z.sesame.util.RiskControlLogger.setModule(name);
+        Log.beginBreadcrumb(name + " › " + code);
+        String crumb = Log.breadcrumb();
+        int[] before = Log.resultCounts();
+        boolean failedBefore = Log.isTaskFailed();
+        long startAt = System.currentTimeMillis();
+        Log.magicBox(crumb + " 开始");
+        try {
+            body.run();
+        } catch (Throwable t) {
+            Log.markTaskFailed();
+            Log.err(TAG, name + "入口 err:", t);
+        }
+        int[] after = Log.resultCounts();
+        boolean failed = (Log.isTaskFailed() && !failedBefore) || after[1] > before[1];
+        boolean pending = after[3] > before[3];
+        String result = failed && pending ? "部分完成（有失败，且仍有待处理）"
+                : failed ? "部分完成" : pending ? "待处理" : "完成";
+        Log.magicBox(crumb + " 完成：" + result
+                + " 成功" + (after[0] - before[0]) + "、失败" + (after[1] - before[1])
+                + "、跳过" + (after[2] - before[2]) + "、待处理" + (after[3] - before[3])
+                + "；耗时" + Math.max(0, (System.currentTimeMillis() - startAt) / 1000) + "秒");
+        Log.endBreadcrumb();
+    }
+
     @Override
     public void run() {
-        try {
-            if (ExecContext.switchOn(gameCenterP2EPlay.getValue(), "gameCenterP2ESignIn") && ExecContext.switchOn(gameCenterP2ESignIn.getValue(), "gameCenterP2ESignIn")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("游戏中心");
-                p2eCheckAndSignIn(ExecContext.isForce());
-            }
-            if (ExecContext.switchOn(gameCenterP2EPlay.getValue(), "gameCenterP2ETask") && ExecContext.switchOn(gameCenterP2ETask.getValue(), "gameCenterP2ETask")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("游戏中心");
-                // 0.1854⑦：每轮开始时检查小游戏表快照更新（开关开且 URL 非空时每天最多拉一次）
-                MiniGameReporter.maybeAutoUpdateTable(miniGameTableAutoUpdate.getValue(), miniGameTableUpdateUrl.getValue());
-                p2eDoViewTasks(ExecContext.isForce(), gameCenterP2EGameBrowse.getValue(), gameCenterP2EMiniGame.getValue(), AutoMagicBoxP2eTaskList.getValue(), gameCenterP2EMilestone.getValue());
-            }
-            if (ExecContext.switchOn(chongyaPlay.getValue(), "chongyaSignIn") && ExecContext.switchOn(chongyaSignIn.getValue(), "chongyaSignIn")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("冲鸭");
-                ChongYaSign.checkAndSignIn(ExecContext.isForce());
-            }
-            if (ExecContext.switchOn(chongyaPlay.getValue(), "chongyaTask") && ExecContext.switchOn(chongyaTask.getValue(), "chongyaTask")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("冲鸭");
-                ChongYaTask.doTasks(ExecContext.isForce(), AutoChongyaTaskList.getValue());
-            }
-            if (ExecContext.switchOn(wanzhuanPlay.getValue(), "wanzhuanSignIn") && ExecContext.switchOn(wanzhuanSignIn.getValue(), "wanzhuanSignIn")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("玩赚");
-                wanzhuanCheckAndSignIn(ExecContext.isForce());
-            }
-            if (ExecContext.switchOn(wanzhuanPlay.getValue(), "wanzhuanTask") && ExecContext.switchOn(wanzhuanTask.getValue(), "wanzhuanTask")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("玩赚");
-                wanzhuanDoTasks(ExecContext.isForce(), AutoWanzhuanTaskList.getValue());
-            }
-            if (ExecContext.switchOn(sportsPlay.getValue(), "sportsPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("体育游乐记");
-                new SesameSports(sportsAutoSupplyPoints.getValue(), sportsAutoClaimTaskReward.getValue(),
+        entry("游戏中心", "gameCenterP2ESignIn",
+                ExecContext.switchOn(gameCenterP2EPlay.getValue(), "gameCenterP2ESignIn") && ExecContext.switchOn(gameCenterP2ESignIn.getValue(), "gameCenterP2ESignIn"),
+                () -> p2eCheckAndSignIn(ExecContext.isForce()));
+        entry("游戏中心", "gameCenterP2ETask",
+                ExecContext.switchOn(gameCenterP2EPlay.getValue(), "gameCenterP2ETask") && ExecContext.switchOn(gameCenterP2ETask.getValue(), "gameCenterP2ETask"),
+                () -> {
+                    // 0.1854⑦：每轮开始时检查小游戏表快照更新（开关开且 URL 非空时每天最多拉一次）
+                    MiniGameReporter.maybeAutoUpdateTable(miniGameTableAutoUpdate.getValue(), miniGameTableUpdateUrl.getValue());
+                    p2eDoViewTasks(ExecContext.isForce(), gameCenterP2EGameBrowse.getValue(), gameCenterP2EMiniGame.getValue(), AutoMagicBoxP2eTaskList.getValue(), gameCenterP2EMilestone.getValue());
+                });
+        entry("冲鸭", "chongyaSignIn",
+                ExecContext.switchOn(chongyaPlay.getValue(), "chongyaSignIn") && ExecContext.switchOn(chongyaSignIn.getValue(), "chongyaSignIn"),
+                () -> ChongYaSign.checkAndSignIn(ExecContext.isForce()));
+        entry("冲鸭", "chongyaTask",
+                ExecContext.switchOn(chongyaPlay.getValue(), "chongyaTask") && ExecContext.switchOn(chongyaTask.getValue(), "chongyaTask"),
+                () -> ChongYaTask.doTasks(ExecContext.isForce(), AutoChongyaTaskList.getValue()));
+        entry("玩赚", "wanzhuanSignIn",
+                ExecContext.switchOn(wanzhuanPlay.getValue(), "wanzhuanSignIn") && ExecContext.switchOn(wanzhuanSignIn.getValue(), "wanzhuanSignIn"),
+                () -> wanzhuanCheckAndSignIn(ExecContext.isForce()));
+        entry("玩赚", "wanzhuanTask",
+                ExecContext.switchOn(wanzhuanPlay.getValue(), "wanzhuanTask") && ExecContext.switchOn(wanzhuanTask.getValue(), "wanzhuanTask"),
+                () -> wanzhuanDoTasks(ExecContext.isForce(), AutoWanzhuanTaskList.getValue()));
+        entry("体育游乐记", "sportsPlay", ExecContext.switchOn(sportsPlay.getValue(), "sportsPlay"),
+                () -> new SesameSports(sportsAutoSupplyPoints.getValue(), sportsAutoClaimTaskReward.getValue(),
                         sportsAutoDoTasks.getValue(), sportsMaxTaskPerRun.getValue(),
                         sportsAutoSwitchRecord.getValue(), sportsMaxForwardPerRun.getValue(),
                         sportsAutoForwardEvent.getValue(), sportsAutoOpenCity.getValue(),
                         sportsOpenCityStrategy.getValue(), sportsOpenCityKeyword.getValue(),
                         sportsAutoWithdraw.getValue(), sportsWithdrawMinFen.getValue(),
                         sportsScratchRemind.getValue(), sportsAutoAssist.getValue(),
-                        sportsAssistCodes.getValue()).run();
-            }
-            if (ExecContext.switchOn(plantingFlowersPlay.getValue(), "plantingFlowersPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("种花大作战");
-                // 入口总开关只管入口是否跑，F 原有的自动任务开关管具体做不做任务：两处都开才跑
-                if (plantingFlowers.getValue()) {
-                    new PlantingFlowers(this, plantingFlowersShareEnable.getValue(), plantingFlowersManualToken.getValue(),
-                            plantingFlowersManualSecret.getValue(), plantingFlowersAssistListUrl.getValue(),
-                            plantingFlowersAssistPushUrl.getValue(), plantingFlowersRecordPushUrl.getValue()).run();
-                }
-            }
-            if (ExecContext.switchOn(huaHuaKaPlay.getValue(), "huaHuaKaPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("花花卡");
-                new HuaHuaKa(huaHuaKaTask.getValue(), huaHuaKaFlop.getValue()).run();
-            }
-            if (ExecContext.switchOn(carGodCardPlay.getValue(), "carGodCardPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("车神卡");
-                new CarGodCard().run();
-            }
-            if (ExecContext.switchOn(yebPlay.getValue(), "yebPlay")) {
-                if (yebExpGoldPlay.getValue()) {
-                    io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("余额宝体验金");
-                    new YebExpGold().run();
-                }
-                if (yebFishPlay.getValue()) {
-                    io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("余额宝养鱼");
-                    new YebFish().run();
-                }
-            }
-            if (ExecContext.switchOn(stickerWorldPlay.getValue(), "stickerWorldPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("贴纸世界");
-                new StickerWorld().run();
-            }
-            if (ExecContext.switchOn(threeHoursPlay.getValue(), "threeHoursPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("3小时公益");
-                new ThreeHours(threeHoursTtsUrl.getValue()).run();
-            }
-            if (ExecContext.switchOn(wsyhPlay.getValue(), "wsyhPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("网商银行");
-                new LoanPromoWeb(wsyhTaskPlay.getValue(), wsyhLotteryPlay.getValue()).run();
-            }
-            if (ExecContext.switchOn(dailyCashPlay.getValue(), "dailyCashPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("天天赚现金");
-                new DailyCash(dailyCashCheckIn.getValue(), dailyCashReceiveCash.getValue()).run();
-            }
-            if (ExecContext.switchOn(luckCardPlay.getValue(), "luckCardPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("好运卡");
-                new LuckCard(luckCardInspect.getValue(), luckCardIntervalHours.getValue()).run();
-            }
-            if (ExecContext.switchOn(promoprodPlay.getValue(), "promoprodPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("实体红包任务");
-                new PromoprodRewards(promoprodInspect.getValue(), promoprodClaimCompleted.getValue(), promoprodIntervalHours.getValue()).run();
-            }
-            if (ExecContext.switchOn(consumeGoldPlay.getValue(), "consumeGoldPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("消费金");
-                new ConsumeGold(consumeGoldIntervalHours.getValue()).run();
-            }
-            if (ExecContext.switchOn(videoRewardsPlay.getValue(), "videoRewardsPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("视频红包");
-                new VideoRewards(videoRewardsIntervalHours.getValue(), videoRewardsReserve.getValue()).run();
-            }
-            if (ExecContext.switchOn(animalGuessPlay.getValue(), "animalGuessPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("动物竞猜");
-                new AntAnimalGuess(animalGuessCheckIn.getValue()).run();
-            }
-            if (ExecContext.switchOn(youthPrivilegePlay.getValue(), "youthPrivilegePlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("青春特权签到");
-                new YouthPrivilege(youthPrivilegeCheckIn.getValue(), youthPrivilegeIntervalHours.getValue()).run();
-            }
-            if (ExecContext.switchOn(omegakoiTownPlay.getValue(), "omegakoiTownPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("小镇");
-                new OmegakoiTown().run();
-            }
-            if (ExecContext.switchOn(antBookReadPlay.getValue(), "antBookReadPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("读书听书");
-                new AntBookRead(readBook.getValue()).run();
-            }
-            if (ExecContext.switchOn(dayDaySavePlay.getValue(), "dayDaySavePlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("理财稳当当");
-                new DayDaySave(dayDaySaveCheckIn.getValue(), dayDaySaveIntervalHours.getValue()).run();
-            }
-            if (ExecContext.switchOn(haojiaWuyouPlay.getValue(), "haojiaWuyouPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("好家无忧卡");
-                // 入口总开关只管入口是否跑，原开关管具体做不做：两处都开才跑
-                if (haojiaWuyou.getValue()) {
-                    new HaoJia().run();
-                }
-            }
-            if (ExecContext.switchOn(expressPlay.getValue(), "expressPlay")) {
-                io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("我的快递");
-                if (KuaiDiFuLiJia.getValue()) {
-                    new ExpressFuLiJia().run();
-                }
-                if (parcelJourney.getValue()) {
-                    new ParcelJourney().run();
-                }
-            }
-        }
-        catch (Throwable t) {
-            Log.err(TAG, "run err:", t);
-        }
+                        sportsAssistCodes.getValue()).run());
+        entry("种花大作战", "plantingFlowersPlay", ExecContext.switchOn(plantingFlowersPlay.getValue(), "plantingFlowersPlay"),
+                () -> {
+                    // 入口总开关只管入口是否跑，F 原有的自动任务开关管具体做不做任务：两处都开才跑
+                    if (plantingFlowers.getValue()) {
+                        new PlantingFlowers(this, plantingFlowersShareEnable.getValue(), plantingFlowersManualToken.getValue(),
+                                plantingFlowersManualSecret.getValue(), plantingFlowersAssistListUrl.getValue(),
+                                plantingFlowersAssistPushUrl.getValue(), plantingFlowersRecordPushUrl.getValue()).run();
+                    } else {
+                        Log.countSkipped();
+                    }
+                });
+        entry("花花卡", "huaHuaKaPlay", ExecContext.switchOn(huaHuaKaPlay.getValue(), "huaHuaKaPlay"),
+                () -> new HuaHuaKa(huaHuaKaTask.getValue(), huaHuaKaFlop.getValue()).run());
+        entry("车神卡", "carGodCardPlay", ExecContext.switchOn(carGodCardPlay.getValue(), "carGodCardPlay"),
+                () -> new CarGodCard().run());
+        entry("余额宝", "yebPlay", ExecContext.switchOn(yebPlay.getValue(), "yebPlay"),
+                () -> {
+                    if (yebExpGoldPlay.getValue()) {
+                        io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("余额宝体验金");
+                        new YebExpGold().run();
+                    } else {
+                        Log.countSkipped();
+                    }
+                    if (yebFishPlay.getValue()) {
+                        io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("余额宝养鱼");
+                        new YebFish().run();
+                    } else {
+                        Log.countSkipped();
+                    }
+                });
+        entry("贴纸世界", "stickerWorldPlay", ExecContext.switchOn(stickerWorldPlay.getValue(), "stickerWorldPlay"),
+                () -> new StickerWorld().run());
+        entry("3小时公益", "threeHoursPlay", ExecContext.switchOn(threeHoursPlay.getValue(), "threeHoursPlay"),
+                () -> new ThreeHours(threeHoursTtsUrl.getValue()).run());
+        entry("网商银行", "wsyhPlay", ExecContext.switchOn(wsyhPlay.getValue(), "wsyhPlay"),
+                () -> new LoanPromoWeb(wsyhTaskPlay.getValue(), wsyhLotteryPlay.getValue()).run());
+        entry("天天赚现金", "dailyCashPlay", ExecContext.switchOn(dailyCashPlay.getValue(), "dailyCashPlay"),
+                () -> new DailyCash(dailyCashCheckIn.getValue(), dailyCashReceiveCash.getValue()).run());
+        entry("好运卡", "luckCardPlay", ExecContext.switchOn(luckCardPlay.getValue(), "luckCardPlay"),
+                () -> new LuckCard(luckCardInspect.getValue(), luckCardIntervalHours.getValue()).run());
+        entry("实体红包任务", "promoprodPlay", ExecContext.switchOn(promoprodPlay.getValue(), "promoprodPlay"),
+                () -> new PromoprodRewards(promoprodInspect.getValue(), promoprodClaimCompleted.getValue(), promoprodIntervalHours.getValue()).run());
+        entry("消费金", "consumeGoldPlay", ExecContext.switchOn(consumeGoldPlay.getValue(), "consumeGoldPlay"),
+                () -> new ConsumeGold(consumeGoldIntervalHours.getValue()).run());
+        entry("视频红包", "videoRewardsPlay", ExecContext.switchOn(videoRewardsPlay.getValue(), "videoRewardsPlay"),
+                () -> new VideoRewards(videoRewardsIntervalHours.getValue(), videoRewardsReserve.getValue()).run());
+        entry("动物竞猜", "animalGuessPlay", ExecContext.switchOn(animalGuessPlay.getValue(), "animalGuessPlay"),
+                () -> new AntAnimalGuess(animalGuessCheckIn.getValue()).run());
+        entry("青春特权签到", "youthPrivilegePlay", ExecContext.switchOn(youthPrivilegePlay.getValue(), "youthPrivilegePlay"),
+                () -> new YouthPrivilege(youthPrivilegeCheckIn.getValue(), youthPrivilegeIntervalHours.getValue()).run());
+        entry("小镇", "omegakoiTownPlay", ExecContext.switchOn(omegakoiTownPlay.getValue(), "omegakoiTownPlay"),
+                () -> new OmegakoiTown().run());
+        entry("读书听书", "antBookReadPlay", ExecContext.switchOn(antBookReadPlay.getValue(), "antBookReadPlay"),
+                () -> new AntBookRead(readBook.getValue()).run());
+        entry("理财稳当当", "dayDaySavePlay", ExecContext.switchOn(dayDaySavePlay.getValue(), "dayDaySavePlay"),
+                () -> new DayDaySave(dayDaySaveCheckIn.getValue(), dayDaySaveIntervalHours.getValue()).run());
+        entry("好家无忧卡", "haojiaWuyouPlay", ExecContext.switchOn(haojiaWuyouPlay.getValue(), "haojiaWuyouPlay"),
+                () -> {
+                    // 入口总开关只管入口是否跑，原开关管具体做不做：两处都开才跑
+                    if (haojiaWuyou.getValue()) {
+                        new HaoJia().run();
+                    } else {
+                        Log.countSkipped();
+                    }
+                });
+        entry("我的快递", "expressPlay", ExecContext.switchOn(expressPlay.getValue(), "expressPlay"),
+                () -> {
+                    if (KuaiDiFuLiJia.getValue()) {
+                        new ExpressFuLiJia().run();
+                    } else {
+                        Log.countSkipped();
+                    }
+                    if (parcelJourney.getValue()) {
+                        new ParcelJourney().run();
+                    } else {
+                        Log.countSkipped();
+                    }
+                });
     }
 
     /**
@@ -515,7 +522,7 @@ public class MagicBox extends ModelTask {
             //复核：今日记录翻转为 SIGNED 才计成功，奖励金额取今日记录里的 todayGoldCoinAmount
             JSONObject afterJo = new JSONObject(MagicBoxRpcCall.p2eQueryHomePage());
             if (!MessageUtil.checkSuccess(TAG, afterJo)) {
-                Log.magicBox("游戏中心🪙赚现金签到已提交#入账待下轮复核");
+                Log.taskPending("赚现金签到", "已提交，入账待下轮复核");
                 return;
             }
             JSONObject afterData = afterJo.optJSONObject("data");
@@ -525,12 +532,13 @@ public class MagicBox extends ModelTask {
                 if (todayCoin.isEmpty()) {
                     todayCoin = afterToday.optString("todayGoldCoinAmount", "").trim();
                 }
-                Log.magicBox("游戏中心🪙赚现金签到#获得[" + (todayCoin.isEmpty() ? "?" : todayCoin) + "金币]");
+                Log.taskResult("赚现金签到", true, "获得[" + (todayCoin.isEmpty() ? "?" : todayCoin) + "金币]");
+                try { if (!todayCoin.isEmpty()) Log.addReward("金币", Long.parseLong(todayCoin.trim())); } catch (Throwable ignored) { }
                 MagicBoxP2eStats.markSignIn(todayCoin);
                 Status.flagToday("gameCenterP2eSignIn");
             }
             else {
-                Log.magicBox("游戏中心🪙赚现金签到未确认#今日记录["
+                Log.taskPending("赚现金签到未确认，今日记录["
                         + (afterToday == null ? "无" : afterToday.optString("signUpStatus", "")) + "]");
             }
         }

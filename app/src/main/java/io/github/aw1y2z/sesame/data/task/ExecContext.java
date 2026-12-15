@@ -82,4 +82,10 @@ public final class ExecContext {
     public static boolean isForce() {
         return INSTANCE.force;
     }
+
+    /** 触发方式人话：强制执行/手动（经弹窗选择）/定时（整轮未选） */
+    public static String triggerLabel() {
+        if (INSTANCE.force) return "强制执行";
+        return INSTANCE.selectedKeys != null ? "手动" : "定时";
+    }
 }

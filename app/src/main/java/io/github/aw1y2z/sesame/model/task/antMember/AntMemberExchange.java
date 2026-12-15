@@ -783,7 +783,7 @@ public class AntMemberExchange {
                 return startMixedPayment(name, benefitId, itemId, point, pointBalance);
             }
             if (point > 0 && pointBalance > 0 && point > pointBalance) {
-                Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分"); WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
+                Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分"); Log.taskPending("会员兑换[" + name + "]", "积分不足，差" + (point - pointBalance) + "分"); WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
                 return 0;
             }
 
@@ -791,6 +791,8 @@ public class AntMemberExchange {
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 Status.memberPointExchangeBenefitToday(benefitId);
                 Log.memberExchange("会员积分兑换[" + name + "]成功，花费" + point + "积分");
+                Log.taskResult("会员兑换[" + name + "]", true, "花费" + point + "积分");
+                if (point != 0) Log.addReward("积分花费", point);
                 return point;
             }
 
@@ -799,6 +801,7 @@ public class AntMemberExchange {
             String resultCode = jo.has("resultCode") && !jo.isNull("resultCode")
                     ? String.valueOf(jo.opt("resultCode")) : "";
             Log.memberExchange("会员积分兑换[" + name + "]失败 " + resultCode + " " + jo.optString("desc"));
+            Log.taskResult("会员兑换[" + name + "]", false, resultCode + " " + jo.optString("desc"));
             Log.i(TAG, "[" + name + "] 兑换失败 " + resultCode + " " + jo.optString("desc"));
         } catch (Throwable t) {
             Log.err(TAG, "exchangeSingleTarget err:", t);
@@ -825,7 +828,7 @@ public class AntMemberExchange {
             String yuan = MemberBenefitIdMap.getYuan(benefitId);
             Log.record("会员积分[" + name + "]为混合支付实物商品(需" + point + "积分 + " + yuan + "元)，通过官方LinkMall通道发起下单");
             if (point > 0 && pointBalance > 0 && point > pointBalance) {
-                Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分"); WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
+                Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分"); Log.taskPending("会员兑换[" + name + "]", "积分不足，差" + (point - pointBalance) + "分"); WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
                 return 0;
             }
 
@@ -840,6 +843,7 @@ public class AntMemberExchange {
                 return 0;
             }
             // 混合支付付完才算完成：只记待付，不记今日完成，取消/超时留许愿池
+            Log.taskPending("会员兑换[" + name + "]", "待付现，请手动完成支付");
             Log.memberExchange("会员积分[" + name + "]待付现：" + point + "积分" + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "") + "，请手动完成支付");
             WishPool.setState(benefitId, "待付现");
             return -Math.max(point, 1);
@@ -1043,7 +1047,7 @@ public class AntMemberExchange {
                     done++;
                 }
             }
-            Log.other("会员积分秒杀[" + hour + "点]完成，成功" + done + "个");
+            Log.other("会员积分秒杀[" + hour + "点]" + (Log.isTaskFailed() ? "部分完成" : "完成") + "，成功" + done + "个");
         } catch (Throwable t) {
             Log.err(TAG, "doBurstExchange err:", t);
         }
@@ -1086,7 +1090,7 @@ public class AntMemberExchange {
                 }
                 if (point > pointBalance) {
                     WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
-                    Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分");
+                    Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分"); Log.taskPending("会员兑换[" + name + "]", "积分不足，差" + (point - pointBalance) + "分");
                     if (WishPool.strictOrder()) break;
                     continue;
                 }
