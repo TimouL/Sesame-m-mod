@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import io.github.aw1y2z.sesame.util.FileUtil
 import io.github.aw1y2z.sesame.util.ToastUtil
 import io.github.aw1y2z.sesame.data.AppConfig
@@ -69,6 +70,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
@@ -315,6 +317,8 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
     var accountOptions by remember { mutableStateOf<List<LogAccountOption>>(emptyList()) }
     var selectedAccountUid by remember { mutableStateOf<String?>(null) } // null = 全部
     var showAccountPicker by remember { mutableStateOf(false) }
+    // 会员兑换日志垃圾桶清空前先确认，防误触清掉兑换记录；其它日志保持原样直接清
+    var showClearConfirm by remember { mutableStateOf(false) }
     // 设置"日志查看方式切换"开启时,所有类目日志都按轮次聚合(每轮一格);
     // 轮次边界取自运行日志的"开始执行"时间(全局锚点),使森林/庄园/金豆/其他记录也按统一执行周期显示
     var viewMode by remember(logType) {
@@ -506,7 +510,9 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                     }
                 },
                 onClear = {
-                    if (FileUtil.clearFile(logType.file)) {
+                    if (logType == LogType.MEMBEREXCHANGE) {
+                        showClearConfirm = true
+                    } else if (FileUtil.clearFile(logType.file)) {
                         entries = logReader.reload(logType.file)
                         searchQuery = ""
                         selectedTag = null
@@ -674,6 +680,48 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                             )
                             else -> Unit
                         }
+                    }
+                }
+            }
+        }
+        // 会员兑换日志清空确认：点垃圾桶先弹确认，确认才真清，取消/点外关闭都不清
+        if (showClearConfirm) {
+            Dialog(onDismissRequest = { showClearConfirm = false }) {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MiuixTheme.colorScheme.surface)
+                        .padding(16.dp)
+                ) {
+                    Text(
+                        text = "清空会员兑换日志？",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onBackground
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "兑换记录清空后无法恢复。只清会员兑换日志，不影响许愿池和其它日志。",
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(text = "取消", onClick = { showClearConfirm = false })
+                        TextButton(text = "确认清空", onClick = {
+                            showClearConfirm = false
+                            if (FileUtil.clearFile(logType.file)) {
+                                entries = logReader.reload(logType.file)
+                                searchQuery = ""
+                                selectedTag = null
+                                selectedCategory = null
+                                ToastUtil.show(context, "已清空")
+                            } else {
+                                ToastUtil.show(context, "清空失败")
+                            }
+                        })
                     }
                 }
             }
