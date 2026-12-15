@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.aw1y2z.sesame.model.task.antMember.WishPool
+import io.github.aw1y2z.sesame.util.idMap.MemberBenefitIdMap
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
@@ -127,6 +128,17 @@ fun WishPoolScreen(activity: MiuixWishPoolActivity) {
                             mode = if (mode == "daily") "once" else "daily"; WishPool.setMode(id, mode); refresh++
                         })
                         TextButton(text = "移除", onClick = { WishPool.remove(id); refresh++ })
+                        if (e.optString("state").contains("疑似下架")) {
+                            TextButton(text = "换同名新品", onClick = {
+                                val name = e.optString("name", id)
+                                val other = MemberBenefitIdMap.getMap().keys
+                                    .firstOrNull { it != id && MemberBenefitIdMap.getRealName(it) == name }
+                                if (other != null) {
+                                    WishPool.remove(id); WishPool.add(other, name, mode)
+                                }
+                                refresh++
+                            })
+                        }
                     }
                 }
             }
