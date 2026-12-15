@@ -198,7 +198,7 @@ fun AnswerBankCard() {
     var importText by remember { mutableStateOf("") }
     val entries = remember(refresh, query) {
         AnswerBank.entries().filter {
-            query.isBlank() || it.first.contains(query, true) || it.second.contains(query, true)
+            query.isBlank() || it[0].contains(query, true) || it[1].contains(query, true)
         }.take(100)
     }
     Column(Modifier.fillMaxWidth()) {
@@ -210,7 +210,9 @@ fun AnswerBankCard() {
         )
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
             TextField(value = query, onValueChange = { query = it }, label = "搜索题目/答案", modifier = Modifier.fillMaxWidth())
-            entries.forEach { (q, a) ->
+            entries.forEach {
+                val q = it[0]
+                val a = it[1]
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(q, fontSize = 13.sp, color = MiuixTheme.colorScheme.onBackground)
