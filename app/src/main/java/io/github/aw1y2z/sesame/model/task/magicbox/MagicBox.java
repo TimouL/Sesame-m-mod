@@ -537,7 +537,7 @@ public class MagicBox extends ModelTask {
                 Status.flagToday("gameCenterP2eSignIn");
             }
             else {
-                Log.taskPending("赚现金签到未确认，今日记录["
+                Log.taskPending("赚现金签到", "未确认，今日记录["
                         + (afterToday == null ? "无" : afterToday.optString("signUpStatus", "")) + "]");
             }
         }
