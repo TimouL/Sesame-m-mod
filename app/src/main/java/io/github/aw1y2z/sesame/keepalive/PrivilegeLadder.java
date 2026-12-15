@@ -133,7 +133,10 @@ public final class PrivilegeLadder {
 
     private static String runShizuku(String cmd) {
         try {
-            Process p = rikka.shizuku.Shizuku.newProcess(
+            java.lang.reflect.Method m = rikka.shizuku.Shizuku.class.getDeclaredMethod(
+                    "newProcess", String[].class, String[].class, String.class);
+            m.setAccessible(true);
+            Process p = (Process) m.invoke(null,
                     new String[]{"sh", "-c", cmd}, null, null);
             if (!p.waitFor(SU_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 p.destroyForcibly();
