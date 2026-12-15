@@ -58,7 +58,7 @@ import java.util.Locale
 
 // ============ 风控任务日志（设置页重构第 7 项）============
 // 一条记录：时间 | 账号 | 分组 | 模块 | 子任务 | 步骤 | 事件类型 | 原文案/错误码 | 处理结果
-// 写在 riskcontrol.<日期>.log 里（与 magicbox/accountswitch 同款文件格局）。
+// 写在固定名 riskcontrol.log 里（容量轮转保留最新，行首带完整日期；旧 riskcontrol.<日期>.log 兼容读）。
 // 识别点代码里已有（1009 检测、CAPTCHA_BLOCK、弹窗/提示条文本），这里只做集中记录
 // + 归属当前任务；任务逻辑本身不动。
 
@@ -456,10 +456,24 @@ private fun RiskOptionChips(options: List<String>, selected: String, onSelect: (
     }
 }
 
-/** 读 riskcontrol.<日期>.log（按天），新到旧返回；行格式不对的跳过 */
+/** 读固定名 riskcontrol.log（按行首日期过滤范围）+ 旧按天文件兼容，新到旧返回 */
 private fun loadRiskEntries(startDate: String, endDate: String): List<RiskLogEntry> {
     val out = mutableListOf<RiskLogEntry>()
     val (s, e) = clampDateRange(startDate, endDate)
+    // 固定名文件：行首 yyyy-MM-dd HH:mm:ss.SSS，倒序读、按日期范围过滤
+    try {
+        val fixed = FileUtil.getRiskControlLogFile()
+        if (fixed.exists()) {
+            val lines = fixed.readLines()
+            for (i in lines.indices.reversed()) {
+                val entry = parseRiskLine("", lines[i]) ?: continue
+                if (entry.date in s..e) out.add(entry)
+            }
+        }
+    } catch (th: Throwable) {
+        Log.printStackTrace(th)
+    }
+    // 旧按天文件兼容（固定名切换前的历史）
     val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
     val cal = Calendar.getInstance()
     var cur: String
@@ -469,7 +483,6 @@ private fun loadRiskEntries(startDate: String, endDate: String): List<RiskLogEnt
         Log.printStackTrace(th)
         return out
     }
-    // 从结束日期往回读到开始日期（新到旧）
     while (true) {
         cur = fmt.format(cal.time)
         if (cur < s) break
@@ -489,16 +502,26 @@ private fun loadRiskEntries(startDate: String, endDate: String): List<RiskLogEnt
     return out
 }
 
-/** 解析一行：HH:mm:ss.SSS RISKCONTROL: 账号 | 分组 | 模块 | 子任务 | 步骤 | 事件类型 | 原文案/错误码 | 处理结果 */
+/** 解析一行：[yyyy-MM-dd ]HH:mm:ss.SSS RISKCONTROL: 账号 | 分组 | 模块 | 子任务 | 步骤 | 事件类型 | 原文案/错误码 [诊断 X] | 处理结果 */
 private fun parseRiskLine(date: String, line: String): RiskLogEntry? {
     val idx = line.indexOf("RISKCONTROL: ")
     if (idx < 0) return null
-    val time = line.substring(0, idx).trim()
-    if (!time.matches(Regex("\\d{2}:\\d{2}:\\d{2}\\.\\d{3}"))) return null
+    val stamp = line.substring(0, idx).trim()
+    val entryDate: String
+    val time: String
+    if (stamp.matches(Regex("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3}"))) {
+        entryDate = stamp.substring(0, 10)
+        time = stamp.substring(11)
+    } else if (stamp.matches(Regex("\\d{2}:\\d{2}:\\d{2}\\.\\d{3}"))) {
+        entryDate = date
+        time = stamp
+    } else {
+        return null
+    }
     val parts = line.substring(idx + "RISKCONTROL: ".length).split(" | ")
     if (parts.size != 8) return null
     return RiskLogEntry(
-        date = date,
+        date = entryDate,
         time = time,
         account = parts[0].trim(),
         group = parts[1].trim(),

@@ -184,13 +184,13 @@ public class Log {
                     .flattener(new PatternFlattener("{d HH:mm:ss.SSS} {t}: {m}"))
                     .build()).build();
 
-    /** 风控任务日志：独立成 riskcontrol.&lt;日期&gt;.log，不受各分类日志开关控制（诊断用，常开） */
+    /** 风控任务日志：固定名 riskcontrol.log 不跨天清、容量轮转保留最新（同会员兑换），常开 */
     private static final Logger riskControlLogger = XLog.tag("RISKCONTROL").printers(
             new FilePrinter.Builder(FileUtil.LOG_DIRECTORY_FILE.getPath())
-                    .fileNameGenerator(new CustomDateFileNameGenerator("riskcontrol"))
+                    .fileNameGenerator(new FixedFileNameGenerator("riskcontrol.log"))
                     .backupStrategy(new NeverBackupStrategy())
                     .cleanStrategy(new NeverCleanStrategy())
-                    .flattener(new PatternFlattener("{d HH:mm:ss.SSS} {t}: {m}"))
+                    .flattener(new PatternFlattener("{d yyyy-MM-dd HH:mm:ss.SSS} {t}: {m}"))
                     .build()).build();
 
     /** 会员兑换独立日志：固定名不跨天清，容量轮转保留最新（2026-12-15 定稿） */
@@ -236,6 +236,7 @@ public class Log {
     /** 写风控任务日志：账号已由调用方写进正文（字段里），这里不再补 [账号N] 前缀，避免重复。 */
     public static void riskControl(String s) {
         try {
+            rotateIfTooLarge(new java.io.File(FileUtil.LOG_DIRECTORY_FILE, "riskcontrol.log"), 8L * 1024 * 1024);
             riskControlLogger.i(s);
             runtimeWrite("风控事件：" + (s == null ? "" : s.split("\n", 2)[0]));
         } catch (Throwable ignored) {
@@ -710,11 +711,16 @@ public class Log {
     public static void markTaskFailed() { TASK_FAILED.set(true); }
     public static boolean isTaskFailed() { Boolean v = TASK_FAILED.get(); return v != null && v; }
 
-    /** 脱敏：令牌/Cookie/授权/签名/密钥/完整标识/手机号掩码，递归处理文本中的键值与 URL 参数 */
+    /** 脱敏：令牌/Cookie/授权/签名/密钥/完整标识/手机号/地址掩码。
+     * 覆盖 JSON 字符串形态 "key":"v"、JSON 数字形态 "key":123、key=value、key: v 与 URL 参数。 */
     public static String desensitize(String s) {
         if (s == null) return "";
-        String out = s.replaceAll("(?i)(token|cookie|authorization|sign|secret|password|api[_-]?key|openid|uid|userId)(\\s*[:=]\\s*|\\s*:\\s*\")([^\",\\s}&]+)", "$1$2***");
-        out = out.replaceAll("1[3-9]\\d{9}", "***手机号***");
+        String keys = "token|cookie|authorization|sign|secret|password|api[_-]?key|openid|uid|userId|loginId|mobile|phone|address";
+        String out = s.replaceAll("(?i)(\"(" + keys + ")\"\\s*:\\s*\")[^\"]*(\")", "$1***$3");
+        out = out.replaceAll("(?i)(\"(" + keys + ")\"\\s*:\\s*)[0-9]{6,}", "$1***");
+        out = out.replaceAll("(?i)((" + keys + ")(\\s*[:=]\\s*|\\s*:\\s*\"))([^\",\\s}&]+)", "$1***");
+        out = out.replaceAll("(?<!\\d)1[3-9]\\d{9}(?!\\d)", "***手机号***");
+        out = out.replaceAll("(?<!\\d)\\d{16,}(?!\\d)", "***长账号***");
         return out;
     }
 
@@ -732,6 +738,23 @@ public class Log {
      */
     public static void diagnosis(String stage, String api, String errorCode, String message,
                                  String rawResponse, String decision, boolean expected) {
+        diagnosis(stage, api, errorCode, message, rawResponse, decision, expected,
+                1, -1L, "", "", "");
+    }
+
+    /** 同类诊断去重：面包屑/接口/错误码/文案相同，10 分钟内后续只计数合并，不重复刷异常日志 */
+    private static final java.util.Map<String, long[]> DIAGNOSIS_DEDUPE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * 完整诊断：补触发方式/尝试次数/耗时/脱敏参数/预期与实际。
+     * @param attempt 尝试次数（从 1 起）；elapsedMs 耗时毫秒（-1 未知）；
+     *                params 关键参数（自动脱敏截断）；expectedText 预期；actualText 实际
+     */
+    public static void diagnosis(String stage, String api, String errorCode, String message,
+                                 String rawResponse, String decision, boolean expected,
+                                 int attempt, long elapsedMs, String params,
+                                 String expectedText, String actualText) {
         String crumb = breadcrumb();
         if (expected) {
             // 预期业务失败不进异常，但必须计数标失败，汇总不得假完成
@@ -741,18 +764,39 @@ public class Log {
             moduleSummary((crumb.isEmpty() ? "" : crumb + " ") + "失败：" + message);
             return;
         }
+        markTaskFailed();
+        long now = System.currentTimeMillis();
+        String dedupeKey = crumb + "|" + api + "|" + errorCode + "|"
+                + (message == null ? "" : message.substring(0, Math.min(80, message.length())));
+        long[] seen = DIAGNOSIS_DEDUPE.get(dedupeKey);
+        if (seen != null && now - seen[1] < 10 * 60 * 1000L) {
+            seen[0]++;
+            seen[1] = now;
+            runtimeWrite((crumb.isEmpty() ? "" : crumb + " ") + "失败：" + message
+                    + "（同类第" + seen[0] + "次，已合并去重；接口=" + api + "；错误码=" + errorCode + "）");
+            return;
+        }
+        DIAGNOSIS_DEDUPE.put(dedupeKey, new long[]{1, now, now});
+        if (DIAGNOSIS_DEDUPE.size() > 512) {
+            DIAGNOSIS_DEDUPE.entrySet().removeIf(e -> now - e.getValue()[1] > 10 * 60 * 1000L);
+        }
         String id = nextDiagnosisId();
         String head = "[诊断 " + id + "]" + (crumb.isEmpty() ? "" : " " + crumb);
         boolean toError = io.github.aw1y2z.sesame.data.AppConfig.INSTANCE.getEnableViewErrorLog();
         if (toError) {
-            errorLogger.i(withUser(head + "\n阶段：" + stage + "\n接口：" + api
+            errorLogger.i(withUser(head
+                    + "\n触发方式：" + getTrigger()
+                    + "\n阶段：" + stage + "\n接口：" + api
+                    + "\n尝试次数：" + attempt
+                    + "\n耗时：" + (elapsedMs < 0 ? "未知" : elapsedMs + "ms")
                     + "\n错误码：" + errorCode + "\n服务端文案：" + message
+                    + "\n关键参数：" + truncateRaw(params)
+                    + "\n预期：" + expectedText + "\n实际：" + actualText
                     + "\n原始返回：" + truncateRaw(rawResponse)
                     + "\n处理决定：" + decision));
         }
         runtimeWrite(head + " 失败：" + message + "；接口=" + api + "；错误码=" + errorCode
                 + "；处理=" + decision + (toError ? "（详情见异常日志）" : "（异常诊断已关闭）"));
-        markTaskFailed();
     }
 
     public static class CustomDateFileNameGenerator implements FileNameGenerator {

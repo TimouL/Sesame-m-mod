@@ -938,8 +938,8 @@ public class FileUtil {
     }
 
     public static File getRiskControlLogFile() {
-        File riskControlLogFile = getFile(LOG_DIRECTORY_FILE, Log.getLogFileName("riskcontrol"));
-        return ensureFileExists(riskControlLogFile);
+        // 固定名不跨天清、容量轮转（同会员兑换）
+        return ensureFileExists(getFile(LOG_DIRECTORY_FILE, "riskcontrol.log"));
     }
 
     /** 指定日期的风控日志文件（查看页按日期范围读，不存在时返回 File 本身、由调用方判 exists）。 */

@@ -4,7 +4,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 风控任务日志：把分散在各处的风控信号集中记到独立的 riskcontrol.&lt;日期&gt;.log，
+ * 风控任务日志：把分散在各处的风控信号集中记到固定名 riskcontrol.log（容量轮转），
  * 并归属到当前正在跑的任务（分组 / 模块 / 子任务 / 步骤）。
  *
  * <p>识别点都在原有代码里（1009 检查、CAPTCHA_BLOCK、CaptchaHook 弹窗文本、
@@ -192,7 +192,7 @@ public final class RiskControlLogger {
                     + sanitize(c.subTask) + " | "
                     + sanitize(c.step) + " | "
                     + type.label + " | "
-                    + sanitize(detail) + " | "
+                    + sanitize(detail) + " [诊断 " + Log.nextDiagnosisId() + "] | "
                     + sanitize(result);
             Log.riskControl(line);
             RISK_EVENT_LOGGED.set(Boolean.TRUE);
