@@ -988,48 +988,42 @@ fun LogsTab(activity: MiuixMainActivity) {
             forest = it
             AppConfig.INSTANCE.enableForestLog = it
             AppConfig.save()
-            activity.broadcastReloadConfig()
-            if (!it) FileUtil.clearLog("forest")
+            activity.broadcastReloadConfig() // 关开关只停记录不清历史（2026-12-15 定稿）
         }
         var farm by remember { mutableStateOf(AppConfig.INSTANCE.enableFarmLog ?: true) }
         LogSwitchRow("庄园记录", farm, onClick = { openLog(activity, LogType.FARM) }) {
             farm = it
             AppConfig.INSTANCE.enableFarmLog = it
             AppConfig.save()
-            activity.broadcastReloadConfig()
-            if (!it) FileUtil.clearLog("farm")
+            activity.broadcastReloadConfig() // 关开关只停记录不清历史（2026-12-15 定稿）
         }
         var goldenBeans by remember { mutableStateOf(AppConfig.INSTANCE.enableGoldenBeansLog ?: true) }
         LogSwitchRow("金豆记录", goldenBeans, onClick = { openLog(activity, LogType.GOLDENBEANS) }) {
             goldenBeans = it
             AppConfig.INSTANCE.enableGoldenBeansLog = it
             AppConfig.save()
-            activity.broadcastReloadConfig()
-            if (!it) FileUtil.clearLog("goldenbeans")
+            activity.broadcastReloadConfig() // 关开关只停记录不清历史（2026-12-15 定稿）
         }
         var magicBox by remember { mutableStateOf(AppConfig.INSTANCE.enableMagicBoxLog ?: true) }
         LogSwitchRow("魔盒记录", magicBox, onClick = { openLog(activity, LogType.MAGICBOX) }) {
             magicBox = it
             AppConfig.INSTANCE.enableMagicBoxLog = it
             AppConfig.save()
-            activity.broadcastReloadConfig()
-            if (!it) FileUtil.clearLog("magicbox")
+            activity.broadcastReloadConfig() // 关开关只停记录不清历史（2026-12-15 定稿）
         }
         var other by remember { mutableStateOf(AppConfig.INSTANCE.enableOtherLog ?: true) }
         LogSwitchRow("其他记录", other, onClick = { openLog(activity, LogType.OTHER) }) {
             other = it
             AppConfig.INSTANCE.enableOtherLog = it
             AppConfig.save()
-            activity.broadcastReloadConfig()
-            if (!it) FileUtil.clearLog("other")
+            activity.broadcastReloadConfig() // 关开关只停记录不清历史（2026-12-15 定稿）
         }
         var accountSwitch by remember { mutableStateOf(AppConfig.INSTANCE.enableAccountSwitchLog ?: true) }
         LogSwitchRow("切号记录", accountSwitch, onClick = { openLog(activity, LogType.ACCOUNTSWITCH) }) {
             accountSwitch = it
             AppConfig.INSTANCE.enableAccountSwitchLog = it
             AppConfig.save()
-            activity.broadcastReloadConfig()
-            if (!it) FileUtil.clearLog("accountswitch")
+            activity.broadcastReloadConfig() // 关开关只停记录不清历史（2026-12-15 定稿）
         }
         // 风控任务日志：独立文件 + 查看页，不设开关（一直记，只看不关）
         ArrowPreference(
@@ -1047,7 +1041,7 @@ fun LogsTab(activity: MiuixMainActivity) {
             "抓包记录", debug,
             onClick = { openLog(activity, LogType.DEBUG) },
             // 同时是 /debugHandler 的门禁：开了等于允许 PC 端打任意 RPC
-            summary = "同时允许 PC 调试"
+            summary = "启用后立即生效 · 同时允许 PC 调试"
         ) {
             debug = it
             AppConfig.INSTANCE.enableDebugLog = it
@@ -1069,16 +1063,14 @@ fun LogsTab(activity: MiuixMainActivity) {
             error = it
             AppConfig.INSTANCE.enableViewErrorLog = it
             AppConfig.save()
-            activity.broadcastReloadConfig()
-            if (!it) FileUtil.clearLog("error")
+            activity.broadcastReloadConfig() // 关开关只停记录不清历史（2026-12-15 定稿）
         }
         var runtime by remember { mutableStateOf(AppConfig.INSTANCE.enableViewRuntimeLog ?: true) }
         LogSwitchRow("查看运行日志", runtime, onClick = { openLog(activity, LogType.RUNTIME) }) {
             runtime = it
             AppConfig.INSTANCE.enableViewRuntimeLog = it
             AppConfig.save()
-            activity.broadcastReloadConfig()
-            if (!it) FileUtil.clearLog("runtime")
+            activity.broadcastReloadConfig() // 关开关只停记录不清历史（2026-12-15 定稿）
         }
     }
     Spacer(Modifier.height(16.dp))
