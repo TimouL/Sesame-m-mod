@@ -556,6 +556,79 @@ public class FileUtil {
     public static File getMemberBenefitRefreshStateFile(String userId) {
         return getFile(getUserDataDirectoryFile(userId), "memberBenefitRefresh.json");
     }
+
+    /** 批量提交弹窗实时预览状态（宿主写、弹窗轮询读），与权益库同账号目录 */
+    public static File getMemberBenefitPreviewStateFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "memberBenefitPreview.json");
+    }
+
+    /** 许愿池按账号分文件（2026-12-15 账号隔离）：与权益库同账号目录，同一宿主切号不串池 */
+    public static File getWishPoolFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "wish_pool.json");
+    }
+
+    /** 账号级落盘前的旧许愿池文件（主目录单文件）：只作一次性迁移来源 */
+    public static File getLegacyWishPoolFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "wish_pool.json");
+    }
+
+    /** 本地题库按账号分文件（2026-12-15 题库隔离）：同一宿主切号不串题库 */
+    public static File getAnswerBankFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "answer_bank.json");
+    }
+
+    /** 账号级落盘前的旧题库文件（主目录单文件）：只作一次性迁移来源 */
+    public static File getLegacyAnswerBankFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "answer_bank.json");
+    }
+
+    /** 抓包生效心跳文件：role 只认 main（主进程）/ lite（小程序进程），其余一律按 main 处理防路径注入 */
+    public static File getCaptureHeartbeatFile(String role) {
+        String safe = "lite".equals(role) ? "lite" : "main";
+        return getFile(MAIN_DIRECTORY_FILE, "capture_heartbeat_" + safe + ".json");
+    }
+
+    /** userId 能否用作账号目录名（与内部校验同一口径，供账号级落盘判断「账号未知」） */
+    public static boolean isValidUserId(String userId) {
+        return isSafeUserId(userId);
+    }
+
+    /**
+     * 旧单文件一次性迁移到账号文件：目标已存在或旧文件不存在则不动；
+     * 拷贝成功后旧文件改名 {@code .migrated} 留底、不再被任何账号当迁移来源，
+     * 避免第二个账号把同一份旧数据再领一遍（串号）。拷贝失败保留旧文件原样。
+     *
+     * @return true=本次完成了迁移
+     */
+    public static boolean migrateLegacyAccountFile(File legacy, File target) {
+        try {
+            if (legacy == null || target == null || target.isFile() || !legacy.isFile()) {
+                return false;
+            }
+            File parent = target.getParentFile();
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                return false;
+            }
+            File tmp = new File(parent, target.getName() + ".migrate.tmp");
+            Files.copy(legacy.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            if (!tmp.renameTo(target)) {
+                Files.copy(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                tmp.delete();
+            }
+            File migrated = new File(legacy.getParentFile(), legacy.getName() + ".migrated");
+            if (migrated.exists()) {
+                migrated = new File(legacy.getParentFile(),
+                        legacy.getName() + ".migrated-" + System.currentTimeMillis());
+            }
+            if (!legacy.renameTo(migrated)) {
+                Log.record("旧文件迁移后改名失败，旧文件保留: " + legacy.getName());
+            }
+            return true;
+        } catch (Throwable t) {
+            Log.record("旧文件迁移失败，保留原文件: " + (legacy == null ? "" : legacy.getName()));
+            return false;
+        }
+    }
     
     public static File getPromiseSimpleTemplateIdMapFile(String userId) {
         return getFile(getUserDataDirectoryFile(userId), "promiseSimpleTemplate.json");

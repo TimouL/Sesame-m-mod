@@ -23,10 +23,21 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 class MiuixWishPoolActivity : MiuixBaseActivity() {
+    companion object {
+        const val EXTRA_USER_ID = "userId"
+    }
+
+    private var userId: String? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        userId = intent.getStringExtra(EXTRA_USER_ID)
+        // 许愿池按账号分文件：界面进程绑页面账号，与宿主进程读写同一账号文件
+        WishPool.bindUser(userId)
         setAppContent { WishPoolScreen(this) }
     }
+
+    override fun currentUserId(): String? = userId
 }
 
 @Composable

@@ -995,9 +995,12 @@ public class AntMemberExchange {
 
     /** 秒杀按商品开抢时间自动排独立线程预热，不堵主排程，无开关无时间配置 */
     private static volatile long scheduledSecKillAt = 0L;
+    private static volatile String scheduledSecKillUid;
 
     public static void scheduleWishPoolSecKill() {
         try {
+            // 排程绑账号：切号后旧账号的秒杀线程不许处理新账号的池
+            final String scheduleUid = UserIdMap.getCurrentUid();
             org.json.JSONArray items = WishPool.items();
             long now = System.currentTimeMillis();
             long best = Long.MAX_VALUE;
@@ -1007,8 +1010,10 @@ public class AntMemberExchange {
                 long grab = grabTime(e.optString("benefitId"));
                 if (grab > now && grab < best) best = grab;
             }
-            if (best == Long.MAX_VALUE || best == scheduledSecKillAt) return;
+            if (best == Long.MAX_VALUE
+                    || (best == scheduledSecKillAt && java.util.Objects.equals(scheduleUid, scheduledSecKillUid))) return;
             scheduledSecKillAt = best;
+            scheduledSecKillUid = scheduleUid;
             final long at = best;
             new Thread(() -> {
                 try {
@@ -1017,8 +1022,13 @@ public class AntMemberExchange {
                     fetchDynamicBenefits(); // 预热拉库
                     long wait = at - System.currentTimeMillis();
                     if (wait > 0) Thread.sleep(wait);
-                    processWishPool(100);
+                    if (java.util.Objects.equals(scheduleUid, UserIdMap.getCurrentUid())) {
+                        processWishPool(100);
+                    } else {
+                        Log.i(TAG, "许愿池秒杀跳过：已切号，排程账号与当前账号不一致");
+                    }
                     scheduledSecKillAt = 0L;
+                    scheduledSecKillUid = null;
                     scheduleWishPoolSecKill();
                 } catch (Throwable t) {
                     Log.err(TAG, "wishPoolSecKill err:", t);

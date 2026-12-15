@@ -2,6 +2,7 @@ package io.github.aw1y2z.sesame.model.task.antMember;
 
 import io.github.aw1y2z.sesame.util.FileUtil;
 import io.github.aw1y2z.sesame.util.Log;
+import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -14,56 +15,109 @@ import java.nio.file.Files;
  * 积分兑换许愿池（2026-12-15 定稿）：选商品即目标，能兑现在兑，不能兑进池每天处理一次。
  * 顺序即优先级；每件默认仅一次可切每天一次；整池总开关、单件暂停/移除；
  * 两层策略：优先秒杀/按池顺序，积分不足严格等/够哪个兑哪个。
- * 账号隔离靠主分身各自存储目录；手动/自动互斥由 synchronized 保证。
+ * 账号隔离（2026-12-15 补）：按 userId 分文件落账号目录，同一宿主切多个账号不串池；
+ * 界面进程用 {@link #bindUser(String)} 绑定页面账号，宿主进程按当前登录账号动态解析；
+ * 账号未知时只读空池、不落盘，绝不写进别的账号或旧单文件。旧单文件首次按账号访问时
+ * 一次性迁移（改名留底，不被第二个账号重复领取）。手动/自动互斥由 synchronized 保证。
  */
 public final class WishPool {
 
     private static JSONObject cache;
     private static long cacheMtime = -1L;
+    private static String cachePath;
+    /** 界面进程绑定的页面账号；宿主进程不绑定，走当前登录账号 */
+    private static volatile String boundUserId;
 
     private WishPool() {
     }
 
-    private static File file() {
-        return new File(FileUtil.MAIN_DIRECTORY_FILE, "wish_pool.json");
+    /** 界面进程进入许愿池相关页面时绑定页面账号；切页面账号时缓存随之失效 */
+    public static synchronized void bindUser(String userId) {
+        if (userId == null ? boundUserId != null : !userId.equals(boundUserId)) {
+            boundUserId = userId;
+            cache = null;
+            cacheMtime = -1L;
+            cachePath = null;
+        }
+    }
+
+    /** 当前应读写的账号；界面绑定优先，其次宿主当前登录账号；都拿不到返回 null（账号未知） */
+    private static String effectiveUserId() {
+        if (FileUtil.isValidUserId(boundUserId)) return boundUserId;
+        String current = null;
+        try {
+            current = UserIdMap.getCurrentUid();
+        } catch (Throwable ignored) {
+        }
+        return FileUtil.isValidUserId(current) ? current : null;
+    }
+
+    private static JSONObject defaultPool() {
+        JSONObject pool = new JSONObject();
+        try {
+            pool.put("enabled", true);
+            pool.put("preferSecKill", true);
+            pool.put("strictOrder", true);
+            pool.put("checkTime", "09:00");
+            pool.put("items", new JSONArray());
+        } catch (Throwable ignored) {
+        }
+        return pool;
     }
 
     public static synchronized JSONObject load() {
+        String userId = effectiveUserId();
+        if (userId == null) {
+            // 账号未知：不读任何账号的池，也不把内存里的旧账号缓存串出来
+            return defaultPool();
+        }
         try {
-            File f = file();
+            File f = FileUtil.getWishPoolFile(userId);
+            if (!f.isFile()) {
+                FileUtil.migrateLegacyAccountFile(FileUtil.getLegacyWishPoolFile(), f);
+            }
             if (f.isFile()) {
                 long mtime = f.lastModified();
-                if (cache != null && mtime == cacheMtime) return cache;
+                if (cache != null && mtime == cacheMtime && f.getAbsolutePath().equals(cachePath)) {
+                    return cache;
+                }
                 cache = new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
                 cacheMtime = mtime;
+                cachePath = f.getAbsolutePath();
                 return cache;
             }
-            if (cache != null) return cache;
+            if (cache != null && f.getAbsolutePath().equals(cachePath)) return cache;
+            cache = defaultPool();
+            cacheMtime = -1L;
+            cachePath = f.getAbsolutePath();
+            return cache;
         } catch (Throwable t) {
             Log.record("许愿池文件损坏，已自愈重建");
         }
-        cache = new JSONObject();
-        try {
-            cache.put("enabled", true);
-            cache.put("preferSecKill", true);
-            cache.put("strictOrder", true);
-            cache.put("checkTime", "09:00");
-            cache.put("items", new JSONArray());
-        } catch (Throwable ignored) {
-        }
+        cache = defaultPool();
+        cacheMtime = -1L;
+        cachePath = null;
         return cache;
     }
 
     public static synchronized void save() {
+        String userId = effectiveUserId();
+        if (userId == null) {
+            Log.i("许愿池账号未知，未保存（防串号）");
+            return;
+        }
         try {
-            File f = file();
-            File tmp = new File(f.getParentFile(), "wish_pool.json.tmp");
+            File f = FileUtil.getWishPoolFile(userId);
+            File parent = f.getParentFile();
+            if (parent != null && !parent.isDirectory()) parent.mkdirs();
+            File tmp = new File(parent, "wish_pool.json.tmp");
             Files.write(tmp.toPath(), load().toString().getBytes(StandardCharsets.UTF_8));
             if (!tmp.renameTo(f)) {
                 Files.write(f.toPath(), load().toString().getBytes(StandardCharsets.UTF_8));
                 tmp.delete();
             }
             cacheMtime = f.lastModified();
+            cachePath = f.getAbsolutePath();
         } catch (Throwable t) {
             Log.record("许愿池保存失败");
         }

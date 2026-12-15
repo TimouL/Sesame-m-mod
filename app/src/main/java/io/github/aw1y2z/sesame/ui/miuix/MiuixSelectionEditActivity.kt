@@ -682,6 +682,8 @@ fun SelectionEditContent(
                     TextButton(text = "确认：立即$immediate 秒杀$timed 入池$pool", onClick = {
                         sel = batchOrder.toSet()
                         dirty = true
+                        // 许愿池按账号分文件：入池前绑本页账号，防串到别的账号池
+                        io.github.aw1y2z.sesame.model.task.antMember.WishPool.bindUser(userId)
                         batchOrder.forEach { id ->
                             val name = options.firstOrNull { it.id == id }?.name ?: id
                             io.github.aw1y2z.sesame.model.task.antMember.WishPool.add(id, name, benefitModes[id] ?: "once")

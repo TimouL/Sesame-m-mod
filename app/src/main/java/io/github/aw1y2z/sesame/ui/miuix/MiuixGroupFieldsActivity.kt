@@ -1122,10 +1122,15 @@ private fun GroupFieldRow(
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp))
                 }
                 if (isBenefitList) {
+                    // 许愿池按账号分文件：读数量前绑本页账号，进页也把账号带过去
+                    io.github.aw1y2z.sesame.model.task.antMember.WishPool.bindUser(userId)
                     ArrowPreference(
                         title = "积分兑换许愿池",
                         summary = "已选目标 ${io.github.aw1y2z.sesame.model.task.antMember.WishPool.size()} 件 · 每天处理一次",
-                        onClick = { activity.startActivity(Intent(activity, MiuixWishPoolActivity::class.java)) }
+                        onClick = {
+                            activity.startActivity(Intent(activity, MiuixWishPoolActivity::class.java)
+                                .putExtra(MiuixWishPoolActivity.EXTRA_USER_ID, userId))
+                        }
                     )
                     ArrowPreference(
                         title = "会员兑换日志",
@@ -1275,7 +1280,7 @@ private fun GroupFieldRow(
                 } else if (field.code in setOf("customAIModel", "customAIKey", "customAIMaxTokens")) {
                     // 已并入自定义AI卡，不重复渲染
                 } else if (field.code == "enableAnswerBank") {
-                    AnswerBankCard()
+                    AnswerBankCard(userId)
                 } else
                 // 只写内存，落盘统一在 saveAndFinish() / onBackPressed() 完成
                 FieldItem(

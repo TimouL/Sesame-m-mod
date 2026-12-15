@@ -2,6 +2,7 @@ package io.github.aw1y2z.sesame.model.normal.answerAI;
 
 import io.github.aw1y2z.sesame.util.FileUtil;
 import io.github.aw1y2z.sesame.util.Log;
+import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -20,53 +21,98 @@ import java.util.Set;
 * 本地题库（2026-12-15 AI答四级保障定稿）：独立 answer_bank.json，原子写、损坏自愈、5000 上限。
 * 键 = 题目哈希 + 选项集指纹（不含场景）；来源可空只记录筛选，答题不限制来源。
 * 答对登记正确、答错登记排除；本地「正确」答错立即改无正确答案并记排除；全排除清排除重学。
-* 主分身存储隔离（各自 /sdcard），root 到位后合并同步，没 root 用导入导出。
+* 账号隔离（2026-12-15 补）：按 userId 分文件落账号目录，同一宿主切号不串题库；
+* 界面进程 bindUser 绑定页面账号，宿主按当前登录账号解析，账号未知只读空库不落盘；
+* 旧单文件首次按账号访问一次性迁移（改名留底）。root 到位后合并同步，没 root 用导入导出。
 */
 public final class AnswerBank {
 
 private static final int MAX_ENTRIES = 5000;
 private static JSONObject cache;
 private static long cacheMtime = -1L;
+private static String cachePath;
+/** 界面进程绑定的页面账号；宿主进程不绑定，走当前登录账号 */
+private static volatile String boundUserId;
 
 private AnswerBank() {
 }
 
-private static File file() {
-return new File(FileUtil.MAIN_DIRECTORY_FILE, "answer_bank.json");
+/** 界面进程进入题库维护时绑定页面账号；切页面账号时缓存随之失效 */
+public static synchronized void bindUser(String userId) {
+if (userId == null ? boundUserId != null : !userId.equals(boundUserId)) {
+boundUserId = userId;
+cache = null;
+cacheMtime = -1L;
+cachePath = null;
+}
+}
+
+/** 当前应读写的账号；界面绑定优先，其次宿主当前登录账号；都拿不到返回 null（账号未知） */
+private static String effectiveUserId() {
+if (FileUtil.isValidUserId(boundUserId)) return boundUserId;
+String current = null;
+try {
+current = UserIdMap.getCurrentUid();
+} catch (Throwable ignored) {
+}
+return FileUtil.isValidUserId(current) ? current : null;
 }
 
 private static synchronized JSONObject load() {
+String userId = effectiveUserId();
+if (userId == null) {
+// 账号未知：不读任何账号的题库，也不把旧账号缓存串出来
+return new JSONObject();
+}
 try {
-File f = file();
+File f = FileUtil.getAnswerBankFile(userId);
+if (!f.isFile()) {
+FileUtil.migrateLegacyAccountFile(FileUtil.getLegacyAnswerBankFile(), f);
+}
 if (f.isFile()) {
 long mtime = f.lastModified();
-if (cache != null && mtime == cacheMtime) return cache;
+if (cache != null && mtime == cacheMtime && f.getAbsolutePath().equals(cachePath)) return cache;
 cache = new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
 cacheMtime = mtime;
+cachePath = f.getAbsolutePath();
 return cache;
 }
-if (cache != null) return cache;
+if (cache != null && f.getAbsolutePath().equals(cachePath)) return cache;
+cache = new JSONObject();
+cacheMtime = -1L;
+cachePath = f.getAbsolutePath();
+return cache;
 } catch (Throwable t) {
 Log.record("本地题库损坏，已自愈重建");
 }
 cache = new JSONObject();
+cacheMtime = -1L;
+cachePath = null;
 return cache;
 }
 
 private static synchronized void save() {
+String userId = effectiveUserId();
+if (userId == null) {
+Log.i("本地题库账号未知，未保存（防串号）");
+return;
+}
 try {
 JSONObject root = load();
 while (root.length() > MAX_ENTRIES) {
 root.remove(root.keys().next());
 }
-File f = file();
-File tmp = new File(f.getParentFile(), "answer_bank.json.tmp");
+File f = FileUtil.getAnswerBankFile(userId);
+File parent = f.getParentFile();
+if (parent != null && !parent.isDirectory()) parent.mkdirs();
+File tmp = new File(parent, "answer_bank.json.tmp");
 Files.write(tmp.toPath(), root.toString().getBytes(StandardCharsets.UTF_8));
 if (!tmp.renameTo(f)) {
 Files.write(f.toPath(), root.toString().getBytes(StandardCharsets.UTF_8));
 tmp.delete();
 }
 cacheMtime = f.lastModified();
+cachePath = f.getAbsolutePath();
 } catch (Throwable t) {
 Log.record("本地题库保存失败，不影响答题");
 }
@@ -291,7 +337,9 @@ return load().length();
 }
 
 public static synchronized void clear() {
+if (effectiveUserId() == null) return;
 cache = new JSONObject();
+cacheMtime = -1L;
 save();
 }
 }

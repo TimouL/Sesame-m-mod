@@ -186,7 +186,9 @@ fun AiCustomCard() {
 
 /** 本地题库卡：开关在顶部，搜索/新增/编辑/删除/清空、导入导出 txt。 */
 @Composable
-fun AnswerBankCard() {
+fun AnswerBankCard(userId: String?) {
+    // 题库按账号分文件：界面维护绑本页账号，与宿主答题读写同一账号文件
+    remember(userId) { AnswerBank.bindUser(userId); true }
     val context = LocalContext.current
     val field = aiField("enableAnswerBank")
     var enabled by remember { mutableStateOf(field?.value as? Boolean ?: true) }
