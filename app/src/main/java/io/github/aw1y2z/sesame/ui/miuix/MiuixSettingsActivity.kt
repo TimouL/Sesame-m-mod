@@ -338,16 +338,23 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                     CardColumn {
                         hits.forEach { hit ->
                             Box(modifier = Modifier.fillMaxWidth()) {
+                              Column(modifier = Modifier.fillMaxWidth()) {
                                 ArrowPreference(
                                     title = hit.field.name ?: hit.field.code,
-                                    summary = hit.modelName,
+                                    summary = if (fieldOrigin(hit.field.code) != null) null else hit.modelName,
                                     onClick = { activity.openFieldHit(hit) }
                                 )
+                                if (fieldOrigin(hit.field.code) != null) {
+                                    Text(hit.modelName, style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp))
+                                }
+                              }
                                 fieldOrigin(hit.field.code)?.let { origin ->
                                     OriginTitleOverlay(
                                         origin = origin,
                                         title = hit.field.name ?: hit.field.code,
-                                        hasSummary = true,
+                                        hasSummary = false,
                                         endReserveDp = 16.dp,
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -829,13 +836,23 @@ fun FieldItem(
     configVersion: Int = 0
 ) {
     val context = LocalContext.current
+    val badgeOrigin = fieldOrigin(field.code)
+    val badgeHasSummary = when (field.type) {
+        "BOOLEAN" -> !(summaryOverride ?: field.description).isNullOrBlank()
+        "EMPTY" -> false
+        "STRING", "TEXT", "READ_TEXT", "URL_TEXT" -> field.configValue.isNotBlank()
+        else -> true
+    }
     Box(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth().alpha(if (disabled) 0.45f else 1f)) {
-            FieldItemBody(field, onFieldChanged, onGlobalChanged, jumpUrl, summaryOverride, disabled, configVersion)
+            // 带徽标的开关行：说明不进 SwitchPreference summary（色块下沿会压小字），
+            // 改在行下单独渲染，间隔与魔盒入口行一致（2026-12-15 定稿）
+            FieldItemBody(field, onFieldChanged, onGlobalChanged, jumpUrl,
+                if (badgeOrigin != null && field.type == "BOOLEAN") "" else summaryOverride, disabled, configVersion)
             // 字段说明统一在这里渲染；BOOLEAN 的说明由 SwitchPreference(summary) 承载，不重复
             // 0.1977：施肥次数的说明由 SliderPreference(summary) 承载，不重复
             val description = field.description
-            if (field.type != "BOOLEAN" && field.code != "orchardSpreadManureCount" && !description.isNullOrBlank()) {
+            if ((field.type != "BOOLEAN" || badgeOrigin != null) && field.code != "orchardSpreadManureCount" && !description.isNullOrBlank()) {
                 Text(
                     text = description,
                     style = MiuixTheme.textStyles.body2,
@@ -865,7 +882,7 @@ fun FieldItem(
             }
             // 有摘要时标题顶固定在 insideMargin 16dp；无摘要时行被最小高撑起居中。
             val hasSummary = when (field.type) {
-                "BOOLEAN" -> !(summaryOverride ?: field.description).isNullOrBlank()
+                "BOOLEAN" -> false // 说明已移出行下渲染，标题按无摘要居中对齐色块
                 "EMPTY" -> false
                 "STRING", "TEXT", "READ_TEXT", "URL_TEXT" -> field.configValue.isNotBlank()
                 "LIST" -> true

@@ -1104,9 +1104,10 @@ private fun GroupFieldRow(
                 else "${field.description}$countSuffix"
                 // SELECT 类不走 FieldItem，来源徽标在这里补（与字段行同一套居中口径）
                 Box(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.fillMaxWidth()) {
                 ArrowPreference(
                     title = field.name ?: "",
-                    summary = selectSummary,
+                    summary = if (fieldOrigin(field.code) != null) null else selectSummary,
                     onClick = {
                         activity.startActivity(
                             Intent(activity, MiuixSelectionEditActivity::class.java).apply {
@@ -1118,11 +1119,17 @@ private fun GroupFieldRow(
                         )
                     }
                 )
+                if (fieldOrigin(field.code) != null) {
+                    Text(selectSummary, style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp))
+                }
+                }
                 fieldOrigin(field.code)?.let { origin ->
                     OriginTitleOverlay(
                         origin = origin,
                         title = field.name ?: "",
-                        hasSummary = true,
+                        hasSummary = false,
                         endReserveDp = 16.dp,
                         modifier = Modifier.fillMaxWidth()
                     )

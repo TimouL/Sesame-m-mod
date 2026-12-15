@@ -108,6 +108,7 @@ internal fun originBlockColor(origin: FieldOrigin): Color =
 internal val ORIGIN_TITLE_HORIZONTAL_PADDING: Dp = 10.dp
 internal val ORIGIN_TITLE_VERTICAL_PADDING: Dp = 4.dp
 
+
 /** Miuix BasicComponent 默认 insideMargin 四边 16dp、行最小高 56dp（库默认值）。 */
 private val PREFERENCE_INSIDE_MARGIN: Dp = 16.dp
 private val PREFERENCE_MIN_HEIGHT: Dp = 56.dp
