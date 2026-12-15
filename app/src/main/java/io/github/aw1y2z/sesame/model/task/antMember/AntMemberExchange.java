@@ -1787,6 +1787,18 @@ public class AntMemberExchange {
             java.util.Set<String> paidCompleted = reconcilePendingOrders(false);
             int pointBalance = queryPointBalance();
             if (pointBalance < 0) return false;
+            try {
+                String exp = AntMemberRpcCall.batchQueryExpirePointGuideInfo();
+                java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("\"expirePoint\"\s*:\s*\"?(\d+)").matcher(exp == null ? "" : exp);
+                if (m.find() && Integer.parseInt(m.group(1)) > 0) {
+                    java.util.regex.Matcher dm = java.util.regex.Pattern
+                            .compile("\"expireDate\"\s*:\s*\"([^\"]+)").matcher(exp);
+                    Log.memberExchange("临期积分 " + m.group(1) + " 分"
+                            + (dm.find() ? "，" + dm.group(1) + " 过期" : "") + "，许愿池优先花临期分");
+                }
+            } catch (Throwable ignored) {
+            }
             // 预留积分先扣：未来秒杀场次 + 混合待付的积分，普通件不许提前花
             int reserved = reservedPoints(null, true);
             if (reserved > 0) {

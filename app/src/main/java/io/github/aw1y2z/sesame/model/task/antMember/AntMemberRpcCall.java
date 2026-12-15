@@ -446,6 +446,13 @@ public class AntMemberRpcCall {
         return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.queryIndexNaviBenefitFlowV2", args);
     }
 
+    /** 过期积分感知（实包接口，queryPointCert 口径不含此批不能替代） */
+    public static String batchQueryExpirePointGuideInfo() {
+        return ApplicationHook.requestString(
+                "com.alipay.alipaymember.biz.rpc.component.h5.batchQueryExpirePointGuideInfo",
+                "[{\"requestMap\":{\"HOMEPAGE_EXPIRED_POINTS\":{},\"HOMEPAGE_FEED_EXPIRED_POINTS\":{}}}]");
+    }
+
     /** 会员积分兑换福利 */
     public static String exchangeBenefit(String benefitId, String itemId) {
         String requestId = "requestId" + System.currentTimeMillis();
@@ -468,7 +475,7 @@ public class AntMemberRpcCall {
         String alipayClientVersion = ApplicationHook.getAlipayVersion().getVersionString();
         String exchangeType = "POINT_PAY".equals(strategyType) ? "POINT_PAY" : "POINT_CASH_PAY";
         String args =
-                "[{\"benefitId\":\"" + benefitId + "\",\"cityCode\":\"510100\",\"exchangeType\":\"" + exchangeType + "\",\"itemId\":\"" + itemId + "\",\"miniAppId\":\"\",\"orderSource\":\"\",\"requestId\":\"" + requestId + "\",\"requestSourceInfo\":\"SID:|5\",\"sourcePassMap\":{\"alipayClientVersion\":\"" + alipayClientVersion + "\",\"innerSource\":\"a159.b52659\",\"mobileOsType\":\"Android\",\"source\":\"\",\"unid\":\"" + UUID.randomUUID().toString() + "\"},\"userOutAccount\":\"\"}]";
+                "[{\"benefitId\":\"" + benefitId + "\",\"cityCode\":\"\",\"exchangeType\":\"" + exchangeType + "\",\"itemId\":\"" + itemId + "\",\"miniAppId\":\"\",\"orderSource\":\"\",\"requestId\":\"" + requestId + "\",\"requestSourceInfo\":\"SID:|5\",\"sourcePassMap\":{\"alipayClientVersion\":\"" + alipayClientVersion + "\",\"innerSource\":\"a159.b52659\",\"mobileOsType\":\"Android\",\"source\":\"\",\"unid\":\"" + UUID.randomUUID().toString() + "\"},\"userOutAccount\":\"\"}]";
         return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.exchange.h5.exchangeBenefit", args);
     }
 
@@ -486,7 +493,7 @@ public class AntMemberRpcCall {
     public static String searchMemberBenefit(String keyword, int pageNo, int pageSize) {
         try {
             JSONObject obj = new JSONObject();
-            obj.put("cityCode", "510100");
+            obj.put("cityCode", "");
             obj.put("clientOs", "Android");
             obj.put("clientVersion", "12.12.20.8000");
             obj.put("pageNum", pageNo);
@@ -519,7 +526,7 @@ public class AntMemberRpcCall {
         try {
             JSONObject obj = new JSONObject();
             obj.put("benefitId", benefitId);
-            obj.put("cityCode", "510100");
+            obj.put("cityCode", "");
             obj.put("miniAppId", "");
             obj.put("requestSourceInfo", "SID:|5");
             JSONObject spm = new JSONObject();
@@ -656,7 +663,7 @@ public class AntMemberRpcCall {
         try {
             JSONObject obj = new JSONObject();
             obj.put("deliveryId", deliveryId);
-            obj.put("cityCode", "510100");
+            obj.put("cityCode", "");
             JSONArray arr = new JSONArray();
             arr.put(obj);
             return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.queryDeliveryZoneDetail", arr.toString());
@@ -687,7 +694,7 @@ public class AntMemberRpcCall {
             obj.put("upperPoint", upperPoint);
             obj.put("pageNum", pageNum);
             obj.put("pageSize", pageSize);
-            obj.put("cityCode", "510100");
+            obj.put("cityCode", "");
             obj.put("sortStrategy", "INTELLIGENT_SORT");
             obj.put("requestSourceInfo", "-|feeds");
             JSONObject spm = new JSONObject();
@@ -743,7 +750,7 @@ public class AntMemberRpcCall {
                 }
                 obj.put("topIds", arr);
             }
-            obj.put("cityCode", "510100");
+            obj.put("cityCode", "");
             obj.put("pageNum", pageNum);
             obj.put("pageSize", pageSize);
             obj.put("filterStockNoEnough", false);
