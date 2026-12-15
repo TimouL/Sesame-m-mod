@@ -85,9 +85,6 @@ public class AntMember extends BaseAntMember {
     private ChoiceModelField stockMarketGuessStrategy;
     private BooleanModelField memberPointExchangeBenefit;
     private SelectModelField memberPointExchangeBenefitList;
-    private BooleanModelField memberPointExchangeSecKill;
-    private StringModelField memberPointExchangeSecKillTimes;
-    private StringModelField memberPointExchangeCustom;
 
     public BooleanModelField getMemberPointExchangeBenefit() {
         return memberPointExchangeBenefit;
@@ -97,18 +94,7 @@ public class AntMember extends BaseAntMember {
         return memberPointExchangeBenefitList;
     }
 
-    public StringModelField getMemberPointExchangeCustom() {
-        return memberPointExchangeCustom;
-    }
 
-    public BooleanModelField getMemberPointExchangeSecKill() {
-        return memberPointExchangeSecKill;
-    }
-
-    public StringModelField getMemberPointExchangeSecKillTimes() {
-        return memberPointExchangeSecKillTimes;
-    }
-    
     private BooleanModelField promise;
     private SelectModelField promiseList;
     private BooleanModelField enableGameCenter;
@@ -145,10 +131,6 @@ public class AntMember extends BaseAntMember {
                 .setDescription("每天用会员积分投注猜大盘涨跌，档位自动选能负担的最大档（XR 原样）；猜错积分不返还"));
         modelFields.addField(memberPointExchangeBenefit = new BooleanModelField("memberPointExchangeBenefit", "会员积分 | 兑换权益", false));
         modelFields.addField(memberPointExchangeBenefitList = new SelectModelField("memberPointExchangeBenefitList", "会员积分 | 权益列表", new LinkedHashSet<>(), MemberBenefit::getList).setDependsOn("memberPointExchangeBenefit"));
-        // 整点秒杀/额外兑换配置项已删（2026-12-15 许愿池定稿）：秒杀按商品开抢时间自动排，额外兑换丢弃
-        memberPointExchangeSecKill = new BooleanModelField("memberPointExchangeSecKill", "会员积分 | 整点秒杀", false);
-        memberPointExchangeSecKillTimes = new StringModelField("memberPointExchangeSecKillTimes", "会员积分 | 秒杀时间点", "10:00,20:00");
-        memberPointExchangeCustom = new StringModelField("memberPointExchangeCustom", "会员积分 | 额外兑换(名称)", "");
         modelFields.addField(enableGameCenter = new BooleanModelField("enableGameCenter", "游戏中心 | 得乐园豆", false));
         //modelFields.addField(promise = new BooleanModelField("promise", "生活记录 | 坚持做", false));
         //modelFields.addField(promiseList = new SelectModelField("promiseList", "生活记录 | 坚持做列表", new LinkedHashSet<>(), PromiseSimpleTemplate::getList));

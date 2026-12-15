@@ -5,7 +5,6 @@ import org.json.JSONObject;
 
 import io.github.aw1y2z.sesame.data.MemberBenefitPreviewState;
 import io.github.aw1y2z.sesame.data.Model;
-import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
@@ -1283,122 +1282,6 @@ public class AntMemberExchange {
         }
     }
 
-    /* ==================== 整点秒杀 ==================== */
-
-    /**
-     * 调度最近一个整点秒杀任务；到点自动执行，执行完再排下一次。
-     *
-     * @param model      所属 Model（用于 addChildTask）
-     * @param times      秒杀时间点，逗号分隔 "HH:mm"
-     * @param enabled    开关
-     */
-    public static void scheduleSecKill(ModelTask model, String times, boolean enabled) {
-        try {
-            if (!enabled || model == null || times == null) {
-                return;
-            }
-            long now = System.currentTimeMillis();
-            long best = -1;
-            String bestText = "";
-            String[] parts = times.split("[,，;；]");
-            for (String p : parts) {
-                String t = p.trim();
-                if (t.isEmpty()) {
-                    continue;
-                }
-                long millis = nextMillisOfHourMinute(t);
-                if (millis > 0 && (best == -1 || millis < best)) {
-                    best = millis;
-                    bestText = t;
-                }
-            }
-            if (best <= 0) {
-                Log.i(TAG, "秒杀时间配置无效或已过今日全部时间点，未调度");
-                return;
-            }
-            long delay = best - now;
-            final String taskId = "AntMemberSecKill_" + best;
-            model.addChildTask(new ModelTask.ChildModelTask(taskId, "antMember",
-                    AntMemberExchange::executeSecKill, now + Math.max(0, delay - 500)));
-            Log.i(TAG, "已调度整点秒杀 " + bestText + "（" + (delay / 1000) + "s 后）");
-        } catch (Throwable t) {
-            Log.err(TAG, "scheduleSecKill err:", t);
-        }
-    }
-
-    /** 秒杀执行体：批量兑换当前整点 grabHour 匹配的权益，并排下一次。 */
-    public static void executeSecKill() {
-        try {
-            doBurstExchange();
-        } catch (Throwable t) {
-            Log.err(TAG, "executeSecKill err:", t);
-        }
-        rescheduleSecKill();
-    }
-
-    /** 当前整点执行完后，重排下一个秒杀时间点（支持多时间点如 10:00,20:00）。 */
-    private static void rescheduleSecKill() {
-        try {
-            AntMember member = Model.getModel(AntMember.class);
-            if (member == null) {
-                return;
-            }
-            String times = member.getMemberPointExchangeSecKillTimes().getValue();
-            boolean enabled = member.getMemberPointExchangeSecKill().getValue();
-            scheduleSecKill(member, times, enabled);
-        } catch (Throwable t) {
-            Log.err(TAG, "rescheduleSecKill err:", t);
-        }
-    }
-
-    /**
-     * 整点批量兑换：拉全库后，兑换 grabHour 等于当前小时的权益各一次。
-     */
-    public static void doBurstExchange() {
-        beginExchangeRound();
-        try {
-            fetchDynamicBenefits();
-            int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-            int pointBalance = queryPointBalance();
-            if (pointBalance < 0) {
-                return;
-            }
-            int done = 0;
-            // 额外兑换已丢弃（定稿）：秒杀只抢许愿池/权益库里到点的商品，按 benefitId 兑
-            for (String benefitId : MemberBenefitIdMap.getMap().keySet()) {
-                String grabHour = MemberBenefitIdMap.getGrabHour(benefitId);
-                if (grabHour.isEmpty() || "-1".equals(grabHour)) {
-                    continue;
-                }
-                if (parsePositive(grabHour) != hour) {
-                    continue;
-                }
-                if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
-                    continue;
-                }
-                String name = MemberBenefitIdMap.getRealName(benefitId);
-                if (name == null || name.isEmpty()) {
-                    name = benefitId;
-                }
-                ExchangeResult r = exchangeByBenefitId(benefitId, name, pointBalance, 300, false);
-                pointBalance = r.applyToBalance(pointBalance);
-                if (r.kind == ExchangeKind.SUCCESS) {
-                    done++;
-                }
-                if (r.kind == ExchangeKind.RISK) {
-                    Log.memberExchange("会员秒杀遇风控，停全池，今日不再自动试");
-                    break;
-                }
-            }
-            Log.other("会员积分秒杀[" + hour + "点]" + (Log.isTaskFailed() ? "部分完成" : "完成") + "，成功" + done + "个");
-        } catch (Throwable t) {
-            Log.err(TAG, "doBurstExchange err:", t);
-        } finally {
-            endExchangeRound();
-        }
-    }
-
-
     /**
      * 许愿池处理：顺序即优先级，积分不足严格顺序挡后面/够哪个兑哪个，秒杀优先预留。
      *
@@ -1725,51 +1608,303 @@ public class AntMemberExchange {
         }
     }
 
-    /** 秒杀按商品开抢时间自动排独立线程预热，不堵主排程，无开关无时间配置 */
-    private static volatile long scheduledSecKillAt = 0L;
-    private static volatile String scheduledSecKillUid;
+    /* ==================== 许愿池秒杀：单例调度（2026-12-15 会员P0） ==================== */
 
+    /** 过期宽限：开抢后 2 分钟内醒来仍算本场；超过则刷详情拿下一场，不迟到硬抢 */
+    private static final long SECKILL_GRACE_MS = 120000L;
+    private static final Object SECKILL_LOCK = new Object();
+    private static long scheduledSecKillAt = 0L;
+    private static String scheduledSecKillUid;
+    private static int secKillGeneration = 0;
+    /** 过期目标刷下一场的节流：同一件 10 分钟内只刷一次，防每轮排程都打详情接口 */
+    private static final java.util.Map<String, Long> expiredRefreshAt =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 池里最近一场未开抢（或宽限内刚开抢）的开抢时间；没有返回 0 */
+    private static long nextSecKillAt(long now) {
+        long best = 0L;
+        org.json.JSONArray items = WishPool.items();
+        for (int i = 0; i < items.length(); i++) {
+            org.json.JSONObject e = items.optJSONObject(i);
+            if (e == null || e.optBoolean("paused")) continue;
+            long grab = grabTime(e.optString("benefitId"));
+            if (grab > now - SECKILL_GRACE_MS && (best == 0L || grab < best)) {
+                best = grab;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * 秒杀单例调度：按商品 nextExchangeStartTime 自动排，无开关无时间配置，不堵主排程。
+     * 重排只递增代次作废旧线程，任何时刻只有一个秒杀线程在等；
+     * 预热只刷本场目标详情（不拉全库），到点只抢本场，纯积分并发、混合只第一件；
+     * 账号校验通过前不发任何 RPC（预热/到点各校验一次）。
+     */
     public static void scheduleWishPoolSecKill() {
         try {
-            // 排程绑账号：切号后旧账号的秒杀线程不许处理新账号的池
             final String scheduleUid = UserIdMap.getCurrentUid();
-            org.json.JSONArray items = WishPool.items();
+            if (scheduleUid == null || scheduleUid.isEmpty()) {
+                return;
+            }
+            // 过期场次刷下一场：开抢时间已过宽限的目标，刷本件详情拿新的
+            // nextExchangeStartTime 再排；账号就是当前账号才刷（校验在拉库前）
             long now = System.currentTimeMillis();
-            long best = Long.MAX_VALUE;
+            org.json.JSONArray items = WishPool.items();
             for (int i = 0; i < items.length(); i++) {
                 org.json.JSONObject e = items.optJSONObject(i);
                 if (e == null || e.optBoolean("paused")) continue;
-                long grab = grabTime(e.optString("benefitId"));
-                if (grab > now && grab < best) best = grab;
-            }
-            if (best == Long.MAX_VALUE
-                    || (best == scheduledSecKillAt && java.util.Objects.equals(scheduleUid, scheduledSecKillUid))) return;
-            scheduledSecKillAt = best;
-            scheduledSecKillUid = scheduleUid;
-            final long at = best;
-            new Thread(() -> {
-                try {
-                    long preheat = at - 30000 - System.currentTimeMillis();
-                    if (preheat > 0) Thread.sleep(preheat);
-                    fetchDynamicBenefits(); // 预热拉库
-                    long wait = at - System.currentTimeMillis();
-                    if (wait > 0) Thread.sleep(wait);
-                    if (java.util.Objects.equals(scheduleUid, UserIdMap.getCurrentUid())) {
-                        processWishPool(100);
-                    } else {
-                        Log.i(TAG, "许愿池秒杀跳过：已切号，排程账号与当前账号不一致");
+                String benefitId = e.optString("benefitId");
+                long grab = grabTime(benefitId);
+                if (grab > 0 && grab <= now - SECKILL_GRACE_MS
+                        && Status.canMemberPointExchangeBenefitToday(benefitId)) {
+                    Long last = expiredRefreshAt.get(benefitId);
+                    if (last == null || now - last > 10L * 60L * 1000L) {
+                        expiredRefreshAt.put(benefitId, now);
+                        if (scheduleUid.equals(UserIdMap.getCurrentUid())) {
+                            if (refreshBenefitDetail(benefitId) == ExchangeKind.DELISTED) {
+                                WishPool.setState(benefitId, "疑似下架，保留");
+                            } else if (grabTime(benefitId) > System.currentTimeMillis()) {
+                                WishPool.setState(benefitId, "等开抢 " + new java.text.SimpleDateFormat(
+                                        "MM-dd HH:mm", java.util.Locale.CHINA)
+                                        .format(new java.util.Date(grabTime(benefitId))));
+                            }
+                        }
                     }
+                }
+            }
+            long best = nextSecKillAt(System.currentTimeMillis());
+            final int generation;
+            synchronized (SECKILL_LOCK) {
+                if (best == 0L) {
+                    // 池里没有待抢场次：作废旧线程，不留僵尸排程
                     scheduledSecKillAt = 0L;
                     scheduledSecKillUid = null;
-                    scheduleWishPoolSecKill();
-                } catch (Throwable t) {
-                    Log.err(TAG, "wishPoolSecKill err:", t);
+                    secKillGeneration++;
+                    return;
                 }
-            }, "Sesame-WishPoolSecKill").start();
+                if (best == scheduledSecKillAt && scheduleUid.equals(scheduledSecKillUid)) {
+                    return;
+                }
+                scheduledSecKillAt = best;
+                scheduledSecKillUid = scheduleUid;
+                generation = ++secKillGeneration;
+            }
+            final long at = best;
+            new Thread(() -> runSecKillSchedule(scheduleUid, at, generation),
+                    "Sesame-WishPoolSecKill").start();
             Log.i(TAG, "许愿池秒杀已排程 " + new java.util.Date(at));
         } catch (Throwable t) {
             Log.err(TAG, "scheduleWishPoolSecKill err:", t);
         }
+    }
+
+    private static boolean secKillGenerationAlive(int generation) {
+        synchronized (SECKILL_LOCK) {
+            return generation == secKillGeneration;
+        }
+    }
+
+    private static void runSecKillSchedule(String scheduleUid, long at, int generation) {
+        try {
+            boolean preheated = false;
+            while (true) {
+                if (!secKillGenerationAlive(generation)) return;
+                long now = System.currentTimeMillis();
+                // 池子变了（移除/暂停/新增更早场次）：重排，自己退出
+                long best = nextSecKillAt(now);
+                if (best != at) {
+                    scheduleWishPoolSecKill();
+                    return;
+                }
+                if (!preheated && now >= at - 30000L) {
+                    // 预热前先校验账号：对不上不拉库、不刷详情，直接停
+                    if (!scheduleUid.equals(UserIdMap.getCurrentUid())) {
+                        Log.i(TAG, "许愿池秒杀预热跳过：已切号，账号校验未过不拉库");
+                        return;
+                    }
+                    preheatSecKillTargets(at);
+                    preheated = true;
+                    continue;
+                }
+                if (now >= at) {
+                    break;
+                }
+                long wait = (preheated ? at : at - 30000L) - now;
+                Thread.sleep(Math.max(50L, Math.min(wait, 5000L)));
+            }
+            if (!secKillGenerationAlive(generation)) return;
+            // 到点再校验账号：校验通过前不发任何 RPC
+            if (!scheduleUid.equals(UserIdMap.getCurrentUid())) {
+                Log.i(TAG, "许愿池秒杀跳过：已切号，账号校验未过不拉库");
+                return;
+            }
+            synchronized (SECKILL_LOCK) {
+                if (generation == secKillGeneration) {
+                    scheduledSecKillAt = 0L;
+                    scheduledSecKillUid = null;
+                }
+            }
+            processSecKillBurst(at);
+            scheduleWishPoolSecKill();
+        } catch (Throwable t) {
+            Log.err(TAG, "wishPoolSecKill err:", t);
+        }
+    }
+
+    /** 预热只刷本场目标的详情 + 探一次余额热通道，绝不拉全库 */
+    private static void preheatSecKillTargets(long at) {
+        org.json.JSONArray items = WishPool.items();
+        for (int i = 0; i < items.length(); i++) {
+            org.json.JSONObject e = items.optJSONObject(i);
+            if (e == null || e.optBoolean("paused")) continue;
+            String benefitId = e.optString("benefitId");
+            if (grabTime(benefitId) != at) continue;
+            if (refreshBenefitDetail(benefitId) == ExchangeKind.DELISTED) {
+                WishPool.setState(benefitId, "疑似下架，保留");
+            }
+        }
+        queryPointBalance();
+        Log.i(TAG, "许愿池秒杀预热完成（只刷本场目标）" + new java.util.Date(at));
+    }
+
+    /**
+     * 到点只抢本场（grab == at）：先按池顺序串行分配积分防超支，
+     * 纯积分并发兑换，混合只拉第一件收银台，其余排队；风控一出不再提交新件。
+     * 池里其它商品（普通件/其它场次）本轮一概不碰。
+     */
+    public static synchronized void processSecKillBurst(long at) {
+        beginExchangeRound();
+        try {
+            if (Status.hasFlagToday(FLAG_RISK_STOP)) {
+                Log.memberExchange("许愿池秒杀遇今日风控停池，不抢");
+                return;
+            }
+            java.util.List<org.json.JSONObject> targets = new java.util.ArrayList<>();
+            org.json.JSONArray items = WishPool.items();
+            for (int i = 0; i < items.length(); i++) {
+                org.json.JSONObject e = items.optJSONObject(i);
+                if (e != null && !e.optBoolean("paused")
+                        && grabTime(e.optString("benefitId")) == at) {
+                    targets.add(e);
+                }
+            }
+            if (targets.isEmpty()) return;
+            int pointBalance = queryPointBalance();
+            if (pointBalance < 0) {
+                Log.memberExchange("许愿池秒杀待处理：积分余额未知");
+                return;
+            }
+            // 串行分配：待付预留先扣，价格未知/积分不足不分配，混合只分配第一件
+            int available = pointBalance;
+            java.util.List<org.json.JSONObject> pureAllocated = new java.util.ArrayList<>();
+            org.json.JSONObject mixedFirst = null;
+            for (org.json.JSONObject e : targets) {
+                String benefitId = e.optString("benefitId");
+                String name = e.optString("name", benefitId);
+                if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
+                    WishPool.setState(benefitId, "今日已完成");
+                    continue;
+                }
+                if (isSameDay(WishPool.pendingSince(benefitId))) {
+                    int reserve = WishPool.pendingPoint(benefitId);
+                    if (reserve > 0) available -= reserve;
+                    WishPool.setState(benefitId, "待付现（已拉收银台，不重拉）");
+                    continue;
+                }
+                int point = parsePositive(MemberBenefitIdMap.getPoint(benefitId));
+                if (point <= 0) {
+                    WishPool.setState(benefitId, "待处理：价格未知");
+                    Log.memberExchange("会员积分[" + name + "]秒杀待处理：价格未知");
+                    Log.taskPending("会员兑换[" + name + "]", "价格未知");
+                    if (WishPool.strictOrder()) break;
+                    continue;
+                }
+                String strategyType = MemberBenefitIdMap.getStrategyType(benefitId);
+                boolean mixed = "POINT_CASH_PAY".equalsIgnoreCase(strategyType)
+                        || isPositiveAmount(MemberBenefitIdMap.getYuan(benefitId));
+                if (mixed && mixedFirst != null) {
+                    WishPool.setState(benefitId, "待拉收银台（秒杀只第一件混合）");
+                    Log.memberExchange("会员积分[" + name + "]秒杀排队：只拉第一件混合收银台");
+                    continue;
+                }
+                if (point > available) {
+                    WishPool.setState(benefitId, "积分不足，差" + (point - available) + "分");
+                    Log.memberExchange("会员积分[" + name + "]秒杀待处理：积分不足，差"
+                            + (point - available) + "分");
+                    Log.taskPending("会员兑换[" + name + "]", "积分不足，差" + (point - available) + "分");
+                    if (WishPool.strictOrder()) break;
+                    continue;
+                }
+                available -= point;
+                if (mixed) {
+                    mixedFirst = e;
+                } else {
+                    pureAllocated.add(e);
+                }
+            }
+            final java.util.concurrent.atomic.AtomicBoolean riskStop =
+                    new java.util.concurrent.atomic.AtomicBoolean(false);
+            int done = 0;
+            // 混合第一件先拉收银台（抢库存），再并发纯积分
+            if (mixedFirst != null) {
+                String benefitId = mixedFirst.optString("benefitId");
+                int point = parsePositive(MemberBenefitIdMap.getPoint(benefitId));
+                ExchangeResult r = exchangeByBenefitId(benefitId,
+                        mixedFirst.optString("name", benefitId), point, 100, false);
+                if (r.kind == ExchangeKind.RISK) riskStop.set(true);
+                if (r.kind == ExchangeKind.SUCCESS) done++;
+                finishSecKillItem(mixedFirst, r);
+            }
+            if (!pureAllocated.isEmpty() && !riskStop.get()) {
+                java.util.concurrent.ExecutorService exec =
+                        java.util.concurrent.Executors.newFixedThreadPool(
+                                Math.min(4, pureAllocated.size()));
+                try {
+                    java.util.List<java.util.concurrent.Future<ExchangeResult>> futures =
+                            new java.util.ArrayList<>();
+                    for (org.json.JSONObject e : pureAllocated) {
+                        final String benefitId = e.optString("benefitId");
+                        final String name = e.optString("name", benefitId);
+                        final int point = parsePositive(MemberBenefitIdMap.getPoint(benefitId));
+                        futures.add(exec.submit(() -> {
+                            if (riskStop.get()) {
+                                return ExchangeResult.of(ExchangeKind.RISK, benefitId, name, point,
+                                        "风控停池未提交");
+                            }
+                            ExchangeResult r = exchangeByBenefitId(benefitId, name, point, 100, false);
+                            if (r.kind == ExchangeKind.RISK) riskStop.set(true);
+                            return r;
+                        }));
+                    }
+                    for (int i = 0; i < futures.size(); i++) {
+                        ExchangeResult r = futures.get(i).get();
+                        if (r.kind == ExchangeKind.SUCCESS) done++;
+                        finishSecKillItem(pureAllocated.get(i), r);
+                    }
+                } finally {
+                    exec.shutdown();
+                }
+            }
+            Log.memberExchange("许愿池秒杀[" + new java.text.SimpleDateFormat("MM-dd HH:mm",
+                    java.util.Locale.CHINA).format(new java.util.Date(at)) + "]"
+                    + (riskStop.get() ? "风控停池" : "完成") + "，成功" + done + "个");
+        } catch (Throwable t) {
+            Log.err(TAG, "processSecKillBurst err:", t);
+        } finally {
+            endExchangeRound();
+        }
+    }
+
+    private static void finishSecKillItem(org.json.JSONObject e, ExchangeResult r) {
+        if (r.kind == ExchangeKind.SUCCESS) {
+            if ("once".equals(e.optString("mode", "once"))) {
+                WishPool.remove(r.benefitId);
+            } else {
+                WishPool.setState(r.benefitId, "今日已完成");
+            }
+        }
+        // 其余分类状态已由单品兑换落池；混合待付保留 pendingSince
     }
 
     /* ==================== 工具方法 ==================== */
