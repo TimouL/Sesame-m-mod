@@ -34,8 +34,16 @@ public final class KeepAlive {
 
     /** 守护服务专用的 SharedPreferences 文件名（仅模块 App 进程内读写） */
     public static final String PREFS_NAME = "keepalive";
-    /** 上次收到支付宝心跳的 wall clock（毫秒） */
+    /** 上次收到支付宝心跳的 wall clock（毫秒）：主分身合并的展示值，判活不用它 */
     public static final String KEY_LAST_ALIPAY_SEEN = "lastAlipaySeen";
+    /** 心跳广播带的 Android user id（0=主应用，999=分身）：主分身分开判活 */
+    public static final String EXTRA_USER_ID = "userId";
+    /** 分用户上次心跳 key 前缀：lastAlipaySeen_0 / lastAlipaySeen_999 */
+    public static final String KEY_LAST_ALIPAY_SEEN_PREFIX = "lastAlipaySeen_";
+    /** 主应用 user id */
+    public static final int USER_MAIN = 0;
+    /** 分身 user id（双开/应用分身的常见值；不存在时不纳入判活） */
+    public static final int USER_CLONE = 999;
     /** 上次尝试唤醒支付宝的 wall clock（毫秒），用于唤醒频控 */
     public static final String KEY_LAST_WAKE_ATTEMPT = "lastWakeAttempt";
     /** 守护服务上次活跃的 wall clock（毫秒）：每次心跳写一次，设置页据此判断服务是否还活着 */
@@ -43,13 +51,14 @@ public final class KeepAlive {
     /** 广播唤醒连续失败次数：心跳恢复时清零；攒够阈值就改走无障碍兜底 */
     public static final String KEY_BROADCAST_WAKE_FAIL_COUNT = "broadcastWakeFailCount";
 
-    /** 心跳闹钟间隔：15 分钟（照 XR 的 GuardService 心跳） */
-    public static final long HEARTBEAT_INTERVAL_MILLIS = 15 * 60 * 1000L;
+    /** 守护检查周期：5 分钟，必须 <= 判死阈值 WAKE_STALE_MILLIS，
+     * 否则判死后还要等一整个检查周期才动手（原 15 分钟 > 判死 6 分钟） */
+    public static final long HEARTBEAT_INTERVAL_MILLIS = 5 * 60 * 1000L;
     /** 宿主心跳发送间隔：5 分钟 */
     public static final long ALIVE_INTERVAL_MILLIS = 5 * 60 * 1000L;
-    /** 超过这么久没收到心跳就判定支付宝已死：10 分钟 */
+    /** 超过这么久没收到某 user 的心跳就判定该 user 支付宝已死：6 分钟 */
     public static final long WAKE_STALE_MILLIS = 6 * 60 * 1000L; // 判死提速（2026-12-15），不再等45-60分钟
-    /** 两次唤醒尝试的最短间隔：15 分钟，避免循环拉起 */
+    /** 同一 user 两次唤醒尝试的最短间隔：5 分钟，避免循环拉起 */
     public static final long WAKE_COOLDOWN_MILLIS = 5 * 60 * 1000L;
     /** 被划掉后自启的延迟：5 秒（照 XR 的 onTaskRemoved） */
     public static final long RESTART_DELAY_MILLIS = 5 * 1000L;

@@ -1338,6 +1338,10 @@ public class ApplicationHook extends XposedModule {
                 if (AccountSwitchConfig.isKeepAliveEnabled() && context != null) {
                     Intent alive = new Intent(KeepAlive.ACTION_ALIVE);
                     alive.setPackage(KeepAlive.MODULE_PACKAGE_NAME);
+                    // 带 Android user id（uid / 100000）：主应用 0、分身 999，
+                    // 守护服务据此分开判活，一边活着不能掩盖另一边已死
+                    alive.putExtra(KeepAlive.EXTRA_USER_ID,
+                            android.os.Process.myUid() / 100000);
                     context.sendBroadcast(alive);
                 }
             } catch (Throwable t) {

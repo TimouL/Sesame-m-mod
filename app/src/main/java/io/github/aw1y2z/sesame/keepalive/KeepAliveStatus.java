@@ -19,7 +19,7 @@ public final class KeepAliveStatus {
     private KeepAliveStatus() {
     }
 
-    /** 守护服务视为存活的最长静默：30 分钟（两倍心跳间隔） */
+    /** 守护服务视为存活的最长静默：两倍检查周期 */
     public static final long GUARD_ALIVE_MILLIS = 2 * KeepAlive.HEARTBEAT_INTERVAL_MILLIS;
 
     /**
@@ -49,10 +49,14 @@ public final class KeepAliveStatus {
         public final Boolean exactAlarmAllowed;
         /** 电池优化是否已豁免（null = 查不到，按未知显示） */
         public final Boolean batteryExempt;
-        /** 守护服务 30 分钟内是否有心跳 */
+        /** 守护服务两个检查周期内是否有心跳 */
         public final boolean guardAlive;
-        /** 上次收到支付宝心跳的时间（毫秒）；从未收到为 0 */
+        /** 上次收到支付宝心跳的时间（毫秒，合并展示值）；从未收到为 0 */
         public final long lastAlipaySeen;
+        /** 主应用（user 0）上次心跳；从未收到为 0 */
+        public final long lastAlipaySeenMain;
+        /** 分身（user 999）上次心跳；从未收到为 0（无分身或分身从未跑过） */
+        public final long lastAlipaySeenClone;
         /** 守护服务上次活跃的时间（毫秒）；从未活跃为 0 */
         public final long lastGuardTick;
         /** 当前实际生效的唤醒方式 */
@@ -63,7 +67,8 @@ public final class KeepAliveStatus {
         public Snapshot(boolean masterOn, boolean wakeAccessibilityOn, boolean wakeAlarmOn,
                         Boolean accessibilityEnabled, Boolean exactAlarmAllowed, Boolean batteryExempt,
                         boolean guardAlive, long lastAlipaySeen, long lastGuardTick,
-                        WakeMethod effectiveWake, String wakeNoneReason) {
+                        WakeMethod effectiveWake, String wakeNoneReason,
+                        long lastAlipaySeenMain, long lastAlipaySeenClone) {
             this.masterOn = masterOn;
             this.wakeAccessibilityOn = wakeAccessibilityOn;
             this.wakeAlarmOn = wakeAlarmOn;
@@ -75,6 +80,8 @@ public final class KeepAliveStatus {
             this.lastGuardTick = lastGuardTick;
             this.effectiveWake = effectiveWake;
             this.wakeNoneReason = wakeNoneReason;
+            this.lastAlipaySeenMain = lastAlipaySeenMain;
+            this.lastAlipaySeenClone = lastAlipaySeenClone;
         }
     }
 
@@ -108,7 +115,9 @@ public final class KeepAliveStatus {
         }
         return new Snapshot(masterOn, wakeAccessibilityOn, wakeAlarmOn,
                 accessibilityEnabled, exactAlarmAllowed, batteryExempt,
-                guardAlive, lastAlipaySeen, lastGuardTick, effectiveWake, wakeNoneReason);
+                guardAlive, lastAlipaySeen, lastGuardTick, effectiveWake, wakeNoneReason,
+                KeepAliveStore.getLastAlipaySeen(context, KeepAlive.USER_MAIN),
+                KeepAliveStore.getLastAlipaySeen(context, KeepAlive.USER_CLONE));
     }
 
     /** 当前实际生效的唤醒方式文案（设置页状态卡与守护通知共用） */

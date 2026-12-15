@@ -34,11 +34,17 @@ public class AliveReceiver extends BroadcastReceiver {
                     return;
                 }
             }
+            // 心跳带 user：主分身分开记、分开判活；旧版宿主没带 user 时按主应用记
+            int userId = intent.getIntExtra(KeepAlive.EXTRA_USER_ID, KeepAlive.USER_MAIN);
             long now = System.currentTimeMillis();
-            long prev = KeepAliveStore.getLastAlipaySeen(context);
-            KeepAliveStore.setLastAlipaySeen(context, now);
+            long prev = KeepAliveStore.getLastAlipaySeen(context, userId);
+            KeepAliveStore.setLastAlipaySeen(context, userId, now);
+            // 心跳恢复即硬拉验收通过：清该 user 的硬拉失败计数/待验收/已通知标记
+            KeepAliveStore.clearHardPullState(context, userId);
+            KeepAliveStore.setBroadcastWakeFailCount(context, userId, 0);
             if (prev <= 0 || now - prev > KeepAlive.WAKE_STALE_MILLIS) {
-                Log.other("保活#收到支付宝心跳");
+                Log.other("保活#收到支付宝心跳 user=" + userId
+                        + (userId == KeepAlive.USER_CLONE ? "（分身）" : "（主应用）"));
             }
         } catch (Throwable t) {
             Log.err(TAG, "保活#心跳接收失败:", t);
