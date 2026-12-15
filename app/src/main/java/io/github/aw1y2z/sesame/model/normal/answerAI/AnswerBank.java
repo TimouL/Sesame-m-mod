@@ -26,6 +26,7 @@ public final class AnswerBank {
 
 private static final int MAX_ENTRIES = 5000;
 private static JSONObject cache;
+private static long cacheMtime = -1L;
 
 private AnswerBank() {
 }
@@ -35,13 +36,16 @@ return new File(FileUtil.MAIN_DIRECTORY_FILE, "answer_bank.json");
 }
 
 private static synchronized JSONObject load() {
-if (cache!= null) return cache;
 try {
 File f = file();
 if (f.isFile()) {
+long mtime = f.lastModified();
+if (cache != null && mtime == cacheMtime) return cache;
 cache = new JSONObject(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+cacheMtime = mtime;
 return cache;
 }
+if (cache != null) return cache;
 } catch (Throwable t) {
 Log.record("本地题库损坏，已自愈重建");
 }
@@ -62,6 +66,7 @@ if (!tmp.renameTo(f)) {
 Files.write(f.toPath(), root.toString().getBytes(StandardCharsets.UTF_8));
 tmp.delete();
 }
+cacheMtime = f.lastModified();
 } catch (Throwable t) {
 Log.record("本地题库保存失败，不影响答题");
 }
