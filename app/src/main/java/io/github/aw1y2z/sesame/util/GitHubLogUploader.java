@@ -34,8 +34,8 @@ import io.github.aw1y2z.sesame.data.ViewAppInfo;
 * issue 只写摘要 + 文件链接，不贴日志原文（issue 正文有长度限制，大日志贴不下；原文也容易带 token）。
 * <p>HTTP 照 GiteeTeamRelay 的 HttpURLConnection 范式（10s 连接/15s 读）；GitHub 认证是
 * {@code Authorization: Bearer <PAT>}（Gitee 是 {@code token <token>}，别混）。
-* <p>安全：token 只从全局配置读，绝不记日志、不写 issue 正文；打包前逐行脱敏凭证类字段；
-* loginId/userId 不脱敏（要分账号，xr-reverse 里本来就有测试号 UID）。
+* <p>安全：token 只从全局配置读，绝不记日志、不写 issue 正文；打包前逐行脱敏凭证类字段，
+* uid/userId/loginId/mobile/phone/address 一并掩码（分账号靠[账号N]简称，不靠完整标识）。
 * <p>Token 是用户在 GitHub 建的细粒度 PAT（只给 xr-reverse 的 contents:write + issues:write），
 * 在关于页粘贴；Muse 保险库里的 token 拿不出来、也不能塞进手机。
 */
@@ -60,10 +60,16 @@ private static final int MIN_LITERAL_TOKEN_LEN = 20;
 
 /** 凭证类 JSON 字段：值改 ***（token/authCode/accessToken/refreshToken/password/secret/apiKey/http_token）。 */
 private static final Pattern JSON_SECRET_FIELD = Pattern.compile(
-"(?i)(\"(?:token|authCode|accessToken|refreshToken|password|secret|apiKey|api_key|http_token)\"\\s*:\\s*\")[^\"]*(\")");
+"(?i)(\"(?:token|authCode|accessToken|refreshToken|password|secret|apiKey|api_key|http_token|uid|userId|loginId|mobile|phone|address)\"\\s*:\\s*\")[^\"]*(\")");
+/** JSON 数字形态标识：\"uid\":2088... / \"mobile\":138... 值改 ***。 */
+private static final Pattern JSON_ID_NUMBER_FIELD = Pattern.compile(
+"(?i)(\"(?:uid|userId|loginId|mobile|phone)\"\\s*:\\s*)\\d{6,}");
+/** 裸手机号与长账号（16 位以上纯数字，如支付宝 uid）：掩码，防 JSON 外裸奔。 */
+private static final Pattern BARE_PHONE = Pattern.compile("(?<!\\d)1[3-9]\\d{9}(?!\\d)");
+private static final Pattern BARE_LONG_ACCOUNT = Pattern.compile("(?<!\\d)\\d{16,}(?!\\d)");
 /** URL 参数里的凭证：token=/auth_code=/access_token= 的值改 ***。 */
 private static final Pattern URL_SECRET_PARAM = Pattern.compile(
-"(?i)([?&](?:token|auth_code|access_token|authCode)=)[^&\\s\"]+");
+"(?i)([?&](?:token|auth_code|access_token|authCode|uid|userId|loginId|mobile|phone|address)=)[^&\\s\"]+");
 
 private GitHubLogUploader() {
 }
@@ -167,14 +173,30 @@ return bos.toByteArray();
 /** 流式写一个文件：逐行读、逐行脱敏、逐行写 zip；写超单文件上限就截断该文件。 */
 private static void writeFileScrubbed(ZipOutputStream zos, File f, String githubToken, String giteeToken) throws Exception {
 long written = 0;
+FileInputStream fis = new FileInputStream(f);
+if (f.length() > MAX_SINGLE_FILE_BYTES) {
+// 单文件截尾保留最新：跳到尾部上限处并对齐到下一行首，旧内容丢弃
+long skip = f.length() - MAX_SINGLE_FILE_BYTES;
+long skipped = 0;
+while (skipped < skip) {
+long n = fis.skip(skip - skipped);
+if (n <= 0) break;
+skipped += n;
+}
+int b;
+while ((b = fis.read()) != -1 && b != '\n') { }
+String note = "...（文件过大，已截尾保留最新 " + (MAX_SINGLE_FILE_BYTES / 1024 / 1024) + "MB）\n";
+zos.write(note.getBytes(StandardCharsets.UTF_8));
+written += note.getBytes(StandardCharsets.UTF_8).length;
+}
 try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-new FileInputStream(f), StandardCharsets.UTF_8))) {
+fis, StandardCharsets.UTF_8))) {
 String line;
 while ((line = reader.readLine())!= null) {
 String scrubbed = scrub(line, githubToken, giteeToken);
 byte[] bytes = (scrubbed + "\n").getBytes(StandardCharsets.UTF_8);
 if (written + bytes.length > MAX_SINGLE_FILE_BYTES) {
-String note = "...（文件过大，已截断，只保留前 " + (MAX_SINGLE_FILE_BYTES / 1024 / 1024) + "MB）\n";
+String note = "...（已达单文件上限，后续截断）\n";
 zos.write(note.getBytes(StandardCharsets.UTF_8));
 break;
 }
@@ -184,26 +206,32 @@ written += bytes.length;
 }
 }
 
-/** 按文件名倒序（最新在后）取总量不超过上限的文件；最新的一个无论如何都取
- *（单文件截断在 buildZip 里做），保证至少传最新的一个文件；返回结果恢复正序。 */
+/** 打包挑选：按 mtime 新→旧填预算，装不下的跳过继续试更小的（不 break）；
+ * 类别保底：会员兑换/风控/异常各类别最新一个无论预算如何都进包（单文件截尾兜底大小）。 */
 private static File[] pickNewestWithinBudget(File[] files, long budgetBytes) {
-List<File> picked = new ArrayList<>();
+List<File> byMtime = new ArrayList<>(Arrays.asList(files));
+byMtime.sort((a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+java.util.Set<File> picked = new java.util.LinkedHashSet<>();
 long total = 0;
-for (int i = files.length - 1; i >= 0; i--) {
-File f = files[i];
-if (picked.isEmpty()) {
-picked.add(f);
-total += f.length();
-continue;
-}
-if (total + f.length() > budgetBytes) {
+// 类别保底先占位
+for (String prefix : new String[]{"memberexchange", "riskcontrol", "error"}) {
+for (File f : byMtime) {
+if (f.getName().startsWith(prefix)) {
+if (picked.add(f)) total += Math.min(f.length(), MAX_SINGLE_FILE_BYTES);
 break;
 }
-picked.add(f);
-total += f.length();
 }
-java.util.Collections.reverse(picked);
-return picked.toArray(new File[0]);
+}
+for (File f : byMtime) {
+if (picked.contains(f)) continue;
+long size = Math.min(f.length(), MAX_SINGLE_FILE_BYTES);
+if (!picked.isEmpty() && total + size > budgetBytes) continue;
+picked.add(f);
+total += size;
+}
+List<File> result = new ArrayList<>(picked);
+result.sort(Comparator.comparing(File::getName));
+return result.toArray(new File[0]);
 }
 
 /** 脱敏：凭证类字段值改 ***；token 字面值（够长才换）也改 ***。 */
@@ -212,7 +240,10 @@ if (text == null || text.isEmpty()) {
 return "";
 }
 String out = JSON_SECRET_FIELD.matcher(text).replaceAll("$1***$2");
+out = JSON_ID_NUMBER_FIELD.matcher(out).replaceAll("$1***");
 out = URL_SECRET_PARAM.matcher(out).replaceAll("$1***");
+out = BARE_PHONE.matcher(out).replaceAll("***手机号***");
+out = BARE_LONG_ACCOUNT.matcher(out).replaceAll("***长账号***");
 if (githubToken!= null && githubToken.length() >= MIN_LITERAL_TOKEN_LEN) {
 out = out.replace(githubToken, "***");
 }
