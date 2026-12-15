@@ -110,18 +110,22 @@ public class CustomAI {
      * @return AI回答结果，未配置或请求失败时返回空串
      */
     /** 文本生成统一入口（三小时公益等，不进题库） */
-    public String generateText(String prompt) {
-        String r = getAnswerStr(prompt);
+    public String generateText(String prompt) { return generateText(prompt, null, null); }
+
+    public String generateText(String prompt, Double temperature, Double topP) {
+        String r = getAnswerStr(prompt, temperature, topP);
         return r == null || r.isEmpty() ? null : r;
     }
 
-    public String getAnswerStr(String text) {
+    public String getAnswerStr(String text) { return getAnswerStr(text, null, null); }
+
+    public String getAnswerStr(String text, Double temperature, Double topP) {
         if (!isConfigured()) {
             // 防御：正常路径下 AnswerAI 已在 boot 时判过配置是否齐全并打过日志，这里不再重复记
             return "";
         }
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-            String result = requestOnce(text);
+            String result = requestOnce(text, temperature, topP);
             if (result != null) {
                 return result;
             }
@@ -139,7 +143,7 @@ public class CustomAI {
      *
      * @return 成功返回模型内容（可能是空串）；属于可重试的失败返回 null
      */
-    private String requestOnce(String text) {
+    private String requestOnce(String text, Double temperature, Double topP) {
         try {
             JSONArray messageArray = new JSONArray();
             messageArray.put(new JSONObject().put("role", "user").put("content", text));
@@ -150,6 +154,8 @@ public class CustomAI {
             if (maxTokens > 0) {
                 bodyObject.put("max_tokens", maxTokens);
             }
+            if (temperature != null) bodyObject.put("temperature", temperature);
+            if (topP != null) bodyObject.put("top_p", topP);
             String contentType = "application/json";
             RequestBody body = RequestBody.create(bodyObject.toString(), MediaType.parse(contentType));
             Request request = new Request.Builder()

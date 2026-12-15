@@ -449,13 +449,10 @@ internal val MAGICBOX_SUBPAGES = listOf(
     ),
     MagicBoxSubpage(
         "threehours", "3小时公益", "投票 · 捐步 · 益起读 · 写回复 · 派对爱能",
-        setOf("threeHoursAiBaseUrl", "threeHoursAiModel", "threeHoursAiApiKey", "threeHoursTtsUrl"),
+        setOf("threeHoursTtsUrl"),
         setOf("threeHoursPlay"),
         switchCode = "threeHoursPlay",
         fieldCards = mapOf(
-            "threeHoursAiBaseUrl" to "AI 配置",
-            "threeHoursAiModel" to "AI 配置",
-            "threeHoursAiApiKey" to "AI 配置",
             "threeHoursTtsUrl" to "TTS 配置"
         )
     ),

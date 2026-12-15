@@ -376,8 +376,7 @@ public class MagicBox extends ModelTask {
             }
             if (ExecContext.switchOn(threeHoursPlay.getValue(), "threeHoursPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("3小时公益");
-                new ThreeHours(threeHoursAiBaseUrl.getValue(), threeHoursAiModel.getValue(),
-                        threeHoursAiApiKey.getValue(), threeHoursTtsUrl.getValue()).run();
+                new ThreeHours(threeHoursTtsUrl.getValue()).run();
             }
             if (ExecContext.switchOn(wsyhPlay.getValue(), "wsyhPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("网商银行");

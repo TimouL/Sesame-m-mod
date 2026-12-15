@@ -58,19 +58,13 @@ public class ThreeHours {
                 return t;
             });
 
-    private final String aiBaseUrl;
-    private final String aiModel;
-    private final String aiApiKey;
     private final String ttsUrl;
 
     private String sid = "";
     private String csrf = "";
     private final Map<String, String> cookies = new LinkedHashMap<>();
 
-    public ThreeHours(String aiBaseUrl, String aiModel, String aiApiKey, String ttsUrl) {
-        this.aiBaseUrl = aiBaseUrl == null ? "" : aiBaseUrl.trim();
-        this.aiModel = aiModel == null ? "" : aiModel.trim();
-        this.aiApiKey = aiApiKey == null ? "" : aiApiKey.trim();
+    public ThreeHours(String ttsUrl) {
         this.ttsUrl = ttsUrl == null || ttsUrl.trim().isEmpty()
                 ? "https://fanyi.baidu.com/gettts?lan=zh&text={text}&spd=3&source=web"
                 : ttsUrl.trim();
@@ -407,48 +401,9 @@ public class ThreeHours {
      * 没填 Key 返回空串（上层跳过）。
      */
     private String aiGenerate(String prompt, double temperature, double topP) {
-        if (aiApiKey.isEmpty() || aiBaseUrl.isEmpty()) {
-            return "";
-        }
-        try {
-            String url = aiBaseUrl;
-            while (url.endsWith("/")) {
-                url = url.substring(0, url.length() - 1);
-            }
-            if (!url.contains("chat/completions")) {
-                url = url + "/chat/completions";
-            }
-            JSONObject body = obj("model", aiModel.isEmpty() ? "openrouter/free" : aiModel,
-                    "messages", new JSONArray().put(obj("role", "user", "content", prompt)),
-                    "temperature", temperature, "top_p", topP);
-            Map<String, String> h = new LinkedHashMap<>();
-            h.put("Content-Type", "application/json");
-            h.put("Authorization", "Bearer " + aiApiKey);
-            Resp resp = exchange("POST", url, body.toString(), h);
-            if (resp.body == null || resp.body.isEmpty()) {
-                logError("AI生成内容失败: 返回为空");
-                return "";
-            }
-            JSONObject jo = new JSONObject(resp.body);
-            String content = "";
-            JSONArray choices = jo.optJSONArray("choices");
-            if (choices != null && choices.length() > 0) {
-                JSONObject message = choices.optJSONObject(0) == null ? null
-                        : choices.optJSONObject(0).optJSONObject("message");
-                content = message == null ? "" : message.optString("content", "");
-            }
-            if (content.isEmpty()) {
-                content = jo.optString("content", "");
-            }
-            if (!content.trim().isEmpty()) {
-                return content.trim();
-            }
-            logError("AI生成内容失败: 正文为空");
-            return "";
-        } catch (Throwable t) {
-            logError("AI生成内容失败: " + t);
-            return "";
-        }
+        // 文本生成统一走 AI答配置（不进题库）；AI 不通返回空串，上层跳过评论/回复其余照跑
+        String r = io.github.aw1y2z.sesame.model.normal.answerAI.AnswerAI.generateText(prompt, temperature, topP);
+        return r == null ? "" : r.trim();
     }
 
     private static int remaining(JSONObject task) {
@@ -882,7 +837,7 @@ public class ThreeHours {
             String sidTokenCopy = sid;
             Map<String, String> cookiesCopy = new LinkedHashMap<>(cookies);
             TIMER.schedule(() -> {
-                ThreeHours later = new ThreeHours(aiBaseUrl, aiModel, aiApiKey, ttsUrl);
+                ThreeHours later = new ThreeHours(ttsUrl);
                 later.csrf = csrfCopy;
                 later.sid = sidTokenCopy;
                 later.cookies.putAll(cookiesCopy);

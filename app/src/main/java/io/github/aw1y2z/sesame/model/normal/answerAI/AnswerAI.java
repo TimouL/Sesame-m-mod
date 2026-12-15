@@ -57,13 +57,19 @@ public class AnswerAI extends Model {
         return modelFields;
     }
 
+    /** 无条件初始化：三小时公益文本生成统一走这里，不能因 AI答分组未启用而静默失效。 */
+    @Override
+    public void prepare() {
+        bankEnabled = Boolean.TRUE.equals(enableAnswerBank.getValue());
+        customAI = new CustomAI(customAIUrl.getValue(), customAIModel.getValue(), customAIKey.getValue(), customAIMaxTokens.getValue());
+        if (!customAI.isConfigured()) customAI = null;
+    }
+
     @Override
     public void boot(ClassLoader classLoader) {
         enable = getEnableField().getValue();
-        bankEnabled = Boolean.TRUE.equals(enableAnswerBank.getValue());
-        customAI = new CustomAI(customAIUrl.getValue(), customAIModel.getValue(), customAIKey.getValue(), customAIMaxTokens.getValue());
-        if (!customAI.isConfigured()) {
-            customAI = null;
+        prepare();
+        if (customAI == null) {
             Log.record("AI🧠接口地址/模型名/令牌未填齐，答题不会调用AI，将使用题库或选择性随机");
         }
     }
@@ -163,9 +169,11 @@ public class AnswerAI extends Model {
     }
 
     /** 三小时公益等文本生成统一走 AI答配置（不进题库） */
-    public static String generateText(String prompt) {
-        if (!Boolean.TRUE.equals(enable) || customAI == null) return null;
-        return customAI.generateText(prompt);
+    public static String generateText(String prompt) { return generateText(prompt, null, null); }
+
+    public static String generateText(String prompt, Double temperature, Double topP) {
+        if (customAI == null) return null;
+        return customAI.generateText(prompt, temperature, topP);
     }
 
 }

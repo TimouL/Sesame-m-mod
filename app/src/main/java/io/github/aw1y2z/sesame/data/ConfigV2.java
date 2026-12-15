@@ -193,6 +193,39 @@ public class ConfigV2 {
         return !valueBaseline.isEmpty() && !collectChangedFields().isEmpty();
     }
 
+    /**
+     * 三小时旧 AI 配置迁移一次：AI答未配 Key 且三小时有 Key 时搬 url/model/key，
+     * 清空旧三项防迁回；基线捕获后改动进差集并立即落盘。日志不打 Key 值。
+     */
+    private static void migrateThreeHoursAiConfig(String userId) {
+        try {
+            ModelFields ai = INSTANCE.getModelFields("AnswerAI");
+            ModelFields magic = INSTANCE.getModelFields("MagicBox");
+            if (ai == null || magic == null) return;
+            java.util.function.Function<String, String> get = code -> {
+                ModelField<?> f = magic.get(code);
+                Object v = f == null ? null : f.getValue();
+                return v == null ? "" : v.toString().trim();
+            };
+            ModelField<?> keyField = ai.get("customAIKey");
+            String currentKey = keyField == null || keyField.getValue() == null ? "" : keyField.getValue().toString().trim();
+            String oldKey = get.apply("threeHoursAiApiKey");
+            if (!currentKey.isEmpty() || oldKey.isEmpty()) return;
+            String url = get.apply("threeHoursAiBaseUrl");
+            String model = get.apply("threeHoursAiModel");
+            if (ai.get("customAIUrl") != null) ai.get("customAIUrl").setObjectValue(url.isEmpty() ? "https://openrouter.ai/api/v1" : url);
+            if (ai.get("customAIModel") != null) ai.get("customAIModel").setObjectValue(model.isEmpty() ? "openrouter/free" : model);
+            keyField.setObjectValue(oldKey);
+            for (String code : new String[]{"threeHoursAiBaseUrl", "threeHoursAiModel", "threeHoursAiApiKey"}) {
+                if (magic.get(code) != null) magic.get(code).setObjectValue("");
+            }
+            Log.record("三小时AI旧配置已迁移到AI答统一配置（只迁一次）");
+            save(userId, true);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
     public static synchronized Boolean save(String userId, Boolean force) {
         // 本进程没有任何字段级改动时直接返回：写盘只会把磁盘上本进程不认识的键整份覆盖丢失
         if (!valueBaseline.isEmpty() && collectChangedFields().isEmpty()) {
@@ -293,6 +326,7 @@ public class ConfigV2 {
         clampAllFields();
         INSTANCE.setInit(true);
         captureBaseline();
+        migrateThreeHoursAiConfig(userId);
         // 记下本次同步到的文本，供 save() 判断磁盘是否被别的进程改过
         lastSyncedText = configV2File != null && configV2File.exists() ? FileUtil.readFromFile(configV2File) : null;
         return INSTANCE;
