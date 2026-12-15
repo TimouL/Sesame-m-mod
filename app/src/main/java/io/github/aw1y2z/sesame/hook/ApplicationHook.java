@@ -289,6 +289,9 @@ public class ApplicationHook extends XposedModule {
 
     private static volatile boolean broadcastReceiverRegistered = false;
 
+    /** 接收器实际注册所用的 Context：注销必须用同一个，换 Context 注销会抛并留双份 */
+    private static Context broadcastReceiverContext = null;
+
     /** 主进程"模块初始化开始"标记是否已打印（供日志查看器按轮分组，每个主进程加载周期只打一次） */
     private static volatile boolean initStartLogged = false;
 
@@ -411,6 +414,19 @@ public class ApplicationHook extends XposedModule {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                     context = (Context) param.args[0];
+                    // attach 即注册广播接收器 + 起心跳：不等 RuntimePowerService 创建，
+                    // 否则服务没起来时唤醒/受控广播没人接、心跳也不发，守护会误判已死。
+                    // 注册幂等，Service.onCreate 再调不会重复注册。
+                    try {
+                        if (mainHandler == null) {
+                            mainHandler = new Handler(Looper.getMainLooper());
+                        }
+                        ApplicationHook.this.registerBroadcastReceiver(
+                                (Context) param.thisObject);
+                        startAliveHeartbeat();
+                    } catch (Throwable t) {
+                        Log.err(TAG, "attach 注册接收器/心跳失败:", t);
+                    }
                     alipayVersion = new AlipayVersion(context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName);
                     try {
                         AlipayMiniMarkHelper.init(classLoader);
@@ -2489,15 +2505,12 @@ public class ApplicationHook extends XposedModule {
     }
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
-    private void registerBroadcastReceiver(Context context) {
+    private synchronized void registerBroadcastReceiver(Context context) {
         try {
+            // 幂等：attach 已注册过就不再注册第二份（双份会让同一广播处理两次）；
+            // 也不换 Context 注销重注册——注销必须用注册时的那个 Context。
             if (broadcastReceiverRegistered && broadcastReceiver != null) {
-                try {
-                    context.unregisterReceiver(broadcastReceiver);
-                    broadcastReceiverRegistered = false;
-                } catch (Throwable t) {
-                    Log.err(TAG, "hook unregisterBroadcastReceiver err:", t);
-                }
+                return;
             }
 
             // 只留四条：配对（无令牌可用，回包定向）、闹钟（nonce 校验）、受控通道（令牌 + 定向）、
@@ -2517,6 +2530,7 @@ public class ApplicationHook extends XposedModule {
                 context.registerReceiver(broadcastReceiver, intentFilter);
             }
             broadcastReceiverRegistered = true;
+            broadcastReceiverContext = context;
         } catch (Throwable th) {
             Log.err(TAG, "hook registerBroadcastReceiver err:", th);
         }
