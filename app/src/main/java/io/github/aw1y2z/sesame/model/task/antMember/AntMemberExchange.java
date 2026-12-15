@@ -1343,7 +1343,14 @@ public class AntMemberExchange {
                     || MemberBenefitIdMap.getStrategyType(benefitId).isEmpty()) {
                 if (refreshBenefitDetail(benefitId) == ExchangeKind.DELISTED) {
                     WishPool.setState(benefitId, "疑似下架，保留");
-                    Log.memberExchange("会员积分[" + name + "]疑似下架，保留在许愿池");
+                    String sameName = "";
+                    for (String otherId : MemberBenefitIdMap.getMap().keySet()) {
+                        if (!otherId.equals(benefitId) && name.equals(MemberBenefitIdMap.getRealName(otherId))) {
+                            sameName = otherId; break;
+                        }
+                    }
+                    Log.memberExchange("会员积分[" + name + "]疑似下架，保留在许愿池"
+                            + (sameName.isEmpty() ? "" : "，发现同名新品，是否替换请在许愿池确认"));
                     Log.taskPending("会员兑换[" + name + "]", "疑似下架，保留");
                     return ExchangeResult.of(ExchangeKind.DELISTED, benefitId, name, 0, "疑似下架");
                 }
