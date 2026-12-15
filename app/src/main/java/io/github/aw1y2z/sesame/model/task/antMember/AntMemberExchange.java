@@ -910,13 +910,29 @@ public class AntMemberExchange {
 
             point = parsePositive(MemberBenefitIdMap.getPoint(benefitId));
             String yuan = MemberBenefitIdMap.getYuan(benefitId);
+            // 积分不足无条件拦截（含余额为 0）：不发兑换、不拉收银台；
+            // 价格未知（point<=0）/余额未知一律待处理，绝不按 0 分硬兑或拉收银台
+            if (pointBalance < 0) {
+                Log.memberExchange("会员积分[" + name + "]待处理：积分余额未知");
+                Log.taskPending("会员兑换[" + name + "]", "积分余额未知");
+                WishPool.setState(benefitId, "待处理：积分余额未知");
+                return ExchangeResult.of(ExchangeKind.PRICE_UNKNOWN, benefitId, name, point, "积分余额未知");
+            }
+            if (point <= 0) {
+                Log.memberExchange("会员积分[" + name + "]待处理：价格未知");
+                Log.taskPending("会员兑换[" + name + "]", "价格未知");
+                WishPool.setState(benefitId, "待处理：价格未知");
+                return ExchangeResult.of(ExchangeKind.PRICE_UNKNOWN, benefitId, name, point, "价格未知");
+            }
+            if (point > pointBalance) {
+                Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分");
+                Log.taskPending("会员兑换[" + name + "]", "积分不足，差" + (point - pointBalance) + "分");
+                WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
+                return ExchangeResult.of(ExchangeKind.INSUFFICIENT, benefitId, name, point, "积分不足，差" + (point - pointBalance) + "分");
+            }
             if ("POINT_CASH_PAY".equalsIgnoreCase(strategyType) || isPositiveAmount(yuan)) {
                 // 混合支付：需现金（yuan>0）或 POINT_CASH_PAY 策略，走官方 LinkMall 收银台调起
                 return startMixedPayment(name, benefitId, itemId, point, pointBalance);
-            }
-            if (point > 0 && pointBalance > 0 && point > pointBalance) {
-                Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分"); Log.taskPending("会员兑换[" + name + "]", "积分不足，差" + (point - pointBalance) + "分"); WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
-                return ExchangeResult.of(ExchangeKind.INSUFFICIENT, benefitId, name, point, "积分不足，差" + (point - pointBalance) + "分");
             }
 
             // 拥堵/繁忙有限重试（最多 3 次尝试，间隔递增）；其它分类一次定性不重试，
@@ -1032,8 +1048,17 @@ public class AntMemberExchange {
         try {
             String yuan = MemberBenefitIdMap.getYuan(benefitId);
             Log.record("会员积分[" + name + "]为混合支付实物商品(需" + point + "积分 + " + yuan + "元)，通过官方LinkMall通道发起下单");
-            if (point > 0 && pointBalance > 0 && point > pointBalance) {
-                Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分"); Log.taskPending("会员兑换[" + name + "]", "积分不足，差" + (point - pointBalance) + "分"); WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
+            if (pointBalance < 0 || point <= 0) {
+                String why = pointBalance < 0 ? "积分余额未知" : "价格未知";
+                Log.memberExchange("会员积分[" + name + "]待处理：" + why);
+                Log.taskPending("会员兑换[" + name + "]", why);
+                WishPool.setState(benefitId, "待处理：" + why);
+                return ExchangeResult.of(ExchangeKind.PRICE_UNKNOWN, benefitId, name, point, why);
+            }
+            if (point > pointBalance) {
+                Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分");
+                Log.taskPending("会员兑换[" + name + "]", "积分不足，差" + (point - pointBalance) + "分");
+                WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
                 return ExchangeResult.of(ExchangeKind.INSUFFICIENT, benefitId, name, point, "积分不足，差" + (point - pointBalance) + "分");
             }
 
@@ -1307,7 +1332,16 @@ public class AntMemberExchange {
                     WishPool.setState(benefitId, "等开抢 " + new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA).format(new java.util.Date(grab)));
                     continue;
                 }
+                if (point <= 0) {
+                    // 价格未知待处理：不发兑换；严格顺序下同样挡后面（价不明不许先花后面的）
+                    WishPool.setState(benefitId, "待处理：价格未知");
+                    Log.memberExchange("会员积分[" + name + "]待处理：价格未知");
+                    Log.taskPending("会员兑换[" + name + "]", "价格未知");
+                    if (WishPool.strictOrder()) break;
+                    continue;
+                }
                 if (point > pointBalance) {
+                    // 余额为 0 也在这里拦住，不进单品兑换
                     WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
                     Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分"); Log.taskPending("会员兑换[" + name + "]", "积分不足，差" + (point - pointBalance) + "分");
                     if (WishPool.strictOrder()) break;
