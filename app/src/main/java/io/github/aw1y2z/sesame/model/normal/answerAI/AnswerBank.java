@@ -235,6 +235,52 @@ sb.append(e.optString("question", "")).append('|').append(correct).append('\n');
 return sb.toString();
 }
 
+/** 维护界面列表：[题目, 答案]，只列有正确答案的条目 */
+public static synchronized java.util.List<String[]> entries() {
+java.util.List<String[]> out = new ArrayList<>();
+try {
+JSONObject root = load();
+java.util.Iterator<String> it = root.keys();
+while (it.hasNext()) {
+JSONObject e = root.optJSONObject(it.next());
+if (e == null) continue;
+String q = e.optString("question", "");
+String a = e.optString("correct", "");
+if (!q.isEmpty() && !a.isEmpty()) out.add(new String[]{q, a});
+}
+} catch (Throwable ignored) {}
+return out;
+}
+
+public static synchronized void upsert(String question, String answer, String source) {
+importTxt(question + "|" + answer, source);
+// 已有种子条目时 importTxt 不覆盖，手动维护须能改：直接改同题种子/精确条目
+try {
+JSONObject root = load();
+java.util.Iterator<String> it = root.keys();
+while (it.hasNext()) {
+JSONObject e = root.optJSONObject(it.next());
+if (e != null && question.equals(e.optString("question", ""))) e.put("correct", answer);
+}
+save();
+} catch (Throwable ignored) {}
+}
+
+public static synchronized void removeByQuestion(String question) {
+try {
+JSONObject root = load();
+java.util.List<String> keys = new ArrayList<>();
+java.util.Iterator<String> it = root.keys();
+while (it.hasNext()) {
+String k = it.next();
+JSONObject e = root.optJSONObject(k);
+if (e != null && question.equals(e.optString("question", ""))) keys.add(k);
+}
+for (String k : keys) root.remove(k);
+save();
+} catch (Throwable ignored) {}
+}
+
 public static synchronized int size() {
 return load().length();
 }

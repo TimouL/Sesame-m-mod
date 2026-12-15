@@ -1255,6 +1255,13 @@ private fun GroupFieldRow(
                         }
                     }
                 }
+                if (field.code == "customAIUrl") {
+                    AiCustomCard()
+                } else if (field.code in setOf("customAIModel", "customAIKey", "customAIMaxTokens")) {
+                    // 已并入自定义AI卡，不重复渲染
+                } else if (field.code == "enableAnswerBank") {
+                    AnswerBankCard()
+                } else
                 // 只写内存，落盘统一在 saveAndFinish() / onBackPressed() 完成
                 FieldItem(
                     field = field,
