@@ -861,7 +861,7 @@ public class AntMemberExchange {
                 if (name == null || name.isEmpty()) {
                     name = benefitId;
                 }
-                ExchangeResult r = exchangeSingleTarget(name, pointBalance, executeInterval);
+                ExchangeResult r = exchangeByBenefitId(benefitId, name, pointBalance, executeInterval, true);
                 pointBalance = r.applyToBalance(pointBalance);
                 if (r.kind == ExchangeKind.RISK) {
                     Log.memberExchange("会员兑换遇风控，停全池，今日不再自动试");
@@ -877,73 +877,50 @@ public class AntMemberExchange {
     }
 
     /**
-     * 兑换自定义商品（按名称，逗号/分号分隔）。
-     */
-    public static void exchangeCustom(String customStr, int executeInterval) {
-        try {
-            if (customStr == null || customStr.trim().isEmpty()) {
-                return;
-            }
-            int pointBalance = queryPointBalance();
-            if (pointBalance < 0) {
-                return;
-            }
-            String[] names = customStr.split("[,，;；]");
-            beginExchangeRound();
-            try {
-            for (String n : names) {
-                String name = n.trim();
-                if (name.isEmpty()) {
-                    continue;
-                }
-                ExchangeResult r = exchangeSingleTarget(name, pointBalance, executeInterval);
-                pointBalance = r.applyToBalance(pointBalance);
-                if (r.kind == ExchangeKind.RISK) {
-                    Log.memberExchange("会员兑换遇风控，停全池，今日不再自动试");
-                    break;
-                }
-            }
-            } finally {
-                endExchangeRound();
-            }
-        } catch (Throwable t) {
-            Log.err(TAG, "exchangeCustom err:", t);
-        }
-    }
-
-    /**
      * 单品兑换。返回分类结果：成功消耗为正、混合待付预留为负、未兑换为 0，
      * 失败按 {@link ExchangeKind} 分类（风控停全池/达上限今日完成/无库存跳过/
      * 下架保留/拥堵有限重试），调用方据 kind 决定停池还是继续。
      */
+    /**
+     * 按名称兑换（仅精确名，绝不模糊匹配）：名称对不上就跳过，
+     * 不许拿名字相近的另一件商品顶替。许愿池/已选/秒杀一律走 benefitId 版。
+     */
     public static ExchangeResult exchangeSingleTarget(String name, int pointBalance, int executeInterval) {
-        return exchangeSingleTarget(name, pointBalance, executeInterval, true);
+        String benefitId = MemberBenefitIdMap.getBenefitId(name);
+        if (benefitId == null) {
+            Log.i(TAG, "未找到权益[" + name + "]，尝试搜索补全（只认精确名）");
+            parseAndAddBenefit(AntMemberRpcCall.searchMemberBenefit(name, 1, 20));
+            benefitId = MemberBenefitIdMap.getBenefitId(name);
+        }
+        if (benefitId == null) {
+            Log.i(TAG, "[" + name + "] 搜索后仍未收录，跳过");
+            return ExchangeResult.of(ExchangeKind.OTHER, "", name, 0, "未收录");
+        }
+        return exchangeByBenefitId(benefitId, name, pointBalance, executeInterval, true);
     }
 
     /**
+     * 按 benefitId 单品兑换：池内名称只作展示，兑哪件只认 benefitId，
+     * 同名/近名商品不会串兑。
+     *
      * @param refreshDetail 兑换前刷一遍本件详情拿现价（涨价比较/下架判定用）；
      *                      秒杀到点传 false，预热阶段已刷过，到点不耽误抢
      */
-    public static ExchangeResult exchangeSingleTarget(String name, int pointBalance,
-                                                      int executeInterval, boolean refreshDetail) {
-        String benefitId = null;
+    public static ExchangeResult exchangeByBenefitId(String benefitId, String displayName,
+                                                     int pointBalance, int executeInterval,
+                                                     boolean refreshDetail) {
         int point = 0;
+        String name = displayName;
         try {
-            benefitId = MemberBenefitIdMap.getBenefitId(name);
-            if (benefitId == null) {
-                benefitId = MemberBenefitIdMap.searchBenefitByKeyword(name);
+            if (benefitId == null || benefitId.isEmpty()) {
+                return ExchangeResult.of(ExchangeKind.OTHER, "", name, 0, "benefitId为空");
             }
-            if (benefitId == null) {
-                Log.i(TAG, "未找到权益[" + name + "]，尝试搜索补全");
-                parseAndAddBenefit(AntMemberRpcCall.searchMemberBenefit(name, 1, 20));
-                benefitId = MemberBenefitIdMap.getBenefitId(name);
-                if (benefitId == null) {
-                    benefitId = MemberBenefitIdMap.searchBenefitByKeyword(name);
-                }
+            String realName = MemberBenefitIdMap.getRealName(benefitId);
+            if (realName != null && !realName.isEmpty()) {
+                name = realName;
             }
-            if (benefitId == null) {
-                Log.i(TAG, "[" + name + "] 搜索后仍未收录，跳过");
-                return ExchangeResult.of(ExchangeKind.OTHER, "", name, 0, "未收录");
+            if (name == null || name.isEmpty()) {
+                name = benefitId;
             }
 
             // 兑换前刷本件详情拿现价；接口正常返回却查不到本件 = 疑似下架，保留提示不移除。
@@ -1108,7 +1085,7 @@ public class AntMemberExchange {
         } catch (Throwable t) {
             Log.err(TAG, "exchangeSingleTarget err:", t);
         }
-        return ExchangeResult.of(ExchangeKind.OTHER, benefitId == null ? "" : benefitId, name, point, "异常");
+        return ExchangeResult.of(ExchangeKind.OTHER, benefitId, name, point, "异常");
     }
 
     /**
@@ -1387,37 +1364,7 @@ public class AntMemberExchange {
                 return;
             }
             int done = 0;
-            // 额外兑换名单：秒杀到点优先抢用户勾选的权益（按名称）
-            AntMember member = Model.getModel(AntMember.class);
-            if (member != null) {
-                String custom = member.getMemberPointExchangeCustom().getValue();
-                if (custom != null && !custom.trim().isEmpty()) {
-                    String[] names = custom.split("[,，;；]");
-                    for (String n : names) {
-                        String name = n.trim();
-                        if (name.isEmpty()) {
-                            continue;
-                        }
-                        String benefitId = MemberBenefitIdMap.getBenefitId(name);
-                        if (benefitId == null) {
-                            benefitId = MemberBenefitIdMap.searchBenefitByKeyword(name);
-                        }
-                        if (benefitId != null && !Status.canMemberPointExchangeBenefitToday(benefitId)) {
-                            continue;
-                        }
-                        ExchangeResult r = exchangeSingleTarget(name, pointBalance, 300);
-                        pointBalance = r.applyToBalance(pointBalance);
-                        if (r.kind == ExchangeKind.SUCCESS) {
-                            done++;
-                        }
-                        if (r.kind == ExchangeKind.RISK) {
-                            Log.memberExchange("会员秒杀遇风控，停全池，今日不再自动试");
-                            Log.other("会员积分秒杀[" + hour + "点]风控停池，成功" + done + "个");
-                            return;
-                        }
-                    }
-                }
-            }
+            // 额外兑换已丢弃（定稿）：秒杀只抢许愿池/权益库里到点的商品，按 benefitId 兑
             for (String benefitId : MemberBenefitIdMap.getMap().keySet()) {
                 String grabHour = MemberBenefitIdMap.getGrabHour(benefitId);
                 if (grabHour.isEmpty() || "-1".equals(grabHour)) {
@@ -1433,7 +1380,7 @@ public class AntMemberExchange {
                 if (name == null || name.isEmpty()) {
                     name = benefitId;
                 }
-                ExchangeResult r = exchangeSingleTarget(name, pointBalance, 300);
+                ExchangeResult r = exchangeByBenefitId(benefitId, name, pointBalance, 300, false);
                 pointBalance = r.applyToBalance(pointBalance);
                 if (r.kind == ExchangeKind.SUCCESS) {
                     done++;
@@ -1507,7 +1454,7 @@ public class AntMemberExchange {
                     if (WishPool.strictOrder()) break;
                     continue;
                 }
-                ExchangeResult r = exchangeSingleTarget(name, pointBalance, executeInterval);
+                ExchangeResult r = exchangeByBenefitId(benefitId, name, pointBalance, executeInterval, true);
                 if (r.kind == ExchangeKind.RISK) {
                     // 风控停全池：后面一件都不碰，今日不再自动试
                     Log.memberExchange("许愿池遇风控停全池，今日不再自动试");
