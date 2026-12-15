@@ -342,6 +342,10 @@ public final class WishPool {
             JSONObject e = findItem(benefitId);
             if (e == null) return;
             e.put("pendingSince", System.currentTimeMillis());
+            e.remove("pendingOrderId");
+            e.remove("pendingLmOrderId");
+            e.remove("pendingPayStatus");
+            e.remove("pendingOrderAt");
             e.put("pendingPoint", point);
             e.put("pendingYuan", yuan == null ? "" : yuan);
             e.put("state", "待付现");
@@ -357,6 +361,46 @@ public final class WishPool {
             e.remove("pendingSince");
             e.remove("pendingPoint");
             e.remove("pendingYuan");
+            e.remove("pendingOrderId");
+            e.remove("pendingLmOrderId");
+            e.remove("pendingPayStatus");
+            e.remove("pendingOrderAt");
+            save();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 已绑定服务端订单号（outBizNo）；未建单/未对账返回空 */
+    public static synchronized String pendingOrderId(String benefitId) {
+        JSONObject e = findItem(benefitId);
+        return e == null ? "" : e.optString("pendingOrderId", "");
+    }
+
+    public static synchronized String pendingLmOrderId(String benefitId) {
+        JSONObject e = findItem(benefitId);
+        return e == null ? "" : e.optString("pendingLmOrderId", "");
+    }
+
+    public static synchronized String pendingPayStatus(String benefitId) {
+        JSONObject e = findItem(benefitId);
+        return e == null ? "" : e.optString("pendingPayStatus", "");
+    }
+
+    /** 订单列表对账后绑定订单节点：后续只认订单号+payStatus，不按日期猜待付。 */
+    public static synchronized void bindPendingOrder(String benefitId, String outBizNo,
+                                                     String lmOrderId, String payStatus,
+                                                     long orderAt, int point) {
+        try {
+            JSONObject e = findItem(benefitId);
+            if (e == null) return;
+            if (e.optLong("pendingSince", 0L) == 0L) {
+                e.put("pendingSince", orderAt > 0 ? orderAt : System.currentTimeMillis());
+            }
+            if (outBizNo != null && !outBizNo.isEmpty()) e.put("pendingOrderId", outBizNo);
+            if (lmOrderId != null && !lmOrderId.isEmpty()) e.put("pendingLmOrderId", lmOrderId);
+            e.put("pendingPayStatus", payStatus == null ? "" : payStatus);
+            if (orderAt > 0) e.put("pendingOrderAt", orderAt);
+            if (point > 0) e.put("pendingPoint", point);
             save();
         } catch (Throwable ignored) {
         }

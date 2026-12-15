@@ -547,6 +547,7 @@ public class AntMemberExchange {
         MemberBenefitPreviewState.markRunning(userId);
         try {
             MemberBenefitIdMap.load(userId);
+            reconcilePendingOrders(true);
             int pointBalance = queryPointBalance();
             JSONObject items = new JSONObject();
             for (String benefitId : benefitIds) {
@@ -631,7 +632,7 @@ public class AntMemberExchange {
         if (obj == null) {
             return -1;
         }
-        String[] stockKeys = {"stock", "stockNum", "stockCount", "inventory", "remainStock",
+        String[] stockKeys = {"reserve", "stock", "stockNum", "stockCount", "inventory", "remainStock",
                 "remainingStock", "availableStock", "leftStock", "remainNum", "leftNum"};
         for (String key : stockKeys) {
             if (obj.has(key)) {
@@ -672,6 +673,400 @@ public class AntMemberExchange {
             Log.err(TAG, "queryPointBalance err:", t);
             return -1;
         }
+    }
+
+
+    /* ==================== 兑换订单节点（2026-12-15 实包闭环） ==================== */
+
+    /** 订单列表一行：混合待付只认 benefitId + outBizNo/lmOrderId + payStatus。 */
+    private static final class OrderNode {
+        String benefitId = "";
+        String benefitName = "";
+        String bizType = "";
+        String payStatus = "";
+        String status = "";
+        String outBizNo = "";
+        String lmOrderId = "";
+        int point;
+        boolean needCash;
+        long orderAt;
+    }
+
+    private static final Object ORDER_LOCK = new Object();
+    private static List<OrderNode> cachedOrders;
+    private static long cachedOrdersAt;
+    private static String cachedOrdersUid;
+    /** 拉收银台后订单最长等待建单窗口：官方付款超时 15 分钟，留 5 分钟余量。 */
+    private static final long PENDING_ORDER_WINDOW_MS = 20L * 60L * 1000L;
+
+    private static String maskOrderId(String id) {
+        if (id == null || id.length() <= 4) return id == null ? "" : id;
+        return "***" + id.substring(id.length() - 4);
+    }
+
+    private static long parseOrderTime(JSONObject o) {
+        String[] keys = {"gmtBizDt", "gmtCreate", "createTime", "orderTime", "gmtModified"};
+        for (String key : keys) {
+            Object v = o.opt(key);
+            if (v instanceof Number) {
+                long n = ((Number) v).longValue();
+                if (n > 0) return n < 100000000000L ? n * 1000L : n;
+            } else if (v != null) {
+                String s = String.valueOf(v).trim();
+                if (s.matches("\\d{10,13}")) {
+                    long n = Long.parseLong(s);
+                    return n < 100000000000L ? n * 1000L : n;
+                }
+                String[] patterns = {"yyyy-MM-dd HH:mm:ss", "yyyy/MM/dd HH:mm:ss",
+                        "yyyy-MM-dd HH:mm", "yyyy/MM/dd HH:mm"};
+                for (String pattern : patterns) {
+                    try {
+                        return new java.text.SimpleDateFormat(pattern, java.util.Locale.CHINA)
+                                .parse(s).getTime();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        return 0L;
+    }
+
+    private static void collectOrderNodes(Object node, List<OrderNode> out) {
+        if (node instanceof JSONObject) {
+            JSONObject o = (JSONObject) node;
+            JSONArray list = o.optJSONArray("orderList");
+            if (list != null) {
+                for (int i = 0; i < list.length(); i++) {
+                    JSONObject item = list.optJSONObject(i);
+                    if (item == null) continue;
+                    OrderNode n = new OrderNode();
+                    n.benefitId = item.optString("benefitId", "");
+                    n.benefitName = item.optString("benefitName", "");
+                    n.bizType = item.optString("bizType", "");
+                    n.payStatus = item.optString("payStatus", "");
+                    n.status = item.optString("status", "");
+                    n.outBizNo = item.optString("outBizNo", "");
+                    n.lmOrderId = item.optString("lmOrderId", "");
+                    JSONObject ext = item.optJSONObject("extInfo");
+                    if (n.outBizNo.isEmpty() && ext != null) {
+                        n.outBizNo = ext.optString("aliyunOutBizNo", ext.optString("outBizNo", ""));
+                    }
+                    if (n.lmOrderId.isEmpty() && ext != null) {
+                        n.lmOrderId = ext.optString("aliyunLmOrderId", ext.optString("lmOrderId", ""));
+                    }
+                    n.point = Math.abs(item.optInt("point", 0));
+                    n.needCash = item.optBoolean("needCash", false);
+                    n.orderAt = parseOrderTime(item);
+                    out.add(n);
+                }
+            }
+            Iterator<String> keys = o.keys();
+            while (keys.hasNext()) collectOrderNodes(o.opt(keys.next()), out);
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) collectOrderNodes(arr.opt(i), out);
+        }
+    }
+
+    /** 拉订单列表；失败返回 null（未知），绝不把查询失败当成没有待付订单。 */
+    private static List<OrderNode> fetchOrderNodes(boolean force) {
+        String uid = UserIdMap.getCurrentUid();
+        synchronized (ORDER_LOCK) {
+            long now = System.currentTimeMillis();
+            if (!force && cachedOrders != null && uid != null && uid.equals(cachedOrdersUid)
+                    && now - cachedOrdersAt < 20000L) {
+                return cachedOrders;
+            }
+            try {
+                String raw = AntMemberRpcCall.listItemOrder(50);
+                if (raw == null || raw.trim().isEmpty()) return null;
+                JSONObject root = new JSONObject(raw);
+                List<OrderNode> out = new ArrayList<>();
+                collectOrderNodes(root, out);
+                boolean ok = root.optBoolean("success", false)
+                        || "100".equals(root.optString("resultCode", ""))
+                        || "200".equals(root.optString("resultCode", ""))
+                        || "SUCCESS".equalsIgnoreCase(root.optString("resultCode", ""))
+                        || raw.contains("\"orderList\"");
+                if (!ok) {
+                    Log.i(TAG, "订单列表查询未成功，待付状态保持未知不重拉");
+                    return null;
+                }
+                cachedOrders = out;
+                cachedOrdersAt = now;
+                cachedOrdersUid = uid;
+                return out;
+            } catch (Throwable t) {
+                Log.err(TAG, "fetchOrderNodes err:", t);
+                return null;
+            }
+        }
+    }
+
+    private static OrderNode matchPendingOrder(List<OrderNode> orders, String benefitId,
+                                               long pendingSince) {
+        String storedOut = WishPool.pendingOrderId(benefitId);
+        String storedLm = WishPool.pendingLmOrderId(benefitId);
+        OrderNode best = null;
+        for (OrderNode n : orders) {
+            boolean idMatch = (!storedOut.isEmpty() && storedOut.equals(n.outBizNo))
+                    || (!storedLm.isEmpty() && storedLm.equals(n.lmOrderId));
+            if (idMatch) return n;
+            if (!benefitId.equals(n.benefitId) || !n.needCash) continue;
+            // 未绑定订单号时，只认拉收银台时间附近新建的单，防拿历史单顶替
+            if (pendingSince > 0 && n.orderAt > 0
+                    && n.orderAt < pendingSince - 5L * 60L * 1000L) continue;
+            if (best == null || "WAIT_PAY".equals(n.payStatus)
+                    || n.orderAt > best.orderAt) {
+                best = n;
+            }
+        }
+        return best;
+    }
+
+    private static String findStringRecursive(Object node, String... keys) {
+        if (node instanceof JSONObject) {
+            JSONObject o = (JSONObject) node;
+            for (String key : keys) {
+                String v = o.optString(key, "");
+                if (!v.isEmpty()) return v;
+            }
+            Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                String v = findStringRecursive(o.opt(it.next()), keys);
+                if (!v.isEmpty()) return v;
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                String v = findStringRecursive(arr.opt(i), keys);
+                if (!v.isEmpty()) return v;
+            }
+        }
+        return "";
+    }
+
+    /** 单订单详情状态；查不到返回空（未知），不猜付款/关闭。 */
+    private static String queryOrderDetailStatus(String benefitId, String bizType, String outBizNo) {
+        if (outBizNo == null || outBizNo.isEmpty()) return "";
+        try {
+            String raw = AntMemberRpcCall.querySingleExchangeOrderDetail(benefitId, bizType, outBizNo);
+            if (raw == null || raw.trim().isEmpty()) return "";
+            JSONObject root = new JSONObject(raw);
+            String status = findStringRecursive(root, "orderStatus", "payStatus", "status");
+            Log.i(TAG, "兑换订单详情 benefitId=" + benefitId + " order=" + maskOrderId(outBizNo)
+                    + " status=" + status);
+            return status == null ? "" : status;
+        } catch (Throwable t) {
+            Log.err(TAG, "queryOrderDetailStatus err:", t);
+            return "";
+        }
+    }
+
+    private static final class PointRecordScan {
+        boolean known;
+        boolean refund;
+        boolean expenditure;
+    }
+
+    private static void collectPointRecords(Object node, String benefitId, String outBizNo,
+                                            int point, long since, PointRecordScan scan) {
+        if (node instanceof JSONObject) {
+            JSONObject o = (JSONObject) node;
+            if (o.has("point") && (o.has("outBizNo") || o.has("benefitId"))) {
+                int signed = 0;
+                try {
+                    signed = Integer.parseInt(o.optString("point", "0").trim());
+                } catch (Throwable ignored) {
+                }
+                String recOut = o.optString("outBizNo", "");
+                String recBenefit = o.optString("benefitId", "");
+                long at = parseOrderTime(o);
+                boolean timeOk = since <= 0 || at == 0 || at >= since - 10L * 60L * 1000L;
+                boolean exactOrder = !outBizNo.isEmpty() && outBizNo.equals(recOut);
+                boolean sameBenefit = benefitId.equals(recBenefit)
+                        && (point <= 0 || Math.abs(signed) == point);
+                if (timeOk && signed > 0 && (exactOrder || (outBizNo.isEmpty() && sameBenefit))) {
+                    scan.refund = true;
+                }
+                if (timeOk && signed < 0 && (exactOrder || sameBenefit)) {
+                    scan.expenditure = true;
+                }
+            }
+            Iterator<String> keys = o.keys();
+            while (keys.hasNext()) {
+                collectPointRecords(o.opt(keys.next()), benefitId, outBizNo, point, since, scan);
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                collectPointRecords(arr.opt(i), benefitId, outBizNo, point, since, scan);
+            }
+        }
+    }
+
+    private static PointRecordScan scanPointRecords(String benefitId, String outBizNo,
+                                                    int point, long since) {
+        PointRecordScan scan = new PointRecordScan();
+        try {
+            String raw = AntMemberRpcCall.queryPointRecordV2(50);
+            if (raw == null || raw.trim().isEmpty()) return scan;
+            JSONObject root = new JSONObject(raw);
+            scan.known = root.optBoolean("success", false)
+                    || "100".equals(root.optString("resultCode", ""))
+                    || "200".equals(root.optString("resultCode", ""))
+                    || raw.contains("\"details\"") || raw.contains("\"summaries\"");
+            if (scan.known) collectPointRecords(root, benefitId, outBizNo, point, since, scan);
+        } catch (Throwable t) {
+            Log.err(TAG, "scanPointRecords err:", t);
+        }
+        return scan;
+    }
+
+    private static void finishPaidPending(String benefitId, String name, OrderNode order) {
+        Status.memberPointExchangeBenefitToday(benefitId);
+        WishPool.clearPending(benefitId);
+        String mode = "once";
+        JSONArray items = WishPool.items();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject e = items.optJSONObject(i);
+            if (e != null && benefitId.equals(e.optString("benefitId"))) {
+                mode = e.optString("mode", "once");
+                break;
+            }
+        }
+        if ("once".equals(mode)) {
+            WishPool.remove(benefitId);
+        } else {
+            WishPool.setState(benefitId, "今日已完成（混合支付已付款）");
+        }
+        String text = "会员积分[" + name + "]混合支付已付款完成，订单"
+                + maskOrderId(order == null ? "" : order.outBizNo);
+        Log.memberExchange(text);
+        Log.taskResult("会员兑换[" + name + "]", true, "混合支付已付款");
+        NotificationUtil.notifyReward(text, "");
+    }
+
+    private static void finishClosedPending(String benefitId, String name, boolean refunded) {
+        WishPool.clearPending(benefitId);
+        String state = refunded ? "待付订单已关闭，积分已退回，可重试"
+                : "待付订单已关闭，可重试";
+        WishPool.setState(benefitId, state);
+        Log.memberExchange("会员积分[" + name + "]" + state);
+        Log.taskPending("会员兑换[" + name + "]", state);
+    }
+
+    /**
+     * 混合待付对账节点：每轮兑换前先拉订单列表。
+     * WAIT_PAY=等付款/超时不重拉；已付款=完成；退回流水=关闭可重试；
+     * 查询失败或状态含糊=保持待付，绝不隔天盲目重拉收银台。
+     */
+    static java.util.Set<String> reconcilePendingOrders(boolean force) {
+        java.util.Set<String> completed = new java.util.HashSet<>();
+        JSONArray items = WishPool.items();
+        boolean hasPending = false;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject e = items.optJSONObject(i);
+            if (e != null && e.optLong("pendingSince", 0L) > 0) hasPending = true;
+        }
+        if (!hasPending) return completed;
+        List<OrderNode> orders = fetchOrderNodes(force);
+        if (orders == null) return completed;
+        // 对账中可能移除已付款件，先快照池条目
+        List<JSONObject> snapshot = new ArrayList<>();
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject e = items.optJSONObject(i);
+            if (e != null && e.optLong("pendingSince", 0L) > 0) snapshot.add(e);
+        }
+        for (JSONObject e : snapshot) {
+            String benefitId = e.optString("benefitId");
+            String name = e.optString("name", benefitId);
+            long pendingSince = WishPool.pendingSince(benefitId);
+            if (pendingSince <= 0) continue;
+            int point = WishPool.pendingPoint(benefitId);
+            OrderNode order = matchPendingOrder(orders, benefitId, pendingSince);
+            if (order != null && "WAIT_PAY".equals(order.payStatus)) {
+                WishPool.bindPendingOrder(benefitId, order.outBizNo, order.lmOrderId,
+                        order.payStatus, order.orderAt, order.point);
+                WishPool.setState(benefitId, "待付款（订单" + maskOrderId(order.outBizNo)
+                        + "，等付款或超时，不重拉）");
+                Log.memberExchange("会员积分[" + name + "]待付款订单"
+                        + maskOrderId(order.outBizNo) + "，不重拉收银台");
+                continue;
+            }
+            String outBizNo = order != null && !order.outBizNo.isEmpty()
+                    ? order.outBizNo : WishPool.pendingOrderId(benefitId);
+            if (order != null) {
+                WishPool.bindPendingOrder(benefitId, order.outBizNo, order.lmOrderId,
+                        order.payStatus, order.orderAt, order.point);
+            }
+            PointRecordScan scan = scanPointRecords(benefitId, outBizNo,
+                    point > 0 ? point : (order == null ? 0 : order.point), pendingSince);
+            if (scan.refund) {
+                finishClosedPending(benefitId, name, true);
+                continue;
+            }
+            String detailStatus = queryOrderDetailStatus(benefitId,
+                    order == null ? "ALIYUN" : order.bizType, outBizNo);
+            String upper = detailStatus.toUpperCase(java.util.Locale.ROOT);
+            String payUpper = order == null ? "" : order.payStatus.toUpperCase(java.util.Locale.ROOT);
+            if ("SUCCESS".equals(upper) || "PAID".equals(upper) || "PAY_SUCCESS".equals(upper)
+                    || "PAID".equals(payUpper) || "PAY_SUCCESS".equals(payUpper)
+                    || "SUCCESS".equals(payUpper)) {
+                finishPaidPending(benefitId, name, order);
+                completed.add(benefitId);
+                continue;
+            }
+            if (upper.contains("CLOSE") || upper.contains("CANCEL") || upper.contains("FAIL")
+                    || upper.contains("EXPIRE") || upper.contains("TIMEOUT")
+                    || payUpper.contains("CLOSE") || payUpper.contains("CANCEL")
+                    || payUpper.contains("FAIL") || payUpper.contains("EXPIRE")) {
+                finishClosedPending(benefitId, name, false);
+                continue;
+            }
+            if (order != null && order.payStatus.isEmpty() && "S".equals(order.status)
+                    && scan.known && System.currentTimeMillis() - pendingSince > PENDING_ORDER_WINDOW_MS) {
+                // 历史已完成单同形态（payStatus 空、status=S），且无退回流水：按已付款完成
+                finishPaidPending(benefitId, name, order);
+                completed.add(benefitId);
+                continue;
+            }
+            if (order == null && outBizNo.isEmpty()
+                    && System.currentTimeMillis() - pendingSince > PENDING_ORDER_WINDOW_MS
+                    && scan.known && !scan.expenditure) {
+                // 超过建单/付款窗口仍无订单、无扣分流水：用户未确认下单，清意图可重试
+                finishClosedPending(benefitId, name, false);
+                continue;
+            }
+            WishPool.setState(benefitId, "待付状态确认中（订单"
+                    + maskOrderId(outBizNo) + "，不重拉）");
+            Log.memberExchange("会员积分[" + name + "]待付状态未确认，保留待付不重拉");
+        }
+        return completed;
+    }
+
+    /** 兑换前查同商品已有待付款单（手动下单也认），有则绑定节点不重复下单。 */
+    private static OrderNode findWaitPayOrder(String benefitId, boolean force) {
+        List<OrderNode> orders = fetchOrderNodes(force);
+        if (orders == null) return null;
+        OrderNode best = null;
+        for (OrderNode n : orders) {
+            if (benefitId.equals(n.benefitId) && n.needCash && "WAIT_PAY".equals(n.payStatus)) {
+                if (best == null || n.orderAt > best.orderAt) best = n;
+            }
+        }
+        return best;
+    }
+
+    private static ExchangeResult pendingResult(String benefitId, String name, int point,
+                                                String message) {
+        boolean orderBound = !WishPool.pendingOrderId(benefitId).isEmpty()
+                || !WishPool.pendingLmOrderId(benefitId).isEmpty();
+        int reserve = WishPool.pendingPoint(benefitId);
+        if (reserve <= 0) reserve = point;
+        // 已建单时积分已扣，余额已反映，不再预留重复扣；未建单意图才预留
+        return new ExchangeResult(ExchangeKind.MIXED_PENDING, orderBound ? 0 : -reserve,
+                benefitId, name, point, message);
     }
 
     /* ==================== 兑换结果与失败分类（2026-12-15 会员P0） ==================== */
@@ -841,6 +1236,7 @@ public class AntMemberExchange {
                 Log.i(TAG, "兑换列表为空，跳过");
                 return;
             }
+            java.util.Set<String> paidCompleted = reconcilePendingOrders(false);
             int pointBalance = queryPointBalance();
             if (pointBalance < 0) {
                 return;
@@ -854,7 +1250,7 @@ public class AntMemberExchange {
             beginExchangeRound();
             try {
             for (String benefitId : selectedIds) {
-                if (benefitId == null || benefitId.isEmpty()) {
+                if (benefitId == null || benefitId.isEmpty() || paidCompleted.contains(benefitId)) {
                     continue;
                 }
                 // 强制执行跳过当日已兑换记录（服务端限购仍由回包判定）；定时/普通执行照旧防重复
@@ -866,8 +1262,8 @@ public class AntMemberExchange {
                 if (name == null || name.isEmpty()) {
                     name = benefitId;
                 }
-                if (isSameDay(WishPool.pendingSince(benefitId))) {
-                    WishPool.setState(benefitId, "待付现（已拉收银台，不重拉）");
+                if (WishPool.pendingSince(benefitId) > 0) {
+                    WishPool.setState(benefitId, "待付款（订单状态未结束，不重拉）");
                     continue;
                 }
                 if (grabTime(benefitId) > System.currentTimeMillis()) {
@@ -981,22 +1377,28 @@ public class AntMemberExchange {
             }
             boolean mixed = "POINT_CASH_PAY".equalsIgnoreCase(strategyType) || isPositiveAmount(yuan);
             if (mixed) {
-                long pendingSince = WishPool.pendingSince(benefitId);
-                if (isSameDay(pendingSince)) {
-                    // 今天已拉过收银台待付：不重拉，积分按负数预留扣本轮可用
-                    String when = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
-                            .format(new java.util.Date(pendingSince));
-                    WishPool.setState(benefitId, "待付现（" + when + "已拉收银台，不重拉）");
-                    Log.memberExchange("会员积分[" + name + "]待付现（" + when + "已拉收银台），不重拉");
-                    Log.taskPending("会员兑换[" + name + "]", "待付现，不重拉");
-                    int reserve = WishPool.pendingPoint(benefitId);
-                    if (reserve <= 0) reserve = point;
-                    return new ExchangeResult(ExchangeKind.MIXED_PENDING, -reserve,
-                            benefitId, name, point, "待付现，不重拉");
+                // 订单列表为节点：先对账已有待付，WAIT_PAY/状态未确认一律不重拉，不按日期清
+                if (reconcilePendingOrders(false).contains(benefitId)) {
+                    return ExchangeResult.of(ExchangeKind.SUCCESS, benefitId, name, point,
+                            "混合支付已付款");
                 }
-                if (pendingSince > 0) {
-                    // 隔天仍待付视为昨日未付/已取消，清掉后今天可重新拉
-                    WishPool.clearPending(benefitId);
+                if (WishPool.pendingSince(benefitId) > 0) {
+                    String orderId = WishPool.pendingOrderId(benefitId);
+                    WishPool.setState(benefitId, "待付款（订单" + maskOrderId(orderId) + "，不重拉）");
+                    Log.memberExchange("会员积分[" + name + "]待付款订单" + maskOrderId(orderId) + "，不重拉");
+                    Log.taskPending("会员兑换[" + name + "]", "待付款，不重拉");
+                    return pendingResult(benefitId, name, point, "待付款，不重拉");
+                }
+                OrderNode waitPay = findWaitPayOrder(benefitId, false);
+                if (waitPay != null) {
+                    WishPool.markPending(benefitId, waitPay.point > 0 ? waitPay.point : point, yuan);
+                    WishPool.bindPendingOrder(benefitId, waitPay.outBizNo, waitPay.lmOrderId,
+                            waitPay.payStatus, waitPay.orderAt, waitPay.point);
+                    WishPool.setState(benefitId, "待付款（订单" + maskOrderId(waitPay.outBizNo) + "，不重拉）");
+                    Log.memberExchange("会员积分[" + name + "]已有待付款订单"
+                            + maskOrderId(waitPay.outBizNo) + "，不重复下单");
+                    Log.taskPending("会员兑换[" + name + "]", "已有待付款订单");
+                    return pendingResult(benefitId, name, point, "已有待付款订单");
                 }
             }
             checkPriceRise(benefitId, name, point, yuan);
@@ -1017,6 +1419,24 @@ public class AntMemberExchange {
                 attempts = attempt;
                 jo = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, strategyType));
                 if (MessageUtil.checkResultCode(TAG, jo)) {
+                    String orderId = findStringRecursive(jo, "outBizNo", "orderId", "bizOrderId", "tradeNo");
+                    if (!orderId.isEmpty()) {
+                        String detailStatus = queryOrderDetailStatus(benefitId, "PROMO", orderId);
+                        Log.memberExchange("会员积分[" + name + "]兑换订单" + maskOrderId(orderId)
+                                + "状态" + (detailStatus.isEmpty() ? "未知" : detailStatus));
+                    } else {
+                        List<OrderNode> orders = fetchOrderNodes(true);
+                        if (orders != null) {
+                            for (OrderNode n : orders) {
+                                if (benefitId.equals(n.benefitId)) {
+                                    Log.memberExchange("会员积分[" + name + "]兑换订单"
+                                            + maskOrderId(n.outBizNo) + "状态"
+                                            + (n.payStatus.isEmpty() ? n.status : n.payStatus));
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     Status.memberPointExchangeBenefitToday(benefitId);
                     Log.memberExchange("会员积分兑换[" + name + "]成功，花费" + point + "积分"
                             + (attempt > 1 ? "（第" + attempt + "次尝试）" : ""));
@@ -1117,6 +1537,19 @@ public class AntMemberExchange {
             JSONObject node = findBenefitNode(root, benefitId);
             if (node != null) {
                 parseAndAddBenefitObject(node);
+                String notSupport = findStringRecursive(root, "notSupportExchangeReason");
+                if ("HAVE_NOT_PAY_ORDER".equals(notSupport) && WishPool.contains(benefitId)) {
+                    String outBizNo = findStringRecursive(root, "aliyunOutBizNo", "outBizNo");
+                    String lmOrderId = findStringRecursive(root, "aliyunLmOrderId", "lmOrderId");
+                    if (WishPool.pendingSince(benefitId) <= 0) {
+                        WishPool.markPending(benefitId,
+                                parsePositive(MemberBenefitIdMap.getPoint(benefitId)),
+                                MemberBenefitIdMap.getYuan(benefitId));
+                    }
+                    WishPool.bindPendingOrder(benefitId, outBizNo, lmOrderId,
+                            "WAIT_PAY", 0L, parsePositive(MemberBenefitIdMap.getPoint(benefitId)));
+                    WishPool.setState(benefitId, "待付款（订单" + maskOrderId(outBizNo) + "，不重拉）");
+                }
                 return null;
             }
             if (root.optBoolean("success", false)
@@ -1206,6 +1639,16 @@ public class AntMemberExchange {
                 return ExchangeResult.of(ExchangeKind.MIXED_PENDING, benefitId, name, point, "本轮已拉一件收银台");
             }
             JSONObject jo = new JSONObject(AntMemberRpcCall.querySingleBenefitDetail(benefitId));
+            if ("HAVE_NOT_PAY_ORDER".equals(findStringRecursive(jo, "notSupportExchangeReason"))) {
+                String outBizNo = findStringRecursive(jo, "aliyunOutBizNo", "outBizNo");
+                String lmOrderId = findStringRecursive(jo, "aliyunLmOrderId", "lmOrderId");
+                WishPool.markPending(benefitId, point, yuan);
+                WishPool.bindPendingOrder(benefitId, outBizNo, lmOrderId, "WAIT_PAY", 0L, point);
+                WishPool.setState(benefitId, "待付款（订单" + maskOrderId(outBizNo) + "，不重拉）");
+                Log.memberExchange("会员积分[" + name + "]已有待付款订单" + maskOrderId(outBizNo) + "，不重复下单");
+                Log.taskPending("会员兑换[" + name + "]", "已有待付款订单");
+                return pendingResult(benefitId, name, point, "已有待付款订单");
+            }
             String skuId = pickSkuId(jo);
             if (skuId.isEmpty()) {
                 Log.i(TAG, "[" + name + "] 未取到 skuId，详情响应=" + (jo.toString().length() > 800 ? jo.toString().substring(0, 800) + "..." : jo.toString()));
@@ -1222,12 +1665,19 @@ public class AntMemberExchange {
                 return ExchangeResult.of(ExchangeKind.OTHER, benefitId, name, point, "收银台调起失败");
             }
             markCashierLaunchedThisRound();
+            // 兑换动作后立即拉订单列表绑节点；用户尚未确认下单时可能暂无订单，
+            // 保留 pendingSince 意图，下一轮继续以订单列表对账，绝不隔天盲目重拉
+            OrderNode waitPay = findWaitPayOrder(benefitId, true);
+            if (waitPay != null) {
+                WishPool.bindPendingOrder(benefitId, waitPay.outBizNo, waitPay.lmOrderId,
+                        waitPay.payStatus, waitPay.orderAt, waitPay.point);
+            }
             // 混合支付付完才算完成：只记待付，不记今日完成，取消/超时留许愿池
             Log.taskPending("会员兑换[" + name + "]", "待付现，请手动完成支付");
             Log.memberExchange("会员积分[" + name + "]待付现：" + point + "积分" + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "") + "，请手动完成支付");
             WishPool.setState(benefitId, "待付现");
             WishPool.updateEntryPriceAfterExchange(benefitId, point, yuan);
-            return new ExchangeResult(ExchangeKind.MIXED_PENDING, -point, benefitId, name, point, "待付现");
+            return pendingResult(benefitId, name, point, "待付现");
         } catch (Throwable t) {
             Log.err(TAG, "startMixedPayment err:", t);
         }
@@ -1331,6 +1781,7 @@ public class AntMemberExchange {
                 if (e != null && !e.optBoolean("paused")) list.add(e);
             }
             if (list.isEmpty()) return false;
+            java.util.Set<String> paidCompleted = reconcilePendingOrders(false);
             int pointBalance = queryPointBalance();
             if (pointBalance < 0) return false;
             // 预留积分先扣：未来秒杀场次 + 混合待付的积分，普通件不许提前花
@@ -1347,14 +1798,15 @@ public class AntMemberExchange {
             for (org.json.JSONObject e : list) {
                 String benefitId = e.optString("benefitId");
                 String name = e.optString("name", benefitId);
+                if (paidCompleted.contains(benefitId)) continue;
                 if (!io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
                         && !Status.canMemberPointExchangeBenefitToday(benefitId)) {
                     WishPool.setState(benefitId, "今日已完成");
                     continue;
                 }
-                if (isSameDay(WishPool.pendingSince(benefitId))) {
-                    // 待付积分已在预留里扣过，这里只标状态不重拉、不重复扣
-                    WishPool.setState(benefitId, "待付现（已拉收银台，不重拉）");
+                if (WishPool.pendingSince(benefitId) > 0) {
+                    // 订单节点未结束：WAIT_PAY/状态确认中都不重拉；已建单积分已扣不重复预留
+                    WishPool.setState(benefitId, "待付款（订单状态未结束，不重拉）");
                     continue;
                 }
                 int point = parsePositive(MemberBenefitIdMap.getPoint(benefitId));
@@ -1410,7 +1862,7 @@ public class AntMemberExchange {
     }
 
     /**
-     * 预留积分：混合待付（今天已拉收银台）的积分 + 优先秒杀时未来场次秒杀件的积分。
+     * 预留积分：混合待付未建单意图的积分 + 优先秒杀时未来场次秒杀件的积分。
      * 其它兑换（许愿池普通件/批量立即件/已选兑换）只能花余额减预留，
      * 不许把秒杀和待付的积分提前花掉。价格未知的秒杀件预留算不出（记 0），
      * 预热刷价后下一轮起才预留得准。今日已完成的秒杀件不预留（下一场是明天）。
@@ -1424,7 +1876,10 @@ public class AntMemberExchange {
             if (e == null || e.optBoolean("paused")) continue;
             String benefitId = e.optString("benefitId");
             if (excludeIds != null && excludeIds.contains(benefitId)) continue;
-            if (isSameDay(WishPool.pendingSince(benefitId))) {
+            if (WishPool.pendingSince(benefitId) > 0
+                    && WishPool.pendingOrderId(benefitId).isEmpty()
+                    && WishPool.pendingLmOrderId(benefitId).isEmpty()) {
+                // 未建单意图才预留；已建单 WAIT_PAY 积分已扣，余额已反映，禁止重复扣
                 int pending = WishPool.pendingPoint(benefitId);
                 reserved += pending > 0 ? pending
                         : parsePositive(MemberBenefitIdMap.getPoint(benefitId));
@@ -1588,6 +2043,7 @@ public class AntMemberExchange {
         beginExchangeRound();
         try {
             MemberBenefitIdMap.load(UserIdMap.getCurrentUid());
+            java.util.Set<String> paidCompleted = reconcilePendingOrders(false);
             int pointBalance = queryPointBalance();
             if (pointBalance < 0) {
                 Log.memberExchange("批量提交待处理：积分余额未知，已入许愿池");
@@ -1607,7 +2063,8 @@ public class AntMemberExchange {
             }
             java.util.Set<String> seen = new java.util.HashSet<>();
             for (String benefitId : benefitIds) {
-                if (benefitId == null || benefitId.isEmpty() || !seen.add(benefitId)) {
+                if (benefitId == null || benefitId.isEmpty() || paidCompleted.contains(benefitId)
+                        || !seen.add(benefitId)) {
                     continue;
                 }
                 String name = MemberBenefitIdMap.getRealName(benefitId);
@@ -1616,8 +2073,8 @@ public class AntMemberExchange {
                     WishPool.setState(benefitId, "今日已完成");
                     continue;
                 }
-                if (isSameDay(WishPool.pendingSince(benefitId))) {
-                    WishPool.setState(benefitId, "待付现（已拉收银台，不重拉）");
+                if (WishPool.pendingSince(benefitId) > 0) {
+                    WishPool.setState(benefitId, "待付款（订单状态未结束，不重拉）");
                     continue;
                 }
                 long grab = grabTime(benefitId);
@@ -1863,6 +2320,7 @@ public class AntMemberExchange {
                 }
             }
             if (targets.isEmpty()) return;
+            java.util.Set<String> paidCompleted = reconcilePendingOrders(false);
             int pointBalance = queryPointBalance();
             if (pointBalance < 0) {
                 Log.memberExchange("许愿池秒杀待处理：积分余额未知");
@@ -1878,14 +2336,18 @@ public class AntMemberExchange {
             for (org.json.JSONObject e : targets) {
                 String benefitId = e.optString("benefitId");
                 String name = e.optString("name", benefitId);
+                if (paidCompleted.contains(benefitId)) continue;
                 if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
                     WishPool.setState(benefitId, "今日已完成");
                     continue;
                 }
-                if (isSameDay(WishPool.pendingSince(benefitId))) {
-                    int reserve = WishPool.pendingPoint(benefitId);
-                    if (reserve > 0) available -= reserve;
-                    WishPool.setState(benefitId, "待付现（已拉收银台，不重拉）");
+                if (WishPool.pendingSince(benefitId) > 0) {
+                    if (WishPool.pendingOrderId(benefitId).isEmpty()
+                            && WishPool.pendingLmOrderId(benefitId).isEmpty()) {
+                        int reserve = WishPool.pendingPoint(benefitId);
+                        if (reserve > 0) available -= reserve;
+                    }
+                    WishPool.setState(benefitId, "待付款（订单状态未结束，不重拉）");
                     continue;
                 }
                 int point = parsePositive(MemberBenefitIdMap.getPoint(benefitId));

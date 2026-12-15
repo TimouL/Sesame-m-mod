@@ -536,6 +536,79 @@ public class AntMemberRpcCall {
         }
     }
 
+    /** 订单页 sourcePassMap（2026-12-15 分身实包）：订单列表/订单详情/积分收支同口径 */
+    private static JSONObject orderSourcePassMap() throws Exception {
+        JSONObject spm = new JSONObject();
+        spm.put("bid", "");
+        spm.put("feedsIndex", "0");
+        spm.put("innerSource", "a159.b22642");
+        spm.put("isCpc", "");
+        spm.put("source", "myTab");
+        spm.put("unid", UUID.randomUUID().toString());
+        spm.put("uniqueId", getUniqueId());
+        return spm;
+    }
+
+    /**
+     * 积分兑换订单列表（2026-12-15 实包）：orderList[] 带 benefitId/point/needCash/
+     * payStatus（待付款=WAIT_PAY）/lmOrderId/outBizNo/gmtBizDt。
+     * 混合待付以此为判断节点，不再隔天盲目重拉收银台。
+     */
+    public static String listItemOrder(int pageSize) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("pageSize", pageSize > 0 ? pageSize : 50);
+            obj.put("sourcePassMap", orderSourcePassMap());
+            JSONArray arr = new JSONArray();
+            arr.put(obj);
+            return ApplicationHook.requestString(
+                    "com.alipay.alipaymember.biz.rpc.order.h5.listItemOrder", arr.toString());
+        } catch (Throwable t) {
+            Log.printStackTrace("AntMemberRpcCall", t);
+            return "{}";
+        }
+    }
+
+    /** 单个兑换订单详情：纯积分实包 orderStatus=SUCCESS；混合待付同 outBizNo 复核。 */
+    public static String querySingleExchangeOrderDetail(String benefitId, String bizType, String outBizNo) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("benefitId", benefitId == null ? "" : benefitId);
+            obj.put("bizType", bizType == null || bizType.isEmpty() ? "ALIYUN" : bizType);
+            obj.put("miniAppId", "");
+            obj.put("outBizNo", outBizNo == null ? "" : outBizNo);
+            obj.put("sourcePassMap", orderSourcePassMap());
+            JSONArray arr = new JSONArray();
+            arr.put(obj);
+            return ApplicationHook.requestString(
+                    "com.alipay.alipaymember.biz.rpc.exchange.h5.querySingleExchangeOrderDetail",
+                    arr.toString());
+        } catch (Throwable t) {
+            Log.printStackTrace("AntMemberRpcCall", t);
+            return "{}";
+        }
+    }
+
+    /** 积分收支流水：待付超时退回以同 outBizNo 的正积分流水证实，不靠余额差猜。 */
+    public static String queryPointRecordV2(int pageSize) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("flowinSinceId", 0);
+            obj.put("flowoutSinceId", 0);
+            obj.put("init", true);
+            obj.put("pageSize", pageSize > 0 ? pageSize : 50);
+            obj.put("type", 0);
+            obj.put("sourcePassMap", orderSourcePassMap());
+            JSONArray arr = new JSONArray();
+            arr.put(obj);
+            return ApplicationHook.requestString(
+                    "com.alipay.alipaymember.biz.rpc.member.h5.queryPointRecordV2", arr.toString());
+        } catch (Throwable t) {
+            Log.printStackTrace("AntMemberRpcCall", t);
+            return "{}";
+        }
+    }
+
     /**
      * 查询下单确认信息
      */

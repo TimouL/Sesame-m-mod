@@ -657,14 +657,12 @@ fun SelectionEditContent(
         val preview = batchPreview?.takeIf { it.isDone }
         val balance = preview?.pointBalance ?: -1
         // 积分分配按顺序逐行扣：疑似下架/无库存/价格未知不占当前分配，秒杀预留；
-        // 今天已拉收银台待付的积分先预留扣掉，不许分配给其它件
+        // 待付未建单意图的积分先预留；已建单 WAIT_PAY 积分已扣，不重复扣
         io.github.aw1y2z.sesame.model.task.antMember.WishPool.bindUser(userId)
         val pendingReserve = batchOrder.sumOf { id ->
-            val since = io.github.aw1y2z.sesame.model.task.antMember.WishPool.pendingSince(id)
-            val sameDay = since > 0 && java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
-                .format(java.util.Date(since)) == java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
-                .format(java.util.Date(now))
-            if (sameDay) io.github.aw1y2z.sesame.model.task.antMember.WishPool.pendingPoint(id) else 0
+            val pool = io.github.aw1y2z.sesame.model.task.antMember.WishPool
+            if (pool.pendingSince(id) > 0 && pool.pendingOrderId(id).isEmpty()
+                && pool.pendingLmOrderId(id).isEmpty()) pool.pendingPoint(id) else 0
         }
         var remaining = if (balance >= 0) balance - pendingReserve else balance
         var cumulative = 0
@@ -686,13 +684,9 @@ fun SelectionEditContent(
             val stock = preview?.stockOf(id) ?: -1
             val delisted = preview != null && !preview.unknownOf(id) && !preview.foundOf(id)
             val pendingSince = io.github.aw1y2z.sesame.model.task.antMember.WishPool.pendingSince(id)
-            val pendingToday = pendingSince > 0 &&
-                java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
-                    .format(java.util.Date(pendingSince)) ==
-                java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
-                    .format(java.util.Date(now))
+            val pendingToday = pendingSince > 0
             val kind = when {
-                pendingToday -> "待付现（不重拉）"
+                pendingToday -> "待付款（订单未结束，不重拉）"
                 delisted -> "入池（疑似下架）"
                 grab > now -> "定时秒杀"
                 stock == 0 -> "入池（等补货）"
