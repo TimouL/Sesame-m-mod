@@ -1790,7 +1790,7 @@ public class AntMemberExchange {
             try {
                 String exp = AntMemberRpcCall.batchQueryExpirePointGuideInfo();
                 java.util.regex.Matcher m = java.util.regex.Pattern
-                        .compile("\"expirePoint\"\s*:\s*\"?(\d+)").matcher(exp == null ? "" : exp);
+                        .compile("\"expirePoint\"\s*:\s*\"?(\\d+)").matcher(exp == null ? "" : exp);
                 if (m.find() && Integer.parseInt(m.group(1)) > 0) {
                     java.util.regex.Matcher dm = java.util.regex.Pattern
                             .compile("\"expireDate\"\s*:\s*\"([^\"]+)").matcher(exp);
