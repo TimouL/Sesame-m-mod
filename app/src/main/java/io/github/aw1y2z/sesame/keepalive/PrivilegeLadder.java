@@ -7,48 +7,114 @@ import io.github.aw1y2z.sesame.util.Log;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 保活特权阶梯（2026-12-15 定稿）：一条阶梯自动降级，不用虚拟屏。
  * root 后台拉服务不跳界面（已实证 am startservice RuntimePowerService）；
- * Shizuku 全新接入、未启动明确通知不假装；无特权无障碍闪前台如实写不能后台冷启。
- * 硬拉最多 3 次不成功停手通知，记档位与失败原因。主分身分开拉（user 0 / 999）。
+ * Shizuku 未接入可用通道时如实降级到广播/无障碍，绝不堵住下层；
+ * 无特权无障碍闪前台如实写不能后台冷启。
+ * 硬拉主分身分开拉、分开落盘计数（见 KeepAliveStore），心跳恢复才算验收通过，
+ * 满 {@link #MAX_HARD_PULL} 次停手并通知（通知由 GuardService 发）。
+ * 档位带 TTL 缓存并可强制重探：root 刚授权/Shizuku 刚启动不能被旧缓存挡住。
  */
 public final class PrivilegeLadder {
 
+    /**
+     * SHIZUKU = 装了 Shizuku 但本模块没有可用的 Shizuku 通道（未接 API，
+     * 无法确认它是否已启动/已授权），按不可用如实降级，不假装能冷启。
+     */
     public enum Tier { ROOT, SHIZUKU, NONE }
 
+    /** 一次硬拉命令的发起结果；成没成最终以该 user 心跳恢复验收 */
+    public enum PullResult { INITIATED, COMMAND_FAILED, NOT_ROOT }
+
     public static final int MAX_HARD_PULL = 3;
-    private static int hardPullFails = 0;
+
+    /** 档位缓存有效期：过期自动重探，避免授权/启动后一直按旧档位走 */
+    private static final long TIER_CACHE_MILLIS = 60_000L;
+    /** 分身是否存在（999 装了支付宝）的探测缓存有效期 */
+    private static final long CLONE_CACHE_MILLIS = 10 * 60_000L;
+    /** su 命令超时：授权弹窗没人点时不能把守护线程永久挂住 */
+    private static final long SU_TIMEOUT_SECONDS = 5L;
+
     private static Tier cachedTier;
+    private static long cachedTierAt;
+    private static Boolean cachedCloneInstalled;
+    private static long cachedCloneAt;
 
     private PrivilegeLadder() {
     }
 
     public static synchronized Tier tier(Context ctx) {
-        if (cachedTier != null) return cachedTier;
+        return tier(ctx, false);
+    }
+
+    /** @param forceRefresh true 时绕过缓存立即重探（守护每轮检查/手动重启都重探） */
+    public static synchronized Tier tier(Context ctx, boolean forceRefresh) {
+        long now = System.currentTimeMillis();
+        if (!forceRefresh && cachedTier != null && now - cachedTierAt < TIER_CACHE_MILLIS) {
+            return cachedTier;
+        }
         if (hasRoot()) cachedTier = Tier.ROOT;
         else if (shizukuInstalled(ctx)) cachedTier = Tier.SHIZUKU;
         else cachedTier = Tier.NONE;
+        cachedTierAt = now;
         return cachedTier;
     }
 
     public static String tierLabel(Context ctx) {
-        switch (tier(ctx)) {
+        return tierLabel(ctx, false);
+    }
+
+    public static String tierLabel(Context ctx, boolean forceRefresh) {
+        switch (tier(ctx, forceRefresh)) {
             case ROOT: return "root 后台拉起";
-            case SHIZUKU: return "Shizuku（未启动时不能后台冷启）";
-            default: return "无特权（不能后台冷启，只能无障碍闪前台）";
+            case SHIZUKU: return "Shizuku 不可用（未启动/未授权或未接入），降级广播/无障碍";
+            default: return "无特权（不能后台冷启，只能广播/无障碍闪前台）";
         }
     }
 
-    private static boolean hasRoot() {
-        try {
-            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "id"});
-            String out = readAll(p);
-            return p.waitFor() == 0 && out.contains("uid=0");
-        } catch (Throwable t) {
-            return false;
+    /**
+     * 要判活/拉起的 user 列表：主应用恒在；分身只在确有分身时纳入
+     * （收到过分身心跳，或 root 探测到 999 装了支付宝），
+     * 免得没分身的机器每轮对 999 硬拉失败、攒满 3 次误报停手。
+     */
+    public static synchronized List<Integer> expectedUsers(Context ctx) {
+        List<Integer> users = new ArrayList<>();
+        users.add(KeepAlive.USER_MAIN);
+        boolean cloneSeen = KeepAliveStore.getLastAlipaySeen(ctx, KeepAlive.USER_CLONE) > 0;
+        if (cloneSeen || cloneInstalled(ctx)) {
+            users.add(KeepAlive.USER_CLONE);
         }
+        return users;
+    }
+
+    private static boolean cloneInstalled(Context ctx) {
+        long now = System.currentTimeMillis();
+        if (cachedCloneInstalled != null && now - cachedCloneAt < CLONE_CACHE_MILLIS) {
+            return cachedCloneInstalled;
+        }
+        boolean installed = false;
+        if (tier(ctx) == Tier.ROOT) {
+            String out = runSu("pm path --user " + KeepAlive.USER_CLONE
+                    + " " + KeepAlive.HOST_PACKAGE_NAME);
+            installed = out != null && out.contains("package:");
+        }
+        cachedCloneInstalled = installed;
+        cachedCloneAt = now;
+        return installed;
+    }
+
+    public static String userLabel(int userId) {
+        return userId == KeepAlive.USER_CLONE ? "分身" : "主应用";
+    }
+
+    private static boolean hasRoot() {
+        String out = runSu("id");
+        return out != null && out.contains("uid=0");
     }
 
     private static boolean shizukuInstalled(Context ctx) {
@@ -62,60 +128,66 @@ public final class PrivilegeLadder {
         }
     }
 
+    /** 跑一条 su 命令，返回合并输出；失败/超时返回 null。带超时防授权弹窗挂死线程 */
+    private static String runSu(String cmd) {
+        Process p = null;
+        try {
+            p = new ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start();
+            // 先等退出再读输出：先读会堵在授权弹窗上，超时永远等不到；
+            // 这几条命令输出都很小，不会撑满管道
+            if (!p.waitFor(SU_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                Log.other("保活#su 命令超时已终止：" + cmd);
+                return null;
+            }
+            String out = readAll(p);
+            return p.exitValue() == 0 ? out : null;
+        } catch (Throwable t) {
+            if (p != null) p.destroyForcibly();
+            return null;
+        }
+    }
+
     private static String readAll(Process p) {
         StringBuilder sb = new StringBuilder();
         try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
             String line;
-            while ((line = r.readLine()) != null) sb.append(line);
+            while ((line = r.readLine()) != null) sb.append(line).append('\n');
         } catch (Throwable ignored) {
         }
         return sb.toString();
     }
 
     /**
-     * 硬拉冷启：root 档 am startservice 主/分身 RuntimePowerService + LauncherService，不跳界面。
-     * 最多 3 次不成功停手并通知（日志+返回 false），成功以心跳新鲜验收，不看命令返回值。
+     * 硬拉冷启单个 user：root 档 am startservice 该 user 的
+     * RuntimePowerService + LauncherService，不跳界面。
+     * 只报告命令是否发起；计数/待验收/停手由调用方按落盘状态处理，
+     * 成功以该 user 心跳恢复验收，不看命令返回值。
+     * 手动重启也走这里，但不占自动硬拉额度（调用方不计数）。
      */
-    public static synchronized boolean hardPull(Context ctx) {
-        if (hardPullFails >= MAX_HARD_PULL) {
-            Log.other("保活#硬拉已达 " + MAX_HARD_PULL + " 次停手，档位=" + tierLabel(ctx) + "，请手动打开支付宝");
-            return false;
+    public static synchronized PullResult hardPullUser(Context ctx, int userId) {
+        if (tier(ctx, true) != Tier.ROOT) {
+            return PullResult.NOT_ROOT;
         }
-        Tier t = tier(ctx);
-        if (t == Tier.SHIZUKU) {
-            Log.other("保活#Shizuku 未启动或未授权，不能后台冷启，请先启动 Shizuku");
-            hardPullFails++;
-            return false;
-        }
-        if (t != Tier.ROOT) {
-            return false; // 无特权走无障碍兜底，界面如实写
-        }
-        boolean ok = false;
-        for (int user : new int[]{0, 999}) {
-            for (String svc : new String[]{
-                    "com.alipay.dexaop.power.RuntimePowerService",
-                    "com.alipay.mobile.quinox.LauncherService"}) {
-                try {
-                    String cmd = "am startservice --user " + user
-                            + " -n com.eg.android.AlipayGphone/" + svc;
-                    Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
-                    readAll(p);
-                    if (p.waitFor() == 0) ok = true;
-                } catch (Throwable th) {
-                    Log.other("保活#root 拉起失败 user=" + user + " " + th.getMessage());
-                }
+        boolean initiated = false;
+        for (String svc : new String[]{
+                "com.alipay.dexaop.power.RuntimePowerService",
+                "com.alipay.mobile.quinox.LauncherService"}) {
+            String out = runSu("am startservice --user " + userId
+                    + " -n " + KeepAlive.HOST_PACKAGE_NAME + "/" + svc);
+            // am 失败时退出码可能仍为 0、只在输出里报 Error，一并判掉
+            if (out != null && !out.contains("Error") && !out.contains("not found")) {
+                initiated = true;
+            } else {
+                Log.other("保活#root 拉起命令失败 user=" + userId + " svc=" + svc
+                        + (out == null ? "" : " 输出=" + out.trim()));
             }
         }
-        if (ok) {
-            Log.other("保活#root 后台拉起已发起（主+分身，不跳界面），等心跳验收");
-        } else {
-            hardPullFails++;
-            Log.other("保活#root 硬拉失败第 " + hardPullFails + " 次");
+        if (initiated) {
+            Log.other("保活#root 后台拉起已发起 " + userLabel(userId)
+                    + "（user=" + userId + "，不跳界面），等心跳验收");
+            return PullResult.INITIATED;
         }
-        return ok;
-    }
-
-    public static synchronized void resetHardPullFails() {
-        hardPullFails = 0;
+        return PullResult.COMMAND_FAILED;
     }
 }

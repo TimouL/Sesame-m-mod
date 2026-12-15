@@ -467,6 +467,22 @@ class MiuixMainActivity : MiuixBaseActivity() {
     }
 }
 
+/** 无特权/Shizuku 不可用时如实打开支付宝前台，并按真实结果提示 */
+private fun openAlipayForeground(context: android.content.Context, okText: String) {
+    try {
+        val launch = context.packageManager
+            .getLaunchIntentForPackage(io.github.aw1y2z.sesame.keepalive.KeepAlive.HOST_PACKAGE_NAME)
+        if (launch == null) {
+            ToastUtil.show(context, "冷启失败：找不到支付宝启动入口，请手动打开")
+            return
+        }
+        context.startActivity(launch)
+        ToastUtil.show(context, okText)
+    } catch (e: Exception) {
+        ToastUtil.show(context, "冷启失败，请手动打开支付宝")
+    }
+}
+
 @OptIn(ExperimentalMaterialApi::class)
 @Composable
 fun MainScreen(activity: MiuixMainActivity) {
@@ -680,7 +696,7 @@ fun HomeTab(activity: MiuixMainActivity) {
         var tierLabel by remember { mutableStateOf("检测档位中…") }
         LaunchedEffect(Unit) {
             tierLabel = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                PrivilegeLadder.tierLabel(context)
+                PrivilegeLadder.tierLabel(context, true)
             }
         }
         ConfirmDialog(
@@ -688,29 +704,40 @@ fun HomeTab(activity: MiuixMainActivity) {
             text = "当前档位：$tierLabel。支付宝活着发重启广播，死了按档位冷启；正在执行的轮次会中断。确认吗？",
             onConfirm = {
                 showRestartDialog = false
-                val lastSeen = KeepAliveStatus.snapshot(context).lastAlipaySeen
-                val alive = lastSeen > 0 && System.currentTimeMillis() - lastSeen <= 10 * 60 * 1000L
+                // 重启广播只达主应用：按主应用心跳判活，分身活着不算数
+                val lastSeen = KeepAliveStatus.snapshot(context).lastAlipaySeenMain
+                val alive = lastSeen > 0 && System.currentTimeMillis() - lastSeen
+                        <= io.github.aw1y2z.sesame.keepalive.KeepAlive.WAKE_STALE_MILLIS
                 if (alive) {
-                    HostBridge.send(context, "restart", null, null, false)
-                    ToastUtil.show(context, "支付宝活着，已发送重启广播（$tierLabel）")
+                    val sent = HostBridge.send(context, "restart", null, null, false)
+                    ToastUtil.show(context, if (sent) {
+                        "主应用活着，重启广播已发出（$tierLabel）"
+                    } else {
+                        "重启广播未发出：未与支付宝配对，先打开支付宝再试"
+                    })
                 } else {
-                    ToastUtil.show(context, "支付宝疑似已死，按档位冷启：$tierLabel")
                     Thread {
-                        val ok = PrivilegeLadder.hardPull(context)
+                        // 手动冷启逐 user 真实结果；手动不占自动硬拉 3 次额度（不计数）
+                        val tier = PrivilegeLadder.tier(context, true)
+                        val results = PrivilegeLadder.expectedUsers(context).map { user ->
+                            user to PrivilegeLadder.hardPullUser(context, user)
+                        }
                         activity.runOnUiThread {
-                            if (ok) {
-                                ToastUtil.show(context, "冷启已发起，等心跳验收（$tierLabel）")
-                            } else if (PrivilegeLadder.tier(context) == PrivilegeLadder.Tier.NONE) {
-                                // 无特权不能后台冷启：如实闪前台打开支付宝
-                                try {
-                                    val launch = context.packageManager.getLaunchIntentForPackage(KeepAlive.HOST_PACKAGE_NAME)
-                                    if (launch != null) context.startActivity(launch)
-                                    ToastUtil.show(context, "无特权不能后台冷启，已打开支付宝前台")
-                                } catch (e: Exception) {
-                                    ToastUtil.show(context, "冷启失败，请手动打开支付宝")
+                            val initiated = results.filter {
+                                it.second == PrivilegeLadder.PullResult.INITIATED
+                            }.map { PrivilegeLadder.userLabel(it.first) }
+                            when {
+                                initiated.isNotEmpty() -> ToastUtil.show(context,
+                                    "冷启已发起：${initiated.joinToString("、")}，等心跳验收（$tierLabel）")
+                                tier == PrivilegeLadder.Tier.SHIZUKU -> {
+                                    // Shizuku 不可用如实降级：打开主应用前台
+                                    openAlipayForeground(context,
+                                        "Shizuku 不可用，已打开支付宝前台（分身需手动打开）")
                                 }
-                            } else {
-                                ToastUtil.show(context, "冷启未成功：$tierLabel，请看日志")
+                                tier == PrivilegeLadder.Tier.NONE -> openAlipayForeground(context,
+                                    "无特权不能后台冷启，已打开支付宝前台")
+                                else -> ToastUtil.show(context,
+                                    "冷启命令失败：$tierLabel，请看日志")
                             }
                         }
                     }.start()

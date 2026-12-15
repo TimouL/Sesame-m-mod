@@ -99,19 +99,15 @@ public final class KeepAliveStatus {
                 && System.currentTimeMillis() - lastGuardTick <= GUARD_ALIVE_MILLIS;
         WakeMethod effectiveWake;
         String wakeNoneReason = null;
+        // 特权阶梯不被旧的无障碍/闹钟唤醒开关门控：总开关开着，root 硬拉与
+        // 广播唤醒恒在；旧开关只决定最后是否允许无障碍闪前台兜底。
         if (!masterOn) {
             effectiveWake = WakeMethod.NONE;
             wakeNoneReason = "总开关已关闭";
         } else if (wakeAccessibilityOn && Boolean.TRUE.equals(accessibilityEnabled)) {
             effectiveWake = WakeMethod.ACCESSIBILITY;
-        } else if (wakeAlarmOn) {
-            effectiveWake = WakeMethod.ALARM;
-        } else if (wakeAccessibilityOn) {
-            effectiveWake = WakeMethod.NONE;
-            wakeNoneReason = "无障碍未启用，闹钟唤醒已关闭";
         } else {
-            effectiveWake = WakeMethod.NONE;
-            wakeNoneReason = "无障碍唤醒与闹钟唤醒均已关闭";
+            effectiveWake = WakeMethod.ALARM;
         }
         return new Snapshot(masterOn, wakeAccessibilityOn, wakeAlarmOn,
                 accessibilityEnabled, exactAlarmAllowed, batteryExempt,
@@ -124,9 +120,9 @@ public final class KeepAliveStatus {
     public static String wakeMethodLabel(Snapshot snapshot) {
         switch (snapshot.effectiveWake) {
             case ACCESSIBILITY:
-                return "广播唤醒（无障碍兜底）";
+                return "阶梯唤醒（无障碍兜底）";
             case ALARM:
-                return "广播唤醒";
+                return "阶梯唤醒";
             default:
                 return "未启用";
         }

@@ -131,43 +131,48 @@ public final class HostBridge {
         new Handler(Looper.getMainLooper()).postDelayed(() -> unregisterQuietly(app, receiver), PAIR_TIMEOUT_MS);
     }
 
-    /** 发受控动作，{@code op} 须是宿主白名单里的取值；广播单向，结果只在 status 回包与日志里 */
-    public static void send(Context context, String op, String userId, String group, boolean exec) {
-        send(context, op, userId, group, null, exec);
+    /**
+     * 发受控动作，{@code op} 须是宿主白名单里的取值。
+     * @return 广播是否真的发出去了（无令牌/参数非法/发送异常返回 false）；
+     *         发出不等于宿主已执行，调用方提示时不得冒充已执行
+     */
+    public static boolean send(Context context, String op, String userId, String group, boolean exec) {
+        return send(context, op, userId, group, null, exec);
     }
 
     /** 带 data 的重载：扩展页的走路路径 ID 这类参数走这里 */
-    public static void send(Context context, String op, String userId, String group, String data,
+    public static boolean send(Context context, String op, String userId, String group, String data,
                             boolean exec) {
         if (context == null || op == null) {
-            return;
+            return false;
         }
         final Context app = context.getApplicationContext();
         String token = getToken(app);
         if (token == null) {
-            // 还没有令牌：先配对，用户下次操作时通常就通了
+            // 还没有令牌：先配对，这次没发出去，如实返回 false
             requestPair(app);
-            return;
+            return false;
         }
-        controlBroadcast(app, op, userId, group, data, exec, token, null, false);
+        return controlBroadcast(app, op, userId, group, data, exec, token, null, false);
     }
 
     /**
      * 「执行任务」弹窗专用：execute 之外再带 units（选中功能单元 key，逗号分隔）
      * 与 force（跳过当日标记），宿主侧在 dispatchControl 前写入 ExecContext。
      */
-    public static void sendExecuteSelection(Context context, String group, String units,
+    /** @return 广播是否真的发出去了；无令牌时先配对并返回 false */
+    public static boolean sendExecuteSelection(Context context, String group, String units,
                                             boolean force) {
         if (context == null) {
-            return;
+            return false;
         }
         final Context app = context.getApplicationContext();
         String token = getToken(app);
         if (token == null) {
             requestPair(app);
-            return;
+            return false;
         }
-        controlBroadcast(app, "execute", null, group, null, false, token, units, force);
+        return controlBroadcast(app, "execute", null, group, null, false, token, units, force);
     }
 
     private static boolean controlBroadcast(Context app, String op, String userId, String group,
