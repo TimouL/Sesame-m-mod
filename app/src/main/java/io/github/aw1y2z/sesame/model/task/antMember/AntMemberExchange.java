@@ -845,6 +845,12 @@ public class AntMemberExchange {
             if (pointBalance < 0) {
                 return;
             }
+            int reserved = reservedPoints(null, true);
+            if (reserved > 0) {
+                Log.i(TAG, "已选兑换预留积分 " + reserved + " 分（秒杀/待付），可用 "
+                        + Math.max(0, pointBalance - reserved) + " 分");
+                pointBalance = Math.max(0, pointBalance - reserved);
+            }
             beginExchangeRound();
             try {
             for (String benefitId : selectedIds) {
@@ -859,6 +865,16 @@ public class AntMemberExchange {
                 String name = MemberBenefitIdMap.getRealName(benefitId);
                 if (name == null || name.isEmpty()) {
                     name = benefitId;
+                }
+                if (isSameDay(WishPool.pendingSince(benefitId))) {
+                    WishPool.setState(benefitId, "待付现（已拉收银台，不重拉）");
+                    continue;
+                }
+                if (grabTime(benefitId) > System.currentTimeMillis()) {
+                    WishPool.setState(benefitId, "等开抢 " + new java.text.SimpleDateFormat(
+                            "MM-dd HH:mm", java.util.Locale.CHINA)
+                            .format(new java.util.Date(grabTime(benefitId))));
+                    continue;
                 }
                 ExchangeResult r = exchangeByBenefitId(benefitId, name, pointBalance, executeInterval, true);
                 pointBalance = r.applyToBalance(pointBalance);
@@ -1314,6 +1330,13 @@ public class AntMemberExchange {
             if (list.isEmpty()) return false;
             int pointBalance = queryPointBalance();
             if (pointBalance < 0) return false;
+            // 预留积分先扣：未来秒杀场次 + 混合待付的积分，普通件不许提前花
+            int reserved = reservedPoints(null, true);
+            if (reserved > 0) {
+                Log.memberExchange("许愿池预留积分 " + reserved + " 分（秒杀/待付），本轮可用 "
+                        + Math.max(0, pointBalance - reserved) + " 分");
+                pointBalance = Math.max(0, pointBalance - reserved);
+            }
             if (WishPool.preferSecKill()) {
                 list.sort((a, b) -> Long.compare(grabTime(a.optString("benefitId")) > 0 ? 0 : 1,
                         grabTime(b.optString("benefitId")) > 0 ? 0 : 1));
@@ -1324,6 +1347,11 @@ public class AntMemberExchange {
                 if (!io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
                         && !Status.canMemberPointExchangeBenefitToday(benefitId)) {
                     WishPool.setState(benefitId, "今日已完成");
+                    continue;
+                }
+                if (isSameDay(WishPool.pendingSince(benefitId))) {
+                    // 待付积分已在预留里扣过，这里只标状态不重拉、不重复扣
+                    WishPool.setState(benefitId, "待付现（已拉收银台，不重拉）");
                     continue;
                 }
                 int point = parsePositive(MemberBenefitIdMap.getPoint(benefitId));
@@ -1341,9 +1369,11 @@ public class AntMemberExchange {
                     continue;
                 }
                 if (point > pointBalance) {
-                    // 余额为 0 也在这里拦住，不进单品兑换
-                    WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
-                    Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分"); Log.taskPending("会员兑换[" + name + "]", "积分不足，差" + (point - pointBalance) + "分");
+                    // 余额为 0 也在这里拦住，不进单品兑换；pointBalance 已扣预留
+                    String lack = "积分不足，差" + (point - pointBalance) + "分"
+                            + (reserved > 0 ? "（含预留" + reserved + "分）" : "");
+                    WishPool.setState(benefitId, lack);
+                    Log.memberExchange("会员积分[" + name + "]待处理：" + lack); Log.taskPending("会员兑换[" + name + "]", lack);
                     if (WishPool.strictOrder()) break;
                     continue;
                 }
@@ -1374,6 +1404,34 @@ public class AntMemberExchange {
         } finally {
             endExchangeRound();
         }
+    }
+
+    /**
+     * 预留积分：混合待付（今天已拉收银台）的积分 + 优先秒杀时未来场次秒杀件的积分。
+     * 其它兑换（许愿池普通件/批量立即件/已选兑换）只能花余额减预留，
+     * 不许把秒杀和待付的积分提前花掉。价格未知的秒杀件预留算不出（记 0），
+     * 预热刷价后下一轮起才预留得准。今日已完成的秒杀件不预留（下一场是明天）。
+     */
+    static int reservedPoints(java.util.Set<String> excludeIds, boolean includeFutureSecKill) {
+        int reserved = 0;
+        long now = System.currentTimeMillis();
+        org.json.JSONArray items = WishPool.items();
+        for (int i = 0; i < items.length(); i++) {
+            org.json.JSONObject e = items.optJSONObject(i);
+            if (e == null || e.optBoolean("paused")) continue;
+            String benefitId = e.optString("benefitId");
+            if (excludeIds != null && excludeIds.contains(benefitId)) continue;
+            if (isSameDay(WishPool.pendingSince(benefitId))) {
+                int pending = WishPool.pendingPoint(benefitId);
+                reserved += pending > 0 ? pending
+                        : parsePositive(MemberBenefitIdMap.getPoint(benefitId));
+            } else if (includeFutureSecKill && WishPool.preferSecKill()
+                    && grabTime(benefitId) > now
+                    && Status.canMemberPointExchangeBenefitToday(benefitId)) {
+                reserved += parsePositive(MemberBenefitIdMap.getPoint(benefitId));
+            }
+        }
+        return reserved;
     }
 
     /* ==================== 每日检查：checkTime + 领分后（2026-12-15 会员P0） ==================== */
@@ -1536,6 +1594,13 @@ public class AntMemberExchange {
                 Log.memberExchange("批量提交遇今日风控停池，已入许愿池，今日不再自动试");
                 return;
             }
+            // 预留积分先扣：本批未来秒杀件与池里待付/秒杀件的积分，立即件不许提前花
+            int reserved = reservedPoints(null, true);
+            if (reserved > 0) {
+                Log.memberExchange("批量提交预留积分 " + reserved + " 分（秒杀/待付），本批可用 "
+                        + Math.max(0, pointBalance - reserved) + " 分");
+                pointBalance = Math.max(0, pointBalance - reserved);
+            }
             java.util.Set<String> seen = new java.util.HashSet<>();
             for (String benefitId : benefitIds) {
                 if (benefitId == null || benefitId.isEmpty() || !seen.add(benefitId)) {
@@ -1545,6 +1610,10 @@ public class AntMemberExchange {
                 if (name == null || name.isEmpty()) name = benefitId;
                 if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
                     WishPool.setState(benefitId, "今日已完成");
+                    continue;
+                }
+                if (isSameDay(WishPool.pendingSince(benefitId))) {
+                    WishPool.setState(benefitId, "待付现（已拉收银台，不重拉）");
                     continue;
                 }
                 long grab = grabTime(benefitId);
@@ -1795,8 +1864,11 @@ public class AntMemberExchange {
                 Log.memberExchange("许愿池秒杀待处理：积分余额未知");
                 return;
             }
-            // 串行分配：待付预留先扣，价格未知/积分不足不分配，混合只分配第一件
-            int available = pointBalance;
+            // 串行分配：池里其它待付件的预留先扣（未来场次不预留，先到先抢），
+            // 价格未知/积分不足不分配，混合只分配第一件
+            java.util.Set<String> targetIds = new java.util.HashSet<>();
+            for (org.json.JSONObject e : targets) targetIds.add(e.optString("benefitId"));
+            int available = Math.max(0, pointBalance - reservedPoints(targetIds, false));
             java.util.List<org.json.JSONObject> pureAllocated = new java.util.ArrayList<>();
             org.json.JSONObject mixedFirst = null;
             for (org.json.JSONObject e : targets) {

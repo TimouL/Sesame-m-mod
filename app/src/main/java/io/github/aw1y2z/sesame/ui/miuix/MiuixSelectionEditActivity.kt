@@ -656,8 +656,17 @@ fun SelectionEditContent(
         val now = System.currentTimeMillis()
         val preview = batchPreview?.takeIf { it.isDone }
         val balance = preview?.pointBalance ?: -1
-        // 积分分配按顺序逐行扣：疑似下架/无库存/价格未知不占当前分配，秒杀预留
-        var remaining = balance
+        // 积分分配按顺序逐行扣：疑似下架/无库存/价格未知不占当前分配，秒杀预留；
+        // 今天已拉收银台待付的积分先预留扣掉，不许分配给其它件
+        io.github.aw1y2z.sesame.model.task.antMember.WishPool.bindUser(userId)
+        val pendingReserve = batchOrder.sumOf { id ->
+            val since = io.github.aw1y2z.sesame.model.task.antMember.WishPool.pendingSince(id)
+            val sameDay = since > 0 && java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+                .format(java.util.Date(since)) == java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+                .format(java.util.Date(now))
+            if (sameDay) io.github.aw1y2z.sesame.model.task.antMember.WishPool.pendingPoint(id) else 0
+        }
+        var remaining = if (balance >= 0) balance - pendingReserve else balance
         var cumulative = 0
         // 严格顺序策略下积分不足挡后面（与宿主处理口径一致）
         io.github.aw1y2z.sesame.model.task.antMember.WishPool.bindUser(userId)
@@ -676,7 +685,14 @@ fun SelectionEditContent(
                 else MemberBenefitIdMap.getNextExchangeStartTime(id).toLongOrNull() ?: 0L
             val stock = preview?.stockOf(id) ?: -1
             val delisted = preview != null && !preview.unknownOf(id) && !preview.foundOf(id)
+            val pendingSince = io.github.aw1y2z.sesame.model.task.antMember.WishPool.pendingSince(id)
+            val pendingToday = pendingSince > 0 &&
+                java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+                    .format(java.util.Date(pendingSince)) ==
+                java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+                    .format(java.util.Date(now))
             val kind = when {
+                pendingToday -> "待付现（不重拉）"
                 delisted -> "入池（疑似下架）"
                 grab > now -> "定时秒杀"
                 stock == 0 -> "入池（等补货）"
@@ -706,7 +722,8 @@ fun SelectionEditContent(
                 }) + allocText)
         }
         val previewSummary = when {
-            preview != null && balance >= 0 -> "真实积分余额 $balance 分（宿主刚刷新）"
+            preview != null && balance >= 0 -> "真实积分余额 $balance 分（宿主刚刷新）" +
+                (if (pendingReserve > 0) "，待付预留 $pendingReserve 分" else "")
             preview != null -> "积分余额没拿到，以服务端为准；价格/库存为宿主刚刷新"
             batchPreview?.isFailed == true -> "宿主刷新失败，下面是本地权益库数据，以服务端为准"
             else -> "正在向宿主刷新真实积分/价格/库存/开抢时间…下面暂为本地数据，以服务端为准"
