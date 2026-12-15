@@ -237,7 +237,7 @@ public final class PrivilegeLadder {
         boolean initiated = false;
         for (String svc : new String[]{
                 "com.alipay.dexaop.power.RuntimePowerService",
-                "com.alipay.mobile.quinox.LauncherService"}) {
+                "com.alipay.android.launcher.service.LauncherService"}) {
             String out = runSu("am startservice --user " + userId
                     + " -n " + KeepAlive.HOST_PACKAGE_NAME + "/" + svc);
             // am 失败时退出码可能仍为 0、只在输出里报 Error，一并判掉

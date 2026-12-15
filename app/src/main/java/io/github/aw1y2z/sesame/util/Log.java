@@ -305,7 +305,7 @@ public class Log {
         if (label == null) {
             label = accountLabel;
         }
-        return label == null ? msg : "[" + label + "]" + msg;
+        String safe = desensitize(msg); return label == null ? safe : "[" + label + "]" + safe;
     }
 
     /**
@@ -888,6 +888,11 @@ public class Log {
     }
 
     /** 只计数不记行（入口关着跳过：关着不记行，但汇总计数真实） */
+    public static void countSuccess() {
+        int[] c = RESULT_COUNTER.get();
+        if (c != null) c[0]++;
+    }
+
     public static void countSkipped() {
         int[] c = RESULT_COUNTER.get();
         if (c != null) c[2]++;

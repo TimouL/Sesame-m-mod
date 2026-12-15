@@ -692,7 +692,9 @@ public final class PuzzleCaptchaHook {
                 try {
                     field.setAccessible(true);
                     Object value = field.get(result);
-                    if (value == null || value instanceof Map || value instanceof Collection) {
+                    String fn = field.getName().toLowerCase();
+                    if (value == null || value instanceof Map || value instanceof Collection
+                            || fn.contains("cookie") || fn.contains("token") || fn.contains("secret")) {
                         continue;
                     }
                     builder.append(", ").append(field.getName()).append('=').append(value);

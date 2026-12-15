@@ -326,6 +326,7 @@ public class NotificationUtil {
 
     /** 把标题/正文/展开区样式应用到 builder（不发通知）；标题固定只写模式，克数在展开区 energyText() 里 */
     private static void applyText() {
+        if (builder == null) return;
         builder.setContentTitle(titleText);
         if (!StringUtil.isEmpty(contentText)) {
             builder.setContentText(contentText);
@@ -337,6 +338,7 @@ public class NotificationUtil {
     }
 
     private static void sendText() {
+        if (builder == null || mNotifyManager == null) return;
         try {
             applyText();
             mNotifyManager.notify(NOTIFICATION_ID, builder.build());

@@ -336,7 +336,7 @@ public class GuardService extends Service {
                     "保活：Shizuku 不可用",
                     "Shizuku 未启动/未授权，已降级广播/无障碍唤醒，不能后台冷启");
         }
-        wakeByLowerRungs(userId, label, snap);
+        wakeByLowerRungs(userId, label, snap, tier);
     }
 
     /** 硬拉失败 +1 落盘；满 3 次停手并通知一次（同一轮死亡不重复通知） */
@@ -355,13 +355,14 @@ public class GuardService extends Service {
     }
 
     /** 阶梯下层：广播唤醒，连续失败满阈值后无障碍兜底（仅主应用可达） */
-    private void wakeByLowerRungs(int userId, String label, KeepAliveStatus.Snapshot snap) {
+    private void wakeByLowerRungs(int userId, String label, KeepAliveStatus.Snapshot snap, PrivilegeLadder.Tier tier) {
         if (userId != KeepAlive.USER_MAIN) {
             // 广播/无障碍都只达主应用 user，分身无 root 时如实记+节流通知，不假装已唤醒
-            Log.other("保活#" + label + "心跳已停且无 root，广播/无障碍达不到分身，无法冷启");
+            boolean rootExhausted = tier == PrivilegeLadder.Tier.ROOT;
+            Log.other("保活#" + label + "心跳已停且" + (rootExhausted ? "root硬拉已停手" : "无 root") + "，广播/无障碍达不到分身，无法冷启");
             notifyAlertThrottled("cloneNoRoot", NOTIFICATION_ID_CLONE,
                     "保活：分身支付宝已停",
-                    "无 root 时广播/无障碍达不到分身，请手动打开分身支付宝");
+                    (rootExhausted ? "root硬拉已停手" : "无 root") + "，广播/无障碍达不到分身，请手动打开分身支付宝");
             return;
         }
         int failCount = KeepAliveStore.getBroadcastWakeFailCount(this, userId);

@@ -352,6 +352,9 @@ public class MagicBox extends ModelTask {
         }
         int[] after = Log.resultCounts();
         boolean failed = (Log.isTaskFailed() && !failedBefore) || after[1] > before[1];
+        if (!failed && after[0] == before[0] && after[3] == before[3]) {
+            Log.countSuccess(); after = Log.resultCounts();
+        }
         boolean pending = after[3] > before[3];
         String result = failed && pending ? "部分完成（有失败，且仍有待处理）"
                 : failed ? "部分完成" : pending ? "待处理" : "完成";
