@@ -82,7 +82,13 @@ public class MemberBenefitIdMap {
         if (res.isEmpty()) {
             res = getReserve(benefitId); // 无库存字段来源不覆盖已知库存
         }
-        DETAIL_STORE.add(benefitId, safe(itemId) + SEP + safe(strategyType) + SEP + safe(point) + SEP + safe(yuan) + SEP + safe(grabHour) + SEP + safe(pic) + SEP + next + SEP + res);
+        // 空字段不覆盖已知值：详情刷新缺字段时保留旧 itemId/strategyType/point/yuan/pic
+        String it = safe(itemId).isEmpty() ? getItemId(benefitId) : safe(itemId);
+        String st = safe(strategyType).isEmpty() ? getStrategyType(benefitId) : safe(strategyType);
+        String pt = safe(point).isEmpty() ? getPoint(benefitId) : safe(point);
+        String yu = safe(yuan).isEmpty() ? getYuan(benefitId) : safe(yuan);
+        String pc = safe(pic).isEmpty() ? getPic(benefitId) : safe(pic);
+        DETAIL_STORE.add(benefitId, it + SEP + st + SEP + pt + SEP + yu + SEP + safe(grabHour) + SEP + pc + SEP + next + SEP + res);
     }
 
     public static void remove(String key) {

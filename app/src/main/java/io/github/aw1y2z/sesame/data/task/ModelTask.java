@@ -212,11 +212,7 @@ public abstract class ModelTask extends Model {
                 long costSec = Math.max(0, (System.currentTimeMillis() - startAt) / 1000);
                 int moduleLogs = Log.stopModuleLogCount();
                 int[] counts0 = Log.resultCounts();
-                // 旧分组未上报内部计数：有日志且未失败时框架补记成功1，汇总不再恒0
-                if (counts0[0] + counts0[1] + counts0[2] + counts0[3] == 0
-                        && moduleLogs > 0 && !Log.isTaskFailed() && !Log.isTaskInterrupted()) {
-                    Log.countSuccess();
-                }
+                // 旧分组未上报内部计数：不假报成功，汇总如实显示未上报
                 String summary = Log.resultSummary();
                 int[] counts = Log.resultCounts();
                 boolean failed = Log.isTaskFailed() || counts[1] > 0;
