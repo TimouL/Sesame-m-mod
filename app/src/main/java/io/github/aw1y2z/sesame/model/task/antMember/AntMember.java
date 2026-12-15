@@ -137,9 +137,10 @@ public class AntMember extends BaseAntMember {
                 .setDescription("每天用会员积分投注猜大盘涨跌，档位自动选能负担的最大档（XR 原样）；猜错积分不返还"));
         modelFields.addField(memberPointExchangeBenefit = new BooleanModelField("memberPointExchangeBenefit", "会员积分 | 兑换权益", false));
         modelFields.addField(memberPointExchangeBenefitList = new SelectModelField("memberPointExchangeBenefitList", "会员积分 | 权益列表", new LinkedHashSet<>(), MemberBenefit::getList).setDependsOn("memberPointExchangeBenefit"));
-        modelFields.addField(memberPointExchangeSecKill = new BooleanModelField("memberPointExchangeSecKill", "会员积分 | 整点秒杀", false));
-        modelFields.addField(memberPointExchangeSecKillTimes = new StringModelField("memberPointExchangeSecKillTimes", "会员积分 | 秒杀时间点", "10:00,20:00").setDependsOn("memberPointExchangeSecKill"));
-        modelFields.addField(memberPointExchangeCustom = new StringModelField("memberPointExchangeCustom", "会员积分 | 额外兑换(名称)", ""));
+        // 整点秒杀/额外兑换配置项已删（2026-12-15 许愿池定稿）：秒杀按商品开抢时间自动排，额外兑换丢弃
+        memberPointExchangeSecKill = new BooleanModelField("memberPointExchangeSecKill", "会员积分 | 整点秒杀", false);
+        memberPointExchangeSecKillTimes = new StringModelField("memberPointExchangeSecKillTimes", "会员积分 | 秒杀时间点", "10:00,20:00");
+        memberPointExchangeCustom = new StringModelField("memberPointExchangeCustom", "会员积分 | 额外兑换(名称)", "");
         modelFields.addField(enableGameCenter = new BooleanModelField("enableGameCenter", "游戏中心 | 得乐园豆", false));
         //modelFields.addField(promise = new BooleanModelField("promise", "生活记录 | 坚持做", false));
         //modelFields.addField(promiseList = new SelectModelField("promiseList", "生活记录 | 坚持做列表", new LinkedHashSet<>(), PromiseSimpleTemplate::getList));
@@ -256,7 +257,7 @@ public class AntMember extends BaseAntMember {
                     Status.flagToday("MemberTask::memberPointExchangeBenefitDone");
                 }
             }
-            AntMemberExchange.scheduleSecKill(this, memberPointExchangeSecKillTimes.getValue(), memberPointExchangeSecKill.getValue());
+            AntMemberExchange.scheduleWishPoolSecKill();
             // 我的快递福利加已搬进魔盒「我的快递」入口（2026-12-11），不在会员组跑了
             if (enableGoldTicketTask.getValue()) {
                 goldTicket();
@@ -1714,8 +1715,12 @@ public class AntMember extends BaseAntMember {
                 return true;
             }
             java.util.Set<String> selectedIds = memberPointExchangeBenefitList.getValue();
-            AntMemberExchange.exchangeSelected(selectedIds, 300);
-            AntMemberExchange.exchangeCustom(memberPointExchangeCustom.getValue(), 300);
+            // 选中即入许愿池（顺序即优先级），池内每天处理一次
+            for (String id : selectedIds) {
+                String nm = io.github.aw1y2z.sesame.util.idMap.MemberBenefitIdMap.getRealName(id);
+                WishPool.add(id, nm == null ? id : nm, "once");
+            }
+            AntMemberExchange.processWishPool(300);
             return true;
         }
         catch (Throwable t) {

@@ -469,7 +469,9 @@ public class AntMemberExchange {
             if (yuan.isEmpty()) {
                 yuan = benefitInfo.optString("yuan", benefitInfo.optString("cash", benefitInfo.optString("price", "")));
             }
-            MemberBenefitIdMap.addBenefitDetail(benefitId, name, itemId, strategyType, point, yuan, grabHour, extractPicUrl(benefitInfo));
+            // 开抢时间读商品顶层 nextExchangeStartTime 完整时间戳，不读 pricePresentation.grabHour（408件全-1）
+            String nextExchangeStartTime = String.valueOf(benefitInfo.optLong("nextExchangeStartTime", 0));
+            MemberBenefitIdMap.addBenefitDetail(benefitId, name, itemId, strategyType, point, yuan, grabHour, extractPicUrl(benefitInfo), nextExchangeStartTime);
         } catch (Throwable t) {
             Log.err(TAG, "addBenefitFromInfo err:", t);
         }
@@ -660,28 +662,19 @@ public class AntMemberExchange {
                 return startMixedPayment(name, benefitId, itemId, point, pointBalance);
             }
             if (point > 0 && pointBalance > 0 && point > pointBalance) {
-                Log.i(TAG, "[" + name + "] 积分不足 need=" + point + " have=" + pointBalance);
+                Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分"); WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
                 return 0;
             }
 
             JSONObject jo = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, strategyType));
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 Status.memberPointExchangeBenefitToday(benefitId);
-                Log.other("会员积分兑换[" + name + "]#花费[" + point + "积分]");
+                Log.memberExchange("会员积分兑换[" + name + "]成功，花费" + point + "积分");
                 return point;
             }
 
-            // 失败回退：切换 POINT_CASH_PAY 再试一次（PARAM_ILLEGAL 切换策略）
-            String resultCode = jo.optString("resultCode");
-            if ("PARAM_ILLEGAL".equals(resultCode) || "SYSTEM_ERROR".equals(resultCode)) {
-                Log.i(TAG, "[" + name + "] " + strategyType + " 失败(" + resultCode + ")，尝试 POINT_CASH_PAY");
-                JSONObject jo2 = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, "POINT_CASH_PAY"));
-                if (MessageUtil.checkResultCode(TAG, jo2)) {
-                    Status.memberPointExchangeBenefitToday(benefitId);
-                    Log.other("会员积分兑换[" + name + "]#切换混合支付成功，需人工完成支付");
-                    return point;
-                }
-            }
+            // 不静默纯积分转混合（2026-12-15 定稿），失败分类记兑换日志
+            Log.memberExchange("会员积分兑换[" + name + "]失败 " + resultCode + " " + jo.optString("desc"));
             Log.i(TAG, "[" + name + "] 兑换失败 " + resultCode + " " + jo.optString("desc"));
         } catch (Throwable t) {
             Log.err(TAG, "exchangeSingleTarget err:", t);
@@ -708,7 +701,7 @@ public class AntMemberExchange {
             String yuan = MemberBenefitIdMap.getYuan(benefitId);
             Log.record("会员积分[" + name + "]为混合支付实物商品(需" + point + "积分 + " + yuan + "元)，通过官方LinkMall通道发起下单");
             if (point > 0 && pointBalance > 0 && point > pointBalance) {
-                Log.i(TAG, "[" + name + "] 积分不足 need=" + point + " have=" + pointBalance);
+                Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分"); WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
                 return 0;
             }
 
@@ -722,8 +715,9 @@ public class AntMemberExchange {
                 Log.i(TAG, "[" + name + "] 混合支付收银台调起失败");
                 return 0;
             }
-            Status.memberPointExchangeBenefitToday(benefitId);
-            Log.other("会员积分[" + name + "]混合支付下单成功调起! 消耗" + point + "积分" + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "") + "，请手动完成支付");
+            // 混合支付付完才算完成：只记待付，不记今日完成，取消/超时留许愿池
+            Log.memberExchange("会员积分[" + name + "]待付现：" + point + "积分" + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "") + "，请手动完成支付");
+            WishPool.setState(benefitId, "待付现");
             return point;
         } catch (Throwable t) {
             Log.err(TAG, "startMixedPayment err:", t);
@@ -928,6 +922,103 @@ public class AntMemberExchange {
             Log.other("会员积分秒杀[" + hour + "点]完成，成功" + done + "个");
         } catch (Throwable t) {
             Log.err(TAG, "doBurstExchange err:", t);
+        }
+    }
+
+
+    /** 许愿池每日处理：顺序即优先级，积分不足严格顺序挡后面/够哪个兑哪个，秒杀优先预留 */
+    public static synchronized void processWishPool(int executeInterval) {
+        try {
+            if (!WishPool.enabled()) {
+                Log.memberExchange("许愿池已暂停，整池不处理");
+                return;
+            }
+            org.json.JSONArray items = WishPool.items();
+            if (items.length() == 0) return;
+            int pointBalance = queryPointBalance();
+            if (pointBalance < 0) return;
+            java.util.List<org.json.JSONObject> list = new java.util.ArrayList<>();
+            for (int i = 0; i < items.length(); i++) {
+                org.json.JSONObject e = items.optJSONObject(i);
+                if (e != null && !e.optBoolean("paused")) list.add(e);
+            }
+            if (WishPool.preferSecKill()) {
+                list.sort((a, b) -> Long.compare(grabTime(b.optString("benefitId")) > 0 ? 0 : 1,
+                        grabTime(a.optString("benefitId")) > 0 ? 0 : 1));
+            }
+            for (org.json.JSONObject e : list) {
+                String benefitId = e.optString("benefitId");
+                String name = e.optString("name", benefitId);
+                if (!io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
+                        && !Status.canMemberPointExchangeBenefitToday(benefitId)) {
+                    WishPool.setState(benefitId, "今日已完成");
+                    continue;
+                }
+                int point = parsePositive(MemberBenefitIdMap.getPoint(benefitId));
+                long grab = grabTime(benefitId);
+                if (grab > System.currentTimeMillis()) {
+                    WishPool.setState(benefitId, "等开抢 " + new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA).format(new java.util.Date(grab)));
+                    continue;
+                }
+                if (point > pointBalance) {
+                    WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
+                    Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分");
+                    if (WishPool.strictOrder()) break;
+                    continue;
+                }
+                int consumed = exchangeSingleTarget(name, pointBalance, executeInterval);
+                if (consumed > 0) {
+                    pointBalance -= consumed;
+                    if ("once".equals(e.optString("mode", "once"))) {
+                        WishPool.remove(benefitId);
+                    } else {
+                        WishPool.setState(benefitId, "今日已完成");
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "processWishPool err:", t);
+        }
+    }
+
+    private static long grabTime(String benefitId) {
+        try {
+            return Long.parseLong(MemberBenefitIdMap.getNextExchangeStartTime(benefitId));
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** 秒杀按商品开抢时间自动排独立线程预热，不堵主排程，无开关无时间配置 */
+    public static void scheduleWishPoolSecKill() {
+        try {
+            org.json.JSONArray items = WishPool.items();
+            long now = System.currentTimeMillis();
+            long best = Long.MAX_VALUE;
+            for (int i = 0; i < items.length(); i++) {
+                org.json.JSONObject e = items.optJSONObject(i);
+                if (e == null || e.optBoolean("paused")) continue;
+                long grab = grabTime(e.optString("benefitId"));
+                if (grab > now && grab < best) best = grab;
+            }
+            if (best == Long.MAX_VALUE) return;
+            final long at = best;
+            new Thread(() -> {
+                try {
+                    long preheat = at - 30000 - System.currentTimeMillis();
+                    if (preheat > 0) Thread.sleep(preheat);
+                    fetchDynamicBenefits(); // 预热拉库
+                    long wait = at - System.currentTimeMillis();
+                    if (wait > 0) Thread.sleep(wait);
+                    processWishPool(100);
+                    scheduleWishPoolSecKill();
+                } catch (Throwable t) {
+                    Log.err(TAG, "wishPoolSecKill err:", t);
+                }
+            }, "Sesame-WishPoolSecKill").start();
+            Log.i(TAG, "许愿池秒杀已排程 " + new java.util.Date(at));
+        } catch (Throwable t) {
+            Log.err(TAG, "scheduleWishPoolSecKill err:", t);
         }
     }
 
