@@ -32,16 +32,25 @@ public class AntBookRead {
         }
         long start = System.currentTimeMillis();
         Log.magicBox("【魔盒】读书听书 › readBook 开始");
+        int[] before = Log.resultCounts();
+        boolean failedBefore = Log.isTaskFailed();
         try {
             RuntimeInfo.getInstance().put("antBookRead", System.currentTimeMillis());
             queryTaskCenterPage();
             queryTask();
             queryTreasureBox();
         } catch (Throwable t) {
+            Log.markTaskFailed();
             Log.i(TAG, "start.run err:");
             Log.printStackTrace(TAG, t);
         }
-        Log.magicBox("【魔盒】读书听书 › readBook 结束：完成，耗时" + (System.currentTimeMillis() - start) / 1000 + "s");
+        int[] after = Log.resultCounts();
+        boolean failed = Log.isTaskFailed() && !failedBefore || after[1] > before[1];
+        boolean pending = after[3] > before[3];
+        String result = failed && pending ? "部分完成（有失败，且仍有待处理）"
+                : failed ? (after[0] > before[0] ? "部分完成" : "失败")
+                : pending ? "待处理" : "完成";
+        Log.magicBox("【魔盒】读书听书 › readBook 结束：" + result + "，耗时" + (System.currentTimeMillis() - start) / 1000 + "s");
     }
 
     private static void queryTaskCenterPage() {
@@ -112,7 +121,7 @@ public class AntBookRead {
                     }
                 }
             } else {
-                Log.magicBox(jo.optString("resultDesc", "任务中心返回失败"));
+                Log.taskResult("读书任务中心", false, jo.optString("resultDesc", "任务中心返回失败"));
             }
         } catch (Throwable t) {
             Log.i(TAG, "queryTaskCenterPage err:");
@@ -181,7 +190,7 @@ public class AntBookRead {
                 if (doubleCheck)
                     queryTask();
             } else {
-                Log.magicBox(jo.getString("resultDesc"));
+                Log.taskResult("读书任务列表", false, jo.optString("resultDesc", "返回失败"));
                 Log.i(s);
             }
         } catch (Throwable t) {
@@ -194,11 +203,14 @@ public class AntBookRead {
         try {
             String s = AntBookReadRpcCall.collectTaskPrize(taskId, taskType);
             JSONObject jo = new JSONObject(s);
-            if (jo.optBoolean("success")) {
+            if (!jo.optBoolean("success")) {
+                Log.taskResult("阅读任务[" + name + "]领奖", false, jo.optString("resultDesc", "服务端未确认"));
+            } else {
                 JSONObject data = jo.optJSONObject("data");
                 if (data != null) {
                     int coinNum = data.optInt("coinNum", 0);
-                    Log.magicBox("阅读任务📖[" + name + "]#" + coinNum);
+                    Log.taskResult("阅读任务[" + name + "]", true, "+" + coinNum);
+                    if (coinNum != 0) Log.addReward("阅读币", coinNum);
                 }
             }
         } catch (Throwable t) {
@@ -239,7 +251,8 @@ public class AntBookRead {
                         JSONObject openData = jo.optJSONObject("data");
                         if (openData != null) {
                             int coinNum = openData.optInt("coinNum", 0);
-                            Log.magicBox("阅读任务📖[打开宝箱]#" + coinNum);
+                            Log.taskResult("阅读任务[打开宝箱]", true, "+" + coinNum);
+                            if (coinNum != 0) Log.addReward("阅读币", coinNum);
                         }
                     }
                 }

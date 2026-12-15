@@ -26,6 +26,9 @@ return ApplicationHook.requestString(api, "[{" + bodyFragment + "}]");
 
 public void run() {
 Log.magicBox("车神卡 › carGodCardPlay 开始");
+int claimed = 0;
+boolean failed = false;
+boolean noBenefit = false;
 try {
 while (true) {
 String resp = requestString(
@@ -36,7 +39,7 @@ JSONObject data = jo == null? null: jo.optJSONObject("data");
 JSONObject result = data == null? null: data.optJSONObject("result");
 JSONArray infos = result == null? null: result.optJSONArray("aggregationOfferInfos");
 if (infos == null || infos.length() == 0) {
-Log.magicBox("车神卡🚗无可领权益");
+noBenefit = claimed == 0;
 break;
 }
 String triggerResp = requestString(
@@ -47,7 +50,8 @@ JSONObject triggerJo = triggerResp == null || triggerResp.isEmpty()
 JSONObject triggerData = triggerJo == null? null: triggerJo.optJSONObject("data");
 JSONArray triggerResult = triggerData == null? null: triggerData.optJSONArray("result");
 if (triggerResult == null) {
-Log.magicBox("车神卡🚗领取无结果");
+failed = true;
+Log.taskResult("车神卡领取", false, "触发无结果，服务端未确认");
 break;
 }
 for (int i = 0; i < triggerResult.length(); i++) {
@@ -61,12 +65,17 @@ if (!memo.isEmpty()) {
 line += "-" + memo;
 }
 line += "]" + item.optString("price", "") + item.optString("unit", "");
-Log.magicBox("车神卡🚗" + line);
+claimed++;
+Log.taskResult("车神卡" + line, true, "");
 }
 }
 } catch (Throwable t) {
+failed = true;
+Log.markTaskFailed();
 Log.err("CarGodCard", "run err:", t);
 }
-Log.magicBox("车神卡 › carGodCardPlay 结束");
+String result = failed ? (claimed > 0 ? "部分完成" : "失败")
+: noBenefit ? "完成（无可领权益）" : "完成";
+Log.magicBox("车神卡 › carGodCardPlay 结束：" + result + "，领取" + claimed + "项");
 }
 }

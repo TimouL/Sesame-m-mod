@@ -350,6 +350,8 @@ public class Log {
         }
         boolean toError = io.github.aw1y2z.sesame.data.AppConfig.INSTANCE.getEnableViewErrorLog();
         boolean toRuntime = io.github.aw1y2z.sesame.data.AppConfig.INSTANCE.getEnableViewRuntimeLog();
+        // 先标失败再 return：日志开关全关也不能让汇总假完成（代际作废走中断单列，不在此标）
+        markTaskFailed();
         if (!toError && !toRuntime) {
             return;
         }
@@ -365,7 +367,6 @@ public class Log {
             runtimeLoggerOf(MODULE_TAG.get()).i(withUser(head + " 失败：" + first
                     + (toError ? "（详情见异常日志）" : "（异常诊断已关闭）")));
         }
-        markTaskFailed();
     }
 
     public static void i(String s) {
@@ -673,6 +674,33 @@ public class Log {
         return sb.toString();
     }
 
+    private static final ThreadLocal<Boolean> TASK_INTERRUPTED = ThreadLocal.withInitial(() -> false);
+    public static void resetTaskInterrupted() { TASK_INTERRUPTED.set(false); }
+    public static void markTaskInterrupted() { TASK_INTERRUPTED.set(true); }
+    public static boolean isTaskInterrupted() { Boolean v = TASK_INTERRUPTED.get(); return v != null && v; }
+
+    /** 待处理计数 API：内部任务未完成/待领取时调用，计数+标未解决，汇总真实反映 */
+    public static void taskPending(String task, String reason) {
+        int[] c = RESULT_COUNTER.get();
+        if (c != null) c[3]++;
+        markUnresolved();
+        String crumb = breadcrumb();
+        moduleSummary((crumb.isEmpty() ? "" : crumb + " › ") + task + " 待处理"
+                + (StringUtil.isEmpty(reason) ? "" : "：" + reason));
+    }
+
+    /** 只计数不记行（入口关着跳过：关着不记行，但汇总计数真实） */
+    public static void countSkipped() {
+        int[] c = RESULT_COUNTER.get();
+        if (c != null) c[2]++;
+    }
+
+    /** 本轮计数快照 {成功,失败,跳过,待处理}，无计数器返回全零 */
+    public static int[] resultCounts() {
+        int[] c = RESULT_COUNTER.get();
+        return c == null ? new int[4] : c.clone();
+    }
+
     private static final ThreadLocal<Boolean> TASK_FAILED = ThreadLocal.withInitial(() -> false);
     public static void resetTaskFailed() { TASK_FAILED.set(false); }
     public static void markTaskFailed() { TASK_FAILED.set(true); }
@@ -702,6 +730,10 @@ public class Log {
                                  String rawResponse, String decision, boolean expected) {
         String crumb = breadcrumb();
         if (expected) {
+            // 预期业务失败不进异常，但必须计数标失败，汇总不得假完成
+            int[] c = RESULT_COUNTER.get();
+            if (c != null) c[1]++;
+            markTaskFailed();
             moduleSummary((crumb.isEmpty() ? "" : crumb + " ") + "失败：" + message);
             return;
         }

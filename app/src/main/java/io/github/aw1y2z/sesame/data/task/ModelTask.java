@@ -126,6 +126,7 @@ public abstract class ModelTask extends Model {
             Log.beginBreadcrumb(group == null ? task.getName() : group.getName());
             Log.resetResultCounter();
             Log.resetTaskFailed();
+            Log.resetTaskInterrupted();
             Log.moduleSummary(Log.breadcrumb() + " 开始"
                     + (io.github.aw1y2z.sesame.data.task.ExecContext.isForce() ? "（强制）" : ""));
             // 风控归属：本轮的风控事件记到这个分组 / 模块名下；收尾时清空
@@ -140,9 +141,13 @@ public abstract class ModelTask extends Model {
             try {
                 task.run();
             } catch (TaskCancelledException e) {
-                Log.record(task.getName() + "⏹代际已作废，本轮提前结束");
-            } catch (Exception e) {
-                Log.printStackTrace(e);
+                // 取消单列中断，不与失败混算，汇总单独报中断
+                Log.markTaskInterrupted();
+                Log.record(task.getName() + "⏹中断：代际已作废，本轮提前结束");
+            } catch (Throwable t) {
+                // Error 也要兜住标失败，不能穿透 finally 后汇总假完成/线程无声死
+                Log.markTaskFailed();
+                Log.printStackTrace(t);
             } finally {
                 // 作废期间被静音的错误日志条数一并报告，避免真故障无声丢失
                 int dropped = Log.takeDroppedStaleLogCount();
@@ -155,10 +160,16 @@ public abstract class ModelTask extends Model {
                 // 轮次结束行按 XR 简洁样式中文化；有失败/异常不得假完成
                 long costSec = Math.max(0, (System.currentTimeMillis() - startAt) / 1000);
                 String summary = Log.resultSummary();
+                int[] counts = Log.resultCounts();
+                int moduleLogs = Log.stopModuleLogCount();
+                boolean failed = Log.isTaskFailed() || counts[1] > 0;
+                boolean pending = Log.isUnresolved() || counts[3] > 0;
                 Log.moduleSummary(task.getName()
-                        + (Log.isUnresolved() ? " ⏳仍有待完成或待领取任务"
-                        : Log.isTaskFailed() ? " ⚠️本轮部分完成"
-                        : (Log.stopModuleLogCount() == 0 ? " ✅本轮无操作" : " ✅本轮完成"))
+                        + (failed && pending ? " ⚠️本轮部分完成（有失败，且仍有待处理）"
+                        : failed ? " ⚠️本轮部分完成"
+                        : pending ? " ⏳仍有待完成或待领取任务"
+                        : Log.isTaskInterrupted() ? " ⏹本轮中断"
+                        : (moduleLogs == 0 ? " ✅本轮无操作" : " ✅本轮完成"))
                         + (summary.isEmpty() ? "" : "：" + summary)
                         + "；耗时" + costSec + "秒");
                 Log.endBreadcrumb();
