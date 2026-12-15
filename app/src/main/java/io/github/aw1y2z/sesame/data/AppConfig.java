@@ -237,12 +237,30 @@ public class AppConfig {
         return true;
     }
 
+    private static volatile String lastLoadedMark = null;
+
+    /** 轮询重读：文件内容没变不解析不写盘（主/小程序进程 15 秒一查靠它热同步开关） */
+    public static synchronized boolean loadIfChanged() {
+        try {
+            File f = new File(APP_CONFIG_DIRECTORY_FILE, "appConfig.json");
+            if (!f.exists()) return false;
+            String json = FileUtil.readFromFile(f);
+            String mark = Integer.toHexString(json.hashCode()) + ":" + json.length();
+            if (mark.equals(lastLoadedMark)) return false;
+            load();
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     public static synchronized AppConfig load() {
         File appConfigFile = new File(APP_CONFIG_DIRECTORY_FILE, "appConfig.json");
         loadFailed = false;
         try {
             if (appConfigFile.exists()) {
                 String json = FileUtil.readFromFile(appConfigFile);
+                lastLoadedMark = Integer.toHexString(json.hashCode()) + ":" + json.length();
                 JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(json);
                 // 注意：必须先加载文件再打印日志，否则开关判断仍取默认值 true，
                 // 导致「运行日志已关闭」时启动进程仍写入加载日志
@@ -262,6 +280,7 @@ public class AppConfig {
                 if (formatted != null && !formatted.equals(json)) {
                     Log.i(TAG, "格式化APP配置");
                     FileUtil.write2File(formatted, appConfigFile);
+                    lastLoadedMark = Integer.toHexString(formatted.hashCode()) + ":" + formatted.length();
                 }
             } else {
                 unload();

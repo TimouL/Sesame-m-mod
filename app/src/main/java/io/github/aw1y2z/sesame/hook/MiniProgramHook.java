@@ -79,6 +79,7 @@ public final class MiniProgramHook {
     /** 各类实例字段缓存（含父类链），避免网络热路径重复反射 */
     private static final Map<Class<?>, List<Field>> modelFieldsCache = new ConcurrentHashMap<>();
 
+    private static volatile boolean deferredInstalled = false;
     private static volatile ClassLoader sClassLoader = null;
     private static volatile String sProcessName = "";
 
@@ -99,6 +100,11 @@ public final class MiniProgramHook {
         installDeferredNetworkHook();
     }
 
+    /** 常驻钩子是否真装上：延迟监听装上即算（目标类加载时补挂），供心跳如实上报 */
+    public static boolean isInstalled() {
+        return deferredInstalled || !sUnhooks.isEmpty();
+    }
+
     /** 卸载已安装的 hook；「抓包记录」关闭时调用 */
     public static synchronized void uninstall() {
         synchronized (sUnhooks) {
@@ -111,6 +117,7 @@ public final class MiniProgramHook {
             sUnhooks.clear();
         }
         deferredHookedClasses.clear();
+        deferredInstalled = false;
     }
 
     private static void tryHookMiniNetworkClass(String className) {
@@ -481,13 +488,15 @@ public final class MiniProgramHook {
             }
         };
         try {
-            addUnhook(XHelpers.findAndHookMethod(ClassLoader.class, "loadClass", String.class, loadClassHook));
+            XC_MethodHook.Unhook u = XHelpers.findAndHookMethod(ClassLoader.class, "loadClass", String.class, loadClassHook);
+            if (u != null) { addUnhook(u); deferredInstalled = true; }
         } catch (Throwable ignored) {
         }
         try {
             Class<?> baseDexClassLoader = XHelpers.findClassIfExists("dalvik.system.BaseDexClassLoader", null);
             if (baseDexClassLoader != null) {
-                addUnhook(XHelpers.findAndHookMethod(baseDexClassLoader, "loadClass", String.class, loadClassHook));
+                XC_MethodHook.Unhook u = XHelpers.findAndHookMethod(baseDexClassLoader, "loadClass", String.class, loadClassHook);
+                if (u != null) { addUnhook(u); deferredInstalled = true; }
             }
         } catch (Throwable ignored) {
         }

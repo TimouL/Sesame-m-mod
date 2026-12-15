@@ -437,8 +437,9 @@ public class ApplicationHook extends XposedModule {
                         // 在主进程也装一份（H5 页在哪个进程渲染未知）；诊断完成后整体移除。
                         H5CaptureHook.install(classLoader, processName);
                         NativeCaptureHook.install(classLoader, processName);
-                        // 抓包生效心跳（主进程）：界面小字据此如实显示是否已生效
-                        captureHooksInstalled = true;
+                        // RPC 抓包常驻：attach 就装（类未加载装不上时轮询补装），开关决定记不记
+                        installRpcRecordHook();
+                        // 抓包生效心跳（主进程）：installed 按各通道真实状态算，不硬编码
                         startCaptureHeartbeat();
                         // 同步调用：异步写法会被当成不阻塞，实际这里会等初始化完成
                         // 启动时不再调 getAuthCode：返回值被丢弃，且在当前版本必然失败（facade 为 null）
@@ -1135,11 +1136,41 @@ public class ApplicationHook extends XposedModule {
     // 启动时开关是什么状态，探针就按什么状态跑；中途改开关要等 :lite 进程重起才生效。
     // ------------------------------------------------------------------
 
-    /** 主进程抓包钩子（小程序/H5/原生）是否已安装，心跳 installed 据此如实上报 */
-    private static volatile boolean captureHooksInstalled = false;
     private static volatile boolean captureHeartbeatStarted = false;
+    private static volatile boolean rpcInstallFailLogged = false;
 
-    /** 主进程抓包心跳：15 秒一写，界面据新鲜度+开关同步状态显示已/未生效 */
+    /** RPC 抓包两钩子是否都真装上（请求+响应缺一不可） */
+    private static boolean rpcCaptureInstalled() {
+        return rpcRequestUnhook != null && rpcResponseUnhook != null;
+    }
+
+    /** 主进程抓包缺哪条通道（空串=全装上）：心跳 installed/detail 据此如实上报 */
+    private static String captureMissingDetail() {
+        StringBuilder sb = new StringBuilder();
+        if (!MiniProgramHook.isInstalled()) sb.append("小程序 ");
+        if (!H5CaptureHook.isInstalled()) sb.append("H5 ");
+        if (!NativeCaptureHook.isInstalled()) sb.append("原生 ");
+        if (!rpcCaptureInstalled()) {
+            sb.append(Boolean.TRUE.equals(AppConfig.INSTANCE.getNewRpc()) ? "RPC" : "RPC(需开使用新接口)");
+        }
+        return sb.toString().trim();
+    }
+
+    private static boolean captureHooksInstalled() {
+        return captureMissingDetail().isEmpty();
+    }
+
+    private static void writeMainCaptureHeartbeat() {
+        String missing = captureMissingDetail();
+        CaptureHeartbeat.write(CaptureHeartbeat.ROLE_MAIN,
+                Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog()),
+                missing.isEmpty(), processName, missing);
+    }
+
+    /**
+     * 主进程抓包轮询+心跳：15 秒重读开关文件（内容变了才解析），开关开而钩子缺失时补装，
+     * 界面改开关即使 reload 广播丢了/被频控，主进程最迟 15 秒同步，不用重启支付宝。
+     */
     private static void startCaptureHeartbeat() {
         if (captureHeartbeatStarted) {
             return;
@@ -1148,9 +1179,23 @@ public class ApplicationHook extends XposedModule {
         Thread t = new Thread(() -> {
             while (true) {
                 try {
-                    CaptureHeartbeat.write(CaptureHeartbeat.ROLE_MAIN,
-                            Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog()),
-                            captureHooksInstalled, processName);
+                    boolean changed = AppConfig.loadIfChanged();
+                    boolean on = Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog());
+                    if (on && !captureHooksInstalled()) {
+                        installRpcRecordHook();
+                        MiniProgramHook.install(classLoader, processName);
+                        H5CaptureHook.install(classLoader, processName);
+                        NativeCaptureHook.install(classLoader, processName);
+                    }
+                    if (changed) {
+                        if (on) {
+                            String mirrorToken = resolveHttpToken();
+                            if (!mirrorToken.isEmpty()) syncLegacyHttpToken(mirrorToken);
+                        } else {
+                            removeMirrorTokenFile();
+                        }
+                    }
+                    writeMainCaptureHeartbeat();
                     Thread.sleep(15000);
                 } catch (Throwable ignored) {
                 }
@@ -1161,6 +1206,21 @@ public class ApplicationHook extends XposedModule {
     }
 
     private static volatile boolean liteMiniProbeInstalled = false;
+
+    private static boolean liteCaptureInstalled() {
+        return MiniProgramHook.isInstalled() && H5CaptureHook.isInstalled()
+                && NativeCaptureHook.isInstalled();
+    }
+
+    private static void writeLiteCaptureHeartbeat(String proc) {
+        StringBuilder missing = new StringBuilder();
+        if (!MiniProgramHook.isInstalled()) missing.append("小程序 ");
+        if (!H5CaptureHook.isInstalled()) missing.append("H5 ");
+        if (!NativeCaptureHook.isInstalled()) missing.append("原生");
+        CaptureHeartbeat.write(CaptureHeartbeat.ROLE_LITE,
+                Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog()),
+                missing.length() == 0, proc, missing.toString().trim());
+    }
 
     private static void installLiteMiniProbe(XC_LoadPackage.LoadPackageParam lpparam) {
         if (liteMiniProbeInstalled) {
@@ -1183,16 +1243,20 @@ public class ApplicationHook extends XposedModule {
                         NativeCaptureHook.install(cl, proc);
                         Log.debug("【:lite 探针】小程序抓包已安装，抓包开关=" + AppConfig.INSTANCE.getEnableDebugLog() + " 进程=" + proc);
                         // 抓包生效心跳（小程序进程）：界面小字据此如实显示是否已生效
-                        CaptureHeartbeat.write(CaptureHeartbeat.ROLE_LITE,
-                                Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog()), true, proc);
+                        writeLiteCaptureHeartbeat(proc);
                         // 小程序进程热开启：轮询开关文件，开启后不用重启小程序进程（2026-12-15）
                         new Thread(() -> {
                             while (true) {
                                 try {
                                     Thread.sleep(15000);
-                                    AppConfig.load();
-                                    CaptureHeartbeat.write(CaptureHeartbeat.ROLE_LITE,
-                                            Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog()), true, proc);
+                                    AppConfig.loadIfChanged();
+                                    if (Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog())
+                                            && !liteCaptureInstalled()) {
+                                        MiniProgramHook.install(cl, proc);
+                                        H5CaptureHook.install(cl, proc);
+                                        NativeCaptureHook.install(cl, proc);
+                                    }
+                                    writeLiteCaptureHeartbeat(proc);
                                 } catch (Throwable ignored) { }
                             }
                         }, "Sesame-CapturePoll").start();
@@ -1222,10 +1286,10 @@ public class ApplicationHook extends XposedModule {
             Log.i(TAG, "抓包需要开启「使用新接口」，已跳过");
             return;
         }
-        if (rpcRequestUnhook != null || rpcResponseUnhook != null) {
+        if (rpcCaptureInstalled()) {
             return;
         }
-        try {
+        if (rpcRequestUnhook == null) try {
             rpcRequestUnhook = XHelpers.findAndHookMethod("com.alibaba.ariver.commonability.network.rpc.RpcBridgeExtension", classLoader, "rpc", String.class, boolean.class, boolean.class, String.class, classLoader.loadClass(ClassUtil.JSON_OBJECT_NAME), String.class, classLoader.loadClass(ClassUtil.JSON_OBJECT_NAME), boolean.class, boolean.class, int.class, boolean.class, String.class, classLoader.loadClass("com.alibaba.ariver.app.api.App"), classLoader.loadClass("com.alibaba.ariver.app.api.Page"), classLoader.loadClass("com.alibaba.ariver.engine.api.bridge.model.ApiContext"), classLoader.loadClass("com.alibaba.ariver.engine.api.bridge.extension" + ".BridgeCallback"), new XC_MethodHook() {
 
                 @SuppressLint("WakelockTimeout")
@@ -1256,9 +1320,12 @@ public class ApplicationHook extends XposedModule {
             });
             Log.i(TAG, "hook record request successfully");
         } catch (Throwable t) {
-            Log.err(TAG, "hook record request err:", t);
+            if (!rpcInstallFailLogged) {
+                rpcInstallFailLogged = true;
+                Log.err(TAG, "hook record request err（轮询补装中，不再重复报）:", t);
+            }
         }
-        try {
+        if (rpcResponseUnhook == null) try {
             rpcResponseUnhook = XHelpers.findAndHookMethod("com.alibaba.ariver.engine.common.bridge.internal.DefaultBridgeCallback", classLoader, "sendJSONResponse", classLoader.loadClass(ClassUtil.JSON_OBJECT_NAME), new XC_MethodHook() {
 
                 @SuppressLint("WakelockTimeout")
@@ -1274,8 +1341,12 @@ public class ApplicationHook extends XposedModule {
             });
             Log.i(TAG, "hook record response successfully");
         } catch (Throwable t) {
-            Log.err(TAG, "hook record response err:", t);
+            if (!rpcInstallFailLogged) {
+                rpcInstallFailLogged = true;
+                Log.err(TAG, "hook record response err（轮询补装中，不再重复报）:", t);
+            }
         }
+        if (rpcCaptureInstalled()) rpcInstallFailLogged = false;
     }
 
     /** 卸载抓包钩子；未安装时是空操作 */
@@ -1891,6 +1962,10 @@ public class ApplicationHook extends XposedModule {
 
     /** 频控：同一 op 两次请求至少间隔各自窗口，挡住令牌泄露后的批量刷；计时按 op 独立 */
     private static boolean controlRateLimited(String op) {
+        // reloadConfig 免频控：界面连改开关（抓包开/关）每次都要同步到宿主，
+        // 被 10 秒窗口吞掉就会出现开关开了抓包没生效；它只重读配置、无副作用，
+        // 令牌校验仍在前面挡着，免频控不扩大攻击面
+        if ("reloadConfig".equals(op)) return false;
         String key = op == null ? "" : op;
         long min = controlMinInterval(key);
         java.util.concurrent.atomic.AtomicLong slot = lastControlAt.computeIfAbsent(
@@ -2154,13 +2229,8 @@ public class ApplicationHook extends XposedModule {
                     syncLegacyHttpToken(mirrorToken);
                 }
             }
-            if (AppConfig.INSTANCE.getEnableDebugLog()) {
-                captureHooksInstalled = true;
-            }
             // 开关变化立刻写心跳，界面小字不用等下一周期才更新生效状态
-            CaptureHeartbeat.write(CaptureHeartbeat.ROLE_MAIN,
-                    Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog()),
-                    captureHooksInstalled, processName);
+            writeMainCaptureHeartbeat();
             // 常驻钩子不卸载：关开关只不记，再开立即生效
             // 令牌副本跟随抓包开关：关掉调试就立刻删副本，不留到进程重启
             if (!Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog())) {

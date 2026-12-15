@@ -93,6 +93,11 @@ installDeferredHook();
 Log.debug("H5抓包已安装，抓包开关=" + h5DebugEnabled() + " 进程=" + sProcessName);
 }
 
+/** 常驻钩子是否真装上：延迟监听或任一 WebView 钩子装上才算，供心跳如实上报 */
+public static boolean isInstalled() {
+return deferredHookInstalled || !sUnhooks.isEmpty();
+}
+
 /** 卸载已安装的 hook；「抓包记录」关闭时调用。 */
 public static synchronized void uninstall() {
 synchronized (sUnhooks) {
@@ -287,7 +292,6 @@ private static void installDeferredHook() {
 if (deferredHookInstalled) {
 return;
 }
-deferredHookInstalled = true;
 XC_MethodHook loadClassHook = new XC_MethodHook() {
 @Override
 protected void afterHookedMethod(MethodHookParam p) {
@@ -304,13 +308,15 @@ hookWebViewClass(clazz);
 }
 };
 try {
-addUnhook(XHelpers.findAndHookMethod(ClassLoader.class, "loadClass", String.class, loadClassHook));
+XC_MethodHook.Unhook u = XHelpers.findAndHookMethod(ClassLoader.class, "loadClass", String.class, loadClassHook);
+if (u != null) { addUnhook(u); deferredHookInstalled = true; }
 } catch (Throwable ignored) {
 }
 try {
 Class<?> baseDexClassLoader = XHelpers.findClassIfExists("dalvik.system.BaseDexClassLoader", null);
 if (baseDexClassLoader!= null) {
-addUnhook(XHelpers.findAndHookMethod(baseDexClassLoader, "loadClass", String.class, loadClassHook));
+XC_MethodHook.Unhook u = XHelpers.findAndHookMethod(baseDexClassLoader, "loadClass", String.class, loadClassHook);
+if (u != null) { addUnhook(u); deferredHookInstalled = true; }
 }
 } catch (Throwable ignored) {
 }

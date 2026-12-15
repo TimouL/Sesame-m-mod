@@ -121,11 +121,15 @@ public final class NativeCaptureHook {
         installDeferred();
     }
 
+    /** 常驻钩子是否真装上：延迟监听或任一目标钩子装上才算，供心跳如实上报 */
+    public static boolean isInstalled() {
+        return deferredInstalled || !hookedKeys.isEmpty();
+    }
+
     private static void installDeferred() {
         if (deferredInstalled) {
             return;
         }
-        deferredInstalled = true;
         XC_MethodHook hook = new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam p) {
@@ -144,13 +148,15 @@ public final class NativeCaptureHook {
             }
         };
         try {
-            addUnhook(XHelpers.findAndHookMethod(ClassLoader.class, "loadClass", String.class, hook));
+            XC_MethodHook.Unhook u = XHelpers.findAndHookMethod(ClassLoader.class, "loadClass", String.class, hook);
+            if (u != null) { addUnhook(u); deferredInstalled = true; }
         } catch (Throwable ignored) {
         }
         try {
             Class<?> base = XHelpers.findClassIfExists("dalvik.system.BaseDexClassLoader", null);
             if (base != null) {
-                addUnhook(XHelpers.findAndHookMethod(base, "loadClass", String.class, hook));
+                XC_MethodHook.Unhook u = XHelpers.findAndHookMethod(base, "loadClass", String.class, hook);
+                if (u != null) { addUnhook(u); deferredInstalled = true; }
             }
         } catch (Throwable ignored) {
         }

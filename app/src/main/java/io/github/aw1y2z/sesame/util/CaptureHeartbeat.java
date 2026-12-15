@@ -24,12 +24,17 @@ public final class CaptureHeartbeat {
 
     /** 宿主侧写心跳：enabled 为该进程当时读到的抓包开关，installed 为抓包钩子已安装 */
     public static void write(String role, boolean enabled, boolean installed, String processName) {
+        write(role, enabled, installed, processName, "");
+    }
+
+    public static void write(String role, boolean enabled, boolean installed, String processName, String detail) {
         try {
             JSONObject json = new JSONObject();
             json.put("role", role);
             json.put("enabled", enabled);
             json.put("installed", installed);
             json.put("process", processName == null ? "" : processName);
+            json.put("detail", detail == null ? "" : detail);
             json.put("ts", System.currentTimeMillis());
             File f = FileUtil.getCaptureHeartbeatFile(role);
             File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
@@ -71,7 +76,10 @@ public final class CaptureHeartbeat {
         boolean installed = hb.optBoolean("installed", false);
         if (switchOn) {
             if (!hbEnabled) return "未生效（开关未同步）";
-            if (!installed) return "未生效（钩子未安装）";
+            if (!installed) {
+                String detail = hb.optString("detail", "");
+                return "未生效（钩子未安装" + (detail.isEmpty() ? "" : "：" + detail) + "）";
+            }
             return "已生效";
         }
         return hbEnabled ? "停记未同步" : "已停记";
