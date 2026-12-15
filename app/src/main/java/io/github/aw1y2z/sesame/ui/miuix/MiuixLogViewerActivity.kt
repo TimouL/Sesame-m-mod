@@ -58,6 +58,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,6 +84,7 @@ enum class LogType(val displayName: String) {
     OTHER("其他记录"),
     MAGICBOX("魔盒记录"),
     ACCOUNTSWITCH("切号记录"),
+    MEMBEREXCHANGE("会员兑换日志"),
     DEBUG("抓包记录"),
     ERROR("查看异常日志"),
     RUNTIME("查看运行日志");
@@ -96,6 +98,7 @@ enum class LogType(val displayName: String) {
             OTHER -> FileUtil.getOtherLogFile()
             MAGICBOX -> FileUtil.getMagicBoxLogFile()
             ACCOUNTSWITCH -> FileUtil.getAccountSwitchLogFile()
+            MEMBEREXCHANGE -> FileUtil.getMemberExchangeLogFile()
             DEBUG -> FileUtil.getDebugLogFile()
             ERROR -> FileUtil.getErrorLogFile()
             RUNTIME -> FileUtil.getRuntimeLogFile()
@@ -117,8 +120,21 @@ data class LogEntry(
     val lineNumber: Int,
     val time: String?,
     val tag: String?,
-    val body: String
+    val body: String,
+    val category: String? = null
 )
+
+/** 抓包六类（旧日志无类别归其他）；行首不显示分类，只靠药片筛选。 */
+private val CAPTURE_CATEGORIES = listOf("RPC", "MTOP", "小程序HTTP", "H5页面", "原生HTTP", "WebSocket", "其他")
+private val CAPTURE_CATEGORY_REGEX = Regex("\u0001([^\u0001]+)\u0001")
+
+/** other 页按分组名筛选：优先面包屑首段，其次已知业务前缀。 */
+private fun otherGroupOf(body: String): String {
+    val text = body.replace(Regex("^\\[账号\\d+\\]"), "").trim()
+    if (text.contains(" › ")) return text.substringBefore(" › ").trim().ifEmpty { "其他" }
+    val known = listOf("会员", "海洋", "新村", "芝麻", "运动", "经营", "物种", "保护", "金豆", "森林", "庄园", "农场", "魔盒", "游戏中心", "黄金票", "福利金", "自定义AI")
+    return known.firstOrNull { text.startsWith(it) } ?: "其他"
+}
 
 /** 日志视图模式:按单条 / 按执行轮次(以"开始执行"为界) */
 enum class LogViewMode { BY_ENTRY, BY_RUN }
@@ -294,6 +310,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
     var searchQuery by remember { mutableStateOf("") }
     // Runtime 页面额外支持 tag 过滤
     var selectedTag by remember { mutableStateOf<String?>(null) }
+    var selectedCategory by remember(logType) { mutableStateOf<String?>(null) }
     // 账号筛选：选项与默认项在首帧 IO 加载后确定；选择持久化（SharedPreferences），各日志页共用
     var accountOptions by remember { mutableStateOf<List<LogAccountOption>>(emptyList()) }
     var selectedAccountUid by remember { mutableStateOf<String?>(null) } // null = 全部
@@ -324,7 +341,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
     // 当前账号筛选对应的 [账号N] 标签；null = 不筛（全部）
     val selectedAccountLabel = accountOptions.firstOrNull { it.uid == selectedAccountUid }?.label
     // 账号筛选与搜索叠加：轮次内任一条同时命中搜索与账号才保留该轮
-    val filteredRuns = remember(runEntries, searchQuery, selectedAccountLabel) {
+    val filteredRuns = remember(runEntries, searchQuery, selectedAccountLabel, selectedCategory, logType) {
         runEntries.filter { run ->
             run.entries.any { e ->
                 val matchSearch = searchQuery.isBlank() ||
@@ -332,7 +349,12 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                         e.body.contains(searchQuery, ignoreCase = true)
                 val matchAccount = selectedAccountLabel == null ||
                         e.body.startsWith("[$selectedAccountLabel]")
-                matchSearch && matchAccount
+                val matchCategory = selectedCategory == null || when (logType) {
+                    LogType.DEBUG -> (e.category ?: "其他") == selectedCategory
+                    LogType.OTHER -> otherGroupOf(e.body) == selectedCategory
+                    else -> true
+                }
+                matchSearch && matchAccount && matchCategory
             }
         }
     }
@@ -425,7 +447,18 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
         val matchTag = selectedTag == null || e.tag == selectedTag
         val matchAccount = selectedAccountLabel == null ||
                 e.body.startsWith("[$selectedAccountLabel]")
-        matchSearch && matchTag && matchAccount
+        val matchCategory = selectedCategory == null || when (logType) {
+            LogType.DEBUG -> (e.category ?: "其他") == selectedCategory
+            LogType.OTHER -> otherGroupOf(e.body) == selectedCategory
+            else -> true
+        }
+        matchSearch && matchTag && matchAccount && matchCategory
+    }
+    val categoryCounts = remember(entries, logType, selectedAccountLabel) {
+        if (logType != LogType.DEBUG && logType != LogType.OTHER) emptyMap()
+        else entries.filter { selectedAccountLabel == null || it.body.startsWith("[$selectedAccountLabel]") }
+            .groupingBy { if (logType == LogType.DEBUG) it.category ?: "其他" else otherGroupOf(it.body) }
+            .eachCount()
     }
 
     // Runtime 页面:统计各 tag 出现次数,用于 Chip 显示；账号筛选开启时只统计该账号的行
@@ -477,6 +510,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                         entries = logReader.reload(logType.file)
                         searchQuery = ""
                         selectedTag = null
+                        selectedCategory = null
                         ToastUtil.show(context, "已清空")
                     }
                 },
@@ -561,6 +595,23 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                     }
                 }
             }
+            // ── 抓包六类 / other 分组：单行横滑药片，不换行 ──
+            if ((logType == LogType.DEBUG || logType == LogType.OTHER) && categoryCounts.isNotEmpty()) {
+                val cats = if (logType == LogType.DEBUG) CAPTURE_CATEGORIES.filter { (categoryCounts[it] ?: 0) > 0 }
+                    else categoryCounts.keys.sorted()
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp).padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TagChip("全部", entries.size, selectedCategory == null) { selectedCategory = null }
+                    for (cat in cats) {
+                        TagChip(cat, categoryCounts[cat] ?: 0, selectedCategory == cat) {
+                            selectedCategory = if (selectedCategory == cat) null else cat
+                        }
+                    }
+                }
+            }
             // ── 日志列表 ────────────────────────────────────────────────
             if (filteredEntries.isEmpty()) {
                 Box(
@@ -570,7 +621,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                     Text(
                         text = when {
                             !loaded -> "加载中…"
-                            searchQuery.isNotEmpty() || selectedTag != null || selectedAccountUid != null -> "无匹配日志"
+                            searchQuery.isNotEmpty() || selectedTag != null || selectedCategory != null || selectedAccountUid != null -> "无匹配日志"
                             else -> "(空)"
                         },
                         fontSize = 14.sp,
@@ -579,7 +630,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                 }
             } else {
                 // 按轮模式用聚合后的轮次列表,按条模式用原始单条列表
-                val displayList: List<Any> = if (viewMode == LogViewMode.BY_RUN) {
+                val displayList: List<Any> = if (viewMode == LogViewMode.BY_RUN && logType != LogType.DEBUG && logType != LogType.MEMBEREXCHANGE) {
                     filteredRuns.asReversed()
                 } else {
                     filteredEntries.asReversed()
@@ -604,7 +655,7 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                         }
                     ) { index, item ->
                         when (item) {
-                            is LogEntry -> LogEntryCard(item, searchQuery)
+                            is LogEntry -> LogEntryCard(item, searchQuery, logType)
                             is LogRunEntry -> RunEntryCard(
                                 run = item,
                                 selectedTag = selectedTag,
@@ -693,7 +744,7 @@ fun highlightKeyword(text: String, keyword: String, highlightColor: Color): Anno
 
 /** 单条日志卡片:标题(TAG)+ 右上时间戳 + 下方正文 */
 @Composable
-fun LogEntryCard(entry: LogEntry, searchQuery: String = "") {
+fun LogEntryCard(entry: LogEntry, searchQuery: String = "", logType: LogType = LogType.RUNTIME) {
     val highlightColor = MiuixTheme.colorScheme.primaryContainer
     Column(
         Modifier
@@ -722,11 +773,23 @@ fun LogEntryCard(entry: LogEntry, searchQuery: String = "") {
         if (entry.body.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
             // 正文可长按选择/复制：排查问题时能把原文带走，而不是只能截图
+            val collapsible = entry.body.length > 180 || entry.body.count { it == '\n' } >= 2
+            var expanded by remember(entry.lineNumber, entry.body) { mutableStateOf(!collapsible) }
             SelectionContainer {
                 Text(
                     text = highlightKeyword(entry.body, searchQuery, highlightColor),
                     fontSize = 13.sp,
-                    color = MiuixTheme.colorScheme.onBackground
+                    color = MiuixTheme.colorScheme.onBackground,
+                    maxLines = if (expanded) Int.MAX_VALUE else 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (collapsible) {
+                Text(
+                    text = if (expanded) "收起" else "… 展开",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier.clickable { expanded = !expanded }.padding(top = 4.dp)
                 )
             }
         }
@@ -926,7 +989,7 @@ fun LogTopBar(
 }
 
 /** 日志查看时最多从文件尾部读取的字节数(避免大文件全量加载导致卡顿) */
-private const val MAX_TAIL_BYTES = 1024 * 1024L
+private const val MAX_TAIL_BYTES = 4 * 1024 * 1024L
 
 /** 日志窗口最多展示的条目数（2026-12-11）：设置页滑块 100-5000，默认 500。 */
 private fun maxLogEntries(): Int = (AppConfig.INSTANCE.logViewLines ?: 500).coerceIn(100, 5000)
@@ -960,7 +1023,7 @@ private const val LOG_REFRESH_INTERVAL_MS = 1000L
 // 两种行格式：
 // runtime/system/debug: 13:34:10.251 RUNTIME: 执行结束-庄园
 // forest/farm/goldenbeans/other: 19:37:33.150 森林签到...
-private val TIME_REGEX = Regex("^(\\d{2}:\\d{2}:\\d{2}\\.\\d{3})\\s+(?:(\\w+):\\s*)?(.*)$")
+private val TIME_REGEX = Regex("^(?:\\d{4}-\\d{2}-\\d{2} )?(\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{3})?)\\s+(?:(\\w+):\\s*)?(.*)$")
 
 /**
  * 日志增量读取器：记住已解析到的文件偏移,只解析新增的字节。
@@ -1080,12 +1143,15 @@ private class LogTailReader {
             lineNumber++
             val match = TIME_REGEX.find(line)
             if (match != null) {
+                val rawBody = match.groupValues[3]
+                val catMatch = CAPTURE_CATEGORY_REGEX.find(rawBody)
                 entries.addLast(
                     LogEntry(
                         lineNumber = lineNumber,
                         time = match.groupValues[1],
                         tag = match.groupValues[2].takeIf { it.isNotEmpty() },
-                        body = match.groupValues[3]
+                        body = if (catMatch != null) rawBody.removeRange(catMatch.range) else rawBody,
+                        category = catMatch?.groupValues?.get(1)
                     )
                 )
             } else if (entries.isNotEmpty()) {

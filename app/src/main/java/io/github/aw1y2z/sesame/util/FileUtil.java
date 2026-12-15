@@ -884,6 +884,10 @@ public class FileUtil {
         return new File(LOG_DIRECTORY_FILE, "riskcontrol." + date + ".log");
     }
     
+    public static File getMemberExchangeLogFile() {
+        return ensureFileExists(getFile(LOG_DIRECTORY_FILE, "memberexchange.log"));
+    }
+
     public static File getErrorLogFile() {
         File errorLogFile = getFile(LOG_DIRECTORY_FILE, Log.getLogFileName("error"));
         return ensureFileExists(errorLogFile);
