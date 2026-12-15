@@ -2,6 +2,7 @@ package io.github.aw1y2z.sesame.ui.miuix
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -107,6 +108,28 @@ internal fun originBlockColor(origin: FieldOrigin): Color =
  */
 internal val ORIGIN_TITLE_HORIZONTAL_PADDING: Dp = 10.dp
 internal val ORIGIN_TITLE_VERTICAL_PADDING: Dp = 4.dp
+
+/**
+ * 色块行摘要共用间隔（入口行口径）：摘要一律在行下，距标题块 2dp、下留 6dp。
+ * 魔盒入口行、BOOLEAN/非BOOLEAN 字段行、SELECT 行、搜索结果行共用这一套，
+ * 不许各写各的 padding。
+ */
+internal val ORIGIN_SUMMARY_TOP_PADDING: Dp = 2.dp
+internal val ORIGIN_SUMMARY_BOTTOM_PADDING: Dp = 6.dp
+
+/** 行下摘要小字（字段行/SELECT/搜索共用；入口行在自带横向 padding 内只借上下间隔） */
+@Composable
+internal fun OriginSummaryText(text: String) {
+    Text(
+        text = text,
+        style = MiuixTheme.textStyles.body2,
+        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        modifier = Modifier.fillMaxWidth().padding(
+            start = 16.dp, end = 16.dp,
+            top = ORIGIN_SUMMARY_TOP_PADDING, bottom = ORIGIN_SUMMARY_BOTTOM_PADDING
+        )
+    )
+}
 
 
 /** Miuix BasicComponent 默认 insideMargin 四边 16dp、行最小高 56dp（库默认值）。 */

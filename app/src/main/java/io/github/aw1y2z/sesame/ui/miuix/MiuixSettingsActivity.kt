@@ -345,9 +345,7 @@ fun SettingsContent(activity: MiuixSettingsActivity, userId: String?) {
                                     onClick = { activity.openFieldHit(hit) }
                                 )
                                 if (fieldOrigin(hit.field.code) != null) {
-                                    Text(hit.modelName, style = MiuixTheme.textStyles.body2,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp))
+                                    OriginSummaryText(hit.modelName)
                                 }
                               }
                                 fieldOrigin(hit.field.code)?.let { origin ->
@@ -822,6 +820,36 @@ private fun buildFieldHits(query: String): List<FieldHit> {
  * @param disabled 互斥父开关开着：整行置灰、不可操作，值保留不重置；点灰掉的行 Toast 提示原因。
  * @param disabledReason 置灰时显示的原因文案。
  */
+/** 非BOOLEAN 字段的值摘要（徽标行移到行下渲染时用，与 FieldItemBody 各分支口径一致） */
+private fun fieldValueSummary(field: ModelField<*>, summaryOverride: String?): String? {
+    if (!summaryOverride.isNullOrEmpty()) return summaryOverride
+    return when (field.type) {
+        "INTEGER", "MULTIPLY_INTEGER" -> {
+            val imf = field as? IntegerModelField
+            val current = (field as? IntegerModelField.MultiplyIntegerModelField)
+                ?.getConfigValue()?.toInt() ?: (field.value as? Int ?: 0)
+            val lowerLimit = imf?.minLimit
+            val maxLimit = imf?.maxLimit
+            val limitHint = when {
+                lowerLimit == null && maxLimit == null -> ""
+                lowerLimit != null && lowerLimit < 0 -> "（-1 表示按最大额度）"
+                lowerLimit != null && maxLimit != null -> "（${lowerLimit}~${maxLimit}）"
+                maxLimit != null -> "（上限 ${maxLimit}）"
+                else -> "（下限 ${lowerLimit}）"
+            }
+            if (limitHint.isEmpty()) current.toString() else "$current$limitHint"
+        }
+        "STRING", "TEXT", "READ_TEXT", "URL_TEXT", "ACCOUNT_LIST" ->
+            field.configValue?.takeIf { it.isNotBlank() }
+        "PASSWORD" -> if (field.configValue.isNullOrEmpty()) "未设置" else "••••••••"
+        "LIST" -> (field.value as? List<*>)?.mapNotNull { it?.toString() }
+            ?.joinToString(",")?.takeIf { it.isNotEmpty() }
+        "CHOICE" -> (field as? ChoiceModelField)?.expandKey
+            ?.getOrNull(field.value as? Int ?: 0)
+        else -> null
+    }
+}
+
 @Composable
 fun FieldItem(
     field: ModelField<*>,
@@ -837,37 +865,31 @@ fun FieldItem(
 ) {
     val context = LocalContext.current
     val badgeOrigin = fieldOrigin(field.code)
-    val badgeHasSummary = when (field.type) {
-        "BOOLEAN" -> !(summaryOverride ?: field.description).isNullOrBlank()
-        "EMPTY" -> false
-        "STRING", "TEXT", "READ_TEXT", "URL_TEXT" -> field.configValue.isNotBlank()
-        else -> true
-    }
     Box(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth().alpha(if (disabled) 0.45f else 1f)) {
-            // 带徽标的开关行：说明不进 SwitchPreference summary（色块下沿会压小字），
-            // 改在行下单独渲染，间隔与魔盒入口行一致（2026-12-15 定稿）
+            // 带徽标的行（BOOLEAN 与非BOOLEAN 一样）：摘要不进 Preference summary
+            // （色块下沿会压小字），改在行下单独渲染，间隔共用入口行口径
+            // （OriginSummaryText：上 2dp 下 6dp，2026-12-15 定稿）
             FieldItemBody(field, onFieldChanged, onGlobalChanged, jumpUrl,
-                if (badgeOrigin != null && field.type == "BOOLEAN") "" else summaryOverride, disabled, configVersion)
-            // 字段说明统一在这里渲染；BOOLEAN 的说明由 SwitchPreference(summary) 承载，不重复
-            // 0.1977：施肥次数的说明由 SliderPreference(summary) 承载，不重复
+                if (badgeOrigin != null) "" else summaryOverride, disabled, configVersion)
             val description = field.description
-            if ((field.type != "BOOLEAN" || badgeOrigin != null) && field.code != "orchardSpreadManureCount" && !description.isNullOrBlank()) {
-                Text(
-                    text = description,
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
-                )
+            if (badgeOrigin != null) {
+                val belowSummary = if (field.type == "BOOLEAN") {
+                    summaryOverride ?: description
+                } else {
+                    listOfNotNull(fieldValueSummary(field, summaryOverride),
+                        description?.takeIf { it.isNotBlank() })
+                        .joinToString("\n").ifEmpty { null }
+                }
+                if (!belowSummary.isNullOrBlank()) OriginSummaryText(belowSummary)
+            } else if (field.type != "BOOLEAN" && field.code != "orchardSpreadManureCount"
+                && !description.isNullOrBlank()) {
+                // 无徽标非BOOLEAN 说明同样行下渲染、共用间隔；施肥次数说明由 SliderPreference 承载
+                OriginSummaryText(description)
             }
             // 置灰原因单独一行（BOOLEAN 也显示，开关自身的 summary 不承载它）
             if (disabled && !disabledReason.isNullOrBlank()) {
-                Text(
-                    text = disabledReason,
-                    style = MiuixTheme.textStyles.body2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
-                )
+                OriginSummaryText(disabledReason)
             }
         }
         // 来源徽标（F 绿 / XR 蓝 / Lovesky 橙）：标题整块底色，与文字纵向居中
@@ -880,14 +902,8 @@ fun FieldItem(
                 field.type == "BOOLEAN" -> if (jumpUrl != null) 88.dp else 52.dp
                 else -> 16.dp
             }
-            // 有摘要时标题顶固定在 insideMargin 16dp；无摘要时行被最小高撑起居中。
-            val hasSummary = when (field.type) {
-                "BOOLEAN" -> false // 说明已移出行下渲染，标题按无摘要居中对齐色块
-                "EMPTY" -> false
-                "STRING", "TEXT", "READ_TEXT", "URL_TEXT" -> field.configValue.isNotBlank()
-                "LIST" -> true
-                else -> true
-            }
+            // 徽标行摘要全在行下，标题按无摘要居中对齐色块（BOOLEAN/非BOOLEAN 同口径）
+            val hasSummary = false
             OriginTitleOverlay(
                 origin = origin,
                 title = field.name ?: "",
@@ -1013,7 +1029,8 @@ private fun FieldItemBody(
             }
             ArrowPreference(
                 title = field.name ?: "",
-                summary = if (limitHint.isEmpty()) current.toString() else "$current$limitHint",
+                summary = if (summaryOverride == "") null
+                    else if (limitHint.isEmpty()) current.toString() else "$current$limitHint",
                 onClick = {
                     if (disabled) return@ArrowPreference
                     expanded = !expanded
@@ -1054,7 +1071,7 @@ private fun FieldItemBody(
             }
             ArrowPreference(
                 title = field.name ?: "",
-                summary = field.configValue,
+                summary = if (summaryOverride == "") null else field.configValue,
                 onClick = {
                     if (disabled) return@ArrowPreference
                     expanded = !expanded
@@ -1094,7 +1111,7 @@ private fun FieldItemBody(
             val hasValue = !field.configValue.isNullOrEmpty()
             ArrowPreference(
                 title = field.name ?: "",
-                summary = if (hasValue) "••••••••" else "未设置",
+                summary = if (summaryOverride == "") null else if (hasValue) "••••••••" else "未设置",
                 onClick = {
                     if (disabled) return@ArrowPreference
                     expanded = !expanded
@@ -1124,7 +1141,8 @@ private fun FieldItemBody(
         }
 
         field.type == "READ_TEXT" || field.type == "URL_TEXT" -> {
-            ArrowPreference(title = field.name ?: "", summary = field.configValue)
+            ArrowPreference(title = field.name ?: "",
+                summary = if (summaryOverride == "") null else field.configValue)
         }
 
         field.type == "ACCOUNT_LIST" -> {
@@ -1132,7 +1150,7 @@ private fun FieldItemBody(
             val context = LocalContext.current
             ArrowPreference(
                 title = field.name ?: "",
-                summary = summaryOverride ?: field.configValue,
+                summary = if (summaryOverride == "") null else summaryOverride ?: field.configValue,
                 onClick = {
                     if (disabled) return@ArrowPreference
                     context.startActivity(Intent(context, MiuixAccountOrderActivity::class.java))
@@ -1154,7 +1172,7 @@ private fun FieldItemBody(
             }
             ArrowPreference(
                 title = field.name ?: "",
-                summary = list.joinToString(","),
+                summary = if (summaryOverride == "") null else list.joinToString(","),
                 onClick = {
                     if (disabled) return@ArrowPreference
                     expanded = !expanded
@@ -1194,7 +1212,7 @@ private fun FieldItemBody(
             }
             ArrowPreference(
                 title = field.name ?: "",
-                summary = choiceArray.getOrNull(current),
+                summary = if (summaryOverride == "") null else choiceArray.getOrNull(current),
                 onClick = {
                     if (disabled) return@ArrowPreference
                     expanded = !expanded

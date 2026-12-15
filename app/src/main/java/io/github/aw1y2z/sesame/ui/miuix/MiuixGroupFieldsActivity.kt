@@ -578,7 +578,7 @@ private fun MagicBoxSubpageEntryRow(
                 text = subpage.summary,
                 fontSize = 13.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(top = 2.dp)
+                modifier = Modifier.padding(top = ORIGIN_SUMMARY_TOP_PADDING)
             )
         }
         // 跳转图标：36×24dp 盒子、36×36dp 可点区，本身也可点进二级页（与行点击同去向）
@@ -1117,9 +1117,7 @@ private fun GroupFieldRow(
                     }
                 )
                 if (fieldOrigin(field.code) != null) {
-                    Text(selectSummary, style = MiuixTheme.textStyles.body2,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp))
+                    OriginSummaryText(selectSummary)
                 }
                 if (isBenefitList) {
                     // 许愿池按账号分文件：读数量前绑本页账号，进页也把账号带过去
