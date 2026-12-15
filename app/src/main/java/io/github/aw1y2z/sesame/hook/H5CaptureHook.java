@@ -153,12 +153,18 @@ XC_MethodHook hook = new XC_MethodHook() {
 @Override
 protected void beforeHookedMethod(MethodHookParam p) {
 try {
-if (!h5DebugEnabled() || p.args == null || p.args.length == 0
+if (p.args == null || p.args.length == 0
 ||!(p.args[0] instanceof String)) {
 return;
 }
 String url = (String) p.args[0];
-if (!MiniProgramHook.isGameApi(url)) {
+// client 在钩子装上前就已设置时 setWebViewClient 等不到，loadUrl 时补挂已设 client 类
+try {
+Object client = XHelpers.callMethod(p.thisObject, "getWebViewClient");
+if (client != null) hookClientClass(client.getClass());
+} catch (Throwable ignored) {
+}
+if (!h5DebugEnabled() || !MiniProgramHook.isGameApi(url)) {
 return;
 }
 logH5("loadUrl", url);

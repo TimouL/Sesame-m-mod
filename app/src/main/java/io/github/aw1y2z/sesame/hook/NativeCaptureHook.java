@@ -61,6 +61,11 @@ public final class NativeCaptureHook {
     private static final Map<Object, Boolean> hucWrapped =
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<String, Long> recentKeys = new ConcurrentHashMap<>();
+    /** 已见 WebView 实例（弱引用）：开关打开时给已打开的页面补注入，不用等刷新 */
+    private static final Set<Object> seenWebViews =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final android.os.Handler MAIN_HANDLER =
+            new android.os.Handler(android.os.Looper.getMainLooper());
     private static volatile ClassLoader sClassLoader;
     private static volatile String sProcessName = "";
     private static volatile boolean deferredInstalled = false;
@@ -87,7 +92,7 @@ public final class NativeCaptureHook {
             + "for(var i=0;i<SKIP_H.length;i++){if(l.indexOf(SKIP_H[i])>=0)return false;}"
             + "var p=l.split('?')[0];for(var j=0;j<SKIP_E.length;j++){if(p.slice(-SKIP_E[j].length)===SKIP_E[j])return false;}return true;}"
             + "function cut(s){if(s==null)return '';if(typeof s!=='string'){try{s=JSON.stringify(s);}catch(e){s=String(s);}}return s.length>60000?s.slice(0,60000)+'...(cut)':s;}"
-            + "function emit(t,m,u,req,res){try{if(!ok(u))return;console.debug('__SESAME_NET__'+JSON.stringify({t:t,m:m,u:String(u),q:cut(req),r:cut(res)}));}catch(e){}}"
+            + "function emit(t,m,u,req,res){try{if(window.__sesameCaptureOn===false||!ok(u))return;console.debug('__SESAME_NET__'+JSON.stringify({t:t,m:m,u:String(u),q:cut(req),r:cut(res)}));}catch(e){}}"
             + "if(window.fetch){var _f=window.fetch;window.fetch=function(input,init){"
             + "var u=typeof input==='string'?input:(input&&input.url)||'';"
             + "var m=(init&&init.method)||(input&&input.method)||'GET';"
@@ -679,6 +684,7 @@ public final class NativeCaptureHook {
         hookAllByName(clazz, "setWebViewClient", new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam p) {
+                if (p.thisObject != null) seenWebViews.add(p.thisObject);
                 if (p.args != null && p.args.length > 0 && p.args[0] != null) {
                     hookWebViewClient(p.args[0].getClass());
                 }
@@ -687,11 +693,56 @@ public final class NativeCaptureHook {
         hookAllByName(clazz, "setWebChromeClient", new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam p) {
+                if (p.thisObject != null) seenWebViews.add(p.thisObject);
                 if (p.args != null && p.args.length > 0 && p.args[0] != null) {
                     hookChromeClient(p.args[0].getClass());
                 }
             }
         });
+        // 已打开/已设 client 的页面：loadUrl 时登记实例并补挂已设的 client 类，
+        // 否则 setWebViewClient 在钩子装上之前调过，onPageFinished 注入永远等不到
+        hookAllByName(clazz, "loadUrl", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam p) {
+                if (p.thisObject == null) return;
+                seenWebViews.add(p.thisObject);
+                try {
+                    Object client = XHelpers.callMethod(p.thisObject, "getWebViewClient");
+                    if (client != null) hookWebViewClient(client.getClass());
+                } catch (Throwable ignored) {
+                }
+                try {
+                    Object chrome = XHelpers.callMethod(p.thisObject, "getWebChromeClient");
+                    if (chrome != null) hookChromeClient(chrome.getClass());
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    /** 注入 JS 钩子并同步页面内开关标志；常驻注入、开关决定记不记 */
+    private static void injectInto(Object webView) {
+        if (webView == null) return;
+        seenWebViews.add(webView);
+        MAIN_HANDLER.post(() -> {
+            try {
+                XHelpers.callMethod(webView, "evaluateJavascript",
+                        JS_NET_HOOK + ";window.__sesameCaptureOn=" + enabled() + ";", null);
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    /**
+     * 抓包开关变化时调用：给所有已见 WebView 补注入/同步开关标志，
+     * 已打开的 H5 页不用刷新就能开始（或停止）记录。
+     */
+    public static void onCaptureSwitchChanged() {
+        java.util.List<Object> snapshot;
+        synchronized (seenWebViews) {
+            snapshot = new ArrayList<>(seenWebViews);
+        }
+        for (Object webView : snapshot) injectInto(webView);
     }
 
     private static void hookWebViewClient(Class<?> clazz) {
@@ -701,13 +752,12 @@ public final class NativeCaptureHook {
                 XC_MethodHook inject = new XC_MethodHook() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam p) {
-                        if (!enabled() || p.args == null || p.args.length == 0 || p.args[0] == null) {
+                        // 常驻注入不看开关：页面打开时开关关着、之后再开，也能靠标志位开始记；
+                        // 记不记由页面标志 + console 回传侧开关双重决定
+                        if (p.args == null || p.args.length == 0 || p.args[0] == null) {
                             return;
                         }
-                        try {
-                            XHelpers.callMethod(p.args[0], "evaluateJavascript", JS_NET_HOOK, null);
-                        } catch (Throwable ignored) {
-                        }
+                        injectInto(p.args[0]);
                     }
                 };
                 hookAllByName(cur, "onPageStarted", inject);

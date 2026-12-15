@@ -1188,6 +1188,7 @@ public class ApplicationHook extends XposedModule {
                         NativeCaptureHook.install(classLoader, processName);
                     }
                     if (changed) {
+                        NativeCaptureHook.onCaptureSwitchChanged();
                         if (on) {
                             String mirrorToken = resolveHttpToken();
                             if (!mirrorToken.isEmpty()) syncLegacyHttpToken(mirrorToken);
@@ -1249,7 +1250,9 @@ public class ApplicationHook extends XposedModule {
                             while (true) {
                                 try {
                                     Thread.sleep(15000);
-                                    AppConfig.loadIfChanged();
+                                    if (AppConfig.loadIfChanged()) {
+                                        NativeCaptureHook.onCaptureSwitchChanged();
+                                    }
                                     if (Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog())
                                             && !liteCaptureInstalled()) {
                                         MiniProgramHook.install(cl, proc);
@@ -2216,7 +2219,12 @@ public class ApplicationHook extends XposedModule {
     /** UI 侧改完共享配置后通知本进程重读：只重读 AppConfig，不重挂 Model hook */
     private static void reloadAppConfig() {
         try {
+            boolean before = Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog());
             AppConfig.load();
+            if (before != Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog())) {
+                // 已打开的 H5 页补注入/停记，不用刷新页面
+                NativeCaptureHook.onCaptureSwitchChanged();
+            }
             // 「抓包记录」开关即时装卸钩子（原来只在 initHandler 判定，改了必须重启进程才生效）
             if (AppConfig.INSTANCE.getEnableDebugLog()) {
                 installRpcRecordHook();
