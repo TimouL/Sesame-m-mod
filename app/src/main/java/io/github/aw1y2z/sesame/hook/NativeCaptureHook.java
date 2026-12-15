@@ -73,7 +73,8 @@ public final class NativeCaptureHook {
             "com.alibaba.ariver.commonability.network.websocket.WebSocketBridgeCallback",
             "com.android.okhttp.internal.huc.HttpURLConnectionImpl",
             "android.webkit.WebView",
-            "com.uc.webview.export.WebView"
+            "com.uc.webview.export.WebView",
+            "mtopsdk.mtop.intf.MtopBuilder"
     };
 
     private static final String JS_NET_HOOK =
@@ -173,6 +174,8 @@ public final class NativeCaptureHook {
                 hookHuc(clazz);
             } else if (name.endsWith("WebView")) {
                 hookWebView(clazz);
+            } else if (name.endsWith("MtopBuilder")) {
+                hookMtopBuilder(clazz);
             }
         } catch (Throwable ignored) {
             hookedKeys.remove("CLS:" + name);
@@ -740,6 +743,69 @@ public final class NativeCaptureHook {
             }
             cur = cur.getSuperclass();
         }
+    }
+
+    // ---------- MTOP 支付宝自身流量（Xu MtopBuilder 实证挂点） ----------
+    private static void hookMtopBuilder(Class<?> clazz) {
+        for (Method m : clazz.getDeclaredMethods()) {
+            String n = m.getName();
+            if (!n.startsWith("syncRequest") && !n.startsWith("asyncRequest")) {
+                continue;
+            }
+            try {
+                m.setAccessible(true);
+                addUnhook(XHelpers.hookMember(m, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        if (Boolean.TRUE.equals(IN_HOOK.get()) || !enabled()) {
+                            return;
+                        }
+                        IN_HOOK.set(Boolean.TRUE);
+                        try {
+                            Object builder = p.thisObject;
+                            Object req = null;
+                            try { req = XHelpers.callMethod(builder, "getRequest"); } catch (Throwable ignored) {}
+                            String api = req == null ? "" : tryStr(req, "getApiName");
+                            String ver = req == null ? "" : tryStr(req, "getVersion");
+                            String data = req == null ? "" : tryStr(req, "getData", "getDataText");
+                            if (data.isEmpty()) data = tryStr(builder, "getData");
+                            if (api.isEmpty() && data.isEmpty()) return;
+                            String host = tryStr(builder, "getCustomHost", "getCustomDomain");
+                            String ttid = tryStr(builder, "getTtid");
+                            String resp = "";
+                            Object result = p.getResult();
+                            if (result != null) {
+                                String retCode = tryStr(result, "getRetCode");
+                                if (!retCode.isEmpty()) {
+                                    resp = "retCode=" + retCode + " retMsg=" + tryStr(result, "getRetMsg")
+                                            + " " + tryStr(result, "getDataJsonObject");
+                                }
+                            }
+                            writeRecord("MTOP", String.valueOf(System.currentTimeMillis()),
+                                    "MTOP " + api + " v" + ver
+                                            + (host.isEmpty() ? "" : " host=" + host)
+                                            + (ttid.isEmpty() ? "" : " ttid=" + ttid),
+                                    data, resp);
+                        } catch (Throwable ignored) {
+                        } finally {
+                            IN_HOOK.remove();
+                        }
+                    }
+                }));
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static String tryStr(Object obj, String... getters) {
+        for (String g : getters) {
+            try {
+                Object v = XHelpers.callMethod(obj, g);
+                if (v != null && !String.valueOf(v).isEmpty()) return String.valueOf(v);
+            } catch (Throwable ignored) {
+            }
+        }
+        return "";
     }
 
     // ---------- 工具 ----------

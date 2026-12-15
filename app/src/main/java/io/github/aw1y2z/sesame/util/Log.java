@@ -504,9 +504,22 @@ public class Log {
      * 分类结构化存文件（控制符包裹），界面剥离不显示只靠筛选；旧日志无类别归「其他」。
      * 常驻钩子开关决定记不记，开启立即生效不用重启。
      */
+    private static final java.util.Map<String, Long> CAPTURE_DEDUPE = new java.util.concurrent.ConcurrentHashMap<>();
+
     public static void capture(String category, String s) {
         if (!io.github.aw1y2z.sesame.data.AppConfig.INSTANCE.getEnableDebugLog()) {
             return;
+        }
+        if ("MTOP".equals(category) || "RPC".equals(category)) {
+            String key = category + "|" + (s == null ? "" : s.substring(0, Math.min(400, s.length())));
+            long now = System.currentTimeMillis();
+            Long prev = CAPTURE_DEDUPE.put(key, now);
+            if (prev != null && now - prev < 3000) {
+                return;
+            }
+            if (CAPTURE_DEDUPE.size() > 512) {
+                CAPTURE_DEDUPE.entrySet().removeIf(e -> now - e.getValue() > 10000);
+            }
         }
         debugLogger.d(withUser("\u0001" + category + "\u0001" + s));
     }
