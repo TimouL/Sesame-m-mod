@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * 保活特权阶梯（2026-12-15 定稿）：一条阶梯自动降级，不用虚拟屏。
  * root 后台拉服务不跳界面（已实证 am startservice RuntimePowerService）；
- * Shizuku 未接入可用通道时如实降级到广播/无障碍，绝不堵住下层；
+ * Shizuku/Sui 已接入真冷启（binder+授权+shell 拉服务），不可用时降级广播/无障碍；
  * 无特权无障碍闪前台如实写不能后台冷启。
  * 硬拉主分身分开拉、分开落盘计数（见 KeepAliveStore），心跳恢复才算验收通过，
  * 满 {@link #MAX_HARD_PULL} 次停手并通知（通知由 GuardService 发）。
@@ -23,10 +23,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class PrivilegeLadder {
 
-    /**
-     * SHIZUKU = 装了 Shizuku 但本模块没有可用的 Shizuku 通道（未接 API，
-     * 无法确认它是否已启动/已授权），按不可用如实降级，不假装能冷启。
-     */
+    /** SHIZUKU = Shizuku/Sui binder 活着且已授权，可 shell 真冷启。 */
     public enum Tier { ROOT, SHIZUKU, NONE }
 
     /** 一次硬拉命令的发起结果；成没成最终以该 user 心跳恢复验收 */
