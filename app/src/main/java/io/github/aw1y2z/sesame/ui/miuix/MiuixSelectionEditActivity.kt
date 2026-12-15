@@ -653,7 +653,7 @@ fun SelectionEditContent(
                                             .clip(RoundedCornerShape(7.dp))
                                             .background(
                                                 if (isChecked) MiuixTheme.colorScheme.primary
-                                                else MiuixTheme.colorScheme.surface
+                                                else MiuixTheme.colorScheme.surfaceVariant
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
@@ -669,7 +669,7 @@ fun SelectionEditContent(
                                         Text(
                                             opt.name,
                                             fontSize = 15.sp,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
                                             color = MiuixTheme.colorScheme.onBackground
                                         )
@@ -908,6 +908,7 @@ fun SelectionEditContent(
                 (if (grab > now) " · 开抢 " + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(grab)) else "") +
                 (when {
                     delisted -> " · 疑似下架，保留入池"
+                    stock > 9999 -> " · 有库存"
                     stock >= 0 -> " · 库存 $stock"
                     preview != null -> " · 库存未知，正常尝试"
                     else -> ""
@@ -964,22 +965,22 @@ fun SelectionEditContent(
                 Column(Modifier.fillMaxWidth().heightIn(max = 420.dp)
                     .verticalScroll(rememberScrollState())) {
                 rows.forEachIndexed { idx, (id, name, desc) ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("${idx + 1}. $name", color = MiuixTheme.colorScheme.onBackground)
-                            Text(desc, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                        }
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                        Text("${idx + 1}. $name", color = MiuixTheme.colorScheme.onBackground)
+                        Text(desc, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                         if (rows.size > 1) {
-                            TextButton(text = "↑", onClick = {
-                                if (idx > 0) batchOrder = batchOrder.toMutableList().also { java.util.Collections.swap(it, idx, idx - 1) }
-                            })
-                            TextButton(text = "↓", onClick = {
-                                if (idx < batchOrder.lastIndex) batchOrder = batchOrder.toMutableList().also { java.util.Collections.swap(it, idx, idx + 1) }
-                            })
-                            TextButton(text = "移除", onClick = {
-                                batchOrder = batchOrder - id
-                                batchRemoved = batchRemoved + id
-                            })
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(text = "上移", onClick = {
+                                    if (idx > 0) batchOrder = batchOrder.toMutableList().also { java.util.Collections.swap(it, idx, idx - 1) }
+                                })
+                                TextButton(text = "下移", onClick = {
+                                    if (idx < batchOrder.lastIndex) batchOrder = batchOrder.toMutableList().also { java.util.Collections.swap(it, idx, idx + 1) }
+                                })
+                                TextButton(text = "移除", onClick = {
+                                    batchOrder = batchOrder - id
+                                    batchRemoved = batchRemoved + id
+                                })
+                            }
                         }
                     }
                 }
@@ -989,7 +990,7 @@ fun SelectionEditContent(
                     TextButton(text = "取消", onClick = { showBatch = false })
                     TextButton(text = "仅入许愿池", onClick = { submitBatch(false) })
                     Button(onClick = { submitBatch(true) }, colors = ButtonDefaults.buttonColorsPrimary()) {
-                        Text("确认：立即$immediate 秒杀$timed 入池$pool", color = Color.White,
+                        Text("确认兑换", color = Color.White,
                             modifier = Modifier.padding(horizontal = 6.dp))
                     }
                 }

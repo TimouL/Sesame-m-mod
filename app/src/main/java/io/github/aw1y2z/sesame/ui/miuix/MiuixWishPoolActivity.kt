@@ -115,13 +115,15 @@ fun WishPoolScreen(activity: MiuixWishPoolActivity) {
                     .background(MiuixTheme.colorScheme.surfaceContainer).padding(14.dp)) {
                     Text("${index + 1}. ${e.optString("name", id)}", fontSize = 15.sp,
                         color = MiuixTheme.colorScheme.onBackground)
-                    Text(e.optString("state", "等待处理"), fontSize = 12.sp,
+                    Text((if (e.optInt("entryPoint") > 0) e.optInt("entryPoint").toString() + " 积分" else "积分未知") +
+                        (if (e.optString("entryYuan").isNotEmpty() && e.optString("entryYuan") != "0") " + ¥" + e.optString("entryYuan") + " 混合支付" else " · 纯积分") +
+                        " · " + e.optString("state", "等待处理"), fontSize = 12.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     Row {
                         TextButton(text = if (paused) "恢复" else "暂停", onClick = {
                             paused = !paused; WishPool.setPaused(id, paused); refresh++
                         })
-                        TextButton(text = if (mode == "daily") "每天一次" else "仅一次", onClick = {
+                        TextButton(text = if (mode == "daily") "模式：每天一次" else "模式：仅一次", onClick = {
                             mode = if (mode == "daily") "once" else "daily"; WishPool.setMode(id, mode); refresh++
                         })
                         TextButton(text = "移除", onClick = { WishPool.remove(id); refresh++ })
