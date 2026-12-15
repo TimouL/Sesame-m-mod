@@ -724,6 +724,49 @@ public class AntMemberExchange {
     /** 风控停池当日标记：命中后自动处理整池停手，强制执行（用户明确点）才可再试 */
     static final String FLAG_RISK_STOP = "MemberTask::wishPoolRiskStop";
 
+    /** 一轮只拉一件收银台：轮次上下文（许愿池/批量/秒杀各自一轮，嵌套只算最外层） */
+    private static final ThreadLocal<Integer> ROUND_DEPTH = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> CASHIER_LAUNCHED = new ThreadLocal<>();
+
+    static void beginExchangeRound() {
+        Integer d = ROUND_DEPTH.get();
+        int depth = d == null ? 1 : d + 1;
+        ROUND_DEPTH.set(depth);
+        if (depth == 1) {
+            CASHIER_LAUNCHED.set(false);
+        }
+    }
+
+    static void endExchangeRound() {
+        Integer d = ROUND_DEPTH.get();
+        int depth = d == null ? 0 : d - 1;
+        if (depth <= 0) {
+            ROUND_DEPTH.remove();
+            CASHIER_LAUNCHED.remove();
+        } else {
+            ROUND_DEPTH.set(depth);
+        }
+    }
+
+    private static boolean cashierAlreadyLaunchedThisRound() {
+        return Boolean.TRUE.equals(CASHIER_LAUNCHED.get());
+    }
+
+    private static void markCashierLaunchedThisRound() {
+        if (ROUND_DEPTH.get() != null) {
+            CASHIER_LAUNCHED.set(true);
+        }
+    }
+
+    static boolean isSameDay(long millis) {
+        if (millis <= 0) return false;
+        Calendar a = Calendar.getInstance();
+        a.setTimeInMillis(millis);
+        Calendar b = Calendar.getInstance();
+        return a.get(Calendar.YEAR) == b.get(Calendar.YEAR)
+                && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR);
+    }
+
     /**
      * 失败分类只认服务端真实码与文案：1009/CAPTCHA_BLOCK 与既有风控口径一致；
      * 其余按文案关键词分。认不出的归 OTHER 留池，不编造原因、不自动移除。
@@ -803,6 +846,8 @@ public class AntMemberExchange {
             if (pointBalance < 0) {
                 return;
             }
+            beginExchangeRound();
+            try {
             for (String benefitId : selectedIds) {
                 if (benefitId == null || benefitId.isEmpty()) {
                     continue;
@@ -823,6 +868,9 @@ public class AntMemberExchange {
                     break;
                 }
             }
+            } finally {
+                endExchangeRound();
+            }
         } catch (Throwable t) {
             Log.err(TAG, "exchangeSelected err:", t);
         }
@@ -841,6 +889,8 @@ public class AntMemberExchange {
                 return;
             }
             String[] names = customStr.split("[,，;；]");
+            beginExchangeRound();
+            try {
             for (String n : names) {
                 String name = n.trim();
                 if (name.isEmpty()) {
@@ -852,6 +902,9 @@ public class AntMemberExchange {
                     Log.memberExchange("会员兑换遇风控，停全池，今日不再自动试");
                     break;
                 }
+            }
+            } finally {
+                endExchangeRound();
             }
         } catch (Throwable t) {
             Log.err(TAG, "exchangeCustom err:", t);
@@ -934,8 +987,28 @@ public class AntMemberExchange {
                 WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
                 return ExchangeResult.of(ExchangeKind.INSUFFICIENT, benefitId, name, point, "积分不足，差" + (point - pointBalance) + "分");
             }
+            boolean mixed = "POINT_CASH_PAY".equalsIgnoreCase(strategyType) || isPositiveAmount(yuan);
+            if (mixed) {
+                long pendingSince = WishPool.pendingSince(benefitId);
+                if (isSameDay(pendingSince)) {
+                    // 今天已拉过收银台待付：不重拉，积分按负数预留扣本轮可用
+                    String when = new java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
+                            .format(new java.util.Date(pendingSince));
+                    WishPool.setState(benefitId, "待付现（" + when + "已拉收银台，不重拉）");
+                    Log.memberExchange("会员积分[" + name + "]待付现（" + when + "已拉收银台），不重拉");
+                    Log.taskPending("会员兑换[" + name + "]", "待付现，不重拉");
+                    int reserve = WishPool.pendingPoint(benefitId);
+                    if (reserve <= 0) reserve = point;
+                    return new ExchangeResult(ExchangeKind.MIXED_PENDING, -reserve,
+                            benefitId, name, point, "待付现，不重拉");
+                }
+                if (pendingSince > 0) {
+                    // 隔天仍待付视为昨日未付/已取消，清掉后今天可重新拉
+                    WishPool.clearPending(benefitId);
+                }
+            }
             checkPriceRise(benefitId, name, point, yuan);
-            if ("POINT_CASH_PAY".equalsIgnoreCase(strategyType) || isPositiveAmount(yuan)) {
+            if (mixed) {
                 // 混合支付：需现金（yuan>0）或 POINT_CASH_PAY 策略，走官方 LinkMall 收银台调起
                 return startMixedPayment(name, benefitId, itemId, point, pointBalance);
             }
@@ -957,6 +1030,7 @@ public class AntMemberExchange {
                             + (attempt > 1 ? "（第" + attempt + "次尝试）" : ""));
                     Log.taskResult("会员兑换[" + name + "]", true, "花费" + point + "积分");
                     if (point != 0) Log.addReward("积分花费", point);
+                    WishPool.clearPending(benefitId);
                     WishPool.updateEntryPriceAfterExchange(benefitId, point, yuan);
                     return new ExchangeResult(ExchangeKind.SUCCESS, point, benefitId, name, point, "成功");
                 }
@@ -985,6 +1059,7 @@ public class AntMemberExchange {
                     state = "今日已完成（达上限）";
                     handling = "记今日完成，留池明天再看";
                     Status.memberPointExchangeBenefitToday(benefitId);
+                    WishPool.clearPending(benefitId);
                     Log.memberExchange("会员积分兑换[" + name + "]达上限，今日完成 " + reason);
                     Log.taskSkipped("会员兑换[" + name + "]", "达上限，今日完成");
                     break;
@@ -1131,22 +1206,33 @@ public class AntMemberExchange {
                 return ExchangeResult.of(ExchangeKind.INSUFFICIENT, benefitId, name, point, "积分不足，差" + (point - pointBalance) + "分");
             }
 
+            if (cashierAlreadyLaunchedThisRound()) {
+                // 一轮只拉一件收银台（秒杀同理只第一件混合）：其余排队下轮，不丢弃
+                WishPool.setState(benefitId, "待拉收银台（本轮已拉一件）");
+                Log.memberExchange("会员积分[" + name + "]待拉收银台：本轮已拉一件，下轮再拉");
+                Log.taskPending("会员兑换[" + name + "]", "本轮已拉一件收银台");
+                return ExchangeResult.of(ExchangeKind.MIXED_PENDING, benefitId, name, point, "本轮已拉一件收银台");
+            }
             JSONObject jo = new JSONObject(AntMemberRpcCall.querySingleBenefitDetail(benefitId));
             String skuId = pickSkuId(jo);
             if (skuId.isEmpty()) {
                 Log.i(TAG, "[" + name + "] 未取到 skuId，详情响应=" + (jo.toString().length() > 800 ? jo.toString().substring(0, 800) + "..." : jo.toString()));
                 return ExchangeResult.of(ExchangeKind.OTHER, benefitId, name, point, "未取到skuId");
             }
+            // 先落 pendingSince 再拉收银台：拉起后进程死了下一轮也不会重拉
+            WishPool.markPending(benefitId, point, yuan);
             if (!launchScheme(createAliyunLink(itemId, skuId, point))) {
+                WishPool.clearPending(benefitId);
                 Log.i(TAG, "[" + name + "] 混合支付收银台调起失败");
                 return ExchangeResult.of(ExchangeKind.OTHER, benefitId, name, point, "收银台调起失败");
             }
+            markCashierLaunchedThisRound();
             // 混合支付付完才算完成：只记待付，不记今日完成，取消/超时留许愿池
             Log.taskPending("会员兑换[" + name + "]", "待付现，请手动完成支付");
             Log.memberExchange("会员积分[" + name + "]待付现：" + point + "积分" + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "") + "，请手动完成支付");
             WishPool.setState(benefitId, "待付现");
             WishPool.updateEntryPriceAfterExchange(benefitId, point, yuan);
-            return new ExchangeResult(ExchangeKind.MIXED_PENDING, -Math.max(point, 1), benefitId, name, point, "待付现");
+            return new ExchangeResult(ExchangeKind.MIXED_PENDING, -point, benefitId, name, point, "待付现");
         } catch (Throwable t) {
             Log.err(TAG, "startMixedPayment err:", t);
         }
@@ -1292,6 +1378,7 @@ public class AntMemberExchange {
      * 整点批量兑换：拉全库后，兑换 grabHour 等于当前小时的权益各一次。
      */
     public static void doBurstExchange() {
+        beginExchangeRound();
         try {
             fetchDynamicBenefits();
             int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
@@ -1359,12 +1446,15 @@ public class AntMemberExchange {
             Log.other("会员积分秒杀[" + hour + "点]" + (Log.isTaskFailed() ? "部分完成" : "完成") + "，成功" + done + "个");
         } catch (Throwable t) {
             Log.err(TAG, "doBurstExchange err:", t);
+        } finally {
+            endExchangeRound();
         }
     }
 
 
     /** 许愿池每日处理：顺序即优先级，积分不足严格顺序挡后面/够哪个兑哪个，秒杀优先预留 */
     public static synchronized void processWishPool(int executeInterval) {
+        beginExchangeRound();
         try {
             if (!WishPool.enabled()) {
                 Log.memberExchange("许愿池已暂停，整池不处理");
@@ -1426,7 +1516,7 @@ public class AntMemberExchange {
                 // 成功扣消耗；混合待付负数预留同样扣可用积分，防本轮超支
                 pointBalance = r.applyToBalance(pointBalance);
                 if (r.kind == ExchangeKind.MIXED_PENDING) {
-                    WishPool.setState(benefitId, "待付现");
+                    // 待付/不重拉/待拉收银台状态已由单品兑换落池，不覆盖成笼统待付现
                 } else if (r.kind == ExchangeKind.SUCCESS) {
                     if ("once".equals(e.optString("mode", "once"))) {
                         WishPool.remove(benefitId);
@@ -1439,6 +1529,8 @@ public class AntMemberExchange {
             }
         } catch (Throwable t) {
             Log.err(TAG, "processWishPool err:", t);
+        } finally {
+            endExchangeRound();
         }
     }
 

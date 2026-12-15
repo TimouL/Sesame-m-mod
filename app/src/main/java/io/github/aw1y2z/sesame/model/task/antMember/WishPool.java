@@ -325,6 +325,43 @@ public final class WishPool {
         }
     }
 
+    /** 混合支付待付起始时间（pendingSince）；未待付返回 0 */
+    public static synchronized long pendingSince(String benefitId) {
+        JSONObject e = findItem(benefitId);
+        return e == null ? 0L : e.optLong("pendingSince", 0L);
+    }
+
+    public static synchronized int pendingPoint(String benefitId) {
+        JSONObject e = findItem(benefitId);
+        return e == null ? 0 : e.optInt("pendingPoint", 0);
+    }
+
+    /** 拉收银台前落 pendingSince：进程中途死了也不会下一轮重复拉一件 */
+    public static synchronized void markPending(String benefitId, int point, String yuan) {
+        try {
+            JSONObject e = findItem(benefitId);
+            if (e == null) return;
+            e.put("pendingSince", System.currentTimeMillis());
+            e.put("pendingPoint", point);
+            e.put("pendingYuan", yuan == null ? "" : yuan);
+            e.put("state", "待付现");
+            save();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static synchronized void clearPending(String benefitId) {
+        try {
+            JSONObject e = findItem(benefitId);
+            if (e == null || e.optLong("pendingSince", 0L) == 0L) return;
+            e.remove("pendingSince");
+            e.remove("pendingPoint");
+            e.remove("pendingYuan");
+            save();
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static synchronized void setState(String benefitId, String state) {
         try {
             JSONArray ja = items();
