@@ -1810,6 +1810,15 @@ public class AntMemberExchange {
                 list.sort((a, b) -> Long.compare(grabTime(a.optString("benefitId")) > 0 ? 0 : 1,
                         grabTime(b.optString("benefitId")) > 0 ? 0 : 1));
             }
+            // 临期积分优先花：能兑的排前面先花临期分（稳定排序不打乱原优先级）
+            final int availForSort = pointBalance;
+            list.sort((a, b) -> {
+                int pa = parsePositive(MemberBenefitIdMap.getPoint(a.optString("benefitId")));
+                int pb = parsePositive(MemberBenefitIdMap.getPoint(b.optString("benefitId")));
+                boolean ca = pa > 0 && pa <= availForSort;
+                boolean cb = pb > 0 && pb <= availForSort;
+                return Boolean.compare(cb, ca);
+            });
             for (org.json.JSONObject e : list) {
                 String benefitId = e.optString("benefitId");
                 String name = e.optString("name", benefitId);
