@@ -479,6 +479,73 @@ save();
 } catch (Throwable ignored) {}
 }
 
+/** 两份题库合并（root 守护主/分身共享用）：并集，同键新者胜、排除取并集、计数取大 */
+public static JSONObject mergeJson(JSONObject a, JSONObject b) {
+JSONObject out = new JSONObject();
+try {
+java.util.Set<String> keys = new HashSet<>();
+for (JSONObject src : new JSONObject[]{a, b}) {
+if (src == null) continue;
+java.util.Iterator<String> it = src.keys();
+while (it.hasNext()) keys.add(it.next());
+}
+for (String k : keys) {
+JSONObject ea = a == null ? null : a.optJSONObject(k);
+JSONObject eb = b == null ? null : b.optJSONObject(k);
+if (ea == null) { out.put(k, new JSONObject(eb.toString())); continue; }
+if (eb == null) { out.put(k, new JSONObject(ea.toString())); continue; }
+JSONObject newer = ea.optLong("updatedAt", 0) >= eb.optLong("updatedAt", 0) ? ea : eb;
+JSONObject merged = new JSONObject(newer.toString());
+String correct = newer.optString("correct", "");
+if (correct.isEmpty()) {
+String other = (newer == ea ? eb : ea).optString("correct", "");
+if (!other.isEmpty()) { correct = other; merged.put("correct", other); }
+}
+java.util.Set<String> excluded = new java.util.LinkedHashSet<>();
+for (JSONObject e : new JSONObject[]{ea, eb}) {
+JSONArray ex = e.optJSONArray("excluded");
+if (ex != null) for (int i = 0; i < ex.length(); i++) excluded.add(ex.optString(i));
+}
+excluded.remove(correct);
+merged.put("excluded", new JSONArray(excluded));
+merged.put("hit", Math.max(ea.optInt("hit"), eb.optInt("hit")));
+merged.put("wrong", Math.max(ea.optInt("wrong"), eb.optInt("wrong")));
+merged.put("updatedAt", Math.max(ea.optLong("updatedAt", 0), eb.optLong("updatedAt", 0)));
+if (!ea.optBoolean("seed", false) || !eb.optBoolean("seed", false)) merged.remove("seed");
+if (ea.optBoolean("confirmed", false) || eb.optBoolean("confirmed", false)) {
+merged.put("confirmed", true);
+}
+out.put(k, merged);
+}
+} catch (Throwable ignored) {
+}
+return out;
+}
+
+/** 规范化文本（键排序）：判断合并结果与原文件是否真不同，避免每轮无谓回写 */
+public static String canonical(JSONObject root) {
+if (root == null) return "";
+java.util.List<String> keys = new ArrayList<>();
+java.util.Iterator<String> it = root.keys();
+while (it.hasNext()) keys.add(it.next());
+Collections.sort(keys);
+StringBuilder sb = new StringBuilder();
+for (String k : keys) {
+JSONObject e = root.optJSONObject(k);
+sb.append(k).append('=');
+if (e == null) { sb.append(root.opt(k)); }
+else {
+java.util.List<String> fields = new ArrayList<>();
+java.util.Iterator<String> fit = e.keys();
+while (fit.hasNext()) fields.add(fit.next());
+Collections.sort(fields);
+for (String f : fields) sb.append(f).append(':').append(e.opt(f)).append(';');
+}
+sb.append('\n');
+}
+return sb.toString();
+}
+
 public static synchronized int size() {
 return load().length();
 }

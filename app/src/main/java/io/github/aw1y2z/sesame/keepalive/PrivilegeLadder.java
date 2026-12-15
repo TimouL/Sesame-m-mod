@@ -148,6 +148,37 @@ public final class PrivilegeLadder {
         }
     }
 
+    /**
+     * 跑 su 命令并读大输出（如 cat 分身题库）：边读边等，防管道塞满死锁。
+     * 失败/超时返回 null。供守护合并主/分身题库用。
+     */
+    public static String runRootCommand(String cmd) {
+        Process p = null;
+        try {
+            p = new ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start();
+            final Process proc = p;
+            final StringBuilder sb = new StringBuilder();
+            Thread reader = new Thread(() -> {
+                try {
+                    String out = readAll(proc);
+                    synchronized (sb) { sb.append(out); }
+                } catch (Throwable ignored) {
+                }
+            }, "Sesame-SuReader");
+            reader.setDaemon(true);
+            reader.start();
+            if (!p.waitFor(10, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return null;
+            }
+            reader.join(2000);
+            return p.exitValue() == 0 ? sb.toString() : null;
+        } catch (Throwable t) {
+            if (p != null) p.destroyForcibly();
+            return null;
+        }
+    }
+
     private static String readAll(Process p) {
         StringBuilder sb = new StringBuilder();
         try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {

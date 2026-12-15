@@ -227,12 +227,70 @@ public class GuardService extends Service {
             long now = System.currentTimeMillis();
             PrivilegeLadder.Tier tier = PrivilegeLadder.tier(this, true);
             KeepAliveStatus.Snapshot snap = KeepAliveStatus.snapshot(this);
-            for (int userId : PrivilegeLadder.expectedUsers(this)) {
+            java.util.List<Integer> users = PrivilegeLadder.expectedUsers(this);
+            for (int userId : users) {
                 checkUser(userId, now, tier, snap);
+            }
+            // root 到位时守护顺带合并主/分身题库（没 root 各自独立，靠导入导出）
+            if (tier == PrivilegeLadder.Tier.ROOT && users.contains(KeepAlive.USER_CLONE)) {
+                mergeAnswerBankViaRootAsync();
             }
         } catch (Throwable t) {
             Log.err(TAG, "保活#唤醒检查失败:", t);
         }
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean BANK_MERGING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    /** 后台合并主/分身 answer_bank.json 并回写两边；无变化不写，失败只记日志 */
+    private void mergeAnswerBankViaRootAsync() {
+        if (!BANK_MERGING.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            try {
+                java.io.File mainFile = new java.io.File(
+                        io.github.aw1y2z.sesame.util.FileUtil.MAIN_DIRECTORY_FILE, "answer_bank.json");
+                String mainPath = mainFile.getAbsolutePath();
+                String clonePath = mainPath.replace("/emulated/0/", "/emulated/999/");
+                if (clonePath.equals(mainPath)) return;
+                String cloneText = PrivilegeLadder.runRootCommand("cat '" + clonePath + "'");
+                if (cloneText == null || cloneText.trim().isEmpty()) return;
+                org.json.JSONObject cloneJson = new org.json.JSONObject(cloneText.trim());
+                org.json.JSONObject mainJson = mainFile.isFile()
+                        ? new org.json.JSONObject(new String(java.nio.file.Files.readAllBytes(
+                                mainFile.toPath()), java.nio.charset.StandardCharsets.UTF_8))
+                        : new org.json.JSONObject();
+                org.json.JSONObject merged =
+                        io.github.aw1y2z.sesame.model.normal.answerAI.AnswerBank.mergeJson(mainJson, cloneJson);
+                String mergedCanonical =
+                        io.github.aw1y2z.sesame.model.normal.answerAI.AnswerBank.canonical(merged);
+                boolean mainDiff = !mergedCanonical.equals(
+                        io.github.aw1y2z.sesame.model.normal.answerAI.AnswerBank.canonical(mainJson));
+                boolean cloneDiff = !mergedCanonical.equals(
+                        io.github.aw1y2z.sesame.model.normal.answerAI.AnswerBank.canonical(cloneJson));
+                if (!mainDiff && !cloneDiff) return;
+                // 先写主文件（tmp 带 pid 后缀再 rename），再 root 拷到分身并改回分身属主
+                java.io.File tmp = new java.io.File(mainFile.getParentFile(),
+                        "answer_bank.json." + android.os.Process.myPid() + ".guard.tmp");
+                java.nio.file.Files.write(tmp.toPath(),
+                        merged.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                if (!tmp.renameTo(mainFile)) {
+                    java.nio.file.Files.write(mainFile.toPath(),
+                            merged.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    tmp.delete();
+                }
+                String cloneDir = clonePath.substring(0, clonePath.lastIndexOf('/'));
+                String out = PrivilegeLadder.runRootCommand("cp '" + mainPath + "' '" + clonePath
+                        + "' && chown $(stat -c %u:%g '" + cloneDir + "') '" + clonePath
+                        + "' && chmod 660 '" + clonePath + "'");
+                Log.other("题库root合并：主" + mainJson.length() + "条+分身" + cloneJson.length()
+                        + "条→合并" + merged.length() + "条，回写分身" + (out != null ? "成功" : "失败"));
+            } catch (Throwable t) {
+                Log.other("题库root合并失败（不影响保活）：" + t.getMessage());
+            } finally {
+                BANK_MERGING.set(false);
+            }
+        }, "Sesame-BankMerge").start();
     }
 
     private void checkUser(int userId, long now, PrivilegeLadder.Tier tier,
