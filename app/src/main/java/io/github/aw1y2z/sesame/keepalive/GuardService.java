@@ -231,6 +231,7 @@ public class GuardService extends Service {
             if (now - lastSeen <= KeepAlive.WAKE_STALE_MILLIS) {
                 // 心跳新鲜：说明上次唤醒已生效，广播失败计数清零
                 KeepAliveStore.setBroadcastWakeFailCount(this, 0);
+                PrivilegeLadder.resetHardPullFails();
                 return;
             }
             long lastWake = KeepAliveStore.getLastWakeAttempt(this);
@@ -247,6 +248,12 @@ public class GuardService extends Service {
             int failCount = KeepAliveStore.getBroadcastWakeFailCount(this);
             boolean accessibilityAvailable = snap.wakeAccessibilityOn
                     && Boolean.TRUE.equals(snap.accessibilityEnabled);
+            // 特权阶梯优先：root 后台硬拉主+分身，Shizuku 未启动明确记，无特权才走下面
+            if (PrivilegeLadder.tier(this) != PrivilegeLadder.Tier.NONE) {
+                PrivilegeLadder.hardPull(this);
+                KeepAliveStore.setBroadcastWakeFailCount(this, failCount + 1);
+                return;
+            }
             if (failCount >= KeepAlive.BROADCAST_WAKE_FAIL_THRESHOLD) {
                 if (accessibilityAvailable) {
                     // 后台路连续失败 N 次：进程可能已死、广播没人接，改走最后兜底
