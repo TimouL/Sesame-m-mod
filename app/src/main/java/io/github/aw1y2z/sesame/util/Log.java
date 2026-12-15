@@ -668,7 +668,8 @@ public class Log {
         }
         String methodLine = captureField(s, "方法: ", "\n参数: ");
         String params = captureField(s, "参数: ", "\n数据: ");
-        String data = captureField(s, "数据: ", null);
+        int dataStart = s.indexOf("\n数据: ");
+        String data = dataStart < 0 ? "" : s.substring(dataStart + 5).trim();
         String key = normalizeMethodLine(methodLine);
         if (key.isEmpty()) {
             debugLogger.d(withUser("\u0001" + category + "\u0001" + s));
