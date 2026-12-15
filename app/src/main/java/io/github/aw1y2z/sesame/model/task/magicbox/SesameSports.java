@@ -219,8 +219,16 @@ public class SesameSports {
                 }
             }
             if (points >= 0 && points < unit) {
-                Log.magicBox("体育游乐记⏸️ 体力不足(" + points + " < " + unit + "), 请先在活动页完成任务并在"
-                        + "任务中心领取体力, 领取后重跑本任务");
+                Log.magicBox("体育游乐记⏸️ 体力不足(" + points + " < " + unit + "), 本轮不前进");
+                if (scratchRemind) {
+                    scratchStatus();
+                }
+                if (autoAssist) {
+                    assistFriends();
+                }
+                if (autoWithdraw) {
+                    withdrawIfNeeded();
+                }
                 flushDebug(0, 0, points);
                 return;
             }
