@@ -1121,6 +1121,21 @@ private fun GroupFieldRow(
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp))
                 }
+                if (isBenefitList) {
+                    ArrowPreference(
+                        title = "积分兑换许愿池",
+                        summary = "已选目标 ${io.github.aw1y2z.sesame.model.task.antMember.WishPool.size()} 件 · 每天处理一次",
+                        onClick = { activity.startActivity(Intent(activity, MiuixWishPoolActivity::class.java)) }
+                    )
+                    ArrowPreference(
+                        title = "会员兑换日志",
+                        summary = "兑换结果与可读异常，不跨天清除",
+                        onClick = {
+                            activity.startActivity(Intent(activity, MiuixLogViewerActivity::class.java)
+                                .putExtra(LogType.EXTRA_LOG_TYPE, LogType.MEMBEREXCHANGE.name))
+                        }
+                    )
+                }
                 }
                 fieldOrigin(field.code)?.let { origin ->
                     OriginTitleOverlay(

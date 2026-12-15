@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlipToBack
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.runtime.Composable
@@ -62,6 +63,7 @@ import io.github.aw1y2z.sesame.util.MessageUtil
 import io.github.aw1y2z.sesame.util.ToastUtil
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TextField
+import androidx.compose.ui.window.Dialog
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
@@ -270,6 +272,12 @@ fun SelectionEditContent(
     }
     var searchQuery by remember { mutableStateOf("") }
     var dirty by remember { mutableStateOf(false) }
+    val isBenefit = field.code == "memberPointExchangeBenefitList"
+    var benefitModes by remember { mutableStateOf(mapOf<String, String>()) }
+    var showBenefitInfo by remember { mutableStateOf(false) }
+    var showBatch by remember { mutableStateOf(false) }
+    var batchOrder by remember { mutableStateOf(listOf<String>()) }
+    var onlyPoolIds by remember { mutableStateOf(setOf<String>()) }
 
     // 0.1945：宿主变更重载后同步勾选。initialState 重算后 selectedIds 已是最新值，
     // 未 dirty 时把 sel/counts 同步过去，列表立刻显示新数据；dirty 时不动 sel，
@@ -363,6 +371,15 @@ fun SelectionEditContent(
                 // 无改动时静默退出，不再提示"没有未保存的更改"
                 onBack = { activity.saveAndFinish() },
                 actions = {
+                    if (isBenefit) {
+                        top.yukonga.miuix.kmp.basic.IconButton(onClick = { showBenefitInfo = true }) {
+                            top.yukonga.miuix.kmp.basic.Icon(
+                                imageVector = Icons.Filled.Info,
+                                contentDescription = "使用说明",
+                                tint = MiuixTheme.colorScheme.onBackground
+                            )
+                        }
+                    }
                     if (!single) {
                         top.yukonga.miuix.kmp.basic.IconButton(onClick = {
                             val added = filteredOptions.map { it.id }.filter { it !in sel }
@@ -500,7 +517,17 @@ fun SelectionEditContent(
                                 )
                             } else {
                                 CheckboxPreference(
-                                    title = opt.name + (blackListMarks[opt.id] ?: ""),
+                                    title = (if (isBenefit && isChecked) "${sel.toList().indexOf(opt.id) + 1}. " else "") +
+                                        opt.name + (blackListMarks[opt.id] ?: "") +
+                                        if (isBenefit) {
+                                            val pt = MemberBenefitIdMap.getPoint(opt.id)
+                                            val yuan = MemberBenefitIdMap.getYuan(opt.id)
+                                            val grab = MemberBenefitIdMap.getNextExchangeStartTime(opt.id).toLongOrNull() ?: 0L
+                                            " · ${if (pt.isEmpty()) "积分未知" else pt + "分"}" +
+                                                (if (yuan.isNotEmpty() && yuan != "0") " + ¥$yuan" else "") +
+                                                (if (grab > System.currentTimeMillis()) " · 秒杀 " +
+                                                    java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(grab)) else "")
+                                        } else "",
                                     checked = isChecked,
                                     onCheckedChange = { checked ->
                                         if (checked) {
@@ -514,6 +541,14 @@ fun SelectionEditContent(
                                         dirty = true
                                     }
                                 )
+                            }
+                        }
+                        if (isBenefit && isChecked) {
+                            Row(Modifier.fillMaxWidth().padding(start = 16.dp)) {
+                                val mode = benefitModes[opt.id] ?: "once"
+                                TextButton(text = if (mode == "daily") "每天一次" else "仅一次", onClick = {
+                                    benefitModes = benefitModes + (opt.id to if (mode == "daily") "once" else "daily")
+                                })
                             }
                         }
                         if (withCount && isChecked) {
@@ -567,6 +602,94 @@ fun SelectionEditContent(
                             Spacer(Modifier.height(8.dp))
                         }
                     }
+                }
+            }
+            if (isBenefit) {
+                TextButton(
+                    text = "一键兑换已选（${sel.size}）",
+                    onClick = {
+                        if (sel.isEmpty()) ToastUtil.show(activity, "先选商品")
+                        else { batchOrder = sel.toList(); onlyPoolIds = emptySet(); showBatch = true }
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                )
+            }
+        }
+    }
+    if (showBenefitInfo) {
+        Dialog(onDismissRequest = { showBenefitInfo = false }) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .background(MiuixTheme.colorScheme.surface).padding(16.dp)) {
+                Text("使用说明", fontSize = 18.sp, color = MiuixTheme.colorScheme.onBackground)
+                Spacer(Modifier.height(8.dp))
+                Text("选商品即目标：能兑现在兑，不能兑进许愿池每天处理一次。顺序即优先级，默认仅一次可切每天一次。秒杀按开抢时间自动排，混合支付拉收银台由你付现，涨价照兑并记日志通知。",
+                    color = MiuixTheme.colorScheme.onBackground)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(text = "知道了", onClick = { showBenefitInfo = false })
+                }
+            }
+        }
+    }
+    if (showBatch) {
+        val now = System.currentTimeMillis()
+        var remaining = 0
+        var immediate = 0; var timed = 0; var pool = 0
+        val rows = batchOrder.map { id ->
+            val name = options.firstOrNull { it.id == id }?.name ?: id
+            val point = MemberBenefitIdMap.getPoint(id).toIntOrNull() ?: 0
+            val yuan = MemberBenefitIdMap.getYuan(id)
+            val grab = MemberBenefitIdMap.getNextExchangeStartTime(id).toLongOrNull() ?: 0L
+            val kind = when {
+                id in onlyPoolIds -> "仅入许愿池"
+                grab > now -> "定时秒杀"
+                else -> "立即兑换"
+            }
+            when (kind) { "定时秒杀" -> timed++; "仅入许愿池" -> pool++; else -> immediate++ }
+            remaining += point
+            Triple(id, name, "$kind · ${if (point > 0) point.toString() + "分" else "积分未知"}" +
+                (if (yuan.isNotEmpty() && yuan != "0") " + ¥$yuan 混合支付" else " 纯积分") +
+                (if (grab > now) " · " + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(grab)) else "") +
+                " · 累计需 $remaining 分")
+        }
+        Dialog(onDismissRequest = { showBatch = false }) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .background(MiuixTheme.colorScheme.surface).padding(16.dp)
+                .verticalScroll(rememberScrollState())) {
+                Text("批量提交", fontSize = 18.sp, color = MiuixTheme.colorScheme.onBackground)
+                Text("积分余额以宿主刷新为准；库存以兑换时服务端返回为准，未知库存正常尝试。",
+                    fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                rows.forEachIndexed { idx, (id, name, desc) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${idx + 1}. $name", color = MiuixTheme.colorScheme.onBackground)
+                            Text(desc, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                        }
+                        if (rows.size > 1) {
+                            TextButton(text = "↑", onClick = {
+                                if (idx > 0) batchOrder = batchOrder.toMutableList().also { java.util.Collections.swap(it, idx, idx - 1) }
+                            })
+                            TextButton(text = "↓", onClick = {
+                                if (idx < batchOrder.lastIndex) batchOrder = batchOrder.toMutableList().also { java.util.Collections.swap(it, idx, idx + 1) }
+                            })
+                            TextButton(text = "移除", onClick = { batchOrder = batchOrder - id })
+                            TextButton(text = "仅入池", onClick = { onlyPoolIds = onlyPoolIds + id })
+                        }
+                    }
+                }
+                Text("立即 $immediate · 秒杀 $timed · 入池 $pool", color = MiuixTheme.colorScheme.onBackground)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(text = "取消", onClick = { showBatch = false })
+                    TextButton(text = "确认：立即$immediate 秒杀$timed 入池$pool", onClick = {
+                        sel = batchOrder.toSet()
+                        dirty = true
+                        batchOrder.forEach { id ->
+                            val name = options.firstOrNull { it.id == id }?.name ?: id
+                            io.github.aw1y2z.sesame.model.task.antMember.WishPool.add(id, name, benefitModes[id] ?: "once")
+                        }
+                        applyAndSave()
+                        showBatch = false
+                        ToastUtil.show(activity, "已提交，宿主按许愿池处理")
+                    })
                 }
             }
         }

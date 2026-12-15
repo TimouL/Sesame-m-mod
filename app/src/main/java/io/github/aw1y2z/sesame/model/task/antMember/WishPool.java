@@ -126,6 +126,24 @@ public final class WishPool {
         }
     }
 
+    public static synchronized String checkTime() { return load().optString("checkTime", "09:00"); }
+    public static synchronized void setEnabled(boolean v) { try { load().put("enabled", v); save(); } catch (Throwable ignored) {} }
+    public static synchronized void setPreferSecKill(boolean v) { try { load().put("preferSecKill", v); save(); } catch (Throwable ignored) {} }
+    public static synchronized void setStrictOrder(boolean v) { try { load().put("strictOrder", v); save(); } catch (Throwable ignored) {} }
+    public static synchronized void setCheckTime(String v) { try { load().put("checkTime", v); save(); } catch (Throwable ignored) {} }
+    public static synchronized void setPaused(String benefitId, boolean v) { putItem(benefitId, "paused", v); }
+    public static synchronized void setMode(String benefitId, String v) { putItem(benefitId, "mode", v); }
+    private static void putItem(String benefitId, String key, Object v) {
+        try {
+            JSONArray ja = items();
+            for (int i = 0; i < ja.length(); i++) {
+                JSONObject e = ja.optJSONObject(i);
+                if (e != null && benefitId.equals(e.optString("benefitId"))) { e.put(key, v); break; }
+            }
+            save();
+        } catch (Throwable ignored) {}
+    }
+
     public static synchronized void setState(String benefitId, String state) {
         try {
             JSONArray ja = items();

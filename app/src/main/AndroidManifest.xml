@@ -102,6 +102,11 @@
             tools:targetApi="n" />
 
         <activity
+            android:name=".ui.miuix.MiuixWishPoolActivity"
+            android:exported="false"
+            android:resizeableActivity="true" />
+
+        <activity
             android:name=".ui.miuix.MiuixLogViewerActivity"
             android:exported="false"
             android:resizeableActivity="true"
