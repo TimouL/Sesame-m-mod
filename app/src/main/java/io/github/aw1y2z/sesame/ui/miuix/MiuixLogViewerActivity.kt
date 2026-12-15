@@ -596,15 +596,15 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                 }
             }
             // ── 抓包六类 / other 分组：单行横滑药片，不换行 ──
-            if ((logType == LogType.DEBUG || logType == LogType.OTHER) && categoryCounts.isNotEmpty()) {
-                val cats = if (logType == LogType.DEBUG) CAPTURE_CATEGORIES.filter { (categoryCounts[it] ?: 0) > 0 }
+            if (logType == LogType.DEBUG || (logType == LogType.OTHER && categoryCounts.isNotEmpty())) {
+                val cats = if (logType == LogType.DEBUG) CAPTURE_CATEGORIES
                     else categoryCounts.keys.sorted()
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp).padding(bottom = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    TagChip("全部", entries.size, selectedCategory == null) { selectedCategory = null }
+                    TagChip("全部", categoryCounts.values.sum(), selectedCategory == null) { selectedCategory = null }
                     for (cat in cats) {
                         TagChip(cat, categoryCounts[cat] ?: 0, selectedCategory == cat) {
                             selectedCategory = if (selectedCategory == cat) null else cat
@@ -659,6 +659,8 @@ fun LogScreen(activity: MiuixLogViewerActivity, logType: LogType) {
                             is LogRunEntry -> RunEntryCard(
                                 run = item,
                                 selectedTag = selectedTag,
+                                selectedCategory = selectedCategory,
+                                logType = logType,
                                 searchQuery = searchQuery,
                                 accountLabel = selectedAccountLabel,
                                 collapseAll = collapseAll,
@@ -774,7 +776,7 @@ fun LogEntryCard(entry: LogEntry, searchQuery: String = "", logType: LogType = L
             Spacer(Modifier.height(4.dp))
             // 正文可长按选择/复制：排查问题时能把原文带走，而不是只能截图
             val collapsible = entry.body.length > 180 || entry.body.count { it == '\n' } >= 2
-            var expanded by remember(entry.lineNumber, entry.body) { mutableStateOf(!collapsible) }
+            var expanded by remember(entry.lineNumber, entry.body, searchQuery) { mutableStateOf(!collapsible || searchQuery.isNotBlank()) }
             SelectionContainer {
                 Text(
                     text = highlightKeyword(entry.body, searchQuery, highlightColor),
@@ -805,6 +807,8 @@ fun LogEntryCard(entry: LogEntry, searchQuery: String = "", logType: LogType = L
 fun RunEntryCard(
     run: LogRunEntry,
     selectedTag: String? = null,
+    selectedCategory: String? = null,
+    logType: LogType = LogType.RUNTIME,
     searchQuery: String = "",
     accountLabel: String? = null,
     collapseAll: Boolean = false,
@@ -814,6 +818,12 @@ fun RunEntryCard(
     val shown = run.entries.filter { e ->
         val matchAccount = accountLabel == null || e.body.startsWith("[$accountLabel]")
         if (!matchAccount) return@filter false
+        val matchCategory = selectedCategory == null || when (logType) {
+            LogType.DEBUG -> (e.category ?: "其他") == selectedCategory
+            LogType.OTHER -> otherGroupOf(e.body) == selectedCategory
+            else -> true
+        }
+        if (!matchCategory) return@filter false
         when {
             searchQuery.isNotBlank() -> (e.tag?.contains(searchQuery, ignoreCase = true) == true) ||
                     e.body.contains(searchQuery, ignoreCase = true)
@@ -879,11 +889,23 @@ fun RunEntryCard(
                     }
                 }
             }
+            val longText = text.length > 600 && searchQuery.isBlank()
+            var textExpanded by remember(run.runIndex, shown.size) { mutableStateOf(!longText) }
             SelectionContainer {
                 Text(
                     text = text,
                     fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onBackground
+                    color = MiuixTheme.colorScheme.onBackground,
+                    maxLines = if (textExpanded) Int.MAX_VALUE else 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (longText) {
+                Text(
+                    text = if (textExpanded) "收起" else "… 展开",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.primary,
+                    modifier = Modifier.clickable { textExpanded = !textExpanded }.padding(top = 4.dp)
                 )
             }
         }
