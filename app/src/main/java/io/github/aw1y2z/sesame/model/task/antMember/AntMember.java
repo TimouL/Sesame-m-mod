@@ -89,6 +89,14 @@ public class AntMember extends BaseAntMember {
     private StringModelField memberPointExchangeSecKillTimes;
     private StringModelField memberPointExchangeCustom;
 
+    public BooleanModelField getMemberPointExchangeBenefit() {
+        return memberPointExchangeBenefit;
+    }
+
+    public SelectModelField getMemberPointExchangeBenefitList() {
+        return memberPointExchangeBenefitList;
+    }
+
     public StringModelField getMemberPointExchangeCustom() {
         return memberPointExchangeCustom;
     }
@@ -251,12 +259,10 @@ public class AntMember extends BaseAntMember {
                 runQueryAllStatusTaskList(true, AntMemberAdTaskList.getValue());
             }
             
-            // 强制执行跳过当日已跑标记，重新拉库+兑换；普通/定时照旧每天一次
-            if (ExecContext.isForce() || !Status.hasFlagToday("MemberTask::memberPointExchangeBenefitDone")) {
-                if (memberPointExchangeBenefit()) {
-                    Status.flagToday("MemberTask::memberPointExchangeBenefitDone");
-                }
-            }
+            // 许愿池每日检查：checkTime 到点 + 领分后各一次；开关关不置标记，
+            // 强制执行立即处理不消费每日标记。checkTime 定时线程与秒杀排程每轮重排校准。
+            AntMemberExchange.dailyWishPoolCheck(ExecContext.isForce());
+            AntMemberExchange.scheduleWishPoolDailyCheck();
             AntMemberExchange.scheduleWishPoolSecKill();
             // 我的快递福利加已搬进魔盒「我的快递」入口（2026-12-11），不在会员组跑了
             if (enableGoldTicketTask.getValue()) {
@@ -1706,29 +1712,6 @@ public class AntMember extends BaseAntMember {
         }
     }
     */
-    // 会员积分兑换（Lovesky 完善版：全量拉库无条件、兑换受开关控制）
-    private boolean memberPointExchangeBenefit() {
-        try {
-            AntMemberExchange.fetchDynamicBenefits();
-            if (!memberPointExchangeBenefit.getValue() && !ExecContext.isForce()) {
-                Log.i(TAG, "会员积分兑换开关已关闭，仅更新权益库");
-                return true;
-            }
-            java.util.Set<String> selectedIds = memberPointExchangeBenefitList.getValue();
-            // 选中即入许愿池（顺序即优先级），池内每天处理一次
-            for (String id : selectedIds) {
-                String nm = io.github.aw1y2z.sesame.util.idMap.MemberBenefitIdMap.getRealName(id);
-                WishPool.addIfAbsent(id, nm == null ? id : nm);
-            }
-            AntMemberExchange.processWishPool(300);
-            return true;
-        }
-        catch (Throwable t) {
-            Log.err(TAG, "memberPointExchangeBenefit err:", t);
-            return false;
-        }
-    }
-
     /**
      * 天天猜大盘涨跌（XR AntMember.js [0] 原样移植，2026-12-11）。
      * strategy: 1=跟随多数 2=反向 3=随机。档位选能负担的最大档（XR C 函数）。

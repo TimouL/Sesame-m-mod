@@ -1399,28 +1399,38 @@ public class AntMemberExchange {
     }
 
 
-    /** 许愿池每日处理：顺序即优先级，积分不足严格顺序挡后面/够哪个兑哪个，秒杀优先预留 */
-    public static synchronized void processWishPool(int executeInterval) {
+    /**
+     * 许愿池处理：顺序即优先级，积分不足严格顺序挡后面/够哪个兑哪个，秒杀优先预留。
+     *
+     * @return true=本轮确实处理过（或风控停池今日已定性），调用方可置每日标记；
+     *         false=整池暂停/池空/无启用件/余额拿不到，绝不置每日标记，开关打开后当天还能补跑
+     */
+    public static synchronized boolean processWishPool(int executeInterval) {
+        return processWishPool(executeInterval, false);
+    }
+
+    public static synchronized boolean processWishPool(int executeInterval, boolean ignorePause) {
         beginExchangeRound();
         try {
-            if (!WishPool.enabled()) {
+            if (!WishPool.enabled() && !ignorePause) {
                 Log.memberExchange("许愿池已暂停，整池不处理");
-                return;
+                return false;
             }
             if (!io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
                     && Status.hasFlagToday(FLAG_RISK_STOP)) {
                 Log.memberExchange("许愿池今日遇风控已停池，不再自动试");
-                return;
+                return true;
             }
             org.json.JSONArray items = WishPool.items();
-            if (items.length() == 0) return;
-            int pointBalance = queryPointBalance();
-            if (pointBalance < 0) return;
+            if (items.length() == 0) return false;
             java.util.List<org.json.JSONObject> list = new java.util.ArrayList<>();
             for (int i = 0; i < items.length(); i++) {
                 org.json.JSONObject e = items.optJSONObject(i);
                 if (e != null && !e.optBoolean("paused")) list.add(e);
             }
+            if (list.isEmpty()) return false;
+            int pointBalance = queryPointBalance();
+            if (pointBalance < 0) return false;
             if (WishPool.preferSecKill()) {
                 list.sort((a, b) -> Long.compare(grabTime(a.optString("benefitId")) > 0 ? 0 : 1,
                         grabTime(b.optString("benefitId")) > 0 ? 0 : 1));
@@ -1474,11 +1484,152 @@ public class AntMemberExchange {
                 // LIMIT_TODAY/NO_STOCK/DELISTED/INSUFFICIENT/CONGESTED/OTHER：
                 // 状态已由单品兑换落池，保留在池里，继续后面（积分不足的严格顺序在上面预检挡）
             }
+            return true;
         } catch (Throwable t) {
             Log.err(TAG, "processWishPool err:", t);
+            return false;
         } finally {
             endExchangeRound();
         }
+    }
+
+    /* ==================== 每日检查：checkTime + 领分后（2026-12-15 会员P0） ==================== */
+
+    static final String FLAG_CHECK_TIME_DONE = "MemberTask::wishPoolCheckTimeDone";
+    static final String FLAG_AFTER_POINTS_DONE = "MemberTask::wishPoolAfterPointsDone";
+
+    /** 今天 checkTime 的毫秒时间戳；配置无效回落 09:00 */
+    static long checkTimeMillisToday() {
+        String t = WishPool.checkTime();
+        try {
+            String[] hp = t.split(":");
+            int h = Integer.parseInt(hp[0].trim());
+            int m = Integer.parseInt(hp[1].trim());
+            if (h < 0 || h > 23 || m < 0 || m > 59) throw new IllegalArgumentException(t);
+            Calendar c = Calendar.getInstance();
+            c.set(Calendar.HOUR_OF_DAY, h);
+            c.set(Calendar.MINUTE, m);
+            c.set(Calendar.SECOND, 0);
+            c.set(Calendar.MILLISECOND, 0);
+            return c.getTimeInMillis();
+        } catch (Throwable ignored) {
+            Calendar c = Calendar.getInstance();
+            c.set(Calendar.HOUR_OF_DAY, 9);
+            c.set(Calendar.MINUTE, 0);
+            c.set(Calendar.SECOND, 0);
+            c.set(Calendar.MILLISECOND, 0);
+            return c.getTimeInMillis();
+        }
+    }
+
+    /**
+     * 每日许愿池检查入口（AntMember 每轮 + checkTime 定时线程都走这里）：
+     * 到 checkTime 查一次、每天领分后（会员签到/积分凭证领取阶段完成）另查一次。
+     * 兑换开关关或整池暂停时不拉库、不处理、<b>不置任何每日标记</b>，
+     * 当天把开关打开后下轮/定时线程还能补跑。强制执行立即处理且不消费每日标记。
+     */
+    public static void dailyWishPoolCheck(boolean force) {
+        try {
+            AntMember member = Model.getModel(AntMember.class);
+            boolean switchOn = member != null && member.getMemberPointExchangeBenefit().getValue();
+            if (!switchOn && !force) {
+                Log.i(TAG, "会员积分兑换开关已关闭，许愿池不处理、不置每日标记");
+                return;
+            }
+            if (!WishPool.enabled() && !force) {
+                Log.i(TAG, "许愿池已暂停，不处理、不置每日标记");
+                return;
+            }
+            // 选中即入池（顺序即优先级）：没到检查时间也先入池，秒杀排程才看得到；
+            // 只读本地权益库取名，不拉库。用户移除过的不会被自动加回（addIfAbsent 认 removedIds）。
+            if (member != null) {
+                MemberBenefitIdMap.load(UserIdMap.getCurrentUid());
+                for (String id : member.getMemberPointExchangeBenefitList().getValue()) {
+                    String nm = MemberBenefitIdMap.getRealName(id);
+                    WishPool.addIfAbsent(id, nm == null ? id : nm);
+                }
+            }
+            boolean checkDue = System.currentTimeMillis() >= checkTimeMillisToday()
+                    && !Status.hasFlagToday(FLAG_CHECK_TIME_DONE);
+            boolean pointsPhaseDone = Status.hasFlagToday("member::sign")
+                    || Status.hasFlagToday("MemberTask::queryPointCertDone");
+            boolean pointsDue = pointsPhaseDone && !Status.hasFlagToday(FLAG_AFTER_POINTS_DONE);
+            if (!force && !checkDue && !pointsDue) {
+                return;
+            }
+            fetchDynamicBenefits();
+            boolean processed = processWishPool(300, force);
+            if (processed && !force) {
+                if (checkDue) Status.flagToday(FLAG_CHECK_TIME_DONE);
+                if (pointsDue) Status.flagToday(FLAG_AFTER_POINTS_DONE);
+            }
+            scheduleWishPoolSecKill();
+        } catch (Throwable t) {
+            Log.err(TAG, "dailyWishPoolCheck err:", t);
+        }
+    }
+
+    /** checkTime 定时线程单例状态：重排只递增代次，旧线程醒来发现代次变了就退出 */
+    private static final Object DAILY_LOCK = new Object();
+    private static long dailyScheduledAt = 0L;
+    private static String dailyScheduledUid;
+    private static int dailyGeneration = 0;
+
+    /**
+     * 排下一次 checkTime 检查（今天还没到排今天，到了但没处理成排 30 分钟后补，
+     * 今天已处理排明天）。账号绑定：切号后旧线程不处理新账号的池。
+     * 开关关时到点也不置标记（dailyWishPoolCheck 内部判定），之后打开靠每轮检查补跑。
+     */
+    public static void scheduleWishPoolDailyCheck() {
+        final String uid = UserIdMap.getCurrentUid();
+        if (uid == null || uid.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long todayAt = checkTimeMillisToday();
+        long at;
+        if (now < todayAt) {
+            at = todayAt;
+        } else if (!Status.hasFlagToday(FLAG_CHECK_TIME_DONE)) {
+            at = now + 30L * 60L * 1000L;
+        } else {
+            at = todayAt + 24L * 60L * 60L * 1000L;
+        }
+        final int generation;
+        synchronized (DAILY_LOCK) {
+            if (at == dailyScheduledAt && uid.equals(dailyScheduledUid)) {
+                return;
+            }
+            dailyScheduledAt = at;
+            dailyScheduledUid = uid;
+            generation = ++dailyGeneration;
+        }
+        new Thread(() -> {
+            try {
+                while (true) {
+                    synchronized (DAILY_LOCK) {
+                        if (generation != dailyGeneration) return;
+                    }
+                    long wait = at - System.currentTimeMillis();
+                    if (wait <= 0) break;
+                    Thread.sleep(Math.min(wait, 30000L));
+                }
+                synchronized (DAILY_LOCK) {
+                    if (generation != dailyGeneration) return;
+                    dailyScheduledAt = 0L;
+                    dailyScheduledUid = null;
+                }
+                if (!uid.equals(UserIdMap.getCurrentUid())) {
+                    Log.i(TAG, "许愿池每日检查跳过：已切号");
+                    return;
+                }
+                dailyWishPoolCheck(false);
+                scheduleWishPoolDailyCheck();
+            } catch (Throwable t) {
+                Log.err(TAG, "wishPoolDailyCheck err:", t);
+            }
+        }, "Sesame-WishPoolDaily").start();
+        Log.i(TAG, "许愿池每日检查已排程 " + new java.util.Date(at));
     }
 
     private static long grabTime(String benefitId) {
