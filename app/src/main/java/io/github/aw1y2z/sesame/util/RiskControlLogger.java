@@ -1,5 +1,8 @@
 package io.github.aw1y2z.sesame.util;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
 /**
  * 风控任务日志：把分散在各处的风控信号集中记到独立的 riskcontrol.&lt;日期&gt;.log，
  * 并归属到当前正在跑的任务（分组 / 模块 / 子任务 / 步骤）。
@@ -70,13 +73,26 @@ public final class RiskControlLogger {
         }
     }
 
-    private static volatile Context current = new Context("", "", "", "", "");
+    /** 正在跑的任务登记表：线程 id -> 归属+最近更新时间。clear 只清自己的，
+     * 不再用全局单槽（任一模块收尾会抹掉其他并发模块的兜底归属）。 */
+    private static final Map<Long, Entry> RUNNING = new ConcurrentHashMap<>();
+
+    private static final class Entry {
+        final Context context;
+        final long updatedAt;
+        Entry(Context context) { this.context = context; this.updatedAt = System.currentTimeMillis(); }
+    }
+
+    private static void register(Context c) {
+        LOCAL.set(c);
+        RUNNING.put(Thread.currentThread().getId(), new Entry(c));
+    }
 
     /**
      * 本线程的归属（主用）：任务线程起跑时登记，收尾时清空。
      * 各模块并发跑在不同池线程上，归属必须按线程隔离，否则一个任务的
      * clear() 会抹掉别的正在跑的任务的归属（2026-12-02 两条 1009 全空
-     * 就是这个原因）。静态 {@link #current} 只留作快照兜底，给没有本线程
+     * 就是这个原因）。登记表只留作兜底，给没有本线程
      * 归属的调用方（如 UI 线程上的异步弹窗事件）用。
      */
     private static final ThreadLocal<Context> LOCAL = new ThreadLocal<>();
@@ -91,38 +107,34 @@ public final class RiskControlLogger {
                 group == null ? "" : group,
                 module == null ? "" : module,
                 "", "");
-        LOCAL.set(c);
-        current = c;
+        register(c);
     }
 
     /** 子业务入口登记：模块名改成子业务（如魔盒里的「冲鸭 / 玩赚 / 游戏中心」）。 */
     public static void setModule(String module) {
         Context c = resolve();
         Context next = new Context(c.account, c.group, module == null ? "" : module, c.subTask, c.step);
-        LOCAL.set(next);
-        current = next;
+        register(next);
     }
 
     /** 一次任务尝试开始时登记子任务（任务标题），步骤清空。 */
     public static void setSubTask(String subTask) {
         Context c = resolve();
         Context next = new Context(c.account, c.group, c.module, subTask == null ? "" : subTask, "");
-        LOCAL.set(next);
-        current = next;
+        register(next);
     }
 
     /** 子任务内部登记当前步骤（如「报名 / 查询状态 / 查余额」）。 */
     public static void setStep(String step) {
         Context c = resolve();
         Context next = new Context(c.account, c.group, c.module, c.subTask, step == null ? "" : step);
-        LOCAL.set(next);
-        current = next;
+        register(next);
     }
 
     /** 任务线程收尾时清空归属，避免空闲期的弹窗错归到上一轮。 */
     public static void clear() {
         LOCAL.remove();
-        current = new Context("", "", "", "", "");
+        RUNNING.remove(Thread.currentThread().getId());
     }
 
     /** 当前归属：本线程的优先，没有本线程归属时回落到全局快照。 */
@@ -133,7 +145,17 @@ public final class RiskControlLogger {
     /** 取本线程归属，没有时回落到全局快照（UI 线程异步事件用）。 */
     private static Context resolve() {
         Context c = LOCAL.get();
-        return c != null ? c : current;
+        if (c != null) {
+            return c;
+        }
+        // UI 线程异步弹窗/子线程：取最近更新的正在跑的任务归属
+        Entry latest = null;
+        for (Entry e : RUNNING.values()) {
+            if (latest == null || e.updatedAt > latest.updatedAt) {
+                latest = e;
+            }
+        }
+        return latest != null ? latest.context : new Context("", "", "", "", "");
     }
 
     /**
@@ -156,9 +178,17 @@ public final class RiskControlLogger {
             if (account == null) {
                 account = "";
             }
+            // 无任何任务在跑（切号已单独登记、手动操作、其他模块触发等）：
+            // 明确记非任务触发，不再留空让人分不清是丢归属还是非任务
+            String group = c.group;
+            String module = c.module;
+            if ((group == null || group.isEmpty()) && (module == null || module.isEmpty())) {
+                group = "非任务触发";
+                module = "来源未记录";
+            }
             String line = sanitize(account) + " | "
-                    + sanitize(c.group) + " | "
-                    + sanitize(c.module) + " | "
+                    + sanitize(group) + " | "
+                    + sanitize(module) + " | "
                     + sanitize(c.subTask) + " | "
                     + sanitize(c.step) + " | "
                     + type.label + " | "

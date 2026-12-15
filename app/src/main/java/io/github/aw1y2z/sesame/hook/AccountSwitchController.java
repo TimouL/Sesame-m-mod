@@ -873,9 +873,12 @@ public final class AccountSwitchController {
         flowActive = true;
         try {
             executor.execute(() -> {
+                // 风控归属：切号期间的验证码弹窗记到「切号 / 账号切换」，不再与非任务触发混同
+                io.github.aw1y2z.sesame.util.RiskControlLogger.setTask("切号", "账号切换");
                 try {
                     flow.run();
                 } finally {
+                    io.github.aw1y2z.sesame.util.RiskControlLogger.clear();
                     flowActive = false;
                 }
             });
