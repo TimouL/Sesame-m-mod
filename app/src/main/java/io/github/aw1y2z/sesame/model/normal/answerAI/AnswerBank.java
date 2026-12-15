@@ -167,7 +167,11 @@ if (ja!= null) for (int i = 0; i < ja.length(); i++) out.add(ja.optString(i));
 } catch (Throwable ignored) {
 }
 out.retainAll(options);
-if (out.size() >= options.size()) out.clear(); // 全排除=答案变了，清排除重学
+if (out.size() >= options.size() && !options.isEmpty()) {
+out.clear();
+try { JSONObject e2 = load().optJSONObject(key(question, options));
+if (e2 != null) { e2.put("excluded", new JSONArray()); save(); } } catch (Throwable ignored) {}
+}
 return out;
 }
 
@@ -497,10 +501,7 @@ if (eb == null) { out.put(k, new JSONObject(ea.toString())); continue; }
 JSONObject newer = ea.optLong("updatedAt", 0) >= eb.optLong("updatedAt", 0) ? ea : eb;
 JSONObject merged = new JSONObject(newer.toString());
 String correct = newer.optString("correct", "");
-if (correct.isEmpty()) {
-String other = (newer == ea ? eb : ea).optString("correct", "");
-if (!other.isEmpty()) { correct = other; merged.put("correct", other); }
-}
+// 新者无正确答案=已推翻，不捡旧答案
 java.util.Set<String> excluded = new java.util.LinkedHashSet<>();
 for (JSONObject e : new JSONObject[]{ea, eb}) {
 JSONArray ex = e.optJSONArray("excluded");
