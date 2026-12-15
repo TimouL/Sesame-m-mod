@@ -120,6 +120,10 @@ public class SesameSports {
             // 任务对象跨轮复用，排障缓冲区必须每轮重置，否则第二轮起会被 MAX_DEBUG_CHARS 掐掉
             debugDump = null;
             debugWarnCount = 0;
+            // 任务对象跨轮复用，本轮汇总字段每轮清零，避免上一轮事件体力/现金/走完标记串到本轮
+            roundEventGain = 0;
+            roundCashFen = 0;
+            roundCityFinished = false;
             Log.magicBox("体育游乐记: 开始 | " + SportsAuth.stateText());
             debug("base", SportsAuth.stateText());
 
@@ -157,16 +161,17 @@ public class SesameSports {
                 flushDebug(0, 0, -1);
                 return;
             }
-            if (!"PLAYING".equals(playState)) {
-                // Lovesky：INITIALIZE 表示该账号还没开始玩，给一句能操作的提示
-                if ("INITIALIZE".equals(playState)) {
-                    Log.magicBox("体育游乐记⏸️ 活动状态=" + playState + "：该账号还没有开始玩，"
-                            + "请先在支付宝打开体育游乐记玩一次(走到第一站)再执行本任务");
-                } else {
-                    Log.magicBox("体育游乐记⏸️ 活动状态=" + playState + "(非 PLAYING), 本次不前进");
-                }
+            // INITIALIZE=还没开通：抓包证实手动进入不调 obtainPlayState、直接 index 即自动建档
+            // (AUTO_ACTIVE/新人城市/PLAYING)，故不提前结束，走下面 index 自动开通；
+            // index 后 nodeState 仍非 PLAYING 才提示手动打开。其它非 PLAYING 状态直接不前进。
+            boolean initialize = "INITIALIZE".equals(playState);
+            if (!"PLAYING".equals(playState) && !initialize) {
+                Log.magicBox("体育游乐记⏸️ 活动状态=" + playState + "(非 PLAYING), 本次不前进");
                 flushDebug(0, 0, -1);
                 return;
+            }
+            if (initialize) {
+                Log.magicBox("体育游乐记: 活动状态=INITIALIZE(未开通)，走首页 index 自动开通");
             }
 
             // 2) 首页：当前城市/记录/节点状态/体力
@@ -193,9 +198,7 @@ public class SesameSports {
                 cityName = city.optString("cityName");
             }
             double currentProgress = playing == null ? -1 : playing.optDouble("progress", -1);
-            if (playing != null && !StringUtil.isEmpty(playing.optString("taskActivityId"))) {
-                currentTaskActivityId = playing.optString("taskActivityId");
-            }
+            updateTaskActivityId(indexBody);
             int points = pointsOf(indexBody);
             int unit = singleConsumeOf(indexBody);
             int pointsBefore = points;
@@ -209,6 +212,11 @@ public class SesameSports {
                         + (initialize ? "；自动开通未成功，请先在支付宝打开体育游乐记玩一次" : ""));
                 flushDebug(0, 0, points);
                 return;
+            }
+
+            if (initialize) {
+                Log.magicBox("体育游乐记: 自动开通成功，当前城市="
+                        + (StringUtil.isEmpty(cityName) ? "?" : cityName));
             }
 
             // 3) 先领体力：刷新结算 + 任务中心盘点（可选做任务、可选领取）
@@ -282,6 +290,7 @@ public class SesameSports {
                     currentId = rec.playingId;
                     switched++;
                     Log.magicBox("体育游乐记: 已切换城市 → " + rec.label());
+                    refreshTaskActivityIdAfterSwitch();
                     TimeUtil.sleep(SWITCH_INTERVAL_MS);
                 }
                 DrainResult dr = drain(rec, ceiling - totalForward, unit, points);
@@ -324,6 +333,7 @@ public class SesameSports {
                 debug("restore:" + playingId, describeRaw(back));
                 if (back != null && back.ok) {
                     Log.magicBox("体育游乐记: 已切回原当前城市记录 " + playingId);
+                    refreshTaskActivityIdAfterSwitch();
                 }
             }
 
@@ -347,6 +357,47 @@ public class SesameSports {
     }
 
     // ═══════════════════════════ 领体力 ═══════════════════════════
+
+    /**
+     * 从 index 响应更新任务中心活动ID：抓包实证在 playingIndexResult 层，顶层也读作兜底
+     * (两层都有时以 playing 层为准)。读不到保持原值，不清空。
+     */
+    private void updateTaskActivityId(JSONObject indexBody) {
+        if (indexBody == null) {
+            return;
+        }
+        JSONObject playing = indexBody.optJSONObject("playingIndexResult");
+        String id = playing == null ? "" : playing.optString("taskActivityId");
+        if (StringUtil.isEmpty(id)) {
+            id = indexBody.optString("taskActivityId");
+        }
+        if (!StringUtil.isEmpty(id)) {
+            currentTaskActivityId = id;
+        }
+    }
+
+    /** 切城(changeplayingrecord)后按抓包顺序拉 index 确认，并更新任务中心活动ID。 */
+    private void refreshTaskActivityIdAfterSwitch() {
+        SesameSportsRpcCall.Result index = SesameSportsRpcCall.index();
+        debug("index:afterSwitch", describeRaw(index));
+        if (index != null && index.ok) {
+            updateTaskActivityId(index.body());
+        }
+    }
+
+    /** 二次结算体力：任务自动到账/领奖后对账，返回结算后体力，取不到 -1。 */
+    private int refreshPointsAgain(String why) {
+        SesameSportsRpcCall.Result again = SesameSportsRpcCall.refreshPoints();
+        debug("refreshPoints2", describeRaw(again));
+        if (again != null && again.ok) {
+            int p = pointsOf(again.body());
+            if (p >= 0) {
+                Log.magicBox("体育游乐记: " + why + "再结算 体力=" + p);
+                return p;
+            }
+        }
+        return -1;
+    }
 
     /**
      * 跑前补给：①调 refreshPoints 刷新/结算体力；②只读盘点任务中心，有已完成未领取的任务时
@@ -403,8 +454,9 @@ public class SesameSports {
         logTaskInventory(r, tasks, "任务中心");
 
         // 3.1) 未完成的任务：浏览商品/广告/首页类先自动做掉，做完后再刷新任务中心
+        int completed = 0;
         if (autoDoTasks) {
-            int completed = completeBrowsableTasks(tasks);
+            completed = completeBrowsableTasks(tasks);
             if (completed > 0) {
                 SesameSportsRpcCall.Result refreshed = SesameSportsRpcCall.taskModuleInfo(currentTaskActivityId);
                 debug("taskModuleInfo:afterDone", describeRaw(refreshed));
@@ -427,12 +479,17 @@ public class SesameSports {
             }
         }
         if (claimable.isEmpty()) {
-            return -1;
+            // 回首页类(MINI_APP_INDEX_VISIT)只 preDone 即自动到账6000、状态直接变已领取，
+            // 不进 claimable，领奖后的 refreshPoints2 也走不到；不二次结算体力会停在做任务前
+            // 的旧值，误判体力不足。本轮做过任务就二次 refreshPoints 对账(签到弹窗那份6000
+            // 在 supplyPoints 首次结算前已做，不受影响)。
+            return completed > 0 ? refreshPointsAgain("任务中心任务完成后") : -1;
         }
         if (!autoClaimTaskReward) {
             Log.magicBox("体育游乐记: 有 " + pending + " 个任务已完成但未领取(约" + pendingPoints
                     + "体力), 请在活动页/任务中心点「领取」, 领取后重跑本任务即可用掉这些体力");
-            return -1;
+            // 同上：本轮自动到账的回首页6000仍要二次结算，未领取的那份不算进来
+            return completed > 0 ? refreshPointsAgain("任务中心任务完成后") : -1;
         }
         int gotPoints = 0;
         int gotKabi = 0;
@@ -467,14 +524,9 @@ public class SesameSports {
                     + (gotKabi > 0 ? " + " + gotKabi + "卡币" : "")
                     + (failed > 0 ? ", 失败 " + failed + " 个(详见模块日志)" : ""));
         }
-        SesameSportsRpcCall.Result again = SesameSportsRpcCall.refreshPoints();
-        debug("refreshPoints2", describeRaw(again));
-        if (again != null && again.ok) {
-            int p = pointsOf(again.body());
-            if (p >= 0) {
-                Log.magicBox("体育游乐记: 领取后再结算 体力=" + p);
-                return p;
-            }
+        int settled = refreshPointsAgain("领取后");
+        if (settled >= 0) {
+            return settled;
         }
         // Lovesky：领完后结算接口未返回体力时，按“领前 + 本轮领取”估算（F 是直接回 -1）
         if (beforePoints >= 0 && gotPoints > 0) {
@@ -589,6 +641,7 @@ public class SesameSports {
     private DrainResult drain(Record rec, int budget, int unit, int startBalance) {
         DrainResult out = new DrainResult();
         int balance = startBalance;
+        int actualConsumed = 0;
         for (int i = 0; i < budget; i++) {
             if (balance >= 0 && balance < unit) {
                 out.stopByPoints = true;
@@ -610,6 +663,8 @@ public class SesameSports {
                 if (forwardPoints <= 0) {
                     forwardPoints = unit;
                 }
+                // 实际扣减以每步 forwardPoints 为准(抓包2000/1000交替)，日志不按次数*单次消耗估
+                actualConsumed += forwardPoints;
                 if (info != null) {
                     // 抓包实测：forward 返回 points 是消耗前余额，实际扣 forwardPoints（2000/1000 交替）
                     int before = toInt(info.optString("points"), -1);
@@ -660,6 +715,7 @@ public class SesameSports {
                             balance = p;
                             out.calibrated = true;
                         }
+                        updateTaskActivityId(cal.body());
                         JSONObject calPlaying = cal.body() == null ? null
                                 : cal.body().optJSONObject("playingIndexResult");
                         double progress = calPlaying == null ? -1 : calPlaying.optDouble("progress", -1);
@@ -673,9 +729,6 @@ public class SesameSports {
                             rec.finished = true;
                             out.recordFinished = true;
                             roundCityFinished = true;
-                            if (calPlaying != null && !StringUtil.isEmpty(calPlaying.optString("taskActivityId"))) {
-                                currentTaskActivityId = calPlaying.optString("taskActivityId");
-                            }
                             Log.magicBox("体育游乐记: " + rec.label() + " 已走完，服务端已自动切到下一城市");
                             break;
                         }
@@ -712,7 +765,7 @@ public class SesameSports {
         }
         out.balance = balance;
         if (out.done > 0) {
-            Log.magicBox("体育游乐记: " + rec.label() + " 前进 " + out.done + " 次(消耗体力 " + out.done * unit
+            Log.magicBox("体育游乐记: " + rec.label() + " 前进 " + out.done + " 次(实际消耗体力 " + actualConsumed
                     + ", 剩余体力约 " + (balance < 0 ? "?" : String.valueOf(balance)) + ")"
                     + (StringUtil.isEmpty(out.lastState) ? "" : " | " + out.lastState));
         }
@@ -1087,6 +1140,9 @@ public class SesameSports {
         }
         SesameSportsRpcCall.Result index = SesameSportsRpcCall.index();
         debug("index:afterOpenCity", describeRaw(index));
+        if (index != null && index.ok) {
+            updateTaskActivityId(index.body());
+        }
         JSONObject playing = index == null || index.body() == null ? null
                 : index.body().optJSONObject("playingIndexResult");
         JSONObject cityObj = playing == null ? null : playing.optJSONObject("playingCity");
