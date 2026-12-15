@@ -53,7 +53,8 @@ public final class MiniProgramHook {
     /** 静态资源后缀（按 ? 之前的路径判断）：命中即不记录 */
     private static final String[] MINI_STATIC_SUFFIX = {
             ".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico",
-            ".svg", ".woff", ".woff2", ".ttf", ".html", ".htm", ".mp4", ".mp3", ".json",
+            ".svg", ".woff", ".woff2", ".ttf", ".html", ".htm", ".mp4", ".mp3",
+            // .json 不过滤：不少游戏业务接口就以 .json 结尾，滤掉等于抓不到（2026-12-15 收窄）
             // 游戏引擎资源：Unity/白鹭的 AssetBundle、贴图清单、骨骼动画等，实测占抓包量 90%+
             ".txt", ".ab", ".dat", ".bin", ".bytes", ".atlas", ".skel", ".plist", ".prefab", ".asset"
     };
@@ -371,6 +372,33 @@ public final class MiniProgramHook {
      * 仅排除埋点/日志/监控域名和静态资源，避免白名单域名导致其他游戏抓不到。
      * 包内可见：H5CaptureHook 复用同一套过滤（埋点/监控/CDN 与静态资源不记）。
      */
+    /** 取 URL 的 host（小写、无端口）；过滤只对 host 判定，不误伤路径/参数里带黑名单字样的业务接口 */
+    static String hostOf(String lowerUrl) {
+        if (lowerUrl == null) return "";
+        int start = lowerUrl.indexOf("://");
+        if (start < 0) return "";
+        String rest = lowerUrl.substring(start + 3);
+        int end = rest.length();
+        for (char c : new char[]{'/', ':', '?', '#'}) {
+            int i = rest.indexOf(c);
+            if (i >= 0 && i < end) end = i;
+        }
+        return rest.substring(0, end);
+    }
+
+    private static boolean hostBlacklisted(String host) {
+        for (String entry : MINI_HOST_BLACKLIST) {
+            if (entry.contains(".") && !entry.endsWith(".")) {
+                // 完整域名：只认本域与子域
+                if (host.equals(entry) || host.endsWith("." + entry)) return true;
+            } else if (host.contains(entry)) {
+                // mmstat/amdc./arms/xxl-log 这类片段：只在 host 里找
+                return true;
+            }
+        }
+        return false;
+    }
+
     static boolean isGameApi(String url) {
         if (url == null || url.length() < 8) {
             return false;
@@ -379,10 +407,8 @@ public final class MiniProgramHook {
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
             return false;
         }
-        for (String host : MINI_HOST_BLACKLIST) {
-            if (lower.contains(host)) {
-                return false;
-            }
+        if (hostBlacklisted(hostOf(lower))) {
+            return false;
         }
         int query = lower.indexOf('?');
         String path = query >= 0 ? lower.substring(0, query) : lower;

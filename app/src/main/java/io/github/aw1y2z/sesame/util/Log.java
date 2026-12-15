@@ -497,8 +497,15 @@ public class Log {
         }
     }
 
+    /**
+     * 调试诊断行：只在抓包/调试开关开时进运行日志，绝不进抓包文件——
+     * 以前走 capture("其他")，安装提示/删除记录ID等非抓包行污染抓包列表与分类筛选。
+     */
     public static void debug(String s) {
-        capture("其他", s);
+        if (!io.github.aw1y2z.sesame.data.AppConfig.INSTANCE.getEnableDebugLog()) {
+            return;
+        }
+        runtimeWrite("[调试] " + s);
     }
 
     /**
@@ -506,24 +513,209 @@ public class Log {
      * 分类结构化存文件（控制符包裹），界面剥离不显示只靠筛选；旧日志无类别归「其他」。
      * 常驻钩子开关决定记不记，开启立即生效不用重启。
      */
-    private static final java.util.Map<String, Long> CAPTURE_DEDUPE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Set<String> CAPTURE_CATEGORIES = new java.util.HashSet<>(
+            java.util.Arrays.asList("RPC", "MTOP", "小程序HTTP", "H5页面", "原生HTTP", "WebSocket"));
+
+    /**
+     * 统一跨通道去重：键 = 归一化方法+URL/API + 参数哈希（JSON 排序键、去易变字段），
+     * 3 秒窗口内同键只记一条，优先级 MTOP/RPC ＞ 小程序HTTP ＞ 原生HTTP/H5页面。
+     * 低优先级先到时延迟 1 秒落盘，给高优先级通道留出到达窗口，到了就丢低的那条；
+     * 同通道同键但参数/数据不同是真重复请求，不吞。WebSocket 帧不去重（心跳帧计数有意义）。
+     * 旧实现只对 MTOP/RPC 按含时间戳的前 400 字去重，键每次都不同、等于没去重。
+     */
+    private static final class CaptureEntry {
+        final String key;
+        final String category;
+        final int priority;
+        final String paramsHash;
+        final String dataHash;
+        final long at;
+        CaptureEntry(String key, String category, int priority, String paramsHash, String dataHash, long at) {
+            this.key = key; this.category = category; this.priority = priority;
+            this.paramsHash = paramsHash; this.dataHash = dataHash; this.at = at;
+        }
+    }
+
+    private static final java.util.List<CaptureEntry> CAPTURE_ENTRIES = new java.util.ArrayList<>();
+    private static final java.util.concurrent.ScheduledExecutorService CAPTURE_DELAY =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "Sesame-CaptureDedupe");
+                t.setDaemon(true);
+                return t;
+            });
+
+    private static int capturePriority(String category) {
+        if ("MTOP".equals(category) || "RPC".equals(category)) return 3;
+        if ("小程序HTTP".equals(category)) return 2;
+        return 1;
+    }
+
+    private static String captureField(String s, String label, String nextLabel) {
+        int start = s.indexOf(label);
+        if (start < 0) return "";
+        start += label.length();
+        int end = nextLabel == null ? s.length() : s.indexOf(nextLabel, start);
+        if (end < 0) end = s.length();
+        return s.substring(start, end).trim();
+    }
+
+    /** 方法行归一化：抽 HTTP 方法+URL（去易变查询参数）或 API 名，通道前缀不进键 */
+    private static String normalizeMethodLine(String methodLine) {
+        if (methodLine == null) return "";
+        String line = methodLine.trim();
+        java.util.regex.Matcher urlMatcher =
+                java.util.regex.Pattern.compile("(https?://\\S+)").matcher(line);
+        if (urlMatcher.find()) {
+            String url = urlMatcher.group(1);
+            String before = line.substring(0, urlMatcher.start()).trim();
+            String method = "";
+            for (String token : before.split("\\s+")) {
+                if (token.matches("GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS")) method = token;
+            }
+            int hash = url.indexOf('#');
+            if (hash >= 0) url = url.substring(0, hash);
+            int q = url.indexOf('?');
+            if (q >= 0) {
+                StringBuilder kept = new StringBuilder(url.substring(0, q));
+                boolean first = true;
+                for (String pair : url.substring(q + 1).split("&")) {
+                    String name = pair.split("=", 2)[0].toLowerCase(java.util.Locale.ROOT);
+                    if (name.equals("timestamp") || name.equals("sign") || name.equals("nonce")
+                            || name.equals("_") || name.equals("t") || name.equals("requestid")
+                            || name.equals("traceid")) continue;
+                    kept.append(first ? "?" : "&").append(pair);
+                    first = false;
+                }
+                url = kept.toString();
+            }
+            return method + " " + url;
+        }
+        // 无 URL：MTOP api vX host=.. / RPC api 名，取 API 名本身
+        String[] tokens = line.split("\\s+");
+        for (String token : tokens) {
+            if (!token.equals("MTOP") && !token.equals("RPC") && !token.startsWith("v")
+                    && !token.contains("=")) {
+                return token;
+            }
+        }
+        return line;
+    }
+
+    private static String normalizeParams(String params) {
+        if (params == null) return "";
+        String trimmed = params.trim();
+        if (trimmed.startsWith("{")) {
+            try {
+                return normalizeJson(new org.json.JSONObject(trimmed));
+            } catch (Throwable ignored) {
+            }
+        }
+        return trimmed.replaceAll("\\s+", " ");
+    }
+
+    private static String normalizeJson(org.json.JSONObject jo) {
+        java.util.List<String> keys = new java.util.ArrayList<>();
+        java.util.Iterator<String> it = jo.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            String lower = k.toLowerCase(java.util.Locale.ROOT);
+            if (lower.equals("timestamp") || lower.equals("sign") || lower.equals("nonce")
+                    || lower.equals("requestid") || lower.equals("traceid")) continue;
+            keys.add(k);
+        }
+        java.util.Collections.sort(keys);
+        StringBuilder sb = new StringBuilder("{");
+        for (String k : keys) {
+            Object v = jo.opt(k);
+            sb.append(k).append('=');
+            if (v instanceof org.json.JSONObject) sb.append(normalizeJson((org.json.JSONObject) v));
+            else sb.append(String.valueOf(v));
+            sb.append(';');
+        }
+        return sb.append('}').toString();
+    }
+
+    private static String shortHash(String s) {
+        if (s == null || s.isEmpty()) return "";
+        try {
+            byte[] d = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 8; i++) sb.append(String.format("%02x", d[i]));
+            return sb.toString();
+        } catch (Throwable t) {
+            return String.valueOf(s.hashCode());
+        }
+    }
+
+    private static boolean paramsCompatible(CaptureEntry a, CaptureEntry b) {
+        return a.paramsHash.isEmpty() || b.paramsHash.isEmpty()
+                || a.paramsHash.equals(b.paramsHash);
+    }
 
     public static void capture(String category, String s) {
         if (!io.github.aw1y2z.sesame.data.AppConfig.INSTANCE.getEnableDebugLog()) {
             return;
         }
-        if ("MTOP".equals(category) || "RPC".equals(category)) {
-            String key = category + "|" + (s == null ? "" : s.substring(0, Math.min(400, s.length())));
-            long now = System.currentTimeMillis();
-            Long prev = CAPTURE_DEDUPE.put(key, now);
-            if (prev != null && now - prev < 3000) {
-                return;
+        if (!CAPTURE_CATEGORIES.contains(category)) {
+            // 六类之外不进抓包文件，防调试行再污染分类
+            debug(s);
+            return;
+        }
+        if ("WebSocket".equals(category) || s == null) {
+            debugLogger.d(withUser("\u0001" + category + "\u0001" + s));
+            return;
+        }
+        String methodLine = captureField(s, "方法: ", "\n参数: ");
+        String params = captureField(s, "参数: ", "\n数据: ");
+        String data = captureField(s, "数据: ", null);
+        String key = normalizeMethodLine(methodLine);
+        if (key.isEmpty()) {
+            debugLogger.d(withUser("\u0001" + category + "\u0001" + s));
+            return;
+        }
+        long now = System.currentTimeMillis();
+        CaptureEntry entry = new CaptureEntry(key, category, capturePriority(category),
+                shortHash(normalizeParams(params)), shortHash(data), now);
+        synchronized (CAPTURE_ENTRIES) {
+            CAPTURE_ENTRIES.removeIf(e -> now - e.at > 10000);
+            for (CaptureEntry prev : CAPTURE_ENTRIES) {
+                if (!prev.key.equals(key) || now - prev.at >= 3000
+                        || !paramsCompatible(prev, entry)) continue;
+                if (prev.priority > entry.priority) return;
+                if (prev.priority == entry.priority) {
+                    if (!prev.category.equals(category)) return;
+                    if (prev.paramsHash.equals(entry.paramsHash)
+                            && prev.dataHash.equals(entry.dataHash)) return;
+                }
             }
-            if (CAPTURE_DEDUPE.size() > 512) {
-                CAPTURE_DEDUPE.entrySet().removeIf(e -> now - e.getValue() > 10000);
+            CAPTURE_ENTRIES.add(entry);
+            if (CAPTURE_ENTRIES.size() > 512) {
+                CAPTURE_ENTRIES.subList(0, CAPTURE_ENTRIES.size() - 512).clear();
             }
         }
-        debugLogger.d(withUser("\u0001" + category + "\u0001" + s));
+        if (entry.priority >= 3) {
+            debugLogger.d(withUser("\u0001" + category + "\u0001" + s));
+            return;
+        }
+        // 低优先级延迟落盘：1 秒内高优先级同键到达则丢弃本条（MTOP/RPC 优先）
+        CAPTURE_DELAY.schedule(() -> {
+            try {
+                if (!io.github.aw1y2z.sesame.data.AppConfig.INSTANCE.getEnableDebugLog()) return;
+                synchronized (CAPTURE_ENTRIES) {
+                    for (CaptureEntry other : CAPTURE_ENTRIES) {
+                        if (other != entry && other.key.equals(key)
+                                && other.priority > entry.priority
+                                && Math.abs(other.at - entry.at) < 3000
+                                && paramsCompatible(other, entry)) {
+                            return;
+                        }
+                    }
+                }
+                debugLogger.d(withUser("\u0001" + category + "\u0001" + s));
+            } catch (Throwable ignored) {
+            }
+        }, 1000, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
     public static void error(String s) {

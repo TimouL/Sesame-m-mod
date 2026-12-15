@@ -60,7 +60,6 @@ public final class NativeCaptureHook {
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<Object, Boolean> hucWrapped =
             Collections.synchronizedMap(new WeakHashMap<>());
-    private static final Map<String, Long> recentKeys = new ConcurrentHashMap<>();
     /** 已见 WebView 实例（弱引用）：开关打开时给已打开的页面补注入，不用等刷新 */
     private static final Set<Object> seenWebViews =
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
@@ -89,7 +88,8 @@ public final class NativeCaptureHook {
             + "var SKIP_E=['.js','.css','.png','.jpg','.jpeg','.gif','.webp','.ico','.svg','.woff','.woff2','.ttf','.mp4','.mp3','.wasm','.ogg','.wav','.atlas','.skel','.fnt','.ktx','.pvr'];"
             + "function ok(u){if(!u)return false;var l=String(u).toLowerCase();"
             + "if(!(l.indexOf('http://')===0||l.indexOf('https://')===0||l.indexOf('ws://')===0||l.indexOf('wss://')===0))return false;"
-            + "for(var i=0;i<SKIP_H.length;i++){if(l.indexOf(SKIP_H[i])>=0)return false;}"
+            + "var h=l.split('://')[1].split('/')[0].split(':')[0];"
+            + "for(var i=0;i<SKIP_H.length;i++){var s=SKIP_H[i];if(s.indexOf('.')>0&&s.slice(-1)!=='.'){if(h===s||h.slice(-s.length-1)==='.'+s)return false;}else if(h.indexOf(s)>=0)return false;}"
             + "var p=l.split('?')[0];for(var j=0;j<SKIP_E.length;j++){if(p.slice(-SKIP_E[j].length)===SKIP_E[j])return false;}return true;}"
             + "function cut(s){if(s==null)return '';if(typeof s!=='string'){try{s=JSON.stringify(s);}catch(e){s=String(s);}}return s.length>60000?s.slice(0,60000)+'...(cut)':s;}"
             + "function emit(t,m,u,req,res){try{if(window.__sesameCaptureOn===false||!ok(u))return;console.debug('__SESAME_NET__'+JSON.stringify({t:t,m:m,u:String(u),q:cut(req),r:cut(res)}));}catch(e){}}"
@@ -202,8 +202,12 @@ public final class NativeCaptureHook {
     }
 
     private static boolean isMtopGateway(String url) {
+        // 收窄：只认 host 里的 mtop/acs.m. 或路径 /gw/，URL 参数里带 mtop 字样不算网关
         String lower = url.toLowerCase(Locale.ROOT);
-        return lower.contains("mtop") || lower.contains("/gw/") || lower.contains("acs.m.");
+        String host = MiniProgramHook.hostOf(lower);
+        int pathStart = lower.indexOf('/', lower.indexOf("://") + 3);
+        String path = pathStart >= 0 ? lower.substring(pathStart) : "";
+        return host.contains("mtop") || host.startsWith("acs.m.") || path.startsWith("/gw/");
     }
 
     private static boolean recordable(String url) {
@@ -221,16 +225,7 @@ public final class NativeCaptureHook {
 
     private static void writeRecord(String category, String time, String methodLine,
                                     String params, String data) {
-        // 跨通道去重：同方法行 3 秒内只记一条（MTOP/RPC 已在上层优先，网关 URL 不进这里）
-        String key = methodLine == null ? "" : methodLine;
-        long now = System.currentTimeMillis();
-        Long prev = recentKeys.put(key, now);
-        if (prev != null && now - prev < 3000 && !"WebSocket".equals(category)) {
-            return;
-        }
-        if (recentKeys.size() > 512) {
-            recentKeys.entrySet().removeIf(e -> now - e.getValue() > 10000);
-        }
+        // 跨通道去重统一在 Log.capture（方法+URL+参数哈希，MTOP/RPC 优先），这里不再自去重
         Log.capture(category, "记录\n时间: " + time
                 + "\n方法: " + clip(methodLine)
                 + "\n参数: " + clip(params)
