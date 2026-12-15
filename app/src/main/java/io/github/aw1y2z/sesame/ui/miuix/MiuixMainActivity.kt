@@ -16,6 +16,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import io.github.aw1y2z.sesame.keepalive.KeepAlive
+import io.github.aw1y2z.sesame.keepalive.KeepAliveStatus
+import io.github.aw1y2z.sesame.keepalive.PrivilegeLadder
 import io.github.aw1y2z.sesame.ui.HostBridge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -675,13 +677,44 @@ fun HomeTab(activity: MiuixMainActivity) {
         }
     }
     if (showRestartDialog) {
+        var tierLabel by remember { mutableStateOf("检测档位中…") }
+        LaunchedEffect(Unit) {
+            tierLabel = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                PrivilegeLadder.tierLabel(context)
+            }
+        }
         ConfirmDialog(
             title = "重启支付宝",
-            text = "重启支付宝后任务按计划继续，正在执行的轮次会中断。确认重启吗？",
+            text = "当前档位：$tierLabel。支付宝活着发重启广播，死了按档位冷启；正在执行的轮次会中断。确认吗？",
             onConfirm = {
                 showRestartDialog = false
-                HostBridge.send(context, "restart", null, null, false)
-                ToastUtil.show(context, "已发送重启请求")
+                val lastSeen = KeepAliveStatus.snapshot(context).lastAlipaySeen
+                val alive = lastSeen > 0 && System.currentTimeMillis() - lastSeen <= 10 * 60 * 1000L
+                if (alive) {
+                    HostBridge.send(context, "restart", null, null, false)
+                    ToastUtil.show(context, "支付宝活着，已发送重启广播（$tierLabel）")
+                } else {
+                    ToastUtil.show(context, "支付宝疑似已死，按档位冷启：$tierLabel")
+                    Thread {
+                        val ok = PrivilegeLadder.hardPull(context)
+                        activity.runOnUiThread {
+                            if (ok) {
+                                ToastUtil.show(context, "冷启已发起，等心跳验收（$tierLabel）")
+                            } else if (PrivilegeLadder.tier(context) == PrivilegeLadder.Tier.NONE) {
+                                // 无特权不能后台冷启：如实闪前台打开支付宝
+                                try {
+                                    val launch = context.packageManager.getLaunchIntentForPackage(KeepAlive.HOST_PACKAGE_NAME)
+                                    if (launch != null) context.startActivity(launch)
+                                    ToastUtil.show(context, "无特权不能后台冷启，已打开支付宝前台")
+                                } catch (e: Exception) {
+                                    ToastUtil.show(context, "冷启失败，请手动打开支付宝")
+                                }
+                            } else {
+                                ToastUtil.show(context, "冷启未成功：$tierLabel，请看日志")
+                            }
+                        }
+                    }.start()
+                }
             },
             onDismiss = { showRestartDialog = false }
         )
