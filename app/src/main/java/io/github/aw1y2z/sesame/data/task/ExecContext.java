@@ -17,6 +17,9 @@ public final class ExecContext {
 
     private volatile Set<String> selectedKeys;
     private volatile boolean force;
+    /** 每次 set 递增：结束清理只清自己那一代，不误清并发新触发的选择 */
+    private final java.util.concurrent.atomic.AtomicLong generation =
+            new java.util.concurrent.atomic.AtomicLong(0);
 
     private ExecContext() {
     }
@@ -25,7 +28,7 @@ public final class ExecContext {
         return INSTANCE;
     }
 
-    public static void set(Set<String> selectedKeys, boolean force) {
+    public static long set(Set<String> selectedKeys, boolean force) {
         if (selectedKeys == null) {
             INSTANCE.selectedKeys = null;
         } else {
@@ -34,11 +37,34 @@ public final class ExecContext {
             INSTANCE.selectedKeys = copy;
         }
         INSTANCE.force = force;
+        return INSTANCE.generation.incrementAndGet();
     }
 
     public static void clear() {
         INSTANCE.selectedKeys = null;
         INSTANCE.force = false;
+        INSTANCE.generation.incrementAndGet();
+    }
+
+    public static long generation() {
+        return INSTANCE.generation.get();
+    }
+
+    /** 是否经过弹窗选择（selectedKeys 非 null） */
+    public static boolean hasSelection() {
+        return INSTANCE.selectedKeys != null;
+    }
+
+    /**
+     * 本轮结束清理：只清仍是同一代的选择（并发新触发已 set 时不动它）。
+     * 不清理的后果：force/选择残留到后续定时轮次，开关被长期忽略。
+     */
+    public static void clearIfCurrent(long generation) {
+        if (INSTANCE.generation.get() == generation && INSTANCE.selectedKeys != null) {
+            INSTANCE.selectedKeys = null;
+            INSTANCE.force = false;
+            INSTANCE.generation.incrementAndGet();
+        }
     }
 
     /**

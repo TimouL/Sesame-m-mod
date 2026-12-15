@@ -171,6 +171,7 @@ public abstract class ModelTask extends Model {
             Log.resetResultCounter();
             Log.resetTaskFailed();
             Log.resetTaskInterrupted();
+            long execGeneration = ExecContext.generation();
             String trigger = io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
                     ? "强制执行" : lastTriggerLabel;
             Log.setTrigger(trigger);
@@ -229,6 +230,11 @@ public abstract class ModelTask extends Model {
                 // 身份化移除：只删本代登记的那条，避免旧代收尾误删新一代条目
                 MAIN_TASK_MAP.remove(task, run);
                 task.running.set(false);
+                // 本轮最后一个模型结束且不在派发中：清理弹窗选择/force，
+                // 不让它残留污染后续定时轮次（同代才清，防误清新触发）
+                if (MAIN_TASK_MAP.isEmpty() && !roundDispatching) {
+                    ExecContext.clearIfCurrent(execGeneration);
+                }
                 // 首页脚本状态徽标的信号源：表空了就说明没有任务在跑，发布待机
                 publishScriptIdleIfEmpty();
                 NotificationUtil.trackTaskEnd(task.getName());
@@ -426,6 +432,7 @@ public abstract class ModelTask extends Model {
         taskRpcRequest();
         // 本轮开始：派发期间一律视为「本轮未完成」，直到最后一个模型起跑完
         roundDispatching = true;
+        int startedCount = 0;
         try {
             for (Model model : getModelArray()) {
                 // 已停止就不再启动后续模型，否则 MAIN_TASK 会把整轮跑完
@@ -434,8 +441,10 @@ public abstract class ModelTask extends Model {
                     return;
                 }
                 if (model != null) {
-                    if (ModelType.TASK == model.getType()) {
+                    if (ModelType.TASK == model.getType()
+                            && ((ModelTask) model).matchesExecSelection()) {
                         if (((ModelTask) model).startTask(force)) {
+                            startedCount++;
                             // 带代际检查的睡眠：停止时在下一个边界结束整轮（未绑定时同 Thread.sleep）
                             try {
                                 TimeUtil.sleep(750);
@@ -448,7 +457,43 @@ public abstract class ModelTask extends Model {
             }
         } finally {
             roundDispatching = false;
+            // 一个都没启动（如选中模型全被开关/check 挡）：选择到此消费完，立即清理
+            if (startedCount == 0 && MAIN_TASK_MAP.isEmpty()) {
+                ExecContext.clearIfCurrent(ExecContext.generation());
+            }
         }
+    }
+
+    /** 弹窗单元之外的内部选择 key（如权益刷新图标），默认无 */
+    protected List<String> extraExecSelectionKeys() {
+        return Collections.emptyList();
+    }
+
+    /**
+     * 本模型是否被弹窗选中：未经过弹窗（定时整轮）全部算选中；
+     * 经过弹窗只认勾选的单元/内部 key，未选中的模型不启动，
+     * 不能因为同组就把整组模型都跑一遍。
+     */
+    public boolean matchesExecSelection() {
+        if (!ExecContext.hasSelection()) {
+            return true;
+        }
+        try {
+            for (ExecUnit unit : getExecUnits()) {
+                if (unit != null && ExecContext.isExplicitlySelected(unit.getKey())) {
+                    return true;
+                }
+            }
+            for (String key : extraExecSelectionKeys()) {
+                if (ExecContext.isExplicitlySelected(key)) {
+                    return true;
+                }
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            return false;
+        }
+        return false;
     }
 
     /**
@@ -478,9 +523,13 @@ public abstract class ModelTask extends Model {
             if (group == null || !groupCode.equals(group.getCode())) {
                 continue;
             }
+            if (!((ModelTask) model).matchesExecSelection()) {
+                continue;
+            }
             targets.add(model);
         }
         if (targets.isEmpty()) {
+            ExecContext.clearIfCurrent(ExecContext.generation());
             return 0;
         }
         lastTriggerLabel = io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
@@ -490,9 +539,17 @@ public abstract class ModelTask extends Model {
         // 新一轮：轮次号递增（与 startAllTask 同款语义）
         currentRoundId = ROUND_SEQ.incrementAndGet();
         int count = 0;
-        for (Model model : targets) {
-            if (((ModelTask) model).startTask(false)) {
-                count++;
+        roundDispatching = true;
+        try {
+            for (Model model : targets) {
+                if (((ModelTask) model).startTask(false)) {
+                    count++;
+                }
+            }
+        } finally {
+            roundDispatching = false;
+            if (count == 0 && MAIN_TASK_MAP.isEmpty()) {
+                ExecContext.clearIfCurrent(ExecContext.generation());
             }
         }
         return count;

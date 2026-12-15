@@ -334,6 +334,11 @@ public class MagicBox extends ModelTask {
      * 入口内抛异常标失败不拖垮后续入口。内部任务结果由各入口 taskResult/addReward 上报。
      */
     private void entry(String name, String code, boolean on, Runnable body) {
+        // 弹窗选择时只跑勾选的入口：开关开着但没勾选的入口不跑
+        if (ExecContext.hasSelection() && !ExecContext.isExplicitlySelected(code)) {
+            Log.countSkipped();
+            return;
+        }
         if (!on) {
             Log.countSkipped();
             return;

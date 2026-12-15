@@ -1344,9 +1344,15 @@ private fun ExecSheetDialog(group: ModelGroup, unitKeys: Set<String>? = null, on
         }
         try {
             // 经 HostBridge 受控通道发送（带配对令牌），units/force 由宿主侧写入 ExecContext
-            HostBridge.sendExecuteSelection(context, group.getCode(), selected.joinToString(","), force)
-            ToastUtil.show(context, "已发送执行请求：${group.getName()}（${selected.size} 项）")
-            onDismiss()
+            val sent = HostBridge.sendExecuteSelection(
+                context, group.getCode(), selected.joinToString(","), force)
+            if (sent) {
+                ToastUtil.show(context,
+                    "${if (force) "强制执行" else "执行"}请求已发出：${group.getName()}（${selected.size} 项）")
+                onDismiss()
+            } else {
+                ToastUtil.show(context, "未发出：未与支付宝配对，先打开支付宝再试")
+            }
         } catch (th: Throwable) {
             Log.printStackTrace(th)
             ToastUtil.show(context, "执行失败: ${th.message}")

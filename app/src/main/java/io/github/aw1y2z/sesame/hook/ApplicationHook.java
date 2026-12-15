@@ -2188,6 +2188,7 @@ public class ApplicationHook extends XposedModule {
                         && !Boolean.TRUE.equals(Model.getModel(BaseModel.class).getEnableField().getValue())) {
                     Log.record("总开关已关闭（启用模块），不执行");
                     Toast.show("总开关已关闭，先打开启用模块");
+                    io.github.aw1y2z.sesame.data.task.ExecContext.clear();
                     return;
                 }
                 if (force) {

@@ -147,6 +147,12 @@ public class AntMember extends BaseAntMember {
         return modelFields;
     }
     
+    /** 权益刷新图标的内部选择 key：只启动选中模型时认它，不靠整组放行 */
+    @Override
+    protected java.util.List<String> extraExecSelectionKeys() {
+        return java.util.Collections.singletonList("memberBenefitRefresh");
+    }
+
     /** 权益列表刷新图标手动拉库：绕过模块开关与收能量时段，点了就跑（只拉库不兑换） */
     @Override
     protected boolean allowManualBypass() {
