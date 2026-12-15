@@ -186,6 +186,49 @@ public class JsBridge {
      * 响应可能含 uid/token）。返回响应体原文；失败返回以「错误：」开头的文本。
      * 脚本不要把整段响应原样 return，取要看的字段（ok/msg）再返回。
      */
+    /**
+     * 主动触发 WebSocket 抓包验收：走宿主 ClassLoader 的 OkHttp（钩子挂宿主类，
+     * mod 自带 OkHttp 不会被抓）。脚本 Sesame.wsTest("wss://...") 同步等回显。
+     */
+    @JavascriptInterface
+    public String wsTest(String url) {
+        try {
+            ClassLoader cl = ApplicationHook.getClassLoader();
+            Class<?> clientCls = Class.forName("okhttp3.OkHttpClient", true, cl);
+            Class<?> reqCls = Class.forName("okhttp3.Request", true, cl);
+            Class<?> builderCls = Class.forName("okhttp3.Request$Builder", true, cl);
+            Class<?> listenerCls = Class.forName("okhttp3.WebSocketListener", true, cl);
+            Object builder = builderCls.getConstructor().newInstance();
+            builderCls.getMethod("url", String.class).invoke(builder, url);
+            Object req = builderCls.getMethod("build").invoke(builder);
+            java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+            StringBuilder result = new StringBuilder();
+            Object listener = java.lang.reflect.Proxy.newProxyInstance(cl,
+                    new Class<?>[]{listenerCls}, (proxy, method, args) -> {
+                        if ("onOpen".equals(method.getName())) {
+                            Log.i("[JS] WS open");
+                            args[0].getClass().getMethod("send", String.class)
+                                    .invoke(args[0], "ping-sesame");
+                        } else if ("onMessage".equals(method.getName())) {
+                            result.append("msg=").append(args[1]);
+                            args[0].getClass().getMethod("close", int.class, String.class)
+                                    .invoke(args[0], 1000, "done");
+                            latch.countDown();
+                        } else if ("onFailure".equals(method.getName())) {
+                            result.append("fail=").append(args[1]);
+                            latch.countDown();
+                        }
+                        return null;
+                    });
+            Object client = clientCls.getConstructor().newInstance();
+            clientCls.getMethod("newWebSocket", reqCls, listenerCls).invoke(client, req, listener);
+            latch.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            return result.length() == 0 ? "错误：WS 超时无回显" : result.toString();
+        } catch (Throwable t) {
+            return "错误：wsTest " + t;
+        }
+    }
+
     @JavascriptInterface
     public String httpPost(String argsJson) {
         try {
