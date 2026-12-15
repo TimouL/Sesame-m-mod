@@ -112,6 +112,20 @@ public final class SportsAuth {
         }
     }
 
+    /** 奖励余额接口请求头（2026-12-15 抓包：x-mock-plat-name + x-sso-token）。 */
+    public static String balanceHeaders(String token) {
+        try {
+            JSONObject headers = new JSONObject();
+            headers.put("x-mock-plat-name", "alipay");
+            if (!StringUtil.isEmpty(token)) {
+                headers.put("x-sso-token", token);
+            }
+            return headers.toString();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     public static String stateText() {
         String scope = userScope();
         String token = loadCachedToken(scope);

@@ -72,6 +72,22 @@ public class SesameSportsRpcCall {
      * </ul>
      */
     public static final String API_CLAIM_TASK = "mtop.alisports.messi.taskcenter.grant";
+    /** 每日签到领体力（2026-12-15 抓包：extendData={"chn":""}，重复调不重复发）。 */
+    public static final String API_SIGN = "mtop.alisports.play.dog.common.sign";
+    /** 前进答题事件提交（answerKey + eventRecordKey，回 answerSuccess/awardPoints）。 */
+    public static final String API_EVENT_ANSWER = "mtop.alisports.play.dog.event.answer";
+    /** 刮刮乐状态（bizCode=DOG；canScratch/canReceiveReward + scratchLeftTime 秒倒计时）。 */
+    public static final String API_SCRATCH_INDEX = "mtop.alisports.play.scratch.index";
+    /** 帮遛好友列表/限额/本人邀请码（bizCode=DOG）。 */
+    public static final String API_FRIEND_LIST = "mtop.alisports.play.share.friendlistinfo";
+    /** 帮遛预览（bizCode=DOG + 对方 shareCode，回 points）。 */
+    public static final String API_ASSIST_POP = "mtop.alisports.play.share.assistpopinfo";
+    /** 确认帮遛（同预览参数）。 */
+    public static final String API_ASSIST_FRIEND = "mtop.alisports.play.share.assistfriend";
+    /** 奖励余额查询（分，data.result；版本 1.0，头 x-sso-token）。 */
+    public static final String API_BALANCE = "mtop.alisports.trade.balance.person.getUserBanlance";
+    /** 奖励余额提现到支付宝余额（totalFee 分，每天限 1 笔；版本 2.0）。 */
+    public static final String API_WITHDRAW = "mtop.alisports.trade.balance.person.banlanceWithdraw";
 
     /** 需要 token 的调用。 */
     public interface TokenCall {
@@ -360,7 +376,8 @@ public class SesameSportsRpcCall {
             public Result run(String token) {
                 try {
                     JSONObject extend = new JSONObject();
-                    extend.put("chn", CHN);
+                    // 2026-12-15 抓包：选目标奖励开新城的 chn 为空串，不是渠道常量
+                    extend.put("chn", "");
                     JSONObject data = new JSONObject();
                     data.put("awardKey", awardKey == null ? "" : awardKey);
                     data.put("extendData", extend.toString());
@@ -399,7 +416,28 @@ public class SesameSportsRpcCall {
      * 两次调用间隔要达到任务要求的浏览秒数（Lovesky 1.5.38）。
      */
     public static Result preDoneTask(final String taskId) {
-        return taskStateCall(API_TASK_PRE_DONE, taskId);
+        return preDoneTask(taskId, CHN);
+    }
+
+    /** preDone 带 extendParams（抓包：签到弹窗任务 chn 为空，任务中心/事件任务 chn=渠道常量）。 */
+    public static Result preDoneTask(final String taskId, final String chn) {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject extend = new JSONObject();
+                    extend.put("chn", chn == null ? "" : chn);
+                    extend.put("dis-point", StringUtil.isEmpty(chn) ? "" : "a21bke.alipay_zfbsy_gg.0.0");
+                    JSONObject data = new JSONObject();
+                    data.put("extendParams", extend.toString());
+                    data.put("taskId", taskId == null ? "" : taskId);
+                    return send(API_TASK_PRE_DONE, VERSION, data.toString(), true, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "preDoneTask err:", t);
+                    return null;
+                }
+            }
+        });
     }
 
     /** 上报「任务完成」（Lovesky 1.5.38）。 */
@@ -437,6 +475,129 @@ public class SesameSportsRpcCall {
                     return send(API_CLAIM_TASK, VERSION, data.toString(), true, SportsAuth.ssoHeaders(token));
                 } catch (Throwable t) {
                     Log.err(TAG, "claimTaskReward err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 每日签到领体力；响应含 signStatus/taskDTO（首页弹窗任务）/todayTotalPoints。 */
+    public static Result sign() {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject extend = new JSONObject();
+                    extend.put("chn", "");
+                    JSONObject data = new JSONObject();
+                    data.put("extendData", extend.toString());
+                    return send(API_SIGN, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "sign err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 前进答题事件提交。 */
+    public static Result eventAnswer(final String answerKey, final String eventRecordKey) {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject data = new JSONObject();
+                    data.put("answerKey", answerKey == null ? "" : answerKey);
+                    data.put("eventRecordKey", eventRecordKey == null ? "" : eventRecordKey);
+                    return send(API_EVENT_ANSWER, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "eventAnswer err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 刮刮乐状态盘点（只查不刮，刮奖接口未抓到不猜）。 */
+    public static Result scratchIndex() {
+        return bizCodeCall(API_SCRATCH_INDEX, null);
+    }
+
+    /** 帮遛限额与本人邀请码。 */
+    public static Result friendListInfo() {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject data = new JSONObject();
+                    data.put("bizCode", "DOG");
+                    data.put("currentPage", 1);
+                    data.put("pageSize", 12);
+                    return send(API_FRIEND_LIST, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "friendListInfo err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 帮遛预览：回 points（本次帮遛体力，以返回为准不写死）。 */
+    public static Result assistPopInfo(final String shareCode) {
+        return bizCodeCall(API_ASSIST_POP, shareCode);
+    }
+
+    /** 确认帮遛。 */
+    public static Result assistFriend(final String shareCode) {
+        return bizCodeCall(API_ASSIST_FRIEND, shareCode);
+    }
+
+    private static Result bizCodeCall(final String api, final String shareCode) {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject data = new JSONObject();
+                    data.put("bizCode", "DOG");
+                    if (shareCode != null) {
+                        data.put("shareCode", shareCode);
+                    }
+                    return send(api, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "bizCodeCall err: " + api, t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 奖励余额（分）；抓包头为 x-sso-token，版本 1.0。 */
+    public static Result userBalance() {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    return send(API_BALANCE, VERSION, "{}", false, SportsAuth.balanceHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "userBalance err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 提现奖励余额到支付宝余额（分）；每天限 1 笔，版本 2.0。 */
+    public static Result withdrawBalance(final int totalFeeFen) {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject data = new JSONObject();
+                    data.put("isSpanPlatformGetAlipayID", false);
+                    data.put("totalFee", totalFeeFen);
+                    return send(API_WITHDRAW, "2.0", data.toString(), false, SportsAuth.balanceHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "withdrawBalance err:", t);
                     return null;
                 }
             }
@@ -535,10 +696,17 @@ public class SesameSportsRpcCall {
             switch (type) {
                 case "BROWSE_PAGE":
                 case "LINK_CLICK":
+                // 2026-12-15 抓包实证：回首页类只 preDone 即到账（签到弹窗/任务中心同名任务各一份），不调 done
+                case "MINI_APP_INDEX_VISIT":
                     return true;
                 default:
                     return false;
             }
+        }
+
+        /** 只 preDone 即到账、不调 done 的类型（回首页类，抓包实证）。 */
+        public boolean preDoneOnly() {
+            return "MINI_APP_INDEX_VISIT".equals(type);
         }
 
         /** preDone 到 done 之间需要停留的毫秒数。 */
