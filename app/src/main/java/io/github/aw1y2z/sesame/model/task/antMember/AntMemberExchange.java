@@ -1794,8 +1794,13 @@ public class AntMemberExchange {
                 if (m.find() && Integer.parseInt(m.group(1)) > 0) {
                     java.util.regex.Matcher dm = java.util.regex.Pattern
                             .compile("\"expireDate\"\s*:\s*\"([^\"]+)").matcher(exp);
-                    Log.memberExchange("临期积分 " + m.group(1) + " 分"
-                            + (dm.find() ? "，" + dm.group(1) + " 过期" : "") + "，许愿池优先花临期分");
+                    String expText = "临期积分 " + m.group(1) + " 分"
+                            + (dm.find() ? "，" + dm.group(1) + " 过期" : "");
+                    Log.memberExchange(expText);
+                    if (!Status.hasFlagToday("MemberTask::expirePointNotify")) {
+                        Status.flagToday("MemberTask::expirePointNotify");
+                        NotificationUtil.notifyReward(expText + "，点开去会员积分页兑换", "20000160");
+                    }
                 }
             } catch (Throwable ignored) {
             }
