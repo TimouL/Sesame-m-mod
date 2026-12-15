@@ -572,16 +572,6 @@ public class FileUtil {
         return getFile(MAIN_DIRECTORY_FILE, "wish_pool.json");
     }
 
-    /** 本地题库按账号分文件（2026-12-15 题库隔离）：同一宿主切号不串题库 */
-    public static File getAnswerBankFile(String userId) {
-        return getFile(getUserDataDirectoryFile(userId), "answer_bank.json");
-    }
-
-    /** 账号级落盘前的旧题库文件（主目录单文件）：只作一次性迁移来源 */
-    public static File getLegacyAnswerBankFile() {
-        return getFile(MAIN_DIRECTORY_FILE, "answer_bank.json");
-    }
-
     /** 抓包生效心跳文件：role 只认 main（主进程）/ lite（小程序进程），其余一律按 main 处理防路径注入 */
     public static File getCaptureHeartbeatFile(String role) {
         String safe = "lite".equals(role) ? "lite" : "main";
