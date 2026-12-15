@@ -674,6 +674,118 @@ public class AntMemberExchange {
         }
     }
 
+    /* ==================== 兑换结果与失败分类（2026-12-15 会员P0） ==================== */
+
+    /** 单件兑换结果分类：决定停全池/今日完成/跳过/保留/重试，调用方不得只看消耗积分猜。 */
+    public enum ExchangeKind {
+        SUCCESS, MIXED_PENDING, INSUFFICIENT, PRICE_UNKNOWN,
+        /** 风控：停全池，本轮不再碰任何一件，今日不再自动试（强制执行除外） */
+        RISK,
+        /** 达上限/今日已兑换：记今日完成，留在池里明天再看 */
+        LIMIT_TODAY,
+        /** 无库存：跳过本件，继续后面的 */
+        NO_STOCK,
+        /** 疑似下架：保留在池里提示，绝不自动移除，继续后面的 */
+        DELISTED,
+        /** 拥堵/繁忙：有限重试后仍失败，留池下轮 */
+        CONGESTED,
+        OTHER
+    }
+
+    public static final class ExchangeResult {
+        public final ExchangeKind kind;
+        /** 成功为正数消耗；混合待付为负数预留（调用方必须扣减可用积分）；未兑换为 0 */
+        public final int consumed;
+        public final String benefitId;
+        public final String name;
+        public final int point;
+        public final String message;
+
+        ExchangeResult(ExchangeKind kind, int consumed, String benefitId, String name, int point, String message) {
+            this.kind = kind;
+            this.consumed = consumed;
+            this.benefitId = benefitId == null ? "" : benefitId;
+            this.name = name == null ? "" : name;
+            this.point = point;
+            this.message = message == null ? "" : message;
+        }
+
+        static ExchangeResult of(ExchangeKind kind, String benefitId, String name, int point, String message) {
+            return new ExchangeResult(kind, 0, benefitId, name, point, message);
+        }
+
+        /** 本轮可用积分扣减：成功扣消耗、混合待付扣预留（负数），两者都让可用变少 */
+        public int applyToBalance(int balance) {
+            return balance - Math.abs(consumed);
+        }
+    }
+
+    /** 风控停池当日标记：命中后自动处理整池停手，强制执行（用户明确点）才可再试 */
+    static final String FLAG_RISK_STOP = "MemberTask::wishPoolRiskStop";
+
+    /**
+     * 失败分类只认服务端真实码与文案：1009/CAPTCHA_BLOCK 与既有风控口径一致；
+     * 其余按文案关键词分。认不出的归 OTHER 留池，不编造原因、不自动移除。
+     */
+    static ExchangeKind classifyFailure(String code, String text) {
+        String c = code == null ? "" : code.trim();
+        String t = text == null ? "" : text;
+        if ("1009".equals(c) || "CAPTCHA_BLOCK".equals(c)
+                || t.contains("风控") || t.contains("安全验证") || t.contains("验证码")
+                || t.contains("风险") || t.contains("账号异常") || t.contains("操作频繁")
+                || t.contains("请求频繁") || t.contains("人气太旺")) {
+            return ExchangeKind.RISK;
+        }
+        if (t.contains("积分不足") || t.contains("积分不够") || t.contains("余额不足")) {
+            return ExchangeKind.INSUFFICIENT;
+        }
+        if (t.contains("达到上限") || t.contains("已达上限") || t.contains("兑换上限")
+                || t.contains("每日上限") || t.contains("限购") || t.contains("今日已兑换")
+                || t.contains("今天已兑换") || t.contains("已兑换过") || t.contains("次数已用完")
+                || t.contains("今日已领取") || t.contains("已领取过")) {
+            return ExchangeKind.LIMIT_TODAY;
+        }
+        if (t.contains("库存不足") || t.contains("无库存") || t.contains("已售罄")
+                || t.contains("售罄") || t.contains("已抢光") || t.contains("抢光")
+                || t.contains("没货") || t.contains("无货") || t.contains("库存为0")) {
+            return ExchangeKind.NO_STOCK;
+        }
+        if (t.contains("下架") || t.contains("不存在") || t.contains("已结束")
+                || t.contains("活动结束") || t.contains("已失效") || t.contains("已过期")) {
+            return ExchangeKind.DELISTED;
+        }
+        if ("102".equals(c) || t.contains("繁忙") || t.contains("拥堵")
+                || t.contains("稍后再试") || t.contains("系统异常") || t.contains("服务异常")
+                || t.contains("网络异常") || t.contains("太火爆")) {
+            return ExchangeKind.CONGESTED;
+        }
+        return ExchangeKind.OTHER;
+    }
+
+    /** 失败文案汇总：各接口字段不统一，全扫一遍再分类 */
+    private static String failureText(JSONObject jo) {
+        StringBuilder sb = new StringBuilder();
+        for (String f : new String[]{"desc", "resultDesc", "resultView", "memo",
+                "errorMsg", "errorMessage", "resultMsg", "sub_msg"}) {
+            String v = jo.optString(f, "").trim();
+            if (!v.isEmpty()) {
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(v);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String resultCodeOf(JSONObject jo) {
+        for (String f : new String[]{"resultCode", "code", "errorCode", "sub_code"}) {
+            if (jo.has(f) && !jo.isNull(f)) {
+                String v = String.valueOf(jo.opt(f)).trim();
+                if (!v.isEmpty() && !"null".equals(v)) return v;
+            }
+        }
+        return "";
+    }
+
     /**
      * 兑换用户在列表中勾选的权益（按 benefitId）。
      *
@@ -703,9 +815,11 @@ public class AntMemberExchange {
                 if (name == null || name.isEmpty()) {
                     name = benefitId;
                 }
-                int consumed = exchangeSingleTarget(name, pointBalance, executeInterval);
-                if (consumed > 0) {
-                    pointBalance -= consumed;
+                ExchangeResult r = exchangeSingleTarget(name, pointBalance, executeInterval);
+                pointBalance = r.applyToBalance(pointBalance);
+                if (r.kind == ExchangeKind.RISK) {
+                    Log.memberExchange("会员兑换遇风控，停全池，今日不再自动试");
+                    break;
                 }
             }
         } catch (Throwable t) {
@@ -731,9 +845,11 @@ public class AntMemberExchange {
                 if (name.isEmpty()) {
                     continue;
                 }
-                int consumed = exchangeSingleTarget(name, pointBalance, executeInterval);
-                if (consumed > 0) {
-                    pointBalance -= consumed;
+                ExchangeResult r = exchangeSingleTarget(name, pointBalance, executeInterval);
+                pointBalance = r.applyToBalance(pointBalance);
+                if (r.kind == ExchangeKind.RISK) {
+                    Log.memberExchange("会员兑换遇风控，停全池，今日不再自动试");
+                    break;
                 }
             }
         } catch (Throwable t) {
@@ -742,12 +858,15 @@ public class AntMemberExchange {
     }
 
     /**
-     * 单品兑换。
-     * 返回消耗积分；0 表示未兑换/失败。
+     * 单品兑换。返回分类结果：成功消耗为正、混合待付预留为负、未兑换为 0，
+     * 失败按 {@link ExchangeKind} 分类（风控停全池/达上限今日完成/无库存跳过/
+     * 下架保留/拥堵有限重试），调用方据 kind 决定停池还是继续。
      */
-    public static int exchangeSingleTarget(String name, int pointBalance, int executeInterval) {
+    public static ExchangeResult exchangeSingleTarget(String name, int pointBalance, int executeInterval) {
+        String benefitId = null;
+        int point = 0;
         try {
-            String benefitId = MemberBenefitIdMap.getBenefitId(name);
+            benefitId = MemberBenefitIdMap.getBenefitId(name);
             if (benefitId == null) {
                 benefitId = MemberBenefitIdMap.searchBenefitByKeyword(name);
             }
@@ -761,22 +880,35 @@ public class AntMemberExchange {
             }
             if (benefitId == null) {
                 Log.i(TAG, "[" + name + "] 搜索后仍未收录，跳过");
-                return 0;
+                return ExchangeResult.of(ExchangeKind.OTHER, "", name, 0, "未收录");
             }
 
-            // 详情缺失时补详情
+            // 详情缺失时补详情；接口正常返回却查不到本件 = 疑似下架，保留提示不移除
             if (MemberBenefitIdMap.getItemId(benefitId).isEmpty() || MemberBenefitIdMap.getStrategyType(benefitId).isEmpty()) {
-                parseAndAddBenefit(AntMemberRpcCall.querySingleBenefitDetail(benefitId));
+                String raw = AntMemberRpcCall.querySingleBenefitDetail(benefitId);
+                if (raw != null && !raw.trim().isEmpty()) {
+                    JSONObject root = new JSONObject(raw);
+                    JSONObject node = findBenefitNode(root, benefitId);
+                    if (node != null) {
+                        parseAndAddBenefitObject(node);
+                    } else if (root.optBoolean("success", false)
+                            || Boolean.TRUE.equals(MessageUtil.checkResultCode(TAG, root))) {
+                        WishPool.setState(benefitId, "疑似下架，保留");
+                        Log.memberExchange("会员积分[" + name + "]疑似下架，保留在许愿池");
+                        Log.taskPending("会员兑换[" + name + "]", "疑似下架，保留");
+                        return ExchangeResult.of(ExchangeKind.DELISTED, benefitId, name, 0, "疑似下架");
+                    }
+                }
             }
 
             String itemId = MemberBenefitIdMap.getItemId(benefitId);
             String strategyType = MemberBenefitIdMap.getStrategyType(benefitId);
             if (itemId.isEmpty() || strategyType.isEmpty()) {
                 Log.i(TAG, "[" + name + "] 详情不足（itemId=" + itemId + ", strategyType=" + strategyType + "），跳过");
-                return 0;
+                return ExchangeResult.of(ExchangeKind.OTHER, benefitId, name, 0, "详情不足");
             }
 
-            int point = parsePositive(MemberBenefitIdMap.getPoint(benefitId));
+            point = parsePositive(MemberBenefitIdMap.getPoint(benefitId));
             String yuan = MemberBenefitIdMap.getYuan(benefitId);
             if ("POINT_CASH_PAY".equalsIgnoreCase(strategyType) || isPositiveAmount(yuan)) {
                 // 混合支付：需现金（yuan>0）或 POINT_CASH_PAY 策略，走官方 LinkMall 收银台调起
@@ -784,35 +916,102 @@ public class AntMemberExchange {
             }
             if (point > 0 && pointBalance > 0 && point > pointBalance) {
                 Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分"); Log.taskPending("会员兑换[" + name + "]", "积分不足，差" + (point - pointBalance) + "分"); WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
-                return 0;
+                return ExchangeResult.of(ExchangeKind.INSUFFICIENT, benefitId, name, point, "积分不足，差" + (point - pointBalance) + "分");
             }
 
+            // 拥堵/繁忙有限重试（最多 3 次尝试，间隔递增）；其它分类一次定性不重试，
+            // 风控更不许重试撞窗口。不静默纯积分转混合（2026-12-15 定稿）。
             long exchangeStartAt = System.currentTimeMillis();
-            JSONObject jo = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, strategyType));
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                Status.memberPointExchangeBenefitToday(benefitId);
-                Log.memberExchange("会员积分兑换[" + name + "]成功，花费" + point + "积分");
-                Log.taskResult("会员兑换[" + name + "]", true, "花费" + point + "积分");
-                if (point != 0) Log.addReward("积分花费", point);
-                return point;
+            JSONObject jo = null;
+            String resultCode = "";
+            String failText = "";
+            ExchangeKind kind = ExchangeKind.OTHER;
+            int attempts = 0;
+            for (int attempt = 1; attempt <= 3; attempt++) {
+                attempts = attempt;
+                jo = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, strategyType));
+                if (MessageUtil.checkResultCode(TAG, jo)) {
+                    Status.memberPointExchangeBenefitToday(benefitId);
+                    Log.memberExchange("会员积分兑换[" + name + "]成功，花费" + point + "积分"
+                            + (attempt > 1 ? "（第" + attempt + "次尝试）" : ""));
+                    Log.taskResult("会员兑换[" + name + "]", true, "花费" + point + "积分");
+                    if (point != 0) Log.addReward("积分花费", point);
+                    return new ExchangeResult(ExchangeKind.SUCCESS, point, benefitId, name, point, "成功");
+                }
+                resultCode = resultCodeOf(jo);
+                failText = failureText(jo);
+                kind = classifyFailure(resultCode, failText);
+                if (kind != ExchangeKind.CONGESTED || attempt == 3) {
+                    break;
+                }
+                Log.i(TAG, "[" + name + "] 拥堵/繁忙，第" + attempt + "次失败，有限重试");
+                TimeUtil.sleep(800L * attempt);
             }
 
-            // 不静默纯积分转混合（2026-12-15 定稿），失败分类记兑换日志；
-            // resultCode 取服务端真实返回（可能是字符串或数字，原样记；缺失记空不编造）
-            String resultCode = jo.has("resultCode") && !jo.isNull("resultCode")
-                    ? String.valueOf(jo.opt("resultCode")) : "";
-            Log.memberExchange("会员积分兑换[" + name + "]失败 " + resultCode + " " + jo.optString("desc"));
-            Log.taskResult("会员兑换[" + name + "]", false, resultCode + " " + jo.optString("desc"));
-            Log.diagnosis("会员兑换", "exchangeMemberBenefit", resultCode, jo.optString("desc"),
-                    jo.toString(), "记失败，留许愿池下轮再试", false,
-                    1, System.currentTimeMillis() - exchangeStartAt,
-                    "benefitId=" + benefitId + ",itemId=" + itemId + ",strategyType=" + strategyType + ",point=" + point,
-                    "服务端确认兑换成功", "resultCode=" + resultCode + " " + jo.optString("desc"));
-            Log.i(TAG, "[" + name + "] 兑换失败 " + resultCode + " " + jo.optString("desc"));
+            String reason = (resultCode.isEmpty() ? "" : resultCode + " ") + failText;
+            String state;
+            String handling;
+            switch (kind) {
+                case RISK:
+                    state = "风控暂停，今日不再自动试";
+                    handling = "停全池，今日不再自动试";
+                    Status.flagToday(FLAG_RISK_STOP);
+                    Log.memberExchange("会员积分兑换[" + name + "]遇风控 " + reason + "，停全池");
+                    Log.taskResult("会员兑换[" + name + "]", false, "风控 " + reason);
+                    break;
+                case LIMIT_TODAY:
+                    state = "今日已完成（达上限）";
+                    handling = "记今日完成，留池明天再看";
+                    Status.memberPointExchangeBenefitToday(benefitId);
+                    Log.memberExchange("会员积分兑换[" + name + "]达上限，今日完成 " + reason);
+                    Log.taskSkipped("会员兑换[" + name + "]", "达上限，今日完成");
+                    break;
+                case NO_STOCK:
+                    state = "无库存，等补货";
+                    handling = "跳过本件，留池等补货";
+                    Log.memberExchange("会员积分兑换[" + name + "]无库存，跳过 " + reason);
+                    Log.taskPending("会员兑换[" + name + "]", "无库存，等补货");
+                    break;
+                case DELISTED:
+                    state = "疑似下架，保留";
+                    handling = "保留在许愿池，不自动移除";
+                    Log.memberExchange("会员积分兑换[" + name + "]疑似下架，保留 " + reason);
+                    Log.taskPending("会员兑换[" + name + "]", "疑似下架，保留");
+                    break;
+                case INSUFFICIENT:
+                    state = "积分不足";
+                    handling = "留许愿池，积分够了再兑";
+                    Log.memberExchange("会员积分兑换[" + name + "]积分不足 " + reason);
+                    Log.taskPending("会员兑换[" + name + "]", "积分不足");
+                    break;
+                case CONGESTED:
+                    state = "拥堵重试后仍失败，下轮再试";
+                    handling = "有限重试已用完，留池下轮再试";
+                    Log.memberExchange("会员积分兑换[" + name + "]拥堵，" + attempts + "次尝试仍失败 " + reason);
+                    Log.taskResult("会员兑换[" + name + "]", false, "拥堵 " + reason);
+                    break;
+                default:
+                    state = "兑换失败，下轮再试";
+                    handling = "记失败，留许愿池下轮再试";
+                    Log.memberExchange("会员积分兑换[" + name + "]失败 " + reason);
+                    Log.taskResult("会员兑换[" + name + "]", false, reason);
+                    break;
+            }
+            WishPool.setState(benefitId, state);
+            // 预期业务失败（达上限/无库存/下架/积分不足）不进异常诊断；风控/拥堵/未知才记完整诊断
+            if (kind == ExchangeKind.RISK || kind == ExchangeKind.CONGESTED || kind == ExchangeKind.OTHER) {
+                Log.diagnosis("会员兑换", "exchangeMemberBenefit", resultCode, failText,
+                        jo == null ? "" : jo.toString(), handling, false,
+                        attempts, System.currentTimeMillis() - exchangeStartAt,
+                        "benefitId=" + benefitId + ",itemId=" + itemId + ",strategyType=" + strategyType + ",point=" + point,
+                        "服务端确认兑换成功", "resultCode=" + resultCode + " " + failText);
+            }
+            Log.i(TAG, "[" + name + "] 兑换未成 kind=" + kind + " " + reason);
+            return ExchangeResult.of(kind, benefitId, name, point, reason);
         } catch (Throwable t) {
             Log.err(TAG, "exchangeSingleTarget err:", t);
         }
-        return 0;
+        return ExchangeResult.of(ExchangeKind.OTHER, benefitId == null ? "" : benefitId, name, point, "异常");
     }
 
     /* ==================== 混合支付（LinkMall 收银台调起） ==================== */
@@ -829,34 +1028,34 @@ public class AntMemberExchange {
      * 取 skuInfoList 中可售 skuId（无则回退 benefitDetail.skuList[0]），
      * 构造 alipays:// 链接后以 NEW_TASK 拉起；返回消耗积分，失败返回 0。
      */
-    private static int startMixedPayment(String name, String benefitId, String itemId, int point, int pointBalance) {
+    private static ExchangeResult startMixedPayment(String name, String benefitId, String itemId, int point, int pointBalance) {
         try {
             String yuan = MemberBenefitIdMap.getYuan(benefitId);
             Log.record("会员积分[" + name + "]为混合支付实物商品(需" + point + "积分 + " + yuan + "元)，通过官方LinkMall通道发起下单");
             if (point > 0 && pointBalance > 0 && point > pointBalance) {
                 Log.memberExchange("会员积分[" + name + "]待处理：积分不足，差" + (point - pointBalance) + "分"); Log.taskPending("会员兑换[" + name + "]", "积分不足，差" + (point - pointBalance) + "分"); WishPool.setState(benefitId, "积分不足，差" + (point - pointBalance) + "分");
-                return 0;
+                return ExchangeResult.of(ExchangeKind.INSUFFICIENT, benefitId, name, point, "积分不足，差" + (point - pointBalance) + "分");
             }
 
             JSONObject jo = new JSONObject(AntMemberRpcCall.querySingleBenefitDetail(benefitId));
             String skuId = pickSkuId(jo);
             if (skuId.isEmpty()) {
                 Log.i(TAG, "[" + name + "] 未取到 skuId，详情响应=" + (jo.toString().length() > 800 ? jo.toString().substring(0, 800) + "..." : jo.toString()));
-                return 0;
+                return ExchangeResult.of(ExchangeKind.OTHER, benefitId, name, point, "未取到skuId");
             }
             if (!launchScheme(createAliyunLink(itemId, skuId, point))) {
                 Log.i(TAG, "[" + name + "] 混合支付收银台调起失败");
-                return 0;
+                return ExchangeResult.of(ExchangeKind.OTHER, benefitId, name, point, "收银台调起失败");
             }
             // 混合支付付完才算完成：只记待付，不记今日完成，取消/超时留许愿池
             Log.taskPending("会员兑换[" + name + "]", "待付现，请手动完成支付");
             Log.memberExchange("会员积分[" + name + "]待付现：" + point + "积分" + (yuan != null && !yuan.isEmpty() ? " + " + yuan + "元" : "") + "，请手动完成支付");
             WishPool.setState(benefitId, "待付现");
-            return -Math.max(point, 1);
+            return new ExchangeResult(ExchangeKind.MIXED_PENDING, -Math.max(point, 1), benefitId, name, point, "待付现");
         } catch (Throwable t) {
             Log.err(TAG, "startMixedPayment err:", t);
         }
-        return 0;
+        return ExchangeResult.of(ExchangeKind.OTHER, benefitId, name, point, "异常");
     }
 
     /** 从详情响应中选取可售 skuId；无 skuInfoList 时回退 benefitDetail.skuList[0]。 */
@@ -1024,10 +1223,15 @@ public class AntMemberExchange {
                         if (benefitId != null && !Status.canMemberPointExchangeBenefitToday(benefitId)) {
                             continue;
                         }
-                        int consumed = exchangeSingleTarget(name, pointBalance, 300);
-                        if (consumed > 0) {
-                            pointBalance -= consumed;
+                        ExchangeResult r = exchangeSingleTarget(name, pointBalance, 300);
+                        pointBalance = r.applyToBalance(pointBalance);
+                        if (r.kind == ExchangeKind.SUCCESS) {
                             done++;
+                        }
+                        if (r.kind == ExchangeKind.RISK) {
+                            Log.memberExchange("会员秒杀遇风控，停全池，今日不再自动试");
+                            Log.other("会员积分秒杀[" + hour + "点]风控停池，成功" + done + "个");
+                            return;
                         }
                     }
                 }
@@ -1047,10 +1251,14 @@ public class AntMemberExchange {
                 if (name == null || name.isEmpty()) {
                     name = benefitId;
                 }
-                int consumed = exchangeSingleTarget(name, pointBalance, 300);
-                if (consumed > 0) {
-                    pointBalance -= consumed;
+                ExchangeResult r = exchangeSingleTarget(name, pointBalance, 300);
+                pointBalance = r.applyToBalance(pointBalance);
+                if (r.kind == ExchangeKind.SUCCESS) {
                     done++;
+                }
+                if (r.kind == ExchangeKind.RISK) {
+                    Log.memberExchange("会员秒杀遇风控，停全池，今日不再自动试");
+                    break;
                 }
             }
             Log.other("会员积分秒杀[" + hour + "点]" + (Log.isTaskFailed() ? "部分完成" : "完成") + "，成功" + done + "个");
@@ -1065,6 +1273,11 @@ public class AntMemberExchange {
         try {
             if (!WishPool.enabled()) {
                 Log.memberExchange("许愿池已暂停，整池不处理");
+                return;
+            }
+            if (!io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
+                    && Status.hasFlagToday(FLAG_RISK_STOP)) {
+                Log.memberExchange("许愿池今日遇风控已停池，不再自动试");
                 return;
             }
             org.json.JSONArray items = WishPool.items();
@@ -1100,19 +1313,25 @@ public class AntMemberExchange {
                     if (WishPool.strictOrder()) break;
                     continue;
                 }
-                int consumed = exchangeSingleTarget(name, pointBalance, executeInterval);
-                if (consumed < 0) {
-                    // 混合支付待付现：预留积分防本轮超支，不移除、不算完成
-                    pointBalance += consumed;
+                ExchangeResult r = exchangeSingleTarget(name, pointBalance, executeInterval);
+                if (r.kind == ExchangeKind.RISK) {
+                    // 风控停全池：后面一件都不碰，今日不再自动试
+                    Log.memberExchange("许愿池遇风控停全池，今日不再自动试");
+                    break;
+                }
+                // 成功扣消耗；混合待付负数预留同样扣可用积分，防本轮超支
+                pointBalance = r.applyToBalance(pointBalance);
+                if (r.kind == ExchangeKind.MIXED_PENDING) {
                     WishPool.setState(benefitId, "待付现");
-                } else if (consumed > 0) {
-                    pointBalance -= consumed;
+                } else if (r.kind == ExchangeKind.SUCCESS) {
                     if ("once".equals(e.optString("mode", "once"))) {
                         WishPool.remove(benefitId);
                     } else {
                         WishPool.setState(benefitId, "今日已完成");
                     }
                 }
+                // LIMIT_TODAY/NO_STOCK/DELISTED/INSUFFICIENT/CONGESTED/OTHER：
+                // 状态已由单品兑换落池，保留在池里，继续后面（积分不足的严格顺序在上面预检挡）
             }
         } catch (Throwable t) {
             Log.err(TAG, "processWishPool err:", t);
