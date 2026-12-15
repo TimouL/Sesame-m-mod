@@ -1138,8 +1138,8 @@ public class AntMemberExchange {
             int entryPoint = WishPool.entryPoint(benefitId);
             String entryYuan = WishPool.entryYuan(benefitId);
             boolean pointRise = entryPoint > 0 && point > entryPoint;
-            boolean yuanRise = parseAmount(yuan) > parseAmount(entryYuan) + 0.0001
-                    && parseAmount(entryYuan) > 0;
+            boolean yuanRise = entryPoint > 0
+                    && parseAmount(yuan) > parseAmount(entryYuan) + 0.0001;
             if (!pointRise && !yuanRise) {
                 return;
             }
@@ -1209,6 +1209,9 @@ public class AntMemberExchange {
             String skuId = pickSkuId(jo);
             if (skuId.isEmpty()) {
                 Log.i(TAG, "[" + name + "] 未取到 skuId，详情响应=" + (jo.toString().length() > 800 ? jo.toString().substring(0, 800) + "..." : jo.toString()));
+                WishPool.setState(benefitId, "待处理：混合支付未取到规格");
+                Log.memberExchange("会员积分[" + name + "]待处理：混合支付未取到规格");
+                Log.taskPending("会员兑换[" + name + "]", "混合支付未取到规格");
                 return ExchangeResult.of(ExchangeKind.OTHER, benefitId, name, point, "未取到skuId");
             }
             // 先落 pendingSince 再拉收银台：拉起后进程死了下一轮也不会重拉
@@ -1591,8 +1594,9 @@ public class AntMemberExchange {
                 return;
             }
             if (Status.hasFlagToday(FLAG_RISK_STOP)) {
-                Log.memberExchange("批量提交遇今日风控停池，已入许愿池，今日不再自动试");
-                return;
+                // 批量确认是用户明确手动指令，不算自动试：放行本批，
+                // 本批再遇风控仍立即停全批（下面 RISK 分支）
+                Log.memberExchange("批量提交为手动确认，今日风控停池下仍试本批");
             }
             // 预留积分先扣：本批未来秒杀件与池里待付/秒杀件的积分，立即件不许提前花
             int reserved = reservedPoints(null, true);
