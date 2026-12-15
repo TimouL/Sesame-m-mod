@@ -2116,6 +2116,7 @@ public class AntFarm extends ModelTask {
             }
             JSONObject extInfo = jo.getJSONObject("extInfo");
             boolean correct = jo.getBoolean("correct");
+            AnswerAI.reportResult(question.optString("title"), JsonUtil.jsonArrayToList(labels), answer, correct, "庄园答题");
             String award = extInfo.getString("award");
             Log.farm("庄园答题📝回答" + (correct ? "正确" : "错误") + "#获得[" + award + "g饲料]");
             if (jo.has("operationConfigList")) {

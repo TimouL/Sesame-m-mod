@@ -87,8 +87,13 @@ public class CustomAI {
         while (result.endsWith("/")) {
             result = result.substring(0, result.length() - 1);
         }
-        if (result.isEmpty() || result.endsWith(CHAT_COMPLETIONS_PATH)) {
-            return result;
+        if (result.isEmpty()) return result;
+        // 误填完整 /chat/completions 先剥掉，再统一识别补 /v1（2026-12-15 界面定稿）
+        if (result.endsWith(CHAT_COMPLETIONS_PATH)) {
+            result = result.substring(0, result.length() - CHAT_COMPLETIONS_PATH.length());
+        }
+        if (!result.endsWith("/v1") && !result.matches(".*/v\\d+$")) {
+            result = result + "/v1";
         }
         return result + CHAT_COMPLETIONS_PATH;
     }
@@ -104,6 +109,12 @@ public class CustomAI {
      * @param text 问题内容
      * @return AI回答结果，未配置或请求失败时返回空串
      */
+    /** 文本生成统一入口（三小时公益等，不进题库） */
+    public String generateText(String prompt) {
+        String r = getAnswerStr(prompt);
+        return r == null || r.isEmpty() ? null : r;
+    }
+
     public String getAnswerStr(String text) {
         if (!isConfigured()) {
             // 防御：正常路径下 AnswerAI 已在 boot 时判过配置是否齐全并打过日志，这里不再重复记

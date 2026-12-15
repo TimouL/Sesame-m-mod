@@ -4,6 +4,7 @@ import io.github.aw1y2z.sesame.data.Model;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.TokenConfig;
+import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.StringModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.TextModelField.ReadOnlyTextModelField;
@@ -37,13 +38,12 @@ public class AnswerAI extends Model {
     /** 当前生效的自定义AI实现；未配置时为 null，表示不调用AI */
     private static volatile CustomAI customAI;
 
-    private final StringModelField customAIUrl = new StringModelField("customAIUrl", "自定义AI | 接口地址(根地址,如/v1)", "");
+    private final StringModelField customAIUrl = new StringModelField("customAIUrl", "自定义AI | 接口地址（仅支持 OpenAI 兼容模式）", "");
     private final StringModelField customAIModel = new StringModelField("customAIModel", "自定义AI | 模型名", "");
     private final StringModelField customAIKey = new StringModelField("customAIKey", "自定义AI | 令牌", "");
     private final IntegerModelField customAIMaxTokens = new IntegerModelField("customAIMaxTokens", "自定义AI | 输出Token上限(0=不发)", 1024, 0, 8192);
-    /** 只读提示：模块 App 已不申请 INTERNET，没有「测试响应」入口，参数只能靠用户自己填对 */
-    private final ReadOnlyTextModelField customAITestTip = new ReadOnlyTextModelField("customAITestTip",
-            "自定义AI | 模块不提供响应测试", "请确保地址、模型名与令牌填写正确，填错时答题会退回题库或首个选项");
+    private final BooleanModelField enableAnswerBank = new BooleanModelField("enableAnswerBank", "启用本地题库", true)
+            .setDescription("本地题库→种子题库→AI答→选择性随机；答对登记正确、答错登记排除");
 
     @Override
     public ModelFields getFields() {
@@ -52,7 +52,7 @@ public class AnswerAI extends Model {
         modelFields.addField(customAIModel);
         modelFields.addField(customAIKey);
         modelFields.addField(customAIMaxTokens);
-        modelFields.addField(customAITestTip);
+        modelFields.addField(enableAnswerBank);
         return modelFields;
     }
 
@@ -62,7 +62,7 @@ public class AnswerAI extends Model {
         customAI = new CustomAI(customAIUrl.getValue(), customAIModel.getValue(), customAIKey.getValue(), customAIMaxTokens.getValue());
         if (!customAI.isConfigured()) {
             customAI = null;
-            Log.record("AI🧠接口地址/模型名/令牌未填齐，答题不会调用AI，将直接使用题库或首个选项");
+            Log.record("AI🧠接口地址/模型名/令牌未填齐，答题不会调用AI，将使用题库或选择性随机");
         }
     }
 
@@ -82,44 +82,67 @@ public class AnswerAI extends Model {
      * @return 选中的选项文本；AI 不可用或未返回有效答案时取第一个选项，选项集合为空时返回空串
      */
     public static String getAnswer(String text, List<String> answerList) {
-        String answerStr = "";
+        return getAnswer(text, answerList, null);
+    }
+
+    /**
+     * 四级保障（2026-12-15 定稿）：本地题库 → 种子/预览题库 → AI答 → 选择性随机。
+     * 调用方提交后须 reportResult 回传对错（未知传 null 不学习）。
+     */
+    public static String getAnswer(String text, List<String> answerList, String source) {
         try {
-            // 题目与选项都截断：整题 + 全部选项全量写入会显著撑大日志
             Log.record("知识问答🧠题目[" + trimForLog(text, LOG_TITLE_MAX_LENGTH)
                     + "]#共" + answerList.size() + "项" + trimForLog(answerList.toString(), LOG_OPTIONS_MAX_LENGTH));
-            // enable 是 Boolean，配置缺失时为 null，用 TRUE.equals 避免拆箱 NPE
+            if (answerList.isEmpty()) return "";
+            java.util.Set<String> excluded = AnswerBank.excluded(text, answerList);
+            // 1 本地题库
+            String local = AnswerBank.lookup(text, answerList);
+            if (local != null && !excluded.contains(local)) {
+                Log.record("本地题库命中🧠[" + local + "]");
+                return local;
+            }
+            // 2 种子/服务端预览题库
+            String seed = AnswerBank.lookupSeed(text, answerList);
+            if (seed == null) {
+                String preview = TokenConfig.getAnswer(text);
+                if (preview != null && answerList.contains(preview)) seed = preview;
+            }
+            if (seed != null && !excluded.contains(seed)) {
+                Log.record("种子题库命中🧠[" + seed + "]");
+                return seed;
+            }
+            // 3 AI答（排除选项不选）
             if (Boolean.TRUE.equals(enable) && customAI != null) {
                 Integer answer = customAI.getAnswer(text, answerList);
-                if (answer != null && answer >= 0 && answer < answerList.size()) {
-                    answerStr = answerList.get(answer);
-                    Log.record("智能回答🧠[" + answerStr + "]");
-                } else {
-                    Log.record("AI🧠未返回有效答案");
+                if (answer != null && answer >= 0 && answer < answerList.size()
+                        && !excluded.contains(answerList.get(answer))) {
+                    Log.record("智能回答🧠[" + answerList.get(answer) + "]");
+                    return answerList.get(answer);
                 }
-            } else {
-                Log.record("AI🧠未启用或未配置，不使用AI作答");
+                Log.record("AI🧠未返回有效答案");
             }
-            // AI 不可用、未返回有效答案时统一兜底取第一个选项，并记录原因便于排查
-            if (answerStr.isEmpty() && !answerList.isEmpty()) {
-                answerStr = answerList.get(0);
-                Log.record("兜底回答🤖[" + answerStr + "]");
-            }
-            // 题库纠错：TokenConfig 里存的是服务端回传过的正确答案（庄园答题结束后会带出次日题目与答案），
-            // 命中时以它为准覆盖 AI 的结果；但必须仍在候选选项内，否则题目变了会提交无效答案。
-            // 放在 try 内：题库查询异常只该少一次纠错，不能让整条答题失败
-            String doubleCheckAnswer = TokenConfig.getAnswer(text);
-            if (doubleCheckAnswer != null && !Objects.equals(answerStr, doubleCheckAnswer)) {
-                if (answerList.contains(doubleCheckAnswer)) {
-                    answerStr = doubleCheckAnswer;
-                    Log.record("检测即将提交错误的回答，已自动纠正!新回答:" + answerStr);
-                } else {
-                    Log.record("题库答案[" + doubleCheckAnswer + "]不在选项内，忽略本次纠错");
-                }
-            }
+            // 4 选择性随机：只在未排除选项里随机，不写死第一个
+            java.util.List<String> candidates = new java.util.ArrayList<>();
+            for (String o : answerList) if (!excluded.contains(o)) candidates.add(o);
+            if (candidates.isEmpty()) candidates = answerList;
+            String picked = candidates.get(new java.util.Random().nextInt(candidates.size()));
+            Log.record("选择性随机🤖[" + picked + "]");
+            return picked;
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
+            return answerList.isEmpty() ? "" : answerList.get(0);
         }
-        return answerStr;
+    }
+
+    /** 提交后回传对错供题库学习；correct=null 未知不学习 */
+    public static void reportResult(String text, List<String> answerList, String answer, Boolean correct, String source) {
+        AnswerBank.report(text, answerList, answer, correct, source);
+    }
+
+    /** 三小时公益等文本生成统一走 AI答配置（不进题库） */
+    public static String generateText(String prompt) {
+        if (!Boolean.TRUE.equals(enable) || customAI == null) return null;
+        return customAI.generateText(prompt);
     }
 
 }
