@@ -1100,9 +1100,12 @@ public class AntOcean extends ModelTask {
                 return false;
             }
             // 与蚂蚁新村每日答题用的是同一个 dada 接口，这里同样交给 AI 作答
-            String answer = AnswerAI.getAnswer(jo.optString("title"), JsonUtil.jsonArrayToList(options));
+            String title = jo.optString("title");
+            java.util.List<String> optionList = JsonUtil.jsonArrayToList(options);
+            String answer = AnswerAI.getAnswer(title, optionList, "海洋答题");
             TimeUtil.sleep(500);
             jo = new JSONObject(AntOceanRpcCall.submitAnswer(answer, questionId));
+            AnswerAI.reportResult(title, optionList, answer, AnswerAI.probeCorrect(jo, "海洋答题"), "海洋答题");
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 Log.other("海洋答题📝成功");
                 Status.flagToday("Ocean::ANSWER_QUESTION");

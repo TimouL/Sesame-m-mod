@@ -20,6 +20,7 @@ public class AnswerAI extends Model {
 
     /** 任务线程读取、boot 线程写入，用 volatile 保证可见性 */
     private static volatile Boolean enable = false;
+    private static volatile boolean bankEnabled = true;
 
     /** 日志里题目与选项列表的最大字数：整题与全部选项都写进日志会显著撑大日志 */
     private static final int LOG_TITLE_MAX_LENGTH = 60;
@@ -59,6 +60,7 @@ public class AnswerAI extends Model {
     @Override
     public void boot(ClassLoader classLoader) {
         enable = getEnableField().getValue();
+        bankEnabled = Boolean.TRUE.equals(enableAnswerBank.getValue());
         customAI = new CustomAI(customAIUrl.getValue(), customAIModel.getValue(), customAIKey.getValue(), customAIMaxTokens.getValue());
         if (!customAI.isConfigured()) {
             customAI = null;
@@ -94,15 +96,15 @@ public class AnswerAI extends Model {
             Log.record("知识问答🧠题目[" + trimForLog(text, LOG_TITLE_MAX_LENGTH)
                     + "]#共" + answerList.size() + "项" + trimForLog(answerList.toString(), LOG_OPTIONS_MAX_LENGTH));
             if (answerList.isEmpty()) return "";
-            java.util.Set<String> excluded = AnswerBank.excluded(text, answerList);
+            java.util.Set<String> excluded = bankEnabled ? AnswerBank.excluded(text, answerList) : java.util.Collections.emptySet();
             // 1 本地题库
-            String local = AnswerBank.lookup(text, answerList);
+            String local = bankEnabled ? AnswerBank.lookup(text, answerList) : null;
             if (local != null && !excluded.contains(local)) {
                 Log.record("本地题库命中🧠[" + local + "]");
                 return local;
             }
             // 2 种子/服务端预览题库
-            String seed = AnswerBank.lookupSeed(text, answerList);
+            String seed = bankEnabled ? AnswerBank.lookupSeed(text, answerList) : null;
             if (seed == null) {
                 String preview = TokenConfig.getAnswer(text);
                 if (preview != null && answerList.contains(preview)) seed = preview;
@@ -136,7 +138,28 @@ public class AnswerAI extends Model {
 
     /** 提交后回传对错供题库学习；correct=null 未知不学习 */
     public static void reportResult(String text, List<String> answerList, String answer, Boolean correct, String source) {
-        AnswerBank.report(text, answerList, answer, correct, source);
+        if (bankEnabled) AnswerBank.report(text, answerList, answer, correct, source);
+    }
+
+    /**
+     * 海洋/新村 dada 回包对错字段探针：只认明确布尔 correct/isCorrect，
+     * resultCode=200 只代表提交成功不等于答对；无字段返回 null 不学习，并打探针日志。
+     */
+    public static Boolean probeCorrect(org.json.JSONObject jo, String source) {
+        try {
+            StringBuilder keys = new StringBuilder();
+            java.util.Iterator<String> it = jo.keys();
+            while (it.hasNext()) { if (keys.length() > 0) keys.append(','); keys.append(it.next()); }
+            Boolean found = null;
+            for (String k : new String[]{"correct", "isCorrect", "right", "answerCorrect"}) {
+                if (jo.has(k) && jo.opt(k) instanceof Boolean) { found = jo.optBoolean(k); break; }
+            }
+            Log.record(source + "对错探针：顶层字段[" + keys + "] correct=" + found
+                    + (found == null ? "（回包无对错字段，不学习）" : ""));
+            return found;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /** 三小时公益等文本生成统一走 AI答配置（不进题库） */

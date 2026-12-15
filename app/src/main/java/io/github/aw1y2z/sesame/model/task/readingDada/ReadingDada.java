@@ -52,9 +52,12 @@ public class ReadingDada {
                     return false;
                 }
                 // title 用 optString：缺该字段时不应让整条答题失败（AI 仍可凭选项作答）
-                String answer = AnswerAI.getAnswer(jo.optString("title"), JsonUtil.jsonArrayToList(jsonArray));
+                String title = jo.optString("title");
+                java.util.List<String> optionList = JsonUtil.jsonArrayToList(jsonArray);
+                String answer = AnswerAI.getAnswer(title, optionList, "新村答题");
                 s = ReadingDadaRpcCall.submitAnswer(activityId, outBizId, questionId, answer);
                 jo = new JSONObject(s);
+                AnswerAI.reportResult(title, optionList, answer, AnswerAI.probeCorrect(jo, "新村答题"), "新村答题");
                 if ("200".equals(jo.optString("resultCode", ""))) {
                     Log.other("新村答题🧾[完成]");
                     return true;
