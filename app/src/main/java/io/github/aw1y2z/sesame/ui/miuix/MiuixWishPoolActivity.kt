@@ -87,12 +87,12 @@ fun WishPoolScreen(activity: MiuixWishPoolActivity) {
                         Text(if (strategyOpen) "收起" else "展开", color = MiuixTheme.colorScheme.primary)
                     }
                     if (strategyOpen) {
-                        SwitchPreference("优先秒杀", "关则按许愿池顺序", preferSecKill) {
-                            preferSecKill = it; WishPool.setPreferSecKill(it)
-                        }
-                        SwitchPreference("积分不足严格等", "关则够哪个兑哪个", strictOrder) {
-                            strictOrder = it; WishPool.setStrictOrder(it)
-                        }
+                        SwitchPreference(title = "优先秒杀", summary = "关则按许愿池顺序",
+                            checked = preferSecKill,
+                            onCheckedChange = { preferSecKill = it; WishPool.setPreferSecKill(it) })
+                        SwitchPreference(title = "积分不足严格等", summary = "关则够哪个兑哪个",
+                            checked = strictOrder,
+                            onCheckedChange = { strictOrder = it; WishPool.setStrictOrder(it) })
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("每日检查时间", Modifier.weight(1f), color = MiuixTheme.colorScheme.onBackground)
                             TextField(value = checkTime, onValueChange = {

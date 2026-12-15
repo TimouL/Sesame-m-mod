@@ -706,8 +706,8 @@ fun HomeTab(activity: MiuixMainActivity) {
                 showRestartDialog = false
                 // 重启广播只达主应用：按主应用心跳判活，分身活着不算数
                 val lastSeen = KeepAliveStatus.snapshot(context).lastAlipaySeenMain
-                val alive = lastSeen > 0 && System.currentTimeMillis() - lastSeen
-                        <= io.github.aw1y2z.sesame.keepalive.KeepAlive.WAKE_STALE_MILLIS
+                val alive = lastSeen > 0 && (System.currentTimeMillis() - lastSeen <=
+                        io.github.aw1y2z.sesame.keepalive.KeepAlive.WAKE_STALE_MILLIS)
                 if (alive) {
                     val sent = HostBridge.send(context, "restart", null, null, false)
                     ToastUtil.show(context, if (sent) {

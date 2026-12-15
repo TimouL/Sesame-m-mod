@@ -660,9 +660,10 @@ fun SelectionEditContent(
         // 待付未建单意图的积分先预留；已建单 WAIT_PAY 积分已扣，不重复扣
         io.github.aw1y2z.sesame.model.task.antMember.WishPool.bindUser(userId)
         val pendingReserve = batchOrder.sumOf { id ->
-            val pool = io.github.aw1y2z.sesame.model.task.antMember.WishPool
-            if (pool.pendingSince(id) > 0 && pool.pendingOrderId(id).isEmpty()
-                && pool.pendingLmOrderId(id).isEmpty()) pool.pendingPoint(id) else 0
+            if (io.github.aw1y2z.sesame.model.task.antMember.WishPool.pendingSince(id) > 0
+                && io.github.aw1y2z.sesame.model.task.antMember.WishPool.pendingOrderId(id).isEmpty()
+                && io.github.aw1y2z.sesame.model.task.antMember.WishPool.pendingLmOrderId(id).isEmpty())
+                io.github.aw1y2z.sesame.model.task.antMember.WishPool.pendingPoint(id) else 0
         }
         var remaining = if (balance >= 0) balance - pendingReserve else balance
         var cumulative = 0
