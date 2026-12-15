@@ -419,6 +419,7 @@ public class ApplicationHook extends XposedModule {
                         // 【H5 探针】H5/WebView 层抓包：任务页（H5 外链）的请求不走 MINI hook，
                         // 在主进程也装一份（H5 页在哪个进程渲染未知）；诊断完成后整体移除。
                         H5CaptureHook.install(classLoader, processName);
+                        NativeCaptureHook.install(classLoader, processName);
                         // 同步调用：异步写法会被当成不阻塞，实际这里会等初始化完成
                         // 启动时不再调 getAuthCode：返回值被丢弃，且在当前版本必然失败（facade 为 null）
                         installFeatureHooks();
@@ -1134,6 +1135,7 @@ public class ApplicationHook extends XposedModule {
                         // 【H5 探针】H5/WebView 层抓包也装进 :lite：任务页的请求不走 MINI hook。
                         // 诊断完成后本行与 H5CaptureHook.java 整体移除。
                         H5CaptureHook.install(cl, proc);
+                        NativeCaptureHook.install(cl, proc);
                         Log.debug("【:lite 探针】小程序抓包已安装，抓包开关=" + AppConfig.INSTANCE.getEnableDebugLog() + " 进程=" + proc);
                         // 小程序进程热开启：轮询开关文件，开启后不用重启小程序进程（2026-12-15）
                         new Thread(() -> {
@@ -2039,6 +2041,7 @@ public class ApplicationHook extends XposedModule {
                 installRpcRecordHook();
                 MiniProgramHook.install(classLoader, processName);
                 H5CaptureHook.install(classLoader, processName);
+                NativeCaptureHook.install(classLoader, processName);
                 // 调试模式一开就把令牌镜像到共享目录，PC 侧立刻可读，不必等进程重启或下次解析令牌
                 String mirrorToken = resolveHttpToken();
                 if (!mirrorToken.isEmpty()) {
