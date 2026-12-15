@@ -145,7 +145,10 @@ public class AnswerAI extends Model {
             java.util.List<String> candidates = new java.util.ArrayList<>();
             for (String o : answerList) if (!excluded.contains(o)) candidates.add(o);
             if (candidates.isEmpty()) candidates = answerList;
-            String picked = candidates.get(new java.util.Random().nextInt(candidates.size()));
+            String hint = AnswerBank.hint(text, answerList);
+            String picked = hint != null && candidates.contains(hint) ? hint
+                    : candidates.get(new java.util.Random().nextInt(candidates.size()));
+            if (hint != null && hint.equals(picked)) Log.record("选项变了，旧答案只作提示选用🧠[" + picked + "]");
             Log.record("选择性随机🤖[" + picked + "]");
             return picked;
         } catch (Throwable t) {

@@ -141,6 +141,24 @@ return q!= null && (q.contains("今年") || q.contains("今日") || q.contains("
 || q.contains("本次") || q.contains("现在") || q.contains("目前"));
 }
 
+/** 选项内容变了的提示层：同题干不同选项指纹的旧正确答案只作提示不直答 */
+public static synchronized String hint(String question, List<String> options) {
+try {
+String prefix = hash(normalize(question)) + ":";
+String exact = key(question, options);
+java.util.Iterator<String> it = load().keys();
+while (it.hasNext()) {
+String k = it.next();
+if (!k.startsWith(prefix) || k.equals(exact)) continue;
+JSONObject e = load().optJSONObject(k);
+if (e == null) continue;
+String c = e.optString("correct", "");
+if (!c.isEmpty() && options.contains(c)) return c;
+}
+} catch (Throwable ignored) {}
+return null;
+}
+
 /** 本地正确答（须在当前选项内、未过期）；无则 null */
 public static synchronized String lookup(String question, List<String> options) {
 try {
