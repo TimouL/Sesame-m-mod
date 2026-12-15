@@ -787,6 +787,7 @@ public class AntMemberExchange {
                 return 0;
             }
 
+            long exchangeStartAt = System.currentTimeMillis();
             JSONObject jo = new JSONObject(AntMemberRpcCall.exchangeMemberBenefit(benefitId, itemId, strategyType));
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 Status.memberPointExchangeBenefitToday(benefitId);
@@ -802,6 +803,11 @@ public class AntMemberExchange {
                     ? String.valueOf(jo.opt("resultCode")) : "";
             Log.memberExchange("会员积分兑换[" + name + "]失败 " + resultCode + " " + jo.optString("desc"));
             Log.taskResult("会员兑换[" + name + "]", false, resultCode + " " + jo.optString("desc"));
+            Log.diagnosis("会员兑换", "exchangeMemberBenefit", resultCode, jo.optString("desc"),
+                    jo.toString(), "记失败，留许愿池下轮再试", false,
+                    1, System.currentTimeMillis() - exchangeStartAt,
+                    "benefitId=" + benefitId + ",itemId=" + itemId + ",strategyType=" + strategyType + ",point=" + point,
+                    "服务端确认兑换成功", "resultCode=" + resultCode + " " + jo.optString("desc"));
             Log.i(TAG, "[" + name + "] 兑换失败 " + resultCode + " " + jo.optString("desc"));
         } catch (Throwable t) {
             Log.err(TAG, "exchangeSingleTarget err:", t);
