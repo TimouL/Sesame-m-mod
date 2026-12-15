@@ -17,8 +17,7 @@ import io.github.aw1y2z.sesame.util.Log;
  * <ul>
  *   <li>启用即豁免：系统对“已启用无障碍服务的应用”放宽后台启动 Activity 的限制，
  *       守护服务才能在后台直接拉起支付宝（主用唤醒档）；</li>
- *   <li>前台确认：监听窗口变化，支付宝回到前台时刷新一次心跳时间戳，
- *       顺带给唤醒结果一个旁证。</li>
+ *   <li>前台确认：监听窗口变化（分不清主/分身，不刷心跳，判活只认带 user 的心跳）。</li>
  * </ul>
  * <p>配置刻意最小：只监听窗口状态变化，不取窗口内容、不做手势。
  * <p>启用状态用静态标志维护：服务与守护服务跑在同一个 App 进程里，
@@ -66,8 +65,8 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
             }
             CharSequence pkg = event.getPackageName();
             if (pkg != null && KeepAlive.HOST_PACKAGE_NAME.contentEquals(pkg)) {
-                // 支付宝回到前台 = 肯定活着，刷新一次心跳（不记日志，窗口变化太频繁）
-                KeepAliveStore.setLastAlipaySeen(this, System.currentTimeMillis());
+                // 只证明某个 user 的支付宝在前台，分不清主/分身：
+                // 不再刷合并心跳，免得一边活着掩盖另一边已死；判活只认带 user 的心跳
             }
         } catch (Throwable t) {
             Log.err(TAG, "保活#无障碍事件处理失败:", t);

@@ -112,8 +112,11 @@ internal fun KeepAliveStatusCard(activated: Boolean) {
     }
     val summaryLine1 = "保活$guardText · ${KeepAliveStatus.wakeMethodLabel(snapshot)}"
     // 保活小结第二行：支付宝心跳
-    val summaryLine2 = if (snapshot.lastAlipaySeen > 0) {
-        "支付宝心跳 " + keepAliveHeartbeatText(snapshot)
+    val summaryLine2 = if (snapshot.lastAlipaySeenMain > 0 || snapshot.lastAlipaySeenClone > 0) {
+        "心跳 主" + keepAliveHeartbeatText(snapshot.lastAlipaySeenMain) +
+            if (snapshot.lastAlipaySeenClone > 0) {
+                " · 分身" + keepAliveHeartbeatText(snapshot.lastAlipaySeenClone)
+            } else ""
     } else {
         "尚未收到心跳"
     }
@@ -445,9 +448,8 @@ internal fun KeepAliveSettingsContent(onGlobalChanged: () -> Unit) {
 }
 
 /** 状态卡里的心跳行：绝对时间 + 距今多久 */
-private fun keepAliveHeartbeatText(snapshot: KeepAliveStatus.Snapshot): String {
-    val lastSeen = snapshot.lastAlipaySeen
-    if (lastSeen <= 0) return "尚未收到"
+private fun keepAliveHeartbeatText(lastSeen: Long): String {
+    if (lastSeen <= 0) return "无"
     val minutes = ((System.currentTimeMillis() - lastSeen) / 60_000L).coerceAtLeast(0)
     val ago = if (minutes == 0L) "刚刚" else "$minutes 分钟前"
     return "${TimeUtil.getTimeStr(lastSeen)} · $ago"
