@@ -151,7 +151,7 @@ public class ApplicationHook extends XposedModule {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "memberBenefitRefresh", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "manualSwitch"));
+            "restart", "reloadConfig", "execute", "memberBenefitRefresh", "memberBenefitPreview", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "manualSwitch"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -1856,6 +1856,8 @@ public class ApplicationHook extends XposedModule {
                 return CONTROL_MIN_INTERVAL_EXECUTE;
             case "memberBenefitRefresh":
                 return CONTROL_MIN_INTERVAL_RESTART;
+            case "memberBenefitPreview":
+                return CONTROL_MIN_INTERVAL_STATUS;
             case "openProfile":
                 return CONTROL_MIN_INTERVAL_OPEN_PROFILE;
             case "restart":
@@ -1919,6 +1921,24 @@ public class ApplicationHook extends XposedModule {
                     io.github.aw1y2z.sesame.data.task.ExecContext.set(
                             new java.util.HashSet<>(java.util.Collections.singletonList("memberBenefitRefresh")), true);
                     hook.executeGroup(io.github.aw1y2z.sesame.data.ModelGroup.MEMBER.getCode(), true);
+                }
+                return null;
+            case "memberBenefitPreview":
+                // 批量提交弹窗实时预览：data 为逗号分隔 benefitId，宿主拉真实余额与
+                // 所选商品最新价格/库存/开抢时间回写状态文件，弹窗轮询显示（只查不兑）
+                if (StringUtil.isEmpty(userId) || Objects.equals(UserIdMap.getCurrentUid(), userId)) {
+                    hook.ensureRpcBridgeForManualRefresh();
+                    final java.util.List<String> previewIds = new java.util.ArrayList<>();
+                    if (data != null) {
+                        for (String id : data.split(",")) {
+                            String trimmed = id.trim();
+                            if (!trimmed.isEmpty()) previewIds.add(trimmed);
+                        }
+                    }
+                    if (!previewIds.isEmpty()) {
+                        new Thread(() -> io.github.aw1y2z.sesame.model.task.antMember.AntMemberExchange
+                                .refreshBatchPreview(previewIds), "Sesame-BenefitPreview").start();
+                    }
                 }
                 return null;
             case "manualSwitch":

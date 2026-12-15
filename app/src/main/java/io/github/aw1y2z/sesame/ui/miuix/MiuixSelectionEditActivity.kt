@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.aw1y2z.sesame.data.ConfigV2
+import io.github.aw1y2z.sesame.data.MemberBenefitPreviewState
 import io.github.aw1y2z.sesame.data.MemberBenefitRefreshState
 import kotlinx.coroutines.delay
 import io.github.aw1y2z.sesame.data.Model
@@ -278,6 +279,21 @@ fun SelectionEditContent(
     var showBatch by remember { mutableStateOf(false) }
     var batchOrder by remember { mutableStateOf(listOf<String>()) }
     var onlyPoolIds by remember { mutableStateOf(setOf<String>()) }
+    // 批量弹窗实时预览：打开时请求宿主刷新真实余额/价格/库存/开抢，轮询状态文件
+    var batchPreview by remember { mutableStateOf<MemberBenefitPreviewState?>(null) }
+    var batchOpenedAt by remember { mutableStateOf(0L) }
+    LaunchedEffect(showBatch, batchOpenedAt) {
+        if (!showBatch) return@LaunchedEffect
+        // 最多等约 30 秒；超时/失败就保留本地数据并标注以服务端为准，不编造
+        repeat(30) {
+            val fresh = MemberBenefitPreviewState.readFresh(userId)
+            if (fresh != null && fresh.startedAt >= batchOpenedAt - 2000) {
+                batchPreview = fresh
+                if (fresh.isDone || fresh.isFailed) return@LaunchedEffect
+            }
+            delay(1000)
+        }
+    }
 
     // 0.1945：宿主变更重载后同步勾选。initialState 重算后 selectedIds 已是最新值，
     // 未 dirty 时把 sel/counts 同步过去，列表立刻显示新数据；dirty 时不动 sel，
@@ -609,7 +625,14 @@ fun SelectionEditContent(
                     text = "一键兑换已选（${sel.size}）",
                     onClick = {
                         if (sel.isEmpty()) ToastUtil.show(activity, "先选商品")
-                        else { batchOrder = sel.toList(); onlyPoolIds = emptySet(); showBatch = true }
+                        else {
+                            batchOrder = sel.toList(); onlyPoolIds = emptySet()
+                            batchPreview = null; batchOpenedAt = System.currentTimeMillis()
+                            showBatch = true
+                            // 请求宿主刷新真实积分/价格/库存/开抢时间（只查不兑）
+                            HostBridge.send(activity, "memberBenefitPreview", userId, null,
+                                batchOrder.joinToString(","), false)
+                        }
                     },
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
                 )
@@ -632,31 +655,63 @@ fun SelectionEditContent(
     }
     if (showBatch) {
         val now = System.currentTimeMillis()
-        var remaining = 0
+        val preview = batchPreview?.takeIf { it.isDone }
+        val balance = preview?.pointBalance ?: -1
+        // 积分分配按顺序逐行扣：仅入池/疑似下架/无库存不占当前分配，秒杀预留
+        var remaining = balance
+        var cumulative = 0
         var immediate = 0; var timed = 0; var pool = 0
         val rows = batchOrder.map { id ->
             val name = options.firstOrNull { it.id == id }?.name ?: id
-            val point = MemberBenefitIdMap.getPoint(id).toIntOrNull() ?: 0
-            val yuan = MemberBenefitIdMap.getYuan(id)
-            val grab = MemberBenefitIdMap.getNextExchangeStartTime(id).toLongOrNull() ?: 0L
+            // 宿主刷新到了就用真实数据，没到/没拿到用本地权益库并在标题下标注
+            val previewPoint = preview?.pointOf(id) ?: -1
+            val point = if (previewPoint > 0) previewPoint
+                else MemberBenefitIdMap.getPoint(id).toIntOrNull() ?: 0
+            val yuan = preview?.yuanOf(id)?.takeIf { it.isNotEmpty() }
+                ?: MemberBenefitIdMap.getYuan(id)
+            val previewGrab = preview?.grabOf(id) ?: 0L
+            val grab = if (previewGrab > 0) previewGrab
+                else MemberBenefitIdMap.getNextExchangeStartTime(id).toLongOrNull() ?: 0L
+            val stock = preview?.stockOf(id) ?: -1
+            val delisted = preview != null && !preview.unknownOf(id) && !preview.foundOf(id)
             val kind = when {
                 id in onlyPoolIds -> "仅入许愿池"
+                delisted -> "入池（疑似下架）"
                 grab > now -> "定时秒杀"
+                stock == 0 -> "入池（等补货）"
+                balance >= 0 && point > remaining -> "入池（积分不足）"
                 else -> "立即兑换"
             }
-            when (kind) { "定时秒杀" -> timed++; "仅入许愿池" -> pool++; else -> immediate++ }
-            remaining += point
+            when (kind) { "定时秒杀" -> timed++; "立即兑换" -> immediate++; else -> pool++ }
+            val allocText = if (kind == "立即兑换" || kind == "定时秒杀") {
+                cumulative += point
+                if (balance >= 0) {
+                    remaining -= point
+                    " · 分配后剩余 $remaining 分"
+                } else " · 累计需 $cumulative 分"
+            } else " · 不占当前分配"
             Triple(id, name, "$kind · ${if (point > 0) point.toString() + "分" else "积分未知"}" +
                 (if (yuan.isNotEmpty() && yuan != "0") " + ¥$yuan 混合支付" else " 纯积分") +
-                (if (grab > now) " · " + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(grab)) else "") +
-                " · 累计需 $remaining 分")
+                (if (grab > now) " · 开抢 " + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(grab)) else "") +
+                (when {
+                    delisted -> " · 疑似下架，保留入池"
+                    stock >= 0 -> " · 库存 $stock"
+                    preview != null -> " · 库存未知，正常尝试"
+                    else -> ""
+                }) + allocText)
+        }
+        val previewSummary = when {
+            preview != null && balance >= 0 -> "真实积分余额 $balance 分（宿主刚刷新）"
+            preview != null -> "积分余额没拿到，以服务端为准；价格/库存为宿主刚刷新"
+            batchPreview?.isFailed == true -> "宿主刷新失败，下面是本地权益库数据，以服务端为准"
+            else -> "正在向宿主刷新真实积分/价格/库存/开抢时间…下面暂为本地数据，以服务端为准"
         }
         Dialog(onDismissRequest = { showBatch = false }) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                 .background(MiuixTheme.colorScheme.surface).padding(16.dp)
                 .verticalScroll(rememberScrollState())) {
                 Text("批量提交", fontSize = 18.sp, color = MiuixTheme.colorScheme.onBackground)
-                Text("积分余额以宿主刷新为准；库存以兑换时服务端返回为准，未知库存正常尝试。",
+                Text(previewSummary,
                     fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 rows.forEachIndexed { idx, (id, name, desc) ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {

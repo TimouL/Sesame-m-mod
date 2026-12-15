@@ -3,6 +3,7 @@ package io.github.aw1y2z.sesame.model.task.antMember;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import io.github.aw1y2z.sesame.data.MemberBenefitPreviewState;
 import io.github.aw1y2z.sesame.data.Model;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
@@ -527,6 +528,126 @@ public class AntMemberExchange {
             return "https:" + url;
         }
         return url;
+    }
+
+    /* ==================== 批量弹窗实时预览 ==================== */
+
+    /**
+     * 批量提交弹窗打开时宿主刷新（2026-12-15 定稿）：真实积分余额 + 所选商品逐件
+     * querySingleBenefitDetail 最新价格/库存/开抢时间，回写预览状态文件供弹窗轮询。
+     * 响应里查不到该商品记 found=false（疑似下架）；响应本身拿不到记 unknown，
+     * 不误判下架。库存字段服务端未证实固定名，只认响应里真实出现的库存类字段，
+     * 没有就记 -1 未知（未知库存正常尝试），不编造数字。
+     */
+    public static void refreshBatchPreview(List<String> benefitIds) {
+        String userId = UserIdMap.getCurrentUid();
+        if (userId == null || benefitIds == null || benefitIds.isEmpty()) {
+            return;
+        }
+        MemberBenefitPreviewState.markRunning(userId);
+        try {
+            MemberBenefitIdMap.load(userId);
+            int pointBalance = queryPointBalance();
+            JSONObject items = new JSONObject();
+            for (String benefitId : benefitIds) {
+                if (benefitId == null || benefitId.isEmpty() || items.has(benefitId)) {
+                    continue;
+                }
+                JSONObject entry = new JSONObject();
+                entry.put("found", false);
+                entry.put("unknown", true);
+                entry.put("point", -1);
+                entry.put("yuan", "");
+                entry.put("grab", 0L);
+                entry.put("stock", -1);
+                try {
+                    String raw = AntMemberRpcCall.querySingleBenefitDetail(benefitId);
+                    if (raw != null && !raw.trim().isEmpty()) {
+                        JSONObject root = new JSONObject(raw);
+                        JSONObject node = findBenefitNode(root, benefitId);
+                        if (node != null) {
+                            // 最新详情同步进权益库，弹窗与后续兑换读同一份
+                            parseAndAddBenefitObject(node);
+                            entry.put("found", true);
+                            entry.put("unknown", false);
+                            entry.put("name", MemberBenefitIdMap.getRealName(benefitId));
+                            int point = parsePositive(MemberBenefitIdMap.getPoint(benefitId));
+                            entry.put("point", point > 0 ? point : -1);
+                            entry.put("yuan", MemberBenefitIdMap.getYuan(benefitId));
+                            entry.put("grab", grabTime(benefitId));
+                            entry.put("stock", extractStock(node));
+                        } else if (root.optBoolean("success", false)
+                                || Boolean.TRUE.equals(MessageUtil.checkResultCode(TAG, root))) {
+                            // 接口正常返回却没有这件商品：疑似下架
+                            entry.put("found", false);
+                            entry.put("unknown", false);
+                        }
+                    }
+                } catch (Throwable t) {
+                    Log.err(TAG, "refreshBatchPreview 单件失败 benefitId=" + benefitId, t);
+                }
+                items.put(benefitId, entry);
+                TimeUtil.sleep(120L);
+            }
+            MemberBenefitIdMap.save(userId);
+            MemberBenefitPreviewState.markDone(userId, pointBalance, items);
+            Log.i(TAG, "批量预览刷新完成，余额=" + pointBalance + " 商品=" + items.length());
+        } catch (Throwable t) {
+            Log.err(TAG, "refreshBatchPreview err:", t);
+            MemberBenefitPreviewState.markFailed(userId, "刷新失败，以服务端为准");
+        }
+    }
+
+    /** 在详情响应里递归找 benefitId 命中的商品节点；找不到返回 null */
+    private static JSONObject findBenefitNode(JSONObject obj, String benefitId) {
+        if (obj == null) {
+            return null;
+        }
+        if (benefitId.equals(obj.optString("benefitId")) && obj.has("name")) {
+            return obj;
+        }
+        Iterator<String> keys = obj.keys();
+        while (keys.hasNext()) {
+            Object v = obj.opt(keys.next());
+            if (v instanceof JSONObject) {
+                JSONObject hit = findBenefitNode((JSONObject) v, benefitId);
+                if (hit != null) return hit;
+            } else if (v instanceof JSONArray) {
+                JSONArray arr = (JSONArray) v;
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject inner = arr.optJSONObject(i);
+                    if (inner != null) {
+                        JSONObject hit = findBenefitNode(inner, benefitId);
+                        if (hit != null) return hit;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 库存只认响应里真实出现的库存类数值字段；都没有返回 -1 未知 */
+    private static int extractStock(JSONObject obj) {
+        if (obj == null) {
+            return -1;
+        }
+        String[] stockKeys = {"stock", "stockNum", "stockCount", "inventory", "remainStock",
+                "remainingStock", "availableStock", "leftStock", "remainNum", "leftNum"};
+        for (String key : stockKeys) {
+            if (obj.has(key)) {
+                int v = obj.optInt(key, -1);
+                if (v >= 0) return v;
+            }
+        }
+        Iterator<String> keys = obj.keys();
+        while (keys.hasNext()) {
+            Object v = obj.opt(keys.next());
+            if (v instanceof JSONObject) {
+                int hit = extractStock((JSONObject) v);
+                if (hit >= 0) return hit;
+            }
+        }
+        return -1;
     }
 
     /* ==================== 兑换主流程 ==================== */
