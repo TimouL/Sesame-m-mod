@@ -660,17 +660,20 @@ fun SelectionEditContent(
         // 积分分配按顺序逐行扣：仅入池/疑似下架/无库存不占当前分配，秒杀预留
         var remaining = balance
         var cumulative = 0
+        // 严格顺序策略下积分不足挡后面（与宿主处理口径一致）
+        io.github.aw1y2z.sesame.model.task.antMember.WishPool.bindUser(userId)
+        val strictOrder = io.github.aw1y2z.sesame.model.task.antMember.WishPool.strictOrder()
+        var strictBlocked = false
         var immediate = 0; var timed = 0; var pool = 0
         val rows = batchOrder.map { id ->
             val name = options.firstOrNull { it.id == id }?.name ?: id
-            // 宿主刷新到了就用真实数据，没到/没拿到用本地权益库并在标题下标注
-            val previewPoint = preview?.pointOf(id) ?: -1
-            val point = if (previewPoint > 0) previewPoint
+            // 宿主刷新查到该商品就全信刷新值（含开抢已过/纯积分）；没查到才用本地库
+            val previewFound = preview?.foundOf(id) == true
+            val point = if (previewFound) preview!!.pointOf(id).coerceAtLeast(0)
                 else MemberBenefitIdMap.getPoint(id).toIntOrNull() ?: 0
-            val yuan = preview?.yuanOf(id)?.takeIf { it.isNotEmpty() }
-                ?: MemberBenefitIdMap.getYuan(id)
-            val previewGrab = preview?.grabOf(id) ?: 0L
-            val grab = if (previewGrab > 0) previewGrab
+            val yuan = if (previewFound) preview!!.yuanOf(id)
+                else MemberBenefitIdMap.getYuan(id)
+            val grab = if (previewFound) preview!!.grabOf(id)
                 else MemberBenefitIdMap.getNextExchangeStartTime(id).toLongOrNull() ?: 0L
             val stock = preview?.stockOf(id) ?: -1
             val delisted = preview != null && !preview.unknownOf(id) && !preview.foundOf(id)
@@ -679,9 +682,11 @@ fun SelectionEditContent(
                 delisted -> "入池（疑似下架）"
                 grab > now -> "定时秒杀"
                 stock == 0 -> "入池（等补货）"
+                strictBlocked -> "入池（严格顺序）"
                 balance >= 0 && point > remaining -> "入池（积分不足）"
                 else -> "立即兑换"
             }
+            if (strictOrder && kind == "入池（积分不足）") strictBlocked = true
             when (kind) { "定时秒杀" -> timed++; "立即兑换" -> immediate++; else -> pool++ }
             val allocText = if (kind == "立即兑换" || kind == "定时秒杀") {
                 cumulative += point

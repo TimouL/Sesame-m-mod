@@ -228,6 +228,11 @@ report(question, options, answer, true, source);
 public static synchronized int[] importTxt(String text, String source) {
 int ok = 0, fail = 0;
 if (text == null) return new int[]{0, 0};
+if (effectiveUserId() == null) {
+// 账号未知不落盘，导入如实报失败，不假装成功
+for (String line: text.split("\n")) if (!line.trim().isEmpty()) fail++;
+return new int[]{0, fail};
+}
 for (String line: text.split("\n")) {
 String t = line.trim();
 if (t.isEmpty()) continue;
