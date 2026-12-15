@@ -268,6 +268,7 @@ public final class AccountLimitHook {
         for (String path : paths) {
             DexFile dexFile = null;
             try {
+                if (!hasDexEntry(path)) continue;
                 dexFile = new DexFile(new File(path));
                 Enumeration<String> entries = dexFile.entries();
                 while (entries.hasMoreElements()) {
@@ -304,6 +305,17 @@ public final class AccountLimitHook {
         }
         Log.i(TAG, "账号包类扫描: " + scanned + "，候选: " + result.size());
         return result;
+    }
+
+    private static boolean hasDexEntry(String path) throws Exception {
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(path)) {
+            java.util.Enumeration<? extends java.util.zip.ZipEntry> e = zip.entries();
+            while (e.hasMoreElements()) {
+                String n = e.nextElement().getName();
+                if (n.startsWith("classes") && n.endsWith(".dex")) return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isCountClassCandidate(Class<?> clazz) {
