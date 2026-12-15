@@ -1,5 +1,7 @@
 package io.github.aw1y2z.sesame.ui.miuix
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,7 +14,11 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -376,25 +382,50 @@ fun AnswerBankCard() {
             val source = entry.getOrElse(3) { "" }
             val entryStatus = entry.getOrElse(4) { "" }
             if (index > 0) HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
-            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 2.dp)) {
-                Text(q, fontSize = 15.sp, color = MiuixTheme.colorScheme.onBackground)
-                Text(
-                    if (a.isEmpty()) "（无正确答案）" else a, fontSize = 13.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
-                val meta = listOf(
-                    entryStatus,
-                    source.ifEmpty { "手动导入" },
-                    if (excluded.isEmpty()) "" else "已排除：$excluded"
-                ).filter { it.isNotEmpty() }.joinToString(" · ")
-                if (meta.isNotEmpty()) {
-                    Text(meta, fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    AiTextAction("编辑") {
-                        editingQuestion = q; formQuestion = q; formAnswer = a
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(8.dp).clip(CircleShape)
+                                .then(if (a.isNotEmpty()) Modifier.background(Color(0xFF2E9E5B))
+                                    else Modifier.border(1.dp, MiuixTheme.colorScheme.onSurfaceVariantSummary, CircleShape))
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(q, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MiuixTheme.colorScheme.onBackground)
                     }
-                    AiTextAction("删除", danger = true) { pendingDelete = q }
+                    Text(
+                        "答案：" + if (a.isEmpty()) "（无正确答案）" else a, fontSize = 13.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(start = 16.dp)
+                    )
+                    val meta = listOf(entryStatus, if (excluded.isEmpty()) "" else "已排除：$excluded")
+                        .filter { it.isNotEmpty() }.joinToString(" · ")
+                    if (meta.isNotEmpty()) {
+                        Text(meta, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                            modifier = Modifier.padding(start = 16.dp))
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(8.dp))
+                            .background(MiuixTheme.colorScheme.surfaceContainer)
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    ) {
+                        Text(source.ifEmpty { "手动导入" }, fontSize = 11.sp, maxLines = 1,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    }
+                    Row {
+                        AiTextAction("编辑") {
+                            editingQuestion = q; formQuestion = q; formAnswer = a
+                        }
+                        AiTextAction("删除", danger = true) { pendingDelete = q }
+                    }
                 }
             }
         }

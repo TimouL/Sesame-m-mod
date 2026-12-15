@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -189,6 +190,8 @@ fun SelectionEditContent(
     var benefitLibraryVersion by remember(field.code, userId) { mutableStateOf(0L) }
     if (field.code == "memberPointExchangeBenefitList") {
         LaunchedEffect(field.code, userId) {
+            // 进权益列表自动拉库刷新 reserve/nextExchangeStartTime，分类统计才有数据
+            HostBridge.send(activity, "memberBenefitRefresh", userId, null, false)
             var lastFinished = MemberBenefitRefreshState.readFresh(userId)?.finishedAt ?: 0L
             while (true) {
                 delay(1000)
@@ -337,15 +340,15 @@ fun SelectionEditContent(
         val yuan = MemberBenefitIdMap.getYuan(id)
         val cash = yuan.isNotEmpty() && yuan != "0"
         return when (cat) {
-            1 -> !cash
-            2 -> cash
-            3 -> (MemberBenefitIdMap.getReserve(id).toIntOrNull() ?: 0) > 0
-            4, 5 -> {
-                val grab = MemberBenefitIdMap.getNextExchangeStartTime(id).toLongOrNull() ?: 0L
-                grab > System.currentTimeMillis() &&
-                    java.util.Calendar.getInstance().apply { timeInMillis = grab }
-                        .get(java.util.Calendar.HOUR_OF_DAY) == if (cat == 4) 10 else 20
+            1, 2 -> {
+                var grab = MemberBenefitIdMap.getNextExchangeStartTime(id).toLongOrNull() ?: 0L
+                if (grab in 1..9999999999L) grab *= 1000L
+                grab > 0 && java.util.Calendar.getInstance().apply { timeInMillis = grab }
+                    .get(java.util.Calendar.HOUR_OF_DAY) == if (cat == 1) 10 else 20
             }
+            3 -> !cash
+            4 -> (MemberBenefitIdMap.getReserve(id).toIntOrNull() ?: 0) > 0
+            5 -> cash
             else -> true
         }
     }
@@ -391,18 +394,6 @@ fun SelectionEditContent(
                 csmf?.clear()
                 csmf?.add(sel.firstOrNull() ?: "", counts[sel.firstOrNull()] ?: 1)
             }
-        }
-        if (isBenefit) {
-            // 选商品即目标：保存勾选时同步入许愿池并落兑换模式（仅一次/每天一次），
-            // 不再只在批量弹窗确认时才入池、模式改完退出就丢。未勾选的不动池内已有项，
-            // 彻底拿掉走许愿池页移除/批量弹窗移除，避免误删待付状态。
-            io.github.aw1y2z.sesame.model.task.antMember.WishPool.bindUser(userId)
-            val nameById = options.associate { it.id to it.name }
-            sel.forEach { id ->
-                io.github.aw1y2z.sesame.model.task.antMember.WishPool.add(
-                    id, nameById[id] ?: id, benefitModes[id] ?: "once")
-            }
-            poolStates = poolStates + sel.associateWith { poolStates[it] ?: "等待处理" }
         }
         val saved = if (userId != null) ConfigV2.save(userId, true) else false
         Log.i("SelectionEdit", "applyAndSave: field=${field.code}, saved=$saved, value=${configField.value}")
@@ -567,36 +558,27 @@ fun SelectionEditContent(
                 }
             }
             if (isBenefit) {
-                // 分类 grid：3 列 × 2 行等宽格子，选中高亮
-                val categoryLabels = listOf("全部", "0元纯积分", "含现金", "只看有货", "10点开抢", "20点开抢")
-                Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
-                    for (rowIdx in 0..1) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            for (colIdx in 0..2) {
-                                val cat = rowIdx * 3 + colIdx
-                                val selectedCat = benefitCategory == cat
-                                Box(
-                                    modifier = Modifier.weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (selectedCat) MiuixTheme.colorScheme.primaryContainer
-                                            else MiuixTheme.colorScheme.surfaceContainer
-                                        )
-                                        .clickable { benefitCategory = cat }
-                                        .padding(vertical = 7.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        "${categoryLabels[cat]} (${benefitCategoryCounts.getOrElse(cat) { 0 }})",
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        color = if (selectedCat) MiuixTheme.colorScheme.onPrimaryContainer
-                                            else MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                    )
-                                }
-                            }
+                // 分类标签：单行横向滑动不换行，宽度按内容自适应
+                val categoryLabels = listOf("全部", "10点开抢", "20点开抢", "纯积分", "有库存", "含现金")
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    categoryLabels.forEachIndexed { cat, label ->
+                        val selectedCat = benefitCategory == cat
+                        Box(
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                                .background(if (selectedCat) MiuixTheme.colorScheme.primaryContainer
+                                    else MiuixTheme.colorScheme.surfaceContainer)
+                                .clickable { benefitCategory = cat }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("$label (${benefitCategoryCounts.getOrElse(cat) { 0 }})",
+                                fontSize = 12.sp, maxLines = 1,
+                                color = if (selectedCat) MiuixTheme.colorScheme.onPrimaryContainer
+                                    else MiuixTheme.colorScheme.onSurfaceVariantSummary)
                         }
-                        if (rowIdx == 0) Spacer(Modifier.height(6.dp))
                     }
                 }
                 Text(
@@ -967,7 +949,7 @@ fun SelectionEditContent(
         Dialog(onDismissRequest = { showBatch = false }) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                 .background(MiuixTheme.colorScheme.surface).padding(16.dp)) {
-                Text("一键兑换已选", fontSize = 18.sp, color = MiuixTheme.colorScheme.onBackground)
+                Text("一键兑换已选", color = MiuixTheme.colorScheme.onBackground)
                 Text(previewSummary,
                     fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 Column(Modifier.fillMaxWidth().heightIn(max = 420.dp)
@@ -997,8 +979,10 @@ fun SelectionEditContent(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(text = "取消", onClick = { showBatch = false })
                     TextButton(text = "仅入许愿池", onClick = { submitBatch(false) })
-                    TextButton(text = "确认：立即$immediate 秒杀$timed 入池$pool",
-                        onClick = { submitBatch(true) })
+                    Button(onClick = { submitBatch(true) }, colors = ButtonDefaults.buttonColorsPrimary()) {
+                        Text("确认：立即$immediate 秒杀$timed 入池$pool", color = Color.White,
+                            modifier = Modifier.padding(horizontal = 6.dp))
+                    }
                 }
             }
         }
