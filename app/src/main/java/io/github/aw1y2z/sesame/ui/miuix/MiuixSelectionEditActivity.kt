@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlipToBack
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.runtime.Composable
@@ -190,8 +191,6 @@ fun SelectionEditContent(
     var benefitLibraryVersion by remember(field.code, userId) { mutableStateOf(0L) }
     if (field.code == "memberPointExchangeBenefitList") {
         LaunchedEffect(field.code, userId) {
-            // 进权益列表自动拉库刷新 reserve/nextExchangeStartTime，分类统计才有数据
-            HostBridge.send(activity, "memberBenefitRefresh", userId, null, false)
             var lastFinished = MemberBenefitRefreshState.readFresh(userId)?.finishedAt ?: 0L
             while (true) {
                 delay(1000)
@@ -444,6 +443,16 @@ fun SelectionEditContent(
                 onBack = { activity.saveAndFinish() },
                 actions = {
                     if (isBenefit) {
+                        top.yukonga.miuix.kmp.basic.IconButton(onClick = {
+                            HostBridge.send(activity, "memberBenefitRefresh", userId, null, false)
+                            ToastUtil.show(activity, "正在拉取权益库")
+                        }) {
+                            top.yukonga.miuix.kmp.basic.Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "拉取权益库",
+                                tint = MiuixTheme.colorScheme.onBackground
+                            )
+                        }
                         top.yukonga.miuix.kmp.basic.IconButton(onClick = { showBenefitInfo = true }) {
                             top.yukonga.miuix.kmp.basic.Icon(
                                 imageVector = Icons.Filled.Info,

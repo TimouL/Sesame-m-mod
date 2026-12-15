@@ -390,8 +390,7 @@ fun AnswerBankCard() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             Modifier.size(8.dp).clip(CircleShape)
-                                .then(if (a.isNotEmpty()) Modifier.background(Color(0xFF2E9E5B))
-                                    else Modifier.border(1.dp, MiuixTheme.colorScheme.onSurfaceVariantSummary, CircleShape))
+                                .background(if (a.isNotEmpty()) Color(0xFF2E9E5B) else Color(0xFFD9534F))
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(q, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -403,7 +402,7 @@ fun AnswerBankCard() {
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(start = 16.dp)
                     )
-                    val meta = listOf(entryStatus, if (excluded.isEmpty()) "" else "已排除：$excluded")
+                    val meta = listOf(if (excluded.isEmpty()) "" else "已排除：$excluded")
                         .filter { it.isNotEmpty() }.joinToString(" · ")
                     if (meta.isNotEmpty()) {
                         Text(meta, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -411,7 +410,7 @@ fun AnswerBankCard() {
                             modifier = Modifier.padding(start = 16.dp))
                     }
                 }
-                Column(horizontalAlignment = Alignment.End) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier.clip(RoundedCornerShape(8.dp))
                             .background(MiuixTheme.colorScheme.surfaceContainer)
@@ -420,12 +419,10 @@ fun AnswerBankCard() {
                         Text(source.ifEmpty { "手动导入" }, fontSize = 11.sp, maxLines = 1,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     }
-                    Row {
-                        AiTextAction("编辑") {
-                            editingQuestion = q; formQuestion = q; formAnswer = a
-                        }
-                        AiTextAction("删除", danger = true) { pendingDelete = q }
+                    AiTextAction("编辑") {
+                        editingQuestion = q; formQuestion = q; formAnswer = a
                     }
+                    AiTextAction("删除", danger = true) { pendingDelete = q }
                 }
             }
         }
