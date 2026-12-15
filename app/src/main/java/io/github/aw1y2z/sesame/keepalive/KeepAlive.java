@@ -55,7 +55,7 @@ public final class KeepAlive {
      * 否则判死后还要等一整个检查周期才动手（原 15 分钟 > 判死 6 分钟） */
     public static final long HEARTBEAT_INTERVAL_MILLIS = 15 * 60 * 1000L;
     /** 宿主心跳发送间隔：5 分钟 */
-    public static final long ALIVE_INTERVAL_MILLIS = 15 * 60 * 1000L;
+    public static final long ALIVE_INTERVAL_MILLIS = 5 * 60 * 1000L;
     /** 超过这么久没收到某 user 的心跳就判定该 user 支付宝已死：6 分钟 */
     public static final long WAKE_STALE_MILLIS = 6 * 60 * 1000L; // 判死提速（2026-12-15），不再等45-60分钟
     /** 同一 user 两次唤醒尝试的最短间隔：5 分钟，避免循环拉起 */
