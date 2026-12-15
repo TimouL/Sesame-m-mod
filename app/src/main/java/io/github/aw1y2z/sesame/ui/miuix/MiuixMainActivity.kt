@@ -84,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import io.github.aw1y2z.sesame.R
 import io.github.aw1y2z.sesame.data.AccountSwitchConfig
 import io.github.aw1y2z.sesame.data.AccountSwitchState
@@ -946,6 +947,7 @@ fun LogsTab(activity: MiuixMainActivity) {
     // 点即走关于页同款上传全部日志。token 每次重组现读，避免存完 token 后图标不出现。
     val logUploadTokenSet = AccountSwitchConfig.getGithubLogToken().isNotEmpty()
     var uploadingIssue by remember { mutableStateOf(false) }
+    var showLogSettings by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -977,6 +979,33 @@ fun LogsTab(activity: MiuixMainActivity) {
                     tint = MiuixTheme.colorScheme.onBackground,
                     modifier = Modifier.size(28.dp)
                 )
+            }
+        }
+        // 日志首页右上角最右侧齿轮：对话窗弹日志 2 设置项，与设置页共用同一数据
+        IconButton(onClick = { showLogSettings = true }) {
+            Icon(
+                imageVector = Icons.Filled.Settings,
+                contentDescription = "日志设置",
+                tint = MiuixTheme.colorScheme.onBackground,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+    }
+    if (showLogSettings) {
+        Dialog(onDismissRequest = { showLogSettings = false }) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .background(MiuixTheme.colorScheme.surface, RoundedCornerShape(16.dp))
+                    .padding(16.dp)
+            ) {
+                Column {
+                    Text("日志设置", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = MiuixTheme.colorScheme.onBackground)
+                    Spacer(Modifier.height(8.dp))
+                    LogSettingsControls()
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(text = "关闭", onClick = { showLogSettings = false })
+                    }
+                }
             }
         }
     }
@@ -1025,6 +1054,11 @@ fun LogsTab(activity: MiuixMainActivity) {
             AppConfig.save()
             activity.broadcastReloadConfig() // 关开关只停记录不清历史（2026-12-15 定稿）
         }
+        ArrowPreference(
+            title = "会员兑换日志",
+            summary = "兑换结果与可读异常，不跨天清除",
+            onClick = { openLog(activity, LogType.MEMBEREXCHANGE) }
+        )
         // 风控任务日志：独立文件 + 查看页，不设开关（一直记，只看不关）
         ArrowPreference(
             title = "风控任务日志",
@@ -1763,29 +1797,7 @@ fun SettingsTab(activity: MiuixMainActivity) {
             activity.toggleHideIcon()
             iconHidden = activity.isIconHidden()
         }
-        // 日志窗口显示条数（2026-12-11）：100-5000，默认 500，步进 100；松手才落盘。
-        var logViewLines by remember { mutableFloatStateOf((AppConfig.INSTANCE.logViewLines ?: 500).coerceIn(100, 5000).toFloat()) }
-        SliderPreference(
-            title = "日志窗口显示条数",
-            summary = "日志页一次最多显示多少行",
-            value = logViewLines,
-            valueRange = 100f..5000f,
-            valueText = logViewLines.roundToInt().toString(),
-            steps = 48,
-            onValueChange = {
-                logViewLines = ((it / 100f).roundToInt() * 100).coerceIn(100, 5000).toFloat()
-            },
-            onValueChangeFinished = {
-                AppConfig.INSTANCE.logViewLines = logViewLines.roundToInt()
-                AppConfig.save()
-            }
-        )
-        var logViewByRun by remember { mutableStateOf(AppConfig.INSTANCE.logViewByRun ?: false) }
-        BooleanSwitch("日志查看方式切换", logViewByRun) {
-            AppConfig.INSTANCE.logViewByRun = it
-            AppConfig.save()
-            logViewByRun = it
-        }
+        LogSettingsControls()
         var darkMode by remember { mutableStateOf(AppConfig.INSTANCE.darkMode ?: false) }
         BooleanSwitch("深色模式", darkMode) {
             AppConfig.INSTANCE.darkMode = it
@@ -1846,6 +1858,33 @@ fun SettingsTab(activity: MiuixMainActivity) {
     }
     Spacer(Modifier.height(16.dp))
 
+}
+
+/** 日志 2 设置项共用控件：设置页与日志首页齿轮对话窗共用同一 AppConfig，状态一致。 */
+@Composable
+fun LogSettingsControls() {
+    var logViewLines by remember { mutableFloatStateOf((AppConfig.INSTANCE.logViewLines ?: 500).coerceIn(100, 5000).toFloat()) }
+    SliderPreference(
+        title = "日志窗口显示条数",
+        summary = "日志页一次最多显示多少行",
+        value = logViewLines,
+        valueRange = 100f..5000f,
+        valueText = logViewLines.roundToInt().toString(),
+        steps = 48,
+        onValueChange = {
+            logViewLines = ((it / 100f).roundToInt() * 100).coerceIn(100, 5000).toFloat()
+        },
+        onValueChangeFinished = {
+            AppConfig.INSTANCE.logViewLines = logViewLines.roundToInt()
+            AppConfig.save()
+        }
+    )
+    var logViewByRun by remember { mutableStateOf(AppConfig.INSTANCE.logViewByRun ?: false) }
+    BooleanSwitch("日志查看方式切换", logViewByRun) {
+        AppConfig.INSTANCE.logViewByRun = it
+        AppConfig.save()
+        logViewByRun = it
+    }
 }
 
 @Composable
