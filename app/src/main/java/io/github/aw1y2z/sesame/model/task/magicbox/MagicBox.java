@@ -18,6 +18,7 @@ import io.github.aw1y2z.sesame.data.MagicBoxP2eStats;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
+import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.StringModelField;
@@ -76,6 +77,16 @@ public class MagicBox extends ModelTask {
     private IntegerModelField sportsMaxTaskPerRun;
     private BooleanModelField sportsAutoSwitchRecord;
     private IntegerModelField sportsMaxForwardPerRun;
+    // 体育完善（2026-12-15 抓包）：前进事件默认开；开新城/提现/帮遛涉及实物与真钱默认关
+    private BooleanModelField sportsAutoForwardEvent;
+    private BooleanModelField sportsAutoOpenCity;
+    private ChoiceModelField sportsOpenCityStrategy;
+    private StringModelField sportsOpenCityKeyword;
+    private BooleanModelField sportsAutoWithdraw;
+    private IntegerModelField sportsWithdrawMinFen;
+    private BooleanModelField sportsScratchRemind;
+    private BooleanModelField sportsAutoAssist;
+    private StringModelField sportsAssistCodes;
     // 种花大作战（2026-12-11 从 OTHER 分组搬进魔盒）：字段本体在种花大作战二级页渲染
     // plantingFlowersPlay 是新增的入口总开关（只管入口内全部是否跑），plantingFlowers 是 F 原有的
     // 自动任务开关（2026-12-11 勘误补回：入口开关不许顶替原开关，原开关原样留在二级页）
@@ -192,12 +203,21 @@ public class MagicBox extends ModelTask {
         // 二级页内只留 6 个配置项，显示不再与 sportsPlay 挂钩（不 dependsOn），全部常显；
         // 每个配置项带小字简要说明（description）
         modelFields.addField(sportsPlay = new BooleanModelField("sportsPlay", "体育游乐记", false).setDescription("体育游乐记入口总开关：关掉后前进、做任务、换城市都不跑"));
-        modelFields.addField(sportsAutoSupplyPoints = new BooleanModelField("sportsAutoSupplyPoints", "体育游乐记 | 跑前先领体力", true).setDescription("前进前先从任务中心领体力，体力不够没法前进"));
+        modelFields.addField(sportsAutoSupplyPoints = new BooleanModelField("sportsAutoSupplyPoints", "体育游乐记 | 跑前先领体力", true).setDescription("前进前先领每日签到、首页任务和任务中心体力，体力不够没法前进"));
         modelFields.addField(sportsAutoClaimTaskReward = new BooleanModelField("sportsAutoClaimTaskReward", "体育游乐记 | 自动领取任务奖励", true).setDescription("做完的任务自动领体力，不用手动点"));
         modelFields.addField(sportsAutoDoTasks = new BooleanModelField("sportsAutoDoTasks", "体育游乐记 | 自动完成浏览商品/点击类任务", true).setDescription("只认浏览页和点击类任务，下单、多日类不碰"));
         modelFields.addField(sportsMaxTaskPerRun = new IntegerModelField("sportsMaxTaskPerRun", "体育游乐记 | 单轮最多完成任务数", 20, 1, 40).setDescription("一轮最多做 20 个任务"));
         modelFields.addField(sportsAutoSwitchRecord = new BooleanModelField("sportsAutoSwitchRecord", "体育游乐记 | 体力富余时自动换城市", true).setDescription("当前城市走完且体力有余时，换下一个城市继续"));
         modelFields.addField(sportsMaxForwardPerRun = new IntegerModelField("sportsMaxForwardPerRun", "体育游乐记 | 单轮前进次数上限", 200, 1, 2000).setDescription("一轮最多前进 200 次，每次耗 2000 体力"));
+        modelFields.addField(sportsAutoForwardEvent = new BooleanModelField("sportsAutoForwardEvent", "体育游乐记 | 自动处理前进事件", true).setDescription("前进触发的体力任务和答题自动处理，答题走 AI 答题库"));
+        modelFields.addField(sportsAutoOpenCity = new BooleanModelField("sportsAutoOpenCity", "体育游乐记 | 自动开启新城市", false).setDescription("已开城市全走完后按下面策略选目标奖励开新城；目标是实物，默认关"));
+        modelFields.addField(sportsOpenCityStrategy = new ChoiceModelField("sportsOpenCityStrategy", "体育游乐记 | 新城市目标选择", 0, new String[]{"现金奖励优先", "按城市/奖励关键词", "按列表顺序"}).setDescription("开新城时怎么选目标奖励"));
+        modelFields.addField(sportsOpenCityKeyword = new StringModelField("sportsOpenCityKeyword", "体育游乐记 | 开城关键词", "").setDescription("策略选关键词时填城市名或奖励名，如杭州或冰箱贴"));
+        modelFields.addField(sportsAutoWithdraw = new BooleanModelField("sportsAutoWithdraw", "体育游乐记 | 自动提现奖励余额", false).setDescription("奖励余额攒够或城市走完后提现到支付宝余额；每天只能提1笔，默认关"));
+        modelFields.addField(sportsWithdrawMinFen = new IntegerModelField("sportsWithdrawMinFen", "体育游乐记 | 最低提现金额(分)", 100, 1, 100000).setDescription("余额达到这个数才提现，避免浪费每天1笔名额"));
+        modelFields.addField(sportsScratchRemind = new BooleanModelField("sportsScratchRemind", "体育游乐记 | 刮刮乐状态提醒", true).setDescription("日志报刮刮乐资格数和离周四开奖多久；自动刮等抓到刮奖接口再加"));
+        modelFields.addField(sportsAutoAssist = new BooleanModelField("sportsAutoAssist", "体育游乐记 | 自动帮遛好友", false).setDescription("按下面填的好友邀请码帮遛，预览有体力才确认；默认关"));
+        modelFields.addField(sportsAssistCodes = new StringModelField("sportsAssistCodes", "体育游乐记 | 好友邀请码", "").setDescription("一行一个好友邀请码，不要外传；主号分身互帮两边各填对方的"));
         // 种花大作战（2026-12-11 从 OTHER 分组搬进魔盒）：总开关 plantingFlowersPlay 已搬到魔盒一级页的入口行上，
         // 二级页内留 7 个配置项（F 原有的自动任务开关 plantingFlowers 原样补回，排第一），显示不再与 plantingFlowersPlay
         // 挂钩（不 dependsOn），全部常显；每个配置项带小字简要说明（description）；入口开关与自动任务开关默认都关
@@ -341,7 +361,12 @@ public class MagicBox extends ModelTask {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("体育游乐记");
                 new SesameSports(sportsAutoSupplyPoints.getValue(), sportsAutoClaimTaskReward.getValue(),
                         sportsAutoDoTasks.getValue(), sportsMaxTaskPerRun.getValue(),
-                        sportsAutoSwitchRecord.getValue(), sportsMaxForwardPerRun.getValue()).run();
+                        sportsAutoSwitchRecord.getValue(), sportsMaxForwardPerRun.getValue(),
+                        sportsAutoForwardEvent.getValue(), sportsAutoOpenCity.getValue(),
+                        sportsOpenCityStrategy.getValue(), sportsOpenCityKeyword.getValue(),
+                        sportsAutoWithdraw.getValue(), sportsWithdrawMinFen.getValue(),
+                        sportsScratchRemind.getValue(), sportsAutoAssist.getValue(),
+                        sportsAssistCodes.getValue()).run();
             }
             if (ExecContext.switchOn(plantingFlowersPlay.getValue(), "plantingFlowersPlay")) {
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("种花大作战");

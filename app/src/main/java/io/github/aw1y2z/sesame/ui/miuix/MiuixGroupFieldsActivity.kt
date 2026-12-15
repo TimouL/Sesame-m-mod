@@ -407,7 +407,7 @@ internal val MAGICBOX_SUBPAGES = listOf(
     ),
     MagicBoxSubpage(
         "sports", "体育游乐记", "前进 · 做任务领体力 · 换城市",
-        setOf("sportsAutoSupplyPoints", "sportsAutoClaimTaskReward", "sportsAutoDoTasks", "sportsMaxTaskPerRun", "sportsAutoSwitchRecord", "sportsMaxForwardPerRun"),
+        setOf("sportsAutoSupplyPoints", "sportsAutoClaimTaskReward", "sportsAutoDoTasks", "sportsMaxTaskPerRun", "sportsAutoSwitchRecord", "sportsMaxForwardPerRun", "sportsAutoForwardEvent", "sportsAutoOpenCity", "sportsOpenCityStrategy", "sportsOpenCityKeyword", "sportsAutoWithdraw", "sportsWithdrawMinFen", "sportsScratchRemind", "sportsAutoAssist", "sportsAssistCodes"),
         setOf("sportsPlay"),
         switchCode = "sportsPlay"
     ),
