@@ -1300,14 +1300,14 @@ private fun ExecSheetDialog(group: ModelGroup, unitKeys: Set<String>? = null, on
 
     fun sendBroadcast(force: Boolean) {
         if (!hasSelection) return
-        // 插件未激活/总开关关闭时点了也不会跑，先提示不发请求（强制执行同样受总开关约束）
+        // 只插件未激活时提示不发请求；强制执行忽略总开关（2026-12-15 定稿），普通执行仍受总开关约束
         if (ViewAppInfo.getRunType() != RunType.MODEL) {
             ToastUtil.show(context, "插件未激活，先在 LSPosed 启用并打开支付宝")
             return
         }
         val masterOn = (Model.getGroupModelConfig(ModelGroup.BASE)["BaseModel"]
             ?.getModelField("enable") as? BooleanModelField)?.value
-        if (masterOn != true) {
+        if (!force && masterOn != true) {
             ToastUtil.show(context, "总开关已关闭，先打开启用模块")
             return
         }

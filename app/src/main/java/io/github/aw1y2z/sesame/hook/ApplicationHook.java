@@ -2063,13 +2063,18 @@ public class ApplicationHook extends XposedModule {
         new Thread(() -> {
             try {
                 ConfigV2.load(UserIdMap.getCurrentUid());
-                // 总开关（启用模块）关闭时手动/强制执行都不跑；其余开关强制执行可忽略。
-                // 例外：权益列表刷新图标只拉库不兑换，用户点了就拉，不受总开关挡。
-                if (!manualBenefitRefresh
+                // 强制执行忽略总开关（启用模块）及其他开关（2026-12-15 定稿），只插件未激活时不跑；
+                // 普通手动执行仍受总开关约束。权益列表刷新只拉库不兑换，同样不受总开关挡。
+                boolean force = io.github.aw1y2z.sesame.data.task.ExecContext.isForce();
+                if (!manualBenefitRefresh && !force
                         && !Boolean.TRUE.equals(Model.getModel(BaseModel.class).getEnableField().getValue())) {
                     Log.record("总开关已关闭（启用模块），不执行");
                     Toast.show("总开关已关闭，先打开启用模块");
                     return;
+                }
+                if (force) {
+                    // 总开关关时 runInit 未装 RPC 桥，强制执行前补装（同手动拉库），否则第一条 RPC 就 NPE
+                    ensureRpcBridgeForManualRefresh();
                 }
                 if (StringUtil.isEmpty(groupCode)) {
                     initHandler(false);
@@ -2083,7 +2088,7 @@ public class ApplicationHook extends XposedModule {
                         ModelTask.stopAllTask();
                     }
                     // 先打"开始"再启动：森林 isSync=true 会同步阻塞到跑完，放在后面会晚很久才出现
-                    Log.record("开始执行分组【" + ModelGroup.getName(groupCode) + "】任务");
+                    Log.record((force ? "强制" : "") + "开始执行分组【" + ModelGroup.getName(groupCode) + "】任务");
                     int count = ModelTask.startGroupTask(groupCode);
                     if (count == 0) {
                         Log.record("分组【" + ModelGroup.getName(groupCode) + "】无可执行任务");

@@ -260,7 +260,7 @@ public abstract class ModelTask extends Model {
             stopTask();
         }
         try {
-            // 强制执行忽略模块开关与 check（如收能量时段）；总开关由宿主 executeGroup 拦截
+            // 强制执行忽略模块开关与 check（如收能量时段）；总开关同样忽略，只插件未激活不跑
             if (!allowManualBypass() && !ExecContext.isForce() && (!isEnable() || !check())) {
                 return false;
             }
