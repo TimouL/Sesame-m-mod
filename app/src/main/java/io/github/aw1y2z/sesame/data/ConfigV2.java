@@ -193,34 +193,78 @@ public class ConfigV2 {
         return !valueBaseline.isEmpty() && !collectChangedFields().isEmpty();
     }
 
+    /** load 时磁盘原文快照：三小时旧字段已删注册，迁移只能从原文读旧值 */
+    @JsonIgnore
+    private static String rawConfigForMigration;
+
     /**
-     * 三小时旧 AI 配置迁移一次：AI答未配 Key 且三小时有 Key 时搬 url/model/key，
-     * 清空旧三项防迁回；基线捕获后改动进差集并立即落盘。日志不打 Key 值。
+     * 三小时旧 AI 配置迁移+清理（2026-12-15）：旧三字段已从界面/注册删除，
+     * 从磁盘原文读旧值，AI答对应项为空时逐项搬入（不覆盖已配的），
+     * 无论迁没迁都把旧键从磁盘清掉，防 Key 明文残留在废弃键里。日志不打 Key 值。
      */
     private static void migrateThreeHoursAiConfig(String userId) {
         try {
-            ModelFields ai = INSTANCE.getModelFields("AnswerAI");
-            ModelFields magic = INSTANCE.getModelFields("MagicBox");
-            if (ai == null || magic == null) return;
+            String raw = rawConfigForMigration;
+            rawConfigForMigration = null;
+            if (raw == null || !raw.contains("threeHoursAi")) return;
+            com.fasterxml.jackson.databind.ObjectMapper mapper = JsonUtil.copyMapper();
+            com.fasterxml.jackson.databind.JsonNode root = mapper.readTree(raw);
+            com.fasterxml.jackson.databind.JsonNode magic = root.path("modelFieldsMap").path("MagicBox");
             java.util.function.Function<String, String> get = code -> {
-                ModelField<?> f = magic.get(code);
-                Object v = f == null ? null : f.getValue();
-                return v == null ? "" : v.toString().trim();
+                com.fasterxml.jackson.databind.JsonNode v = magic.path(code).path("value");
+                return v.isMissingNode() || v.isNull() ? "" : v.asText("").trim();
             };
-            ModelField<?> keyField = ai.get("customAIKey");
-            String currentKey = keyField == null || keyField.getValue() == null ? "" : keyField.getValue().toString().trim();
-            String oldKey = get.apply("threeHoursAiApiKey");
-            if (!currentKey.isEmpty() || oldKey.isEmpty()) return;
-            String url = get.apply("threeHoursAiBaseUrl");
-            String model = get.apply("threeHoursAiModel");
-            if (ai.get("customAIUrl") != null) ai.get("customAIUrl").setObjectValue(url.isEmpty() ? "https://openrouter.ai/api/v1" : url);
-            if (ai.get("customAIModel") != null) ai.get("customAIModel").setObjectValue(model.isEmpty() ? "openrouter/free" : model);
-            keyField.setObjectValue(oldKey);
-            for (String code : new String[]{"threeHoursAiBaseUrl", "threeHoursAiModel", "threeHoursAiApiKey"}) {
-                if (magic.get(code) != null) magic.get(code).setObjectValue("");
+            ModelFields ai = INSTANCE.getModelFields("AnswerAI");
+            boolean changed = false;
+            if (ai != null) {
+                String[][] pairs = {
+                        {"customAIUrl", get.apply("threeHoursAiBaseUrl")},
+                        {"customAIModel", get.apply("threeHoursAiModel")},
+                        {"customAIKey", get.apply("threeHoursAiApiKey")}};
+                for (String[] pair : pairs) {
+                    ModelField<?> f = ai.get(pair[0]);
+                    String current = f == null || f.getValue() == null ? "" : f.getValue().toString().trim();
+                    if (f != null && current.isEmpty() && !pair[1].isEmpty()) {
+                        f.setObjectValue(pair[1]);
+                        changed = true;
+                    }
+                }
             }
-            Log.record("三小时AI旧配置已迁移到AI答统一配置（只迁一次）");
-            save(userId, true);
+            if (changed) {
+                Log.record("三小时AI旧配置已迁移到AI答统一配置（旧字段已清理）");
+                save(userId, true);
+            }
+            clearThreeHoursOldKeys(userId);
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
+    /** 把三小时旧三键从磁盘配置里删掉（只删这三键，其余原文结构保留） */
+    private static void clearThreeHoursOldKeys(String userId) {
+        try {
+            File f = StringUtil.isEmpty(userId) ? FileUtil.getDefaultConfigV2File()
+                    : FileUtil.getConfigV2File(userId);
+            if (!f.exists()) return;
+            String disk = FileUtil.readFromFile(f);
+            if (disk == null || !disk.contains("threeHoursAi")) return;
+            com.fasterxml.jackson.databind.ObjectMapper mapper = JsonUtil.copyMapper();
+            com.fasterxml.jackson.databind.JsonNode root = mapper.readTree(disk);
+            com.fasterxml.jackson.databind.JsonNode magic = root.path("modelFieldsMap").path("MagicBox");
+            if (magic instanceof com.fasterxml.jackson.databind.node.ObjectNode) {
+                com.fasterxml.jackson.databind.node.ObjectNode node =
+                        (com.fasterxml.jackson.databind.node.ObjectNode) magic;
+                node.remove("threeHoursAiBaseUrl");
+                node.remove("threeHoursAiModel");
+                node.remove("threeHoursAiApiKey");
+                String cleaned = mapper.writerWithDefaultPrettyPrinter().writeValueAsString(root);
+                FileUtil.backupConfigV2BeforeWrite(userId);
+                if (FileUtil.write2File(cleaned, f)) {
+                    lastSyncedText = cleaned;
+                    captureBaseline();
+                    Log.record("三小时AI旧字段已从配置清理");
+                }
+            }
         } catch (Throwable t) {
             Log.printStackTrace(TAG, t);
         }
@@ -279,6 +323,7 @@ public class ConfigV2 {
             Log.record("加载配置: " + userName);
             if (configV2File.exists()) {
                 String json = FileUtil.readFromFile(configV2File);
+                rawConfigForMigration = json;
                 JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(json);
                 String formatted = INSTANCE.toSaveStr();
                 if (formatted != null && !formatted.equals(json)) {
@@ -301,6 +346,7 @@ public class ConfigV2 {
                 File defaultConfigV2File = FileUtil.getDefaultConfigV2File();
                 if (defaultConfigV2File.exists()) {
                     String json = FileUtil.readFromFile(defaultConfigV2File);
+                    rawConfigForMigration = json;
                     JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(json);
                     Log.i(TAG, "复制新配置: " + userName);
                     FileUtil.write2File(json, configV2File);

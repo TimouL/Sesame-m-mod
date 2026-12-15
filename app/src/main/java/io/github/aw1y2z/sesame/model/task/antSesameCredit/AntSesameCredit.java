@@ -1748,7 +1748,11 @@ public class AntSesameCredit extends ModelTask {
                     if (bizDate <= 0 || questionId.isEmpty() || answerId.isEmpty()) {
                         continue;
                     }
-                    
+
+                    // 答法不变（服务端 rightAnswer），只把题干/选项/正确答案落本地题库记来源
+                    io.github.aw1y2z.sesame.model.normal.answerAI.AnswerAI.recordKnown(
+                            questionContent, quizOptions(qVo), answerContent, "芝麻分每日问答");
+
                     // 提交答案
                     JSONObject pushJo = new JSONObject(AntSesameCreditRpcCall.pushDailyQuizAnswer(behaviorId, bizDate, answerId, questionId, "RIGHT"));
                     if (MessageUtil.checkResultCode(TAG, pushJo)) {

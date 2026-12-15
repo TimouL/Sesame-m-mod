@@ -115,11 +115,8 @@ public class MagicBox extends ModelTask {
     private BooleanModelField yebFishPlay;
     // 贴纸世界（2026-12-11 移植自 XR Sticker.js）：只有入口总开关，无内开关
     private BooleanModelField stickerWorldPlay;
-    // 3小时公益（2026-12-11 移植自 XR 3小时公益.js）：入口总开关 + 通用 AI 配置
+    // 3小时公益（2026-12-11 移植自 XR 3小时公益.js）：入口总开关 + TTS；AI 走 AI答统一配置
     private BooleanModelField threeHoursPlay;
-    private StringModelField threeHoursAiBaseUrl;
-    private StringModelField threeHoursAiModel;
-    private StringModelField threeHoursAiApiKey;
     private StringModelField threeHoursTtsUrl;
     // 网商银行（2026-12-12 移植自 XR LoanPromoWeb.js）：入口总开关 + 任务/过期福利金抽奖两个内开关
     private BooleanModelField wsyhPlay;
@@ -246,9 +243,6 @@ public class MagicBox extends ModelTask {
         modelFields.addField(yebFishPlay = new BooleanModelField("yebFishPlay", "余额宝养鱼", false).setDescription("签到、喂鱼任务、领金泡泡、喂鱼、金泡泡兑换奖品"));
         modelFields.addField(stickerWorldPlay = new BooleanModelField("stickerWorldPlay", "贴纸世界", false).setDescription("贴纸世界入口总开关：领贴纸、积木合成与章节奖励、贴纸升级、每日产币"));
         modelFields.addField(threeHoursPlay = new BooleanModelField("threeHoursPlay", "3小时公益", false).setDescription("3小时公益入口总开关：投票、捐步、益起读、写回复、派对爱能、捐赠健康能量"));
-        modelFields.addField(threeHoursAiBaseUrl = new StringModelField("threeHoursAiBaseUrl", "AI接口地址", "https://openrouter.ai/api/v1").setDescription("OpenAI 兼容接口地址，自动补 /chat/completions；硅基流动填 https://api.siliconflow.cn/v1"));
-        modelFields.addField(threeHoursAiModel = new StringModelField("threeHoursAiModel", "AI模型", "openrouter/free").setDescription("模型名，如 openrouter/free、Qwen/Qwen2.5-7B-Instruct"));
-        modelFields.addField(threeHoursAiApiKey = new StringModelField("threeHoursAiApiKey", "AI API Key", "").setDescription("免费供应商的 API Key；不填则投票评论与写回复跳过，其余照跑"));
         modelFields.addField(threeHoursTtsUrl = new StringModelField("threeHoursTtsUrl", "TTS接口地址", "https://fanyi.baidu.com/gettts?lan=zh&text={text}&spd=3&source=web").setDescription("益起读语音合成地址，{text} 为文本占位；默认百度翻译免费朗读"));
         modelFields.addField(wsyhPlay = new BooleanModelField("wsyhPlay", "网商银行", false).setDescription("网商银行入口总开关：关掉后福利日/福利金任务、数币签到任务、抽奖都不跑"));
         modelFields.addField(wsyhTaskPlay = new BooleanModelField("wsyhTaskPlay", "网商银行任务", false).setDescription("福利日/福利金任务、数币签到、数币任务领福利金"));
