@@ -1104,11 +1104,21 @@ fun LogsTab(activity: MiuixMainActivity) {
     SmallTitle(text = "系统记录")
     CardColumn {
         var debug by remember { mutableStateOf(AppConfig.INSTANCE.enableDebugLog ?: false) }
+        // 抓包生效小字读两进程心跳如实显示（2026-12-15 定稿），3 秒刷新一次
+        var captureSummary by remember {
+            mutableStateOf(io.github.aw1y2z.sesame.util.CaptureHeartbeat.summary(debug))
+        }
+        LaunchedEffect(debug) {
+            while (true) {
+                captureSummary = io.github.aw1y2z.sesame.util.CaptureHeartbeat.summary(debug)
+                delay(3000)
+            }
+        }
         LogSwitchRow(
             "抓包记录", debug,
             onClick = { openLog(activity, LogType.DEBUG) },
             // 同时是 /debugHandler 的门禁：开了等于允许 PC 端打任意 RPC
-            summary = "启用后立即生效 · 同时允许 PC 调试"
+            summary = captureSummary
         ) {
             debug = it
             AppConfig.INSTANCE.enableDebugLog = it

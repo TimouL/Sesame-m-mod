@@ -68,6 +68,7 @@ import io.github.aw1y2z.sesame.data.AppConfig;
 import io.github.aw1y2z.sesame.rpc.bridge.RpcBridge;
 import io.github.aw1y2z.sesame.rpc.bridge.RpcVersion;
 import io.github.aw1y2z.sesame.rpc.intervallimit.RpcIntervalLimit;
+import io.github.aw1y2z.sesame.util.CaptureHeartbeat;
 import io.github.aw1y2z.sesame.util.ClassUtil;
 import io.github.aw1y2z.sesame.util.FileUtil;
 import io.github.aw1y2z.sesame.util.FeatureFlagStore;
@@ -420,6 +421,9 @@ public class ApplicationHook extends XposedModule {
                         // 在主进程也装一份（H5 页在哪个进程渲染未知）；诊断完成后整体移除。
                         H5CaptureHook.install(classLoader, processName);
                         NativeCaptureHook.install(classLoader, processName);
+                        // 抓包生效心跳（主进程）：界面小字据此如实显示是否已生效
+                        captureHooksInstalled = true;
+                        startCaptureHeartbeat();
                         // 同步调用：异步写法会被当成不阻塞，实际这里会等初始化完成
                         // 启动时不再调 getAuthCode：返回值被丢弃，且在当前版本必然失败（facade 为 null）
                         installFeatureHooks();
@@ -1115,6 +1119,31 @@ public class ApplicationHook extends XposedModule {
     // 启动时开关是什么状态，探针就按什么状态跑；中途改开关要等 :lite 进程重起才生效。
     // ------------------------------------------------------------------
 
+    /** 主进程抓包钩子（小程序/H5/原生）是否已安装，心跳 installed 据此如实上报 */
+    private static volatile boolean captureHooksInstalled = false;
+    private static volatile boolean captureHeartbeatStarted = false;
+
+    /** 主进程抓包心跳：15 秒一写，界面据新鲜度+开关同步状态显示已/未生效 */
+    private static void startCaptureHeartbeat() {
+        if (captureHeartbeatStarted) {
+            return;
+        }
+        captureHeartbeatStarted = true;
+        Thread t = new Thread(() -> {
+            while (true) {
+                try {
+                    CaptureHeartbeat.write(CaptureHeartbeat.ROLE_MAIN,
+                            Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog()),
+                            captureHooksInstalled, processName);
+                    Thread.sleep(15000);
+                } catch (Throwable ignored) {
+                }
+            }
+        }, "Sesame-CaptureHeartbeat");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private static volatile boolean liteMiniProbeInstalled = false;
 
     private static void installLiteMiniProbe(XC_LoadPackage.LoadPackageParam lpparam) {
@@ -1137,10 +1166,18 @@ public class ApplicationHook extends XposedModule {
                         H5CaptureHook.install(cl, proc);
                         NativeCaptureHook.install(cl, proc);
                         Log.debug("【:lite 探针】小程序抓包已安装，抓包开关=" + AppConfig.INSTANCE.getEnableDebugLog() + " 进程=" + proc);
+                        // 抓包生效心跳（小程序进程）：界面小字据此如实显示是否已生效
+                        CaptureHeartbeat.write(CaptureHeartbeat.ROLE_LITE,
+                                Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog()), true, proc);
                         // 小程序进程热开启：轮询开关文件，开启后不用重启小程序进程（2026-12-15）
                         new Thread(() -> {
                             while (true) {
-                                try { Thread.sleep(15000); AppConfig.load(); } catch (Throwable ignored) { }
+                                try {
+                                    Thread.sleep(15000);
+                                    AppConfig.load();
+                                    CaptureHeartbeat.write(CaptureHeartbeat.ROLE_LITE,
+                                            Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog()), true, proc);
+                                } catch (Throwable ignored) { }
                             }
                         }, "Sesame-CapturePoll").start();
                     } catch (Throwable t) {
@@ -2048,6 +2085,13 @@ public class ApplicationHook extends XposedModule {
                     syncLegacyHttpToken(mirrorToken);
                 }
             }
+            if (AppConfig.INSTANCE.getEnableDebugLog()) {
+                captureHooksInstalled = true;
+            }
+            // 开关变化立刻写心跳，界面小字不用等下一周期才更新生效状态
+            CaptureHeartbeat.write(CaptureHeartbeat.ROLE_MAIN,
+                    Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog()),
+                    captureHooksInstalled, processName);
             // 常驻钩子不卸载：关开关只不记，再开立即生效
             // 令牌副本跟随抓包开关：关掉调试就立刻删副本，不留到进程重启
             if (!Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog())) {
