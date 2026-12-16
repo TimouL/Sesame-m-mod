@@ -1083,6 +1083,15 @@ public class SesameSports {
                     + (correct ? "答对，体力+" + gain : "未答对"));
             return correct ? gain : 0;
         }
+        if ("CARD_COLLECT".equals(type)) {
+            JSONObject award = event.optJSONObject("eventAwardInfo");
+            String card = award == null ? "" : award.optString("cardName");
+            int got = award == null ? 0 : award.optInt("collectedCardNum");
+            int total = award == null ? 0 : award.optInt("totalCardNum");
+            boolean isNew = award != null && award.optBoolean("newCard");
+            Log.magicBox("体育游乐记✅ 集卡「" + card + "」" + got + "/" + total + (isNew ? "，新卡" : ""));
+            return 0;
+        }
         Log.magicBox("体育游乐记: 前进事件类型=" + type + "，暂不处理");
         return 0;
     }
