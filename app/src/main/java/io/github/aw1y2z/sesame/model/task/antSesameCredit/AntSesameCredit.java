@@ -1782,7 +1782,7 @@ public class AntSesameCredit extends ModelTask {
                     // 提交答案
                     JSONObject pushJo = new JSONObject(AntSesameCreditRpcCall.pushDailyQuizAnswer(behaviorId, bizDate, answerId, questionId, "RIGHT"));
                     if (MessageUtil.checkResultCode(TAG, pushJo)) {
-                        Log.other("攒芝麻分🎖️[每日答题成功] " + StringUtil.truncate(questionContent, 200)
+                        Log.taskResult("芝麻分每日答题", true, "已提交"); Log.other("攒芝麻分🎖️[每日答题成功] " + StringUtil.truncate(questionContent, 200)
                                 + " | 答案=" + StringUtil.truncate(answerContent, 200) + "(" + answerId + ")"
                                 + (subTitle.isEmpty() ? "" : " | " + subTitle));
                     }
@@ -1834,7 +1834,7 @@ public class AntSesameCredit extends ModelTask {
                     jo = new JSONObject(AntSesameCreditRpcCall.pushDailyQuizAnswer(behaviorId, bizDate, answerId, questionId, "RIGHT"));
 
                     if (MessageUtil.checkResultCode(TAG, jo)) {
-                        Log.other("攒芝麻分🎖️[视频问答成功] " + StringUtil.truncate(questionContent, 200)
+                        Log.taskResult("芝麻分视频问答", true, "已提交"); Log.other("攒芝麻分🎖️[视频问答成功] " + StringUtil.truncate(questionContent, 200)
                                 + " | 答案=" + StringUtil.truncate(answerContent, 200) + "(" + answerId + ")"
                                 + (subTitle.isEmpty() ? "" : " | " + subTitle));
                     }
