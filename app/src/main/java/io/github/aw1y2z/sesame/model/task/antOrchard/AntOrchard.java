@@ -522,7 +522,7 @@ public class AntOrchard extends ModelTask {
             // 0.1905 P0-5：XR na [11]——runAssist 在 oa（checkOrchardOpen）之前跑，
             // 与农场是否开通无关。
             if (assistFriend.getValue()) {
-                orchardAssistFriend();
+                Log.configItem("农场助力好友", "assistFriend", this::orchardAssistFriend);
             }
             if (!checkOrchardOpen()) {
                 return;
@@ -545,7 +545,7 @@ public class AntOrchard extends ModelTask {
 
             // 执行农场任务
             if (orchardListTask.getValue()) {
-                orchardListTask();
+                Log.configItem("农场任务", "orchardListTask", this::orchardListTask);
             }
 
             // 0.1953：金蛋（Da）与乐园（Ea）——XR ra [14] 顺序：za → Da → Ea。
@@ -578,13 +578,13 @@ public class AntOrchard extends ModelTask {
                 if (harvestFailedThisRound) {
                     Log.farm("农场收获⏭️本轮停轮#收获失败，不施肥");
                 } else {
-                    orchardSpreadManure();
+                    Log.configItem("农场施肥", "orchardSpreadManure", this::orchardSpreadManure);
                 }
             }
 
             // 农场抽抽乐
             if (orchardChouChouLe.getValue()) {
-                orchardChouChouLe();
+                Log.configItem("农场抽抽乐", "orchardChouChouLe", this::orchardChouChouLe);
             }
 
             // 助农刮刮乐（独立开关，0.1971 Sesame-F 最小集）：与抽抽乐开关解耦，
@@ -592,7 +592,7 @@ public class AntOrchard extends ModelTask {
             // 与抽抽乐同时开时 GOODS_DRAW 会跑两遍，但领奖（claimable 翻 false）与抽奖
             //（drawSync 取 blance，抽完为 0）都是幂等的，第二遍自然空转。
             if (supportAgriDraw.getValue()) {
-                orchardSupportAgriDraw();
+                Log.configItem("助农刮刮乐", "supportAgriDraw", this::orchardSupportAgriDraw);
             }
 
             // 完成游戏时长任务: 极速模拟游玩悬浮球游戏领肥料

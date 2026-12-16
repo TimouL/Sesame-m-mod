@@ -116,24 +116,24 @@ public class AntDodo extends ModelTask {
                 Status.flagToday("BlackList::initAntDodo");
             }
 
-            collect();
+            Log.configItem("神奇物种收集", "collect", this::collect);
             if (dodoTaskList.getValue()) {
-                taskList();
+                Log.configItem("神奇物种任务", "dodoTaskList", this::taskList);
             }
             if (useProp.getValue()) {
-                propList();
+                Log.configItem("神奇物种道具", "useProp", this::propList);
             }
             if (collectToFriendType.getValue() != CollectToFriendType.NONE) {
-                collectToFriend();
+                Log.configItem("帮好友收集", "collectToFriendType", this::collectToFriend);
             }
             if (bookMedal.getValue()) {
-                generateBookMedal();
+                Log.configItem("图鉴勋章", "bookMedal", this::generateBookMedal);
             }
             if (giftToFriend.getValue()) {
-                giftToFriend();
+                Log.configItem("赠送好友", "giftToFriend", this::giftToFriend);
             }
             if (scratchCard.getValue()) {
-                scratchAnimalCard();
+                Log.configItem("刮刮卡", "scratchCard", this::scratchAnimalCard);
             }
         } catch (Throwable t) {
             Log.err(TAG, "AntoDodo.start.run err:", t);

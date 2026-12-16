@@ -70,7 +70,7 @@ public class AncientTree extends ModelTask {
     @Override
     public void run() {
         try {
-            Log.record("开始检测古树保护"); ancientTree(ancientTreeCityCodeList.getValue());
+            Log.configItem("古树保护", "ancientTree", () -> ancientTree(ancientTreeCityCodeList.getValue()));
         } catch (Throwable t) {
             Log.i(TAG, "start.run err:"); Log.printStackTrace(TAG, t);
         }

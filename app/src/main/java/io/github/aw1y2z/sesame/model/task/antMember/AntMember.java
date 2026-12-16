@@ -208,12 +208,12 @@ public class AntMember extends BaseAntMember {
             }
             
             if (memberSign.getValue()) {
-                memberSign();
+                Log.configItem("会员签到", "memberSign", this::memberSign);
             }
 
             if (stockMarketGuessStrategy.getValue() >= 1 && stockMarketGuessStrategy.getValue() <= 3
                     && !Status.hasFlagToday("MemberTask::stockMarketGuess")) {
-                stockMarketGuess(stockMarketGuessStrategy.getValue());
+                Log.configItem("股市竞猜", "stockMarketGuessStrategy", () -> stockMarketGuess(stockMarketGuessStrategy.getValue()));
             }
             
             if (AntMemberTask.getValue()) {
@@ -253,7 +253,7 @@ public class AntMember extends BaseAntMember {
             AntMemberExchange.scheduleWishPoolSecKill();
             // 我的快递福利加已搬进魔盒「我的快递」入口（2026-12-11），不在会员组跑了
             if (enableGoldTicketTask.getValue()) {
-                goldTicket();
+                Log.configItem("黄金票", "enableGoldTicketTask", this::goldTicket);
             }
             if (enableGameCenter.getValue()) {
                 //检查并执行签到

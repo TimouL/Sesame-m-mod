@@ -154,29 +154,29 @@ public class AntStall extends ModelTask {
             }
             
             if (throwManureType.getValue() != ThrowManureType.NONE) {
-                throwManure();
+                Log.configItem("新村投肥", "throwManureType", this::throwManure);
             }
             if (!manualCollectManure.getValue()) {
-                collectManure();
+                Log.configItem("新村收肥", "manualCollectManure", this::collectManure);
             }
             
             if (closeShop.getValue()) {
-                closeShop();
+                Log.configItem("新村关店", "closeShop", this::closeShop);
             }
             if (openShopType.getValue() != OpenShopType.NONE) {
-                openShop();
+                Log.configItem("新村开店", "openShopType", this::openShop);
             }
             
             if (taskList.getValue()) {
-                taskList();
+                Log.configItem("新村任务", "taskList", this::taskList);
                 
             }
             if (assistFriend.getValue()) {
-                assistFriend();
+                Log.configItem("新村助力好友", "assistFriend", this::assistFriend);
             }
             
             if (pasteTicketType.getValue() != PasteTicketType.NONE) {
-                pasteTicket();
+                Log.configItem("新村贴票", "pasteTicketType", this::pasteTicket);
             }
         }
         catch (Throwable t) {

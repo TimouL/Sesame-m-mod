@@ -128,12 +128,12 @@ public class GreenFinance extends ModelTask {
 
         if(TimeUtil.isNowAfterOrCompareTimeStr("0836")) {
             //执行打卡
-            behaviorTick();
+            Log.configItem("绿色打卡", "behaviorTick", this::behaviorTick);
             //收好友金币
-            batchStealFriend();
+            Log.configItem("收好友金币", "batchStealFriend", this::batchStealFriend);
         }
         //捐助
-        donation();
+        Log.configItem("绿色捐助", "greenFinanceDonation", this::donation);
         //评级奖品（CP14664674 已结束，暂时注释）
         //绿色经营
         GreenFinanceRpcCall.doTask("AP13159535", TAG, "绿色经营📊");

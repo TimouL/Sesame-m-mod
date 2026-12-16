@@ -231,7 +231,7 @@ public class AntSports extends ModelTask {
             }
 
             if (walk.getValue()) {
-                walk(syncStepCount.getValue());
+                Log.configItem("运动走路", "walk", () -> walk(syncStepCount.getValue()));
             }
 
             //初始任务列表
@@ -251,7 +251,7 @@ public class AntSports extends ModelTask {
            // }
 
             if (minExchangeCount.getValue() > 0) {
-                queryWalkStep();
+                Log.configItem("运动兑换", "minExchangeCount", this::queryWalkStep);
             }
 
             if (tiyubiz.getValue()) {
@@ -263,11 +263,11 @@ public class AntSports extends ModelTask {
             }
 
             if (club.getValue()) {
-                queryClubHome();
+                Log.configItem("运动俱乐部", "club", this::queryClubHome);
             }
 
             if (sportsTasks.getValue()) {
-                sportsTasks();
+                Log.configItem("运动任务", "sportsTasks", this::sportsTasks);
             }
 
             if (receiveCoinAsset.getValue()) {
@@ -278,7 +278,7 @@ public class AntSports extends ModelTask {
             //执行悦动健康岛
             //if (neverLand.getValue() && checkAuth()) {
             if (neverLand.getValue()) {
-                neverlandrun();
+                Log.configItem("悦动健康岛", "neverLand", this::neverlandrun);
             }
 
         } catch (Throwable t) {

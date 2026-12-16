@@ -135,24 +135,24 @@ public class goldenbeans extends ModelTask {
             // 乐园奖励与金猫矿工只存在于农场入口
             boolean gameResolved = true;
             if (gameEnabled) {
-                gameResolved = GoldenBeansGameCenter.run(interval);
+                boolean[] gr = {true}; Log.configItem("金豆乐园", "goldenBeansGameDraw", () -> gr[0] = GoldenBeansGameCenter.run(interval)); gameResolved = gr[0];
             }
             if (mineEnabled) {
-                GoldenBeansMiner.run(interval);
+                Log.configItem("金猫矿工", "goldenBeansAutoMine", () -> GoldenBeansMiner.run(interval));
             }
 
             if (manureEnabled) {
-                GoldenBeansExchange.exchangeManure(interval, dailyLimit(goldenBeansManureExchangeLimit));
+                Log.configItem("金豆换肥料", "goldenBeansAutoManureExchange", () -> GoldenBeansExchange.exchangeManure(interval, dailyLimit(goldenBeansManureExchangeLimit)));
             }
             if (sesameEnabled) {
-                GoldenBeansExchange.exchangeSesame(interval, dailyLimit(goldenBeansSesameExchangeLimit), dailyLimit(goldenBeansSesameExchangeReserve));
+                Log.configItem("金豆换芝麻", "goldenBeansAutoSesameExchange", () -> GoldenBeansExchange.exchangeSesame(interval, dailyLimit(goldenBeansSesameExchangeLimit), dailyLimit(goldenBeansSesameExchangeReserve)));
             }
 
             // 商城可兑列表无条件同步（供配置页勾选），兑换才受开关控制
             GoldenBeansMall.run(interval, GoldenBeansMallItemList.getValue(), mallEnabled);
 
             if (resyncEnabled) {
-                resync(interval);
+                Log.configItem("金豆补领", "goldenBeansCollectReward", () -> resync(interval));
             }
 
             // 汇总行由 ModelTask 收尾统一打（Log.moduleSummary），这里只声明是否还有未处理任务

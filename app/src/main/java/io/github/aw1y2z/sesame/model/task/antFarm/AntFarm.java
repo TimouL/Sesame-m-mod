@@ -335,7 +335,7 @@ public class AntFarm extends ModelTask {
             }
 
             // 顺序1/3：先领饲料补满，再满料改分，最后消耗做面包（Lovesky编排）
-            processFeedTaskLists();
+            Log.configItem("饲料任务及奖励", "receiveFarmTaskAward", this::processFeedTaskLists);
             if (recordFarmGame.getValue() && !isFoodStockFull()) {
                 Log.record("饲料未满[" + foodStock + "/" + foodStockLimit + "g]，本轮跳过改分与做面包");
                 skipGameAndCookThisRun = true;
@@ -347,11 +347,11 @@ public class AntFarm extends ModelTask {
             }
 
             if (rewardFriend.getValue()) {
-                rewardFriend();
+                Log.configItem("庄园奖励好友", "rewardFriend", this::rewardFriend);
             }
 
             if (sendBackAnimalType.getValue() != SendBackAnimalType.NONE) {
-                sendBackAnimal();
+                Log.configItem("送回小鸡", "sendBackAnimalType", this::sendBackAnimal);
             }
 
             if (!AnimalInteractStatus.HOME.name().equals(ownerAnimal.animalInteractStatus)) {

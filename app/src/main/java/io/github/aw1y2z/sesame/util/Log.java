@@ -828,6 +828,30 @@ public class Log {
         REWARD_COUNTER.set(new java.util.LinkedHashMap<>());
     }
 
+    /** 配置启用项开始/完成配对：面包屑带开关字段名，完成行汇总内部计数与耗时；异常标失败后原样抛出 */
+    public static void configItem(String name, String code, Runnable body) {
+        beginBreadcrumb(name + " › " + code);
+        int[] before = resultCounts();
+        long startAt = System.currentTimeMillis();
+        moduleSummary(breadcrumb() + " 开始");
+        boolean ok = true;
+        try {
+            body.run();
+        } catch (RuntimeException | Error e) {
+            ok = false;
+            countFailed();
+            throw e;
+        } finally {
+            int[] after = resultCounts();
+            long costSec = Math.max(0, (System.currentTimeMillis() - startAt) / 1000);
+            moduleSummary(breadcrumb() + " 完成：" + (ok ? "完成" : "失败")
+                    + "；成功" + (after[0] - before[0]) + "、失败" + (after[1] - before[1])
+                    + "、跳过" + (after[2] - before[2]) + "、待处理" + (after[3] - before[3])
+                    + "；耗时" + costSec + "秒");
+            endBreadcrumb();
+        }
+    }
+
     /** 内部任务一行最终结果：成功带服务端确认奖励，失败带人话原因；同时计数供汇总 */
     public static void taskResult(String task, boolean success, String detail) {
         int[] c = RESULT_COUNTER.get();

@@ -402,7 +402,7 @@ public class AntForestV2 extends ModelTask {
             boolean energyOnly = TaskCommon.IS_ENERGY_TIME;
 
             if (!energyOnly && waterFriendEnergyFirst.getValue()) {
-                water.waterFriendEnergy();
+                Log.configItem("先浇好友", "waterFriendEnergyFirst", water::waterFriendEnergy);
             }
 
             // 能量雨卡（前置额度，开关在模块内部判断；兑换能力由本类提供）
@@ -413,19 +413,19 @@ public class AntForestV2 extends ModelTask {
 
             if (!energyOnly) {
                 if (ecoLife.getValue()) {
-                    eco.ecoLife();
+                    Log.configItem("绿色生活", "ecoLife", eco::ecoLife);
                 }
 
                 if (youthPrivilege.getValue()) {
                     // 青春特权道具（大学生双击卡/能量罩/加速器）与「森林任务」共用同一套实现，
                     // 由 queryTaskList 内部按 vitalityTask::<firstTaskType> 逐任务标记
-                    AntForestTask.queryVitalityYouthTaskList();
+                    Log.configItem("青春特权", "youthPrivilege", AntForestTask::queryVitalityYouthTaskList);
                 }
                 //连续兑换使用道具卡片
                 prop.continuousUseCardOptions();
 
                 if (AntForestTask.isForestSignEnabled()) {
-                    AntForestTask.vantiepSign();
+                    Log.configItem("森林签到", "forestSign", AntForestTask::vantiepSign);
                 }
             }
 
