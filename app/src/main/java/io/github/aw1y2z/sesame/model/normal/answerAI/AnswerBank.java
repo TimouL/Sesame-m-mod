@@ -182,8 +182,7 @@ if (e!= null) {
 JSONArray ja = e.optJSONArray("excluded");
 if (ja!= null) for (int i = 0; i < ja.length(); i++) out.add(ja.optString(i));
 }
-} catch (Throwable ignored) {
-}
+} catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
 out.retainAll(options);
 if (out.size() >= options.size() && !options.isEmpty()) {
 out.clear();
@@ -364,8 +363,7 @@ if (!correct.isEmpty() && confirmed) {
 sb.append(e.optString("question", "")).append('|').append(correct).append('\n');
 }
 }
-} catch (Throwable ignored) {
-}
+} catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
 return sb.toString();
 }
 
@@ -424,8 +422,7 @@ e.put("confirmed", true);
 e.put("updatedAt", System.currentTimeMillis());
 root.put(k, e);
 save();
-} catch (Throwable ignored) {
-}
+} catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
 }
 
 /** 只记题干与来源、不臆造答案（动物竞猜局/视频问答无正确答案时） */
@@ -444,8 +441,7 @@ root.put(k, e);
 if (source != null) e.put("source", source);
 e.put("updatedAt", System.currentTimeMillis());
 save();
-} catch (Throwable ignored) {
-}
+} catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
 }
 
 public static synchronized void upsert(String question, String answer, String source) {
@@ -537,8 +533,7 @@ merged.put("confirmed", true);
 }
 out.put(k, merged);
 }
-} catch (Throwable ignored) {
-}
+} catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
 return out;
 }
 

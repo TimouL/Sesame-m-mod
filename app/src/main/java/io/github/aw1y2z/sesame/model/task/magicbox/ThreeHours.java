@@ -160,8 +160,7 @@ public class ThreeHours {
         String miniMark = "";
         try {
             miniMark = AlipayMiniMarkHelper.getAlipayMiniMark(APP_ID, "0.2.2606251504.37");
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         h.put("alipayMiniMark", miniMark == null ? "" : miniMark);
         String ua = System.getProperty("http.agent");
         h.put("User-Agent", ua == null ? "" : ua);
@@ -316,8 +315,7 @@ public class ThreeHours {
         JSONObject q = query == null ? new JSONObject() : query;
         try {
             q.put("threehours-from-channel", "market");
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         return get(path, q, true);
     }
 
@@ -325,8 +323,7 @@ public class ThreeHours {
         JSONObject q = query == null ? new JSONObject() : query;
         try {
             q.put("threehours-from-channel", "market");
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         return get(path, q, true, base);
     }
 
@@ -335,8 +332,7 @@ public class ThreeHours {
         JSONObject q = new JSONObject();
         try {
             q.put("threehours-from-channel", "market");
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         return request("POST", BASE, path, body, q, true);
     }
 
@@ -344,8 +340,7 @@ public class ThreeHours {
         JSONObject q = new JSONObject();
         try {
             q.put("threehours-from-channel", "market");
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         return request("POST", base, path, body, q, true);
     }
 
@@ -355,8 +350,7 @@ public class ThreeHours {
             for (int i = 0; i + 1 < kv.length; i += 2) {
                 o.put(String.valueOf(kv[i]), kv[i + 1] == null ? JSONObject.NULL : kv[i + 1]);
             }
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         return o;
     }
 
@@ -743,8 +737,7 @@ public class ThreeHours {
             for (byte[] part : audioParts) {
                 try {
                     all.write(part);
-                } catch (Throwable ignored) {
-                }
+                } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
             }
             String audioLink = uploadAudio(Base64.getEncoder().encodeToString(all.toByteArray()));
             if (audioLink == null) {
@@ -762,8 +755,7 @@ public class ThreeHours {
                 log("益起读[" + book.optString("title", "") + "]已提交");
                 try {
                     Thread.sleep(1200);
-                } catch (Throwable ignored) {
-                }
+                } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
             }
         }
     }
@@ -796,8 +788,7 @@ public class ThreeHours {
             java.nio.file.Files.write(f.toPath(),
                     obj("sessionId", sessionId, "startMillis", startMillis)
                             .toString().getBytes(StandardCharsets.UTF_8));
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
     }
 
     private void completeScreenless(String sessionId) {

@@ -57,8 +57,7 @@ public final class ConfigChangeStore {
     public static void setHandledAt(Context context, long at) {
         try {
             prefs(context).edit().putLong(KeepAlive.KEY_CONFIG_CHANGED_HANDLED_AT, at).apply();
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
     }
 
     /** 静默消费进程死掉期间攒下的旧标记：onCreate 时调，之后各页本来就会读最新配置 */
@@ -68,8 +67,7 @@ public final class ConfigChangeStore {
             if (at > getHandledAt(context)) {
                 setHandledAt(context, at);
             }
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
     }
 
     /** 存下的那次变更的横幅文案（供 onResume 兜底时显示） */

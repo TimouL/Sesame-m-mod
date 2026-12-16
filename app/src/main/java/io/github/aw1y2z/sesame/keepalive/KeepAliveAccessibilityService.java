@@ -149,8 +149,7 @@ public class KeepAliveAccessibilityService extends AccessibilityService {
             if (wm != null) {
                 wm.removeView(keepAliveView);
             }
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         keepAliveView = null;
         overlayRetryIndex = 0;
     }

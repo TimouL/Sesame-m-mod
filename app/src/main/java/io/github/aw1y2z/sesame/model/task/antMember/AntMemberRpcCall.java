@@ -75,8 +75,7 @@ public class AntMemberRpcCall {
             body.put("spaceCode", "ant_member_xlight_task");
             body.put("subScene", "");
             body.put("userId", "");
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         return ApplicationHook.requestString("com.alipay.amic.memtask.h5.MemTaskAdFacade.applyAdTask", "[" + body + "]");
     }
 

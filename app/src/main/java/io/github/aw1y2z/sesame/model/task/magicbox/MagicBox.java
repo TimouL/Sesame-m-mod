@@ -530,7 +530,7 @@ public class MagicBox extends ModelTask {
                     todayCoin = afterToday.optString("todayGoldCoinAmount", "").trim();
                 }
                 Log.taskResult("赚现金签到", true, "获得[" + (todayCoin.isEmpty() ? "?" : todayCoin) + "金币]");
-                try { if (!todayCoin.isEmpty()) Log.addReward("金币", Long.parseLong(todayCoin.trim())); } catch (Throwable ignored) { }
+                try { if (!todayCoin.isEmpty()) Log.addReward("金币", Long.parseLong(todayCoin.trim())); } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
                 MagicBoxP2eStats.markSignIn(todayCoin);
                 Status.flagToday("gameCenterP2eSignIn");
             }

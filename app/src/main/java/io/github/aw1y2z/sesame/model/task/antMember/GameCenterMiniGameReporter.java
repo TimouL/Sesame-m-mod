@@ -313,8 +313,7 @@ public class GameCenterMiniGameReporter {
                 if (value >= 1 && value <= 500) {
                     return value;
                 }
-            } catch (NumberFormatException ignored) {
-            }
+            } catch (NumberFormatException ignored) { /* 预期失败，不影响主流程 */ }
         }
         return 1;
     }
@@ -822,8 +821,7 @@ public class GameCenterMiniGameReporter {
         if (em.find()) {
             try {
                 every = Math.max(1, Integer.parseInt(em.group(1)));
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         }
         int submits = Math.max(1, (times + every - 1) / every);
 
@@ -873,8 +871,7 @@ public class GameCenterMiniGameReporter {
                     if (node != null) {
                         openId = node.optString("open_id", node.optString("openId", ""));
                     }
-                } catch (Throwable ignored) {
-                }
+                } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
             }
             String resp = getResp;
             if (openId.isEmpty()) {
@@ -1036,8 +1033,7 @@ public class GameCenterMiniGameReporter {
                 body.put("appid", spec.appId);
                 body.put("token_type", 1);
                 body.put("code", code);
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
             String resp = http("https://api.flysheeep.com/api/tapaway/get_ali_token",
                     headers, body.toString(), "POST");
             token = firstValue(resp, "data", "access_token", "token");
@@ -1070,8 +1066,7 @@ public class GameCenterMiniGameReporter {
                 }
                 body.put("token", token);
                 body.put("biz_no", openId + "_" + spec.action + "_" + System.currentTimeMillis());
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
             String resp = http("https://api.flysheeep.com/api/ali/ali_submit_v3",
                     headers, body.toString(), "POST");
             if (resp != null && resp.contains("\"code\":200")) {
@@ -1308,8 +1303,7 @@ public class GameCenterMiniGameReporter {
         String uid = "";
         try {
             uid = UserIdMap.getCurrentUid();
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         String masked = value == null ? "" : (value.length() <= 10 ? value
                 : value.substring(0, 10) + "…(" + value.length() + ")");
         Log.i("游戏中心🎮[" + spec.title + "]" + field + "=" + masked + " uid=" + uid);
@@ -1324,8 +1318,7 @@ public class GameCenterMiniGameReporter {
         String current = "";
         try {
             current = UserIdMap.getCurrentUid();
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         if (owner == null || owner.isEmpty()) {
             if (FALLBACK_SKIPPED.add(appId + ":unregistered")) {
                 Log.i("游戏中心🎮[" + appId + "]缓存凭据未登记归属账号，已跳过（避免记到别的账号）");
@@ -1356,8 +1349,7 @@ public class GameCenterMiniGameReporter {
             if (hookVersion != null && !hookVersion.isEmpty()) {
                 version = hookVersion;
             }
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         return ua + " NebulaSDK/1.8.100112 Nebula AliApp(AP/" + version + ") AlipayClient/" + version;
     }
 
@@ -1369,8 +1361,7 @@ public class GameCenterMiniGameReporter {
             device.put("androidVersion", android.os.Build.VERSION.RELEASE);
             device.put("model", android.os.Build.MODEL);
             device.put("networkType", "wifi");
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         return device.toString();
     }
 
@@ -1694,8 +1685,7 @@ public class GameCenterMiniGameReporter {
         String hostVersion = "";
         try {
             hostVersion = ApplicationHook.getAlipayVersion().getVersionString();
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         if (hostVersion == null) {
             hostVersion = "";
         }
@@ -1772,8 +1762,7 @@ public class GameCenterMiniGameReporter {
                 return;
             }
             ctx.getSharedPreferences(JY_PREF, 0).edit().putString(key + "_" + jyScope(uid), value).apply();
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
     }
 
     // ---------------------------------------------------------------- ULTRALISK（common.ultralisk.cn）
@@ -1782,8 +1771,7 @@ public class GameCenterMiniGameReporter {
         int gameId = 0;
         try {
             gameId = Integer.parseInt(spec.gid);
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         if (gameId <= 0) {
             Log.i("游戏中心🎮[" + spec.title + "]缺少 gameId，跳过(action=" + spec.action + ")");
             return 0;

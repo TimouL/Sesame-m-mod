@@ -572,8 +572,7 @@ public abstract class BaseAntMember extends ModelTask {
             int awardNum = 0;
             try {
                 awardNum = Integer.parseInt(awardParamPoint);
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
             JSONObject applyJo = new JSONObject(AntMemberRpcCall.applyAdTask(bizId, adId, awardNum, extMap));
             if (!isAdTaskOk(applyJo)) {
                 Log.record(label + "⏭️跳过[" + name + "]#广告任务申请失败");

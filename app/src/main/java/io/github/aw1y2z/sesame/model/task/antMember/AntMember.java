@@ -1783,8 +1783,7 @@ public class AntMember extends BaseAntMember {
         } else if (myMemberPoint != null) {
             try {
                 myPoint = Double.parseDouble(String.valueOf(myMemberPoint));
-            } catch (NumberFormatException ignored) {
-            }
+            } catch (NumberFormatException ignored) { /* 预期失败，不影响主流程 */ }
         }
         Integer best = null;
         for (Integer tier : tiers) {

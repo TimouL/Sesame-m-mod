@@ -366,16 +366,14 @@ public class ParcelJourney {
         if (!raw.isEmpty()) {
             try {
                 return Double.parseDouble(raw.trim());
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         }
         String title = reward == null ? "" : reward.optString("itemTitle", "");
         int idx = title.indexOf('元');
         if (idx > 0) {
             try {
                 return Double.parseDouble(title.substring(0, idx).trim());
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         }
         return 0;
     }
@@ -580,8 +578,7 @@ public class ParcelJourney {
         for (int i = 0; i + 1 < pairs.length; i += 2) {
             try {
                 object.put(String.valueOf(pairs[i]), pairs[i + 1]);
-            } catch (JSONException ignored) {
-            }
+            } catch (JSONException ignored) { /* 预期失败，不影响主流程 */ }
         }
         return object;
     }

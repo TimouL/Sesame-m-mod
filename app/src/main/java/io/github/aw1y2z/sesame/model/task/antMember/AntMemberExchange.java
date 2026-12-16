@@ -726,8 +726,7 @@ public class AntMemberExchange {
                     try {
                         return new java.text.SimpleDateFormat(pattern, java.util.Locale.CHINA)
                                 .parse(s).getTime();
-                    } catch (Throwable ignored) {
-                    }
+                    } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
                 }
             }
         }
@@ -880,8 +879,7 @@ public class AntMemberExchange {
                 int signed = 0;
                 try {
                     signed = Integer.parseInt(o.optString("point", "0").trim());
-                } catch (Throwable ignored) {
-                }
+                } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
                 String recOut = o.optString("outBizNo", "");
                 String recBenefit = o.optString("benefitId", "");
                 long at = parseOrderTime(o);
@@ -1809,8 +1807,7 @@ public class AntMemberExchange {
                         NotificationUtil.notifyReward(expText + "，点开去会员积分页兑换", "20000160");
                     }
                 }
-            } catch (Throwable ignored) {
-            }
+            } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
             // 预留积分先扣：未来秒杀场次 + 混合待付的积分，普通件不许提前花
             int reserved = reservedPoints(null, true);
             if (reserved > 0) {

@@ -48,8 +48,7 @@ public final class WishPool {
         String current = null;
         try {
             current = UserIdMap.getCurrentUid();
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         return FileUtil.isValidUserId(current) ? current : null;
     }
 
@@ -61,8 +60,7 @@ public final class WishPool {
             pool.put("strictOrder", true);
             pool.put("checkTime", "09:00");
             pool.put("items", new JSONArray());
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         return pool;
     }
 
@@ -151,12 +149,10 @@ public final class WishPool {
         String entryYuan = "";
         try {
             entryPoint = Integer.parseInt(MemberBenefitIdMap.getPoint(benefitId).trim());
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         try {
             entryYuan = MemberBenefitIdMap.getYuan(benefitId);
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         add(benefitId, name, mode, entryPoint, entryYuan);
     }
 
@@ -239,8 +235,7 @@ public final class WishPool {
             if (!exists) removed.put(benefitId);
             load().put("removedIds", removed);
             save();
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
     }
 
     public static synchronized String checkTime() { return load().optString("checkTime", "09:00"); }
@@ -305,8 +300,7 @@ public final class WishPool {
             e.put("priceNoticedPoint", point);
             e.put("priceNoticedYuan", yuan == null ? "" : yuan);
             save();
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
     }
 
     /**
@@ -321,8 +315,7 @@ public final class WishPool {
             e.put("entryYuan", yuan == null ? "" : yuan);
             e.put("entryAt", System.currentTimeMillis());
             save();
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
     }
 
     /** 混合支付待付起始时间（pendingSince）；未待付返回 0 */
@@ -350,8 +343,7 @@ public final class WishPool {
             e.put("pendingYuan", yuan == null ? "" : yuan);
             e.put("state", "待付现");
             save();
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
     }
 
     public static synchronized void clearPending(String benefitId) {
@@ -366,8 +358,7 @@ public final class WishPool {
             e.remove("pendingPayStatus");
             e.remove("pendingOrderAt");
             save();
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
     }
 
     /** 已绑定服务端订单号（outBizNo）；未建单/未对账返回空 */
@@ -402,8 +393,7 @@ public final class WishPool {
             if (orderAt > 0) e.put("pendingOrderAt", orderAt);
             if (point > 0) e.put("pendingPoint", point);
             save();
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
     }
 
     public static synchronized void setState(String benefitId, String state) {
@@ -417,7 +407,6 @@ public final class WishPool {
                 }
             }
             save();
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
     }
 }

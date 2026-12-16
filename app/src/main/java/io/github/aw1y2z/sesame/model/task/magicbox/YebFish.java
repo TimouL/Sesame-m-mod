@@ -190,8 +190,7 @@ long when = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA)
 if (when > System.currentTimeMillis()) {
 continue;
 }
-} catch (Throwable ignored) {
-}
+} catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
 }
 JSONObject recv = requestString("com.alipay.yebscenebff.needle.incomePlus.receiveGold",
 "\"contractId\": \"" + contractId + "\",\"orderId\": \""

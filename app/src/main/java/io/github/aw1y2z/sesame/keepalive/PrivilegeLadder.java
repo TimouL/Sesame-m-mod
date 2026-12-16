@@ -191,8 +191,7 @@ public final class PrivilegeLadder {
                 try {
                     String out = readAll(proc);
                     synchronized (sb) { sb.append(out); }
-                } catch (Throwable ignored) {
-                }
+                } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
             }, "Sesame-SuReader");
             reader.setDaemon(true);
             reader.start();
@@ -213,8 +212,7 @@ public final class PrivilegeLadder {
         try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
             String line;
             while ((line = r.readLine()) != null) sb.append(line).append('\n');
-        } catch (Throwable ignored) {
-        }
+        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         return sb.toString();
     }
 
