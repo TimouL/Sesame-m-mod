@@ -1058,6 +1058,9 @@ public class ApplicationHook extends XposedModule {
 
                 boolean enableModule = Model.getModel(BaseModel.class).getEnableField().getValue();
                 if (!enableModule) {
+                    // 保活心跳与总开关无关：总开关关也要发心跳，否则守护误判支付宝已死、
+                    // 每轮无障碍拉前台，拉起来又因总开关关不发心跳，无限循环闪前台
+                    startAliveHeartbeat();
                     Log.record("芝麻粒已禁用");
                     Toast.show("芝麻粒已禁用");
                     return false;

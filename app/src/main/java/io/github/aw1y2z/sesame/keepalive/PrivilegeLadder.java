@@ -140,7 +140,8 @@ public final class PrivilegeLadder {
                 return null;
             }
             String out = readAll(p);
-            return p.exitValue() == 0 ? out : null;
+            // 退出码非 0 也把输出带回去：am 失败原因在输出里，丢掉就只剩「命令失败」无从查
+            return p.exitValue() == 0 || (out != null && !out.trim().isEmpty()) ? out : null;
         } catch (Throwable t) {
             return null;
         }
@@ -270,7 +271,8 @@ public final class PrivilegeLadder {
                     + " -n " + KeepAlive.HOST_PACKAGE_NAME + "/" + svc;
             String out = useRoot ? runSu(cmd) : runShizuku(cmd);
             // am 失败时退出码可能仍为 0、只在输出里报 Error，一并判掉
-            if (out != null && !out.contains("Error") && !out.contains("not found")) {
+            if (out != null && !out.contains("Error") && !out.contains("not found")
+                    && !out.contains("denied") && !out.contains("Permission")) {
                 initiated = true;
             } else {
                 Log.other("保活#root 拉起命令失败 user=" + userId + " svc=" + svc
