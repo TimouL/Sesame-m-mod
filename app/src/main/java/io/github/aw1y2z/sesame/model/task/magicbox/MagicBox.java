@@ -126,32 +126,8 @@ public class MagicBox extends ModelTask {
     private BooleanModelField dailyCashPlay;
     private BooleanModelField dailyCashCheckIn;
     private BooleanModelField dailyCashReceiveCash;
-    private BooleanModelField luckCardPlay;
-    private IntegerModelField luckCardIntervalHours;
-    private BooleanModelField luckCardInspect;
-    private BooleanModelField promoprodPlay;
-    private IntegerModelField promoprodIntervalHours;
-    private BooleanModelField promoprodInspect;
-    private BooleanModelField promoprodClaimCompleted;
     private BooleanModelField consumeGoldPlay;
     private IntegerModelField consumeGoldIntervalHours;
-    private BooleanModelField videoRewardsPlay;
-    private IntegerModelField videoRewardsIntervalHours;
-    private IntegerModelField videoRewardsMinPlaybackSeconds;
-    private BooleanModelField videoRewardsReserve;
-    private BooleanModelField youthPrivilegePlay;
-    private IntegerModelField youthPrivilegeIntervalHours;
-    private BooleanModelField youthPrivilegeCheckIn;
-    // 小镇/读书听书/理财稳当当（2026-12-14 从 Lovesky 原样移植）：入口总闸新增，原开关保留
-    private BooleanModelField omegakoiTownPlay;
-    private BooleanModelField antBookReadPlay;
-    private BooleanModelField readBook;
-    private BooleanModelField dayDaySavePlay;
-    private IntegerModelField dayDaySaveIntervalHours;
-    private BooleanModelField dayDaySaveCheckIn;
-    // 好家无忧卡（2026-12-14 从 Lovesky 原样移植）：入口总闸新增，原开关 haojiaWuyou 保留
-    private BooleanModelField haojiaWuyouPlay;
-    private BooleanModelField haojiaWuyou;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
     private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
@@ -248,32 +224,8 @@ public class MagicBox extends ModelTask {
         modelFields.addField(dailyCashPlay = new BooleanModelField("dailyCashPlay", "天天赚现金", false).setDescription("天天赚现金入口总开关：关掉后签到和满5元领取都不跑"));
         modelFields.addField(dailyCashCheckIn = new BooleanModelField("dailyCashCheckIn", "每日签到", false).setDescription("搜索入口签到，用查询返回的场景码签"));
         modelFields.addField(dailyCashReceiveCash = new BooleanModelField("dailyCashReceiveCash", "累计满5元领取(每日最多一次)", false).setDescription("累计满5元自动领取到账"));
-        // 好运卡/实体红包/消费金（2026-12-12 从 F 原样移植）：入口开关默认关，内开关照 F 原样
-        modelFields.addField(luckCardPlay = new BooleanModelField("luckCardPlay", "好运卡", false).setDescription("好运卡入口总开关：关掉后不查询好运卡任务状态"));
-        modelFields.addField(luckCardIntervalHours = new IntegerModelField("luckCardIntervalHours", "查询间隔(小时)", 6, 1, 24).setDescription("多久查一次好运卡任务状态；只查询不做任务"));
-        modelFields.addField(luckCardInspect = new BooleanModelField("luckCardInspect", "查询任务状态", false).setDescription("查询好运卡任务总数、已完成、待处理并记日志；不自动做任务"));
-        modelFields.addField(promoprodPlay = new BooleanModelField("promoprodPlay", "实体红包任务", false).setDescription("实体红包（问卷红包）入口总开关：关掉后不查询任务状态"));
-        modelFields.addField(promoprodIntervalHours = new IntegerModelField("promoprodIntervalHours", "查询间隔(小时)", 6, 1, 24).setDescription("多久查一次实体红包任务状态"));
-        modelFields.addField(promoprodInspect = new BooleanModelField("promoprodInspect", "查询任务状态", false).setDescription("查询问卷红包任务总数与已完成数并记日志"));
-        modelFields.addField(promoprodClaimCompleted = new BooleanModelField("promoprodClaimCompleted", "领取服务端已完成奖励", false).setDescription("发现已完成任务时尝试领取；领取参数未确认前只记日志、不发送领取请求"));
         modelFields.addField(consumeGoldPlay = new BooleanModelField("consumeGoldPlay", "消费金", false).setDescription("消费金入口总开关：签到开箱、做任务领消费金、投币抽奖"));
         modelFields.addField(consumeGoldIntervalHours = new IntegerModelField("consumeGoldIntervalHours", "运行间隔(小时)", 6, 1, 24).setDescription("多久跑一轮消费金；F 原版固定 6 小时"));
-        // 视频红包/青春特权（2026-12-13 从 F 原样移植）：入口开关默认关，内开关照 F 原样
-        modelFields.addField(videoRewardsPlay = new BooleanModelField("videoRewardsPlay", "视频红包", false).setDescription("视频红包入口总开关：关掉后不查询钱包、不预约任务"));
-        modelFields.addField(videoRewardsIntervalHours = new IntegerModelField("videoRewardsIntervalHours", "查询间隔(小时)", 6, 1, 24).setDescription("多久查一次视频红包钱包"));
-        modelFields.addField(videoRewardsMinPlaybackSeconds = new IntegerModelField("videoRewardsMinPlaybackSeconds", "最小真实播放时长(秒)", 15, 1, 3600).setDescription("F 原字段，真实播放校验未接线时仅保留配置"));
-        modelFields.addField(videoRewardsReserve = new BooleanModelField("videoRewardsReserve", "预约可用视频任务", false).setDescription("查询后预约可用视频任务"));
-        modelFields.addField(youthPrivilegePlay = new BooleanModelField("youthPrivilegePlay", "青春特权签到", false).setDescription("青春特权入口总开关：需学生认证，关掉后不查询不签到"));
-        modelFields.addField(youthPrivilegeIntervalHours = new IntegerModelField("youthPrivilegeIntervalHours", "查询间隔(小时)", 6, 1, 24).setDescription("多久查一次青春特权签到状态"));
-        modelFields.addField(youthPrivilegeCheckIn = new BooleanModelField("youthPrivilegeCheckIn", "领取签到奖励", false).setDescription("可签到时领取签到奖励，每天最多一次"));
-        modelFields.addField(omegakoiTownPlay = new BooleanModelField("omegakoiTownPlay", "小镇", false).setDescription("小镇入口总开关：领任务奖励、每日签到、房屋产金满500收金，6小时跑一次"));
-        modelFields.addField(antBookReadPlay = new BooleanModelField("antBookReadPlay", "读书听书", false).setDescription("读书听书入口总开关：关掉后自动任务不跑"));
-        modelFields.addField(readBook = new BooleanModelField("readBook", "读书听书 | 自动任务", false).setDescription("8点后自动同步阅读进度、做阅读任务、开宝箱，6小时跑一次"));
-        modelFields.addField(dayDaySavePlay = new BooleanModelField("dayDaySavePlay", "理财稳当当签到", false).setDescription("理财稳当当入口总开关：关掉后不查询不签到"));
-        modelFields.addField(dayDaySaveIntervalHours = new IntegerModelField("dayDaySaveIntervalHours", "查询间隔(小时)", 6, 1, 24).setDescription("多久查一次理财稳当当签到状态"));
-        modelFields.addField(dayDaySaveCheckIn = new BooleanModelField("dayDaySaveCheckIn", "每日签到", false).setDescription("未签到时自动签到，每天最多尝试一次；关着只报未签到不签"));
-        modelFields.addField(haojiaWuyouPlay = new BooleanModelField("haojiaWuyouPlay", "好家无忧卡", false).setDescription("好家无忧卡入口总开关：关掉后签到和任务都不跑"));
-        modelFields.addField(haojiaWuyou = new BooleanModelField("haojiaWuyou", "好家无忧卡", false).setDescription("每日签到、做生活缴费任务；含流量/话费/理财/保险等标题的任务自动跳过"));
         return modelFields;
     }
 
@@ -296,15 +248,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("threeHoursPlay", "3小时公益", "3小时公益：投票、捐步、益起读、写回复、派对爱能"));
         units.add(new ExecUnit("wsyhPlay", "网商银行", "网商银行：福利日/福利金任务、数币签到任务、过期福利金抽奖"));
         units.add(new ExecUnit("dailyCashPlay", "天天赚现金", "天天赚现金：每日签到、累计满5元领取"));
-        units.add(new ExecUnit("luckCardPlay", "好运卡", "好运卡：查询任务状态"));
-        units.add(new ExecUnit("promoprodPlay", "实体红包任务", "实体红包任务：查询问卷红包任务状态"));
         units.add(new ExecUnit("consumeGoldPlay", "消费金", "消费金：签到开箱、做任务、投币抽奖"));
-        units.add(new ExecUnit("videoRewardsPlay", "视频红包", "视频红包：查询钱包红包、预约视频任务"));
-        units.add(new ExecUnit("youthPrivilegePlay", "青春特权签到", "青春特权：学生签到领奖励"));
-        units.add(new ExecUnit("omegakoiTownPlay", "小镇", "小镇：领任务奖励、签到、房屋收金"));
-        units.add(new ExecUnit("antBookReadPlay", "读书听书", "读书听书：同步阅读、阅读任务、开宝箱"));
-        units.add(new ExecUnit("dayDaySavePlay", "理财稳当当签到", "理财稳当当：查签到状态、每日签到"));
-        units.add(new ExecUnit("haojiaWuyouPlay", "好家无忧卡", "好家无忧卡：每日签到、做生活缴费任务"));
         return units;
     }
 
@@ -433,31 +377,8 @@ public class MagicBox extends ModelTask {
                 () -> new LoanPromoWeb(wsyhTaskPlay.getValue(), wsyhLotteryPlay.getValue()).run());
         entry("天天赚现金", "dailyCashPlay", ExecContext.switchOn(dailyCashPlay.getValue(), "dailyCashPlay"),
                 () -> new DailyCash(dailyCashCheckIn.getValue(), dailyCashReceiveCash.getValue()).run());
-        entry("好运卡", "luckCardPlay", ExecContext.switchOn(luckCardPlay.getValue(), "luckCardPlay"),
-                () -> new LuckCard(luckCardInspect.getValue(), luckCardIntervalHours.getValue()).run());
-        entry("实体红包任务", "promoprodPlay", ExecContext.switchOn(promoprodPlay.getValue(), "promoprodPlay"),
-                () -> new PromoprodRewards(promoprodInspect.getValue(), promoprodClaimCompleted.getValue(), promoprodIntervalHours.getValue()).run());
         entry("消费金", "consumeGoldPlay", ExecContext.switchOn(consumeGoldPlay.getValue(), "consumeGoldPlay"),
                 () -> new ConsumeGold(consumeGoldIntervalHours.getValue()).run());
-        entry("视频红包", "videoRewardsPlay", ExecContext.switchOn(videoRewardsPlay.getValue(), "videoRewardsPlay"),
-                () -> new VideoRewards(videoRewardsIntervalHours.getValue(), videoRewardsReserve.getValue()).run());
-        entry("青春特权签到", "youthPrivilegePlay", ExecContext.switchOn(youthPrivilegePlay.getValue(), "youthPrivilegePlay"),
-                () -> new YouthPrivilege(youthPrivilegeCheckIn.getValue(), youthPrivilegeIntervalHours.getValue()).run());
-        entry("小镇", "omegakoiTownPlay", ExecContext.switchOn(omegakoiTownPlay.getValue(), "omegakoiTownPlay"),
-                () -> new OmegakoiTown().run());
-        entry("读书听书", "antBookReadPlay", ExecContext.switchOn(antBookReadPlay.getValue(), "antBookReadPlay"),
-                () -> new AntBookRead(readBook.getValue()).run());
-        entry("理财稳当当", "dayDaySavePlay", ExecContext.switchOn(dayDaySavePlay.getValue(), "dayDaySavePlay"),
-                () -> new DayDaySave(dayDaySaveCheckIn.getValue(), dayDaySaveIntervalHours.getValue()).run());
-        entry("好家无忧卡", "haojiaWuyouPlay", ExecContext.switchOn(haojiaWuyouPlay.getValue(), "haojiaWuyouPlay"),
-                () -> {
-                    // 入口总开关只管入口是否跑，原开关管具体做不做：两处都开才跑
-                    if (haojiaWuyou.getValue()) {
-                        new HaoJia().run();
-                    } else {
-                        Log.countSkipped();
-                    }
-                });
         entry("我的快递", "expressPlay", ExecContext.switchOn(expressPlay.getValue(), "expressPlay"),
                 () -> {
                     if (KuaiDiFuLiJia.getValue()) {
