@@ -1085,7 +1085,7 @@ public class SesameSports {
         }
         if ("CARD_COLLECT".equals(type)) {
             JSONObject award = event.optJSONObject("eventAwardInfo");
-            String card = award == null ? "" : award.optString("cardName");
+            String card = award == null ? "" : award.optString("name");
             int got = award == null ? 0 : award.optInt("collectedCardNum");
             int total = award == null ? 0 : award.optInt("totalCardNum");
             boolean isNew = award != null && award.optBoolean("newCard");
