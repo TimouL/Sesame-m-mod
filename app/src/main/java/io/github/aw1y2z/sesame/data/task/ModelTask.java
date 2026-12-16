@@ -197,7 +197,7 @@ public abstract class ModelTask extends Model {
                 Log.record(task.getName() + "⏹中断：代际已作废，本轮提前结束");
             } catch (Throwable t) {
                 // Error 也要兜住标失败，不能穿透 finally 后汇总假完成/线程无声死
-                Log.markTaskFailed();
+                Log.markTaskFailed(); Log.countFailed();
                 Log.printStackTrace(t);
             } finally {
                 // 作废期间被静音的错误日志条数一并报告，避免真故障无声丢失

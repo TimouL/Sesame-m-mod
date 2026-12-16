@@ -893,6 +893,16 @@ public class Log {
         if (c != null) c[0]++;
     }
 
+    public static void countFailed() {
+        int[] c = RESULT_COUNTER.get();
+        if (c != null) c[1]++;
+    }
+
+    public static void countPending() {
+        int[] c = RESULT_COUNTER.get();
+        if (c != null) c[3]++;
+    }
+
     public static void countSkipped() {
         int[] c = RESULT_COUNTER.get();
         if (c != null) c[2]++;
