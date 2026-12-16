@@ -13,6 +13,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
@@ -792,6 +794,42 @@ fun highlightKeyword(text: String, keyword: String, highlightColor: Color): Anno
     }
 }
 
+
+/**
+ * 单条超长信息截断（2026-12-17 用户定）：不管在轮次卡片还是其他日志容器，
+ * 单条最多显示 2 行、第二行末尾…，点开展全文；展开后点收起或双击任意位置折回。
+ * 展开状态按单条身份记，新增日志不重置。超长判定：显示超过 2 行。
+ */
+@Composable
+fun CollapsibleLogText(text: AnnotatedString, fontSize: androidx.compose.ui.unit.TextUnit, color: Color, stateKey: Any) {
+    var expanded by remember(stateKey) { mutableStateOf(false) }
+    var overflow by remember(stateKey) { mutableStateOf(false) }
+    SelectionContainer {
+        Text(
+            text = text,
+            fontSize = fontSize,
+            color = color,
+            maxLines = if (expanded) Int.MAX_VALUE else 2,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow },
+            modifier = Modifier.pointerInput(stateKey, expanded, overflow) {
+                detectTapGestures(
+                    onTap = { if (!expanded && overflow) expanded = true },
+                    onDoubleTap = { if (expanded) expanded = false }
+                )
+            }
+        )
+    }
+    if (overflow || expanded) {
+        Text(
+            text = if (expanded) "收起" else "… 展开",
+            fontSize = 12.sp,
+            color = MiuixTheme.colorScheme.primary,
+            modifier = Modifier.clickable { expanded = !expanded }.padding(top = 2.dp)
+        )
+    }
+}
+
 /** 单条日志卡片:标题(TAG)+ 右上时间戳 + 下方正文 */
 @Composable
 fun LogEntryCard(entry: LogEntry, searchQuery: String = "", logType: LogType = LogType.RUNTIME) {
@@ -823,13 +861,12 @@ fun LogEntryCard(entry: LogEntry, searchQuery: String = "", logType: LogType = L
         if (entry.body.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
             // 正文可长按选择/复制：排查问题时能把原文带走，而不是只能截图
-            SelectionContainer {
-                Text(
-                    text = highlightKeyword(entry.body, searchQuery, highlightColor),
-                    fontSize = 13.sp,
-                    color = MiuixTheme.colorScheme.onBackground,
-                )
-            }
+            CollapsibleLogText(
+                text = highlightKeyword(entry.body, searchQuery, highlightColor),
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.onBackground,
+                stateKey = entry.lineNumber to entry.body.hashCode()
+            )
         }
     }
 }
@@ -908,28 +945,26 @@ fun RunEntryCard(
             // 0.1977：搜索关键字再叠一层 primaryContainer 底色高亮（红字行里的关键字同样打底色）。
             val manualColor = MiuixTheme.colorScheme.error
             val highlightColor = MiuixTheme.colorScheme.primaryContainer
-            val text: AnnotatedString = buildAnnotatedString {
-                shown.forEachIndexed { idx, e ->
-                    val line = buildString {
-                        if (e.time != null) append(e.time).append(" ")
-                        if (e.tag != null) append(e.tag).append(": ")
-                        append(e.body)
-                    }
-                    if (idx > 0) append("\n")
-                    if (line.contains("【需手动】")) {
+            shown.forEach { e ->
+                val line = buildString {
+                    if (e.time != null) append(e.time).append(" ")
+                    if (e.tag != null) append(e.tag).append(": ")
+                    append(e.body)
+                }
+                val annotated = if (line.contains("【需手动】")) {
+                    buildAnnotatedString {
                         withStyle(SpanStyle(color = manualColor, fontWeight = FontWeight.Medium)) {
                             append(highlightKeyword(line, searchQuery, highlightColor))
                         }
-                    } else {
-                        append(highlightKeyword(line, searchQuery, highlightColor))
                     }
+                } else {
+                    highlightKeyword(line, searchQuery, highlightColor)
                 }
-            }
-            SelectionContainer {
-                Text(
-                    text = text,
+                CollapsibleLogText(
+                    text = annotated,
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onBackground,
+                    stateKey = e.lineNumber to e.body.hashCode()
                 )
             }
         }
