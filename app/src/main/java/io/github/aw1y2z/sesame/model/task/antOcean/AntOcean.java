@@ -1107,7 +1107,7 @@ public class AntOcean extends ModelTask {
             jo = new JSONObject(AntOceanRpcCall.submitAnswer(answer, questionId));
             AnswerAI.reportResult(title, optionList, answer, AnswerAI.probeCorrect(jo, "海洋答题"), "海洋答题");
             if (MessageUtil.checkResultCode(TAG, jo)) {
-                Log.other("海洋答题📝成功");
+                Log.other("海洋答题📝成功"); Log.taskResult("海洋答题", true, "已提交");
                 Status.flagToday("Ocean::ANSWER_QUESTION");
                 return true;
             }

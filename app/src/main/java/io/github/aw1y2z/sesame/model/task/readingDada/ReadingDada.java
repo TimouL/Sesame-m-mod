@@ -59,10 +59,10 @@ public class ReadingDada {
                 jo = new JSONObject(s);
                 AnswerAI.reportResult(title, optionList, answer, AnswerAI.probeCorrect(jo, "新村答题"), "新村答题");
                 if ("200".equals(jo.optString("resultCode", ""))) {
-                    Log.other("新村答题🧾[完成]");
+                    Log.other("新村答题🧾[完成]"); Log.taskResult("新村答题", true, "已提交");
                     return true;
                 } else {
-                    Log.other("新村答题⚠️[失败]");
+                    Log.other("新村答题⚠️[失败]"); Log.taskResult("新村答题", false, "服务端未确认");
                 }
             } else {
                 Log.other("新村答题⚠️[获取问题]#失败");
