@@ -155,7 +155,7 @@ if (e == null) continue;
 String c = e.optString("correct", "");
 if (!c.isEmpty() && options.contains(c)) return c;
 }
-} catch (Throwable ignored) {}
+} catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
 return null;
 }
 
@@ -188,7 +188,7 @@ out.retainAll(options);
 if (out.size() >= options.size() && !options.isEmpty()) {
 out.clear();
 try { JSONObject e2 = load().optJSONObject(key(question, options));
-if (e2 != null) { e2.put("excluded", new JSONArray()); save(); } } catch (Throwable ignored) {}
+if (e2 != null) { e2.put("excluded", new JSONArray()); save(); } } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
 }
 return out;
 }
@@ -379,7 +379,7 @@ while (it.hasNext()) {
 JSONObject e = root.optJSONObject(it.next());
 if (e != null && !e.optString("question", "").isEmpty()) all.add(e);
 }
-} catch (Throwable ignored) {}
+} catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
 all.sort((x, y) -> Long.compare(y.optLong("updatedAt", 0), x.optLong("updatedAt", 0)));
 java.util.List<String[]> out = new ArrayList<>();
 for (JSONObject e : all) {
@@ -484,7 +484,7 @@ e.put("updatedAt", System.currentTimeMillis());
 root.put(hash(nq) + ":seed", e);
 }
 save();
-} catch (Throwable ignored) {}
+} catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
 }
 
 public static synchronized void removeByQuestion(String question) {
@@ -499,7 +499,7 @@ if (e != null && question.equals(e.optString("question", ""))) keys.add(k);
 }
 for (String k : keys) root.remove(k);
 save();
-} catch (Throwable ignored) {}
+} catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
 }
 
 /** 两份题库合并（root 守护主/分身共享用）：并集，同键新者胜、排除取并集、计数取大 */
