@@ -412,6 +412,30 @@ public class TaskAttemptPolicy {
      */
     public static Outcome handle(String key, String title, Award award, Attempt attempt,
                                  Consumer<String> log, Site site) {
+        Outcome outcome = handleInternal(key, title, award, attempt, log, site);
+        // 内部任务统一上报：所有走任务尝试框架的分组都在这里计数，汇总不再少计
+        switch (outcome) {
+            case DONE:
+            case AWARDED:
+                Log.countSuccess();
+                break;
+            case FAILED:
+            case UNABLE:
+                Log.countFailed();
+                break;
+            case SKIPPED:
+            case TRIED_TODAY:
+                Log.countSkipped();
+                break;
+            default:
+                Log.countPending();
+                break;
+        }
+        return outcome;
+    }
+
+    private static Outcome handleInternal(String key, String title, Award award, Attempt attempt,
+                                          Consumer<String> log, Site site) {
         // 风控归属：本次尝试的子任务就是这个标题（步骤由尝试内部登记，如冲鸭的「报名」）；
         // 同时清掉上一次尝试残留的「已记明确风控事件」标志，疑似启发式只看本次尝试。
         RiskControlLogger.setSubTask(title);
