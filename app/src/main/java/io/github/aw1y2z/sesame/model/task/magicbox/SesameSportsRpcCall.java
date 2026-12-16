@@ -74,6 +74,8 @@ public class SesameSportsRpcCall {
     public static final String API_CLAIM_TASK = "mtop.alisports.messi.taskcenter.grant";
     /** 每日签到领体力（2026-12-15 抓包：extendData={"chn":""}，重复调不重复发）。 */
     public static final String API_SIGN = "mtop.alisports.play.dog.common.sign";
+    /** 首页场景访问上报（2026-12-16 实包：fromChannel=alipay.zfbsy.gg，6000任务靠它判场景）。 */
+    public static final String API_MINI_APP_INDEX_VISIT = "mtop.alisports.activity.quest.quest.miniAppIndexVisit";
     /** 前进答题事件提交（answerKey + eventRecordKey，回 answerSuccess/awardPoints）。 */
     public static final String API_EVENT_ANSWER = "mtop.alisports.play.dog.event.answer";
     /** 刮刮乐状态（bizCode=DOG；canScratch/canReceiveReward + scratchLeftTime 秒倒计时）。 */
@@ -494,6 +496,24 @@ public class SesameSportsRpcCall {
                     return send(API_SIGN, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
                 } catch (Throwable t) {
                     Log.err(TAG, "sign err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    public static Result miniAppIndexVisit() {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject extend = new JSONObject();
+                    extend.put("fromChannel", "alipay.zfbsy.gg");
+                    JSONObject data = new JSONObject();
+                    data.put("extendParams", extend.toString());
+                    return send(API_MINI_APP_INDEX_VISIT, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "miniAppIndexVisit err:", t);
                     return null;
                 }
             }

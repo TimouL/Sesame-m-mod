@@ -1011,6 +1011,8 @@ public class SesameSports {
             String taskId = task.optString("taskId");
             Log.magicBox("体育游乐记🎯 首页弹窗任务: " + task.optString("taskMainHead")
                     + "(" + task.optString("subAddInfo") + ", 任务 " + taskId + ")");
+            SesameSportsRpcCall.Result visit = SesameSportsRpcCall.miniAppIndexVisit();
+            debug("miniAppIndexVisit", describeRaw(visit));
             SesameSportsRpcCall.Result pre = SesameSportsRpcCall.preDoneTask(taskId, "");
             debug("signPopupPreDone:" + taskId, describeRaw(pre));
             Log.magicBox(pre != null && pre.ok ? "体育游乐记✅ 首页弹窗任务已完成，到账以刷新对账为准"
