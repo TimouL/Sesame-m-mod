@@ -40,6 +40,15 @@ public class AliveReceiver extends BroadcastReceiver {
             if (KeepAlive.ACTION_MASTER_STATE.equals(intent.getAction())) {
                 boolean enabled = intent.getBooleanExtra(KeepAlive.EXTRA_ENABLED, true);
                 KeepAliveStore.setMasterEnabled(context, userId, enabled);
+                // 刷新守护通知标题（未运行+原因），不等下个检查周期
+                try {
+                    android.content.Intent svc = new android.content.Intent(context, GuardService.class);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(svc);
+                    } else {
+                        context.startService(svc);
+                    }
+                } catch (Throwable ignored) { /* 守护下个周期自会刷新 */ }
                 Log.other("保活#" + (userId == KeepAlive.USER_CLONE ? "分身" : "主应用")
                         + "总开关已" + (enabled ? "开启，保活恢复" : "关闭，保活未运行（原因：总开关已关闭）"));
                 return;

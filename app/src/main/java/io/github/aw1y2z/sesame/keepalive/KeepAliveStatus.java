@@ -63,12 +63,16 @@ public final class KeepAliveStatus {
         public final WakeMethod effectiveWake;
         /** effectiveWake == NONE 时不唤醒的原因；否则为 null */
         public final String wakeNoneReason;
+        /** 主应用总开关（启用模块）是否开着；关了不需要保活 */
+        public final boolean moduleMasterMainOn;
+        public final boolean moduleMasterCloneOn;
 
         public Snapshot(boolean masterOn, boolean wakeAccessibilityOn, boolean wakeAlarmOn,
                         Boolean accessibilityEnabled, Boolean exactAlarmAllowed, Boolean batteryExempt,
                         boolean guardAlive, long lastAlipaySeen, long lastGuardTick,
                         WakeMethod effectiveWake, String wakeNoneReason,
-                        long lastAlipaySeenMain, long lastAlipaySeenClone) {
+                        long lastAlipaySeenMain, long lastAlipaySeenClone,
+                        boolean moduleMasterMainOn, boolean moduleMasterCloneOn) {
             this.masterOn = masterOn;
             this.wakeAccessibilityOn = wakeAccessibilityOn;
             this.wakeAlarmOn = wakeAlarmOn;
@@ -82,6 +86,8 @@ public final class KeepAliveStatus {
             this.wakeNoneReason = wakeNoneReason;
             this.lastAlipaySeenMain = lastAlipaySeenMain;
             this.lastAlipaySeenClone = lastAlipaySeenClone;
+            this.moduleMasterMainOn = moduleMasterMainOn;
+            this.moduleMasterCloneOn = moduleMasterCloneOn;
         }
     }
 
@@ -101,7 +107,12 @@ public final class KeepAliveStatus {
         String wakeNoneReason = null;
         // 特权阶梯不被旧的无障碍/闹钟唤醒开关门控：总开关开着，root 硬拉与
         // 广播唤醒恒在；旧开关只决定最后是否允许无障碍闪前台兜底。
+        boolean moduleMasterMainOn = KeepAliveStore.isMasterEnabled(context, KeepAlive.USER_MAIN);
+        boolean moduleMasterCloneOn = KeepAliveStore.isMasterEnabled(context, KeepAlive.USER_CLONE);
         if (!masterOn) {
+            effectiveWake = WakeMethod.NONE;
+            wakeNoneReason = "保活总开关已关闭";
+        } else if (!moduleMasterMainOn && !moduleMasterCloneOn) {
             effectiveWake = WakeMethod.NONE;
             wakeNoneReason = "总开关已关闭";
         } else if (wakeAccessibilityOn && Boolean.TRUE.equals(accessibilityEnabled)) {
@@ -113,7 +124,8 @@ public final class KeepAliveStatus {
                 accessibilityEnabled, exactAlarmAllowed, batteryExempt,
                 guardAlive, lastAlipaySeen, lastGuardTick, effectiveWake, wakeNoneReason,
                 KeepAliveStore.getLastAlipaySeen(context, KeepAlive.USER_MAIN),
-                KeepAliveStore.getLastAlipaySeen(context, KeepAlive.USER_CLONE));
+                KeepAliveStore.getLastAlipaySeen(context, KeepAlive.USER_CLONE),
+                moduleMasterMainOn, moduleMasterCloneOn);
     }
 
     /** 当前实际生效的唤醒方式文案（设置页状态卡与守护通知共用） */
