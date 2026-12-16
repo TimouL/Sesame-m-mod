@@ -2852,7 +2852,7 @@ public class AntOrchard extends ModelTask {
                 Log.farm("农场收获⏭️失败#提交兑换");
                 return false;
             }
-            Log.farm("农场收获✅[" + displayName + "]");
+            Log.taskResult("农场收获", true, displayName); Log.farm("农场收获✅[" + displayName + "]");
             // 0.1917 P0-10：XR va 收获分支 / oa 入口可兑换分支的 A={}——统计表清空，
             // 低增益停用与 item20Disabled 一并清零，下轮重采样；_choice 不清（XR 只清 A）。
             resetSpreadStats();
