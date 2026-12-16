@@ -294,6 +294,7 @@ e.put("options", new JSONArray());
 if (source != null) e.put("source", source);
 e.put("seed", true);
 e.put("confirmed", false);
+if (timeSensitive(q)) e.put("expireAt", System.currentTimeMillis() + 7L * 24 * 3600 * 1000);
 e.put("updatedAt", System.currentTimeMillis());
 root.put(hash(normalize(q)) + ":seed", e);
 result.ok++;
