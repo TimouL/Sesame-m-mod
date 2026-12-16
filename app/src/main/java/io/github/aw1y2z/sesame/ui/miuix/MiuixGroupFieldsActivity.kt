@@ -1355,14 +1355,7 @@ private fun ExecSheetDialog(group: ModelGroup, unitKeys: Set<String>? = null, on
     }
 
     if (showJumpDialog) {
-        val logType = when (group.getCode()) {
-            "FOREST" -> LogType.FOREST
-            "FARM" -> LogType.FARM
-            "GOLDENBEANS" -> LogType.GOLDENBEANS
-            "MAGIC_BOX" -> LogType.MAGICBOX
-            "MEMBER" -> LogType.MEMBEREXCHANGE
-            else -> LogType.RUNTIME
-        }
+        val logType = LogType.RUNTIME
         Dialog(onDismissRequest = { showJumpDialog = false; onDismiss() }) {
             Column(
                 Modifier
@@ -1373,7 +1366,7 @@ private fun ExecSheetDialog(group: ModelGroup, unitKeys: Set<String>? = null, on
                 Text("强制执行已发出", fontSize = 18.sp, fontWeight = FontWeight.Bold,
                     color = MiuixTheme.colorScheme.onBackground)
                 Spacer(Modifier.height(8.dp))
-                Text("是否跳转到${logType.displayName}页查看？",
+                Text("是否跳转到运行日志页查看？",
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 14.sp)
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth()) {
