@@ -46,7 +46,7 @@ public final class GoldenBeansGameCenter {
         try {
             JSONObject snapshot = GoldenBeansSupport.parse(goldenbeansRpcCall.fetchGameList());
             if (!GoldenBeansSupport.ok(snapshot)) {
-                Log.goldenBeans("金豆乐园⚠️列表查询失败[" + GoldenBeansSupport.describe(snapshot) + "]");
+                Log.taskResult("金豆乐园游戏", successes > 0, successes + "次"); Log.goldenBeans("金豆乐园⚠️列表查询失败[" + GoldenBeansSupport.describe(snapshot) + "]");
                 return false;
             }
             JSONObject rights = snapshot.optJSONObject("gameCenterDrawRights");
