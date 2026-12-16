@@ -299,6 +299,9 @@ public class GuardService extends Service {
     private void checkUser(int userId, long now, PrivilegeLadder.Tier tier,
                            KeepAliveStatus.Snapshot snap) {
         String label = PrivilegeLadder.userLabel(userId);
+        if (!KeepAliveStore.isMasterEnabled(this, userId)) {
+            return; // 总开关关了不需要保活，不唤醒（状态显示未运行+原因）
+        }
         long lastSeen = KeepAliveStore.getLastAlipaySeen(this, userId);
         if (lastSeen > 0 && now - lastSeen <= KeepAlive.WAKE_STALE_MILLIS) {
             return; // 该 user 心跳新鲜，验收/清计数已由 AliveReceiver 做
@@ -500,7 +503,8 @@ public class GuardService extends Service {
         }
         return builder
                 .setSmallIcon(R.drawable.logo)
-                .setContentTitle("smm｜保活运行中")
+                .setContentTitle(KeepAliveStore.isMasterEnabled(this, KeepAlive.USER_MAIN)
+                        ? "smm｜保活运行中" : "smm｜保活未运行（原因：总开关已关闭）")
                 .setContentText(content)
                 .setContentIntent(pi)
                 .setOngoing(true)

@@ -216,6 +216,7 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="io.github.aw1y2z.sesame.mod.keepalive.ALIVE" />
+                <action android:name="io.github.aw1y2z.sesame.mod.keepalive.MASTER_STATE" />
             </intent-filter>
         </receiver>
 

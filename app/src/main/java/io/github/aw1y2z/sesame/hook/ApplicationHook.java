@@ -1058,9 +1058,9 @@ public class ApplicationHook extends XposedModule {
 
                 boolean enableModule = Model.getModel(BaseModel.class).getEnableField().getValue();
                 if (!enableModule) {
-                    // 保活心跳与总开关无关：总开关关也要发心跳，否则守护误判支付宝已死、
-                    // 每轮无障碍拉前台，拉起来又因总开关关不发心跳，无限循环闪前台
-                    startAliveHeartbeat();
+                    // 总开关关了不需要保活：告知守护停唤醒并显示未运行原因，
+                    // 否则守护误判已死、每轮无障碍拉前台无限循环
+                    sendMasterState(false);
                     Log.record("芝麻粒已禁用");
                     Toast.show("芝麻粒已禁用");
                     return false;
@@ -1445,6 +1445,19 @@ public class ApplicationHook extends XposedModule {
             }
         }
     };
+
+    private static void sendMasterState(boolean enabled) {
+        try {
+            if (context == null) return;
+            Intent intent = new Intent(KeepAlive.ACTION_MASTER_STATE);
+            intent.setPackage(KeepAlive.MODULE_PACKAGE_NAME);
+            intent.putExtra(KeepAlive.EXTRA_USER_ID, android.os.Process.myUid() / 100000);
+            intent.putExtra(KeepAlive.EXTRA_ENABLED, enabled);
+            context.sendBroadcast(intent);
+        } catch (Throwable t) {
+            Log.err(TAG, "sendMasterState err:", t);
+        }
+    }
 
     private static void startAliveHeartbeat() {
         try {

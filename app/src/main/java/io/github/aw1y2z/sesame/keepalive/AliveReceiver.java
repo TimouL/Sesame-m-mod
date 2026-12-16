@@ -24,7 +24,8 @@ public class AliveReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         try {
-            if (intent == null || !KeepAlive.ACTION_ALIVE.equals(intent.getAction())) {
+            if (intent == null || (!KeepAlive.ACTION_ALIVE.equals(intent.getAction())
+                    && !KeepAlive.ACTION_MASTER_STATE.equals(intent.getAction()))) {
                 return;
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -36,6 +37,14 @@ public class AliveReceiver extends BroadcastReceiver {
             }
             // 心跳带 user：主分身分开记、分开判活；旧版宿主没带 user 时按主应用记
             int userId = intent.getIntExtra(KeepAlive.EXTRA_USER_ID, KeepAlive.USER_MAIN);
+            if (KeepAlive.ACTION_MASTER_STATE.equals(intent.getAction())) {
+                boolean enabled = intent.getBooleanExtra(KeepAlive.EXTRA_ENABLED, true);
+                KeepAliveStore.setMasterEnabled(context, userId, enabled);
+                Log.other("保活#" + (userId == KeepAlive.USER_CLONE ? "分身" : "主应用")
+                        + "总开关已" + (enabled ? "开启，保活恢复" : "关闭，保活未运行（原因：总开关已关闭）"));
+                return;
+            }
+            KeepAliveStore.setMasterEnabled(context, userId, true);
             long now = System.currentTimeMillis();
             long prev = KeepAliveStore.getLastAlipaySeen(context, userId);
             KeepAliveStore.setLastAlipaySeen(context, userId, now);

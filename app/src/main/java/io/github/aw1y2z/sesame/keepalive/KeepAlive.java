@@ -21,6 +21,10 @@ public final class KeepAlive {
 
     /** 宿主进程发来的存活心跳广播 action：显式定向到模块包 */
     public static final String ACTION_ALIVE = MODULE_PACKAGE_NAME + ".keepalive.ALIVE";
+    /** 宿主总开关状态广播：总开关关了不需要保活，守护据此停唤醒并显示原因 */
+    public static final String ACTION_MASTER_STATE = MODULE_PACKAGE_NAME + ".keepalive.MASTER_STATE";
+    public static final String EXTRA_ENABLED = "enabled";
+    public static final String KEY_MASTER_ENABLED_PREFIX = "masterEnabled_";
 
     /** 0.1945：宿主进程配置变更通知广播 action：显式定向到模块包（照 ACTION_ALIVE 的样子）。
      * 宿主在自动拉黑/解禁/预置释放落盘成功后发，UI 收到后重载配置并刷新（见 ConfigChangedReceiver）。

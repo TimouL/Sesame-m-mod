@@ -56,6 +56,23 @@ public final class KeepAliveStore {
         }
     }
 
+    /** 该 user 总开关是否开着（默认开；宿主总开关关时广播告知，守护停唤醒） */
+    public static boolean isMasterEnabled(Context context, int userId) {
+        try {
+            return prefs(context).getBoolean(KeepAlive.KEY_MASTER_ENABLED_PREFIX + userId, true);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    public static void setMasterEnabled(Context context, int userId, boolean enabled) {
+        try {
+            prefs(context).edit().putBoolean(KeepAlive.KEY_MASTER_ENABLED_PREFIX + userId, enabled).apply();
+        } catch (Throwable t) {
+            // 同上
+        }
+    }
+
     /** 上次尝试唤醒支付宝的时间（毫秒）；从未尝试返回 0 */
     public static long getLastWakeAttempt(Context context) {
         try {
