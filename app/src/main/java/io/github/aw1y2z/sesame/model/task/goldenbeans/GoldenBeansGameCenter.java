@@ -202,7 +202,7 @@ public final class GoldenBeansGameCenter {
         GoldenBeansSupport.pause(interval);
         int successes = gameTask.reportSync("金豆乐园:" + title, plays, goldenbeansRpcCall.GAME_CHANNEL);
         if (successes > 0) {
-            Log.goldenBeans("金豆乐园🎮[" + title + "]上报成功[" + successes + "]次#预算[" + budget + "→" + (budget - plays) + "]");
+            Log.taskResult("金豆乐园游戏", true, successes + "次"); Log.goldenBeans("金豆乐园🎮[" + title + "]上报成功[" + successes + "]次#预算[" + budget + "→" + (budget - plays) + "]");
             return budget - plays;
         }
         Log.record("金豆乐园⚠️[" + title + "]上报失败#预算不变[" + budget + "]");
