@@ -823,23 +823,11 @@ fun LogEntryCard(entry: LogEntry, searchQuery: String = "", logType: LogType = L
         if (entry.body.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
             // 正文可长按选择/复制：排查问题时能把原文带走，而不是只能截图
-            val collapsible = entry.body.length > 180 || entry.body.count { it == '\n' } >= 2
-            var expanded by remember(entry.lineNumber, entry.body, searchQuery) { mutableStateOf(!collapsible || searchQuery.isNotBlank()) }
             SelectionContainer {
                 Text(
                     text = highlightKeyword(entry.body, searchQuery, highlightColor),
                     fontSize = 13.sp,
                     color = MiuixTheme.colorScheme.onBackground,
-                    maxLines = if (expanded) Int.MAX_VALUE else 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (collapsible) {
-                Text(
-                    text = if (expanded) "收起" else "… 展开",
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.clickable { expanded = !expanded }.padding(top = 4.dp)
                 )
             }
         }
@@ -937,23 +925,11 @@ fun RunEntryCard(
                     }
                 }
             }
-            val longText = text.length > 600 && searchQuery.isBlank()
-            var textExpanded by remember(run.runIndex, shown.size) { mutableStateOf(!longText) }
             SelectionContainer {
                 Text(
                     text = text,
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onBackground,
-                    maxLines = if (textExpanded) Int.MAX_VALUE else 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (longText) {
-                Text(
-                    text = if (textExpanded) "收起" else "… 展开",
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.primary,
-                    modifier = Modifier.clickable { textExpanded = !textExpanded }.padding(top = 4.dp)
                 )
             }
         }
