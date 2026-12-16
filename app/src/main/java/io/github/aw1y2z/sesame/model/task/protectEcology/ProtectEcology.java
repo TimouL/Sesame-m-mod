@@ -118,16 +118,16 @@ public class ProtectEcology extends ModelTask {
     @Override
     public void run() {
         if (cooperateWater.getValue()) {
-            Log.configItem("合种浇水", "cooperateWater", this::cooperateWater);
+            Log.configItem("合种浇水", "cooperateWater", ProtectEcology::cooperateWater);
         }
         if (protectMarathonType.getValue() != ProtectType.NONE || protectNewAncientTreeType.getValue() != ProtectType.NONE) {
-            Log.configItem("保护碳汇", "protectMarathonType", this::protectCarbon);
+            Log.configItem("保护碳汇", "protectMarathonType", ProtectEcology::protectCarbon);
         }
         if (protectTree.getValue()) {
-            Log.configItem("保护古树", "protectTree", this::protectTree);
+            Log.configItem("保护古树", "protectTree", ProtectEcology::protectTree);
         }
         if (protectReserve.getValue()) {
-            Log.configItem("保护保护区", "protectReserve", this::protectReserve);
+            Log.configItem("保护保护区", "protectReserve", ProtectEcology::protectReserve);
         }
 
         if (protectReserveMinNum.getValue()) {
@@ -135,7 +135,7 @@ public class ProtectEcology extends ModelTask {
         }
 
         if (protectAnimal.getValue()) {
-            Log.configItem("保护动物", "protectAnimal", this::protectAnimal);
+            Log.configItem("保护动物", "protectAnimal", ProtectEcology::protectAnimal);
         }
         
         if (protectBeachMinNum.getValue()) {
@@ -143,7 +143,7 @@ public class ProtectEcology extends ModelTask {
         }
         
         if (protectBeach.getValue()) {
-            Log.configItem("保护海滩", "protectBeach", this::protectBeach);
+            Log.configItem("保护海滩", "protectBeach", ProtectEcology::protectBeach);
         }
     }
     
