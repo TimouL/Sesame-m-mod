@@ -57,7 +57,7 @@ public final class KeepAlive {
     /** 宿主心跳发送间隔：5 分钟 */
     public static final long ALIVE_INTERVAL_MILLIS = 5 * 60 * 1000L;
     /** 超过这么久没收到某 user 的心跳就判定该 user 支付宝已死：6 分钟 */
-    public static final long WAKE_STALE_MILLIS = 6 * 60 * 1000L; // 判死提速（2026-12-15），不再等45-60分钟
+    public static final long WAKE_STALE_MILLIS = 20 * 60 * 1000L; // 判死提速（2026-12-15），不再等45-60分钟
     /** 同一 user 两次唤醒尝试的最短间隔：5 分钟，避免循环拉起 */
     public static final long WAKE_COOLDOWN_MILLIS = 5 * 60 * 1000L;
     /** 被划掉后自启的延迟：5 秒（照 XR 的 onTaskRemoved） */
