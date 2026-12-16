@@ -230,20 +230,23 @@ public final class PrivilegeLadder {
                     || !AccountSwitchConfig.isKeepAliveWakeAccessibilityEnabled()
                     || !KeepAliveStore.wasAccessibilityEnabled(ctx)
                     || Boolean.TRUE.equals(KeepAliveStatus.isAccessibilityServiceEnabled(ctx))
-                    || tier(ctx, true) != Tier.ROOT) {
+                    || tier(ctx, true) == Tier.NONE) {
                 return;
             }
             String comp = ctx.getPackageName() + "/"
                     + KeepAliveAccessibilityService.class.getName();
-            String cur = runSu("settings get secure enabled_accessibility_services");
+            boolean useRoot = tier(ctx) == Tier.ROOT;
+            String cur = useRoot ? runSu("settings get secure enabled_accessibility_services")
+                    : runShizuku("settings get secure enabled_accessibility_services");
             cur = cur == null ? "" : cur.trim();
             if ("null".equals(cur)) cur = "";
             if (cur.contains(comp)) return;
             String next = cur.isEmpty() ? comp : cur + ":" + comp;
             // 组件名与冒号无 shell 特殊字符，单引号包裹防解析
-            String out = runSu("settings put secure enabled_accessibility_services '"
-                    + next + "' && settings put secure accessibility_enabled 1 && echo OK");
-            Log.other("保活#无障碍授权被强停摘掉，root 自愈"
+            String putCmd = "settings put secure enabled_accessibility_services '"
+                    + next + "' && settings put secure accessibility_enabled 1 && echo OK";
+            String out = useRoot ? runSu(putCmd) : runShizuku(putCmd);
+            Log.other("保活#无障碍授权被摘掉，特权自愈"
                     + (out != null && out.contains("OK") ? "已恢复" : "失败，请去系统设置手动重开"));
         } catch (Throwable t) {
             Log.other("保活#无障碍 root 自愈异常：" + t);
