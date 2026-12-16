@@ -195,7 +195,7 @@ final class AntForestEnergy {
                 if (!pkIdList.isEmpty()) {
                     collectFriendsEnergy(pkIdList, "PK");
                 }
-                Log.forest("收取PK能量🧾完成！");
+                Log.taskResult("森林收取PK能量", true, "完成"); Log.forest("收取PK能量🧾完成！");
             }
         } catch (Exception e) {
             Log.printStackTrace(TAG, e);
