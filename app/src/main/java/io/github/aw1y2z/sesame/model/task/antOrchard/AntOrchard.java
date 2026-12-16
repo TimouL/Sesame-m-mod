@@ -3528,7 +3528,7 @@ public class AntOrchard extends ModelTask {
                     if (leftTimes < 0) {
                         leftTimes = Math.max(0, target - spreadUsedThisRound);
                     }
-                    Log.farm("农场施肥✅本轮完成[配置" + cfgSet + "|实际" + spreadUsedThisRound
+                    Log.taskResult("农场施肥", spreadUsedThisRound > 0, spreadUsedThisRound + "次"); Log.farm("农场施肥✅本轮完成[配置" + cfgSet + "|实际" + spreadUsedThisRound
                             + "次" + usedGrams + "|" + use20 + "|肥料充足" + tree + "|剩" + leftTimes + "次]");
                 }
             }
