@@ -1313,6 +1313,7 @@ private fun ExecSheetDialog(group: ModelGroup, unitKeys: Set<String>? = null, on
             .filter { unitKeys == null || it.key in unitKeys }
     }
     var selected by remember(group) { mutableStateOf(setOf<String>()) }
+    var showJumpDialog by remember(group) { mutableStateOf(false) }
     var query by remember(group) { mutableStateOf("") }
 
     val filtered = remember(selected, query) {
@@ -1343,7 +1344,7 @@ private fun ExecSheetDialog(group: ModelGroup, unitKeys: Set<String>? = null, on
             if (sent) {
                 ToastUtil.show(context,
                     "${if (force) "强制执行" else "执行"}请求已发出：${group.getName()}（${selected.size} 项）")
-                onDismiss()
+                if (force) showJumpDialog = true else onDismiss()
             } else {
                 ToastUtil.show(context, "未发出：未与支付宝配对，先打开支付宝再试")
             }
@@ -1353,6 +1354,44 @@ private fun ExecSheetDialog(group: ModelGroup, unitKeys: Set<String>? = null, on
         }
     }
 
+    if (showJumpDialog) {
+        val logType = when (group.getCode()) {
+            "FOREST" -> LogType.FOREST
+            "FARM" -> LogType.FARM
+            "GOLDENBEANS" -> LogType.GOLDENBEANS
+            "MAGIC_BOX" -> LogType.MAGICBOX
+            "MEMBER" -> LogType.MEMBEREXCHANGE
+            else -> LogType.RUNTIME
+        }
+        Dialog(onDismissRequest = { showJumpDialog = false; onDismiss() }) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MiuixTheme.colorScheme.surface, RoundedCornerShape(24.dp))
+                    .padding(20.dp)
+            ) {
+                Text("强制执行已发出", fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    color = MiuixTheme.colorScheme.onBackground)
+                Spacer(Modifier.height(8.dp))
+                Text("是否跳转到${logType.displayName}页查看？",
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 14.sp)
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    TextButton(text = "留在当前页", modifier = Modifier.weight(1f),
+                        onClick = { showJumpDialog = false; onDismiss() })
+                    Spacer(Modifier.width(10.dp))
+                    TextButton(text = "跳转日志", modifier = Modifier.weight(1f),
+                        onClick = {
+                            showJumpDialog = false
+                            context.startActivity(Intent(context, MiuixLogViewerActivity::class.java)
+                                .putExtra(LogType.EXTRA_LOG_TYPE, logType.name))
+                            onDismiss()
+                        })
+                }
+            }
+        }
+        return
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
