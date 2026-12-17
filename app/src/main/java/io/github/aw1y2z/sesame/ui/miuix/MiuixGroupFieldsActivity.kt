@@ -479,58 +479,10 @@ internal val MAGICBOX_SUBPAGES = listOf(
         switchCode = "dailyCashPlay"
     ),
     MagicBoxSubpage(
-        "luckcard", "好运卡", "查询任务状态",
-        setOf("luckCardIntervalHours", "luckCardInspect"),
-        setOf("luckCardPlay"),
-        switchCode = "luckCardPlay"
-    ),
-    MagicBoxSubpage(
-        "promoprod", "实体红包任务", "问卷红包任务状态",
-        setOf("promoprodIntervalHours", "promoprodInspect", "promoprodClaimCompleted"),
-        setOf("promoprodPlay"),
-        switchCode = "promoprodPlay"
-    ),
-    MagicBoxSubpage(
         "consumegold", "消费金", "签到开箱 · 做任务 · 投币抽奖",
         setOf("consumeGoldIntervalHours"),
         setOf("consumeGoldPlay"),
         switchCode = "consumeGoldPlay"
-    ),
-    MagicBoxSubpage(
-        "videorewards", "视频红包", "查钱包红包 · 预约任务",
-        setOf("videoRewardsIntervalHours", "videoRewardsMinPlaybackSeconds", "videoRewardsReserve"),
-        setOf("videoRewardsPlay"),
-        switchCode = "videoRewardsPlay"
-    ),
-    MagicBoxSubpage(
-        "youthprivilege", "青春特权签到", "学生签到领奖励",
-        setOf("youthPrivilegeIntervalHours", "youthPrivilegeCheckIn"),
-        setOf("youthPrivilegePlay"),
-        switchCode = "youthPrivilegePlay"
-    ),
-    MagicBoxSubpage(
-        "omegakoitown", "小镇", "领任务奖励 · 签到 · 房屋收金",
-        setOf(),
-        setOf("omegakoiTownPlay"),
-        switchCode = "omegakoiTownPlay"
-    ),
-    MagicBoxSubpage(
-        "antbookread", "读书听书", "同步阅读 · 阅读任务 · 开宝箱",
-        setOf("readBook"),
-        setOf("antBookReadPlay"),
-        switchCode = "antBookReadPlay"
-    ),
-    MagicBoxSubpage(
-        "daydaysave", "理财稳当当签到", "查签到状态 · 每日签到",
-        setOf("dayDaySaveIntervalHours", "dayDaySaveCheckIn"),
-        setOf("dayDaySavePlay"),
-        switchCode = "dayDaySavePlay"
-    ),
-    MagicBoxSubpage(
-        "haojiawuyou", "好家无忧卡", "每日签到 · 做生活缴费任务",
-        setOf("haojiaWuyou"),
-        setOf("haojiaWuyouPlay"),
-        switchCode = "haojiaWuyouPlay"
     )
 )
 
