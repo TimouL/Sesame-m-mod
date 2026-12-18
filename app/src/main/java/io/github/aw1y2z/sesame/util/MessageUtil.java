@@ -475,8 +475,13 @@ public class MessageUtil {
      * 从一次失败响应里识别风控信号并记到风控日志。
      * <p>两种响应形态都认：RPC 形态（resultCode / code / error）与小程序 HTTP 形态
      * （gdbizweb 的 code / sub_code）。只认三个信号，其余失败码不记。
+     * <p>公开给不走 checkSuccess 的自判调用方（它们要带接口名交 Log.diagnosis，
+     * 不能因为绕开整包报错就把风控信号一起丢了）。
      */
-    private static void recordRiskSignal(JSONObject jo) {
+    public static void recordRiskSignal(JSONObject jo) {
+        if (jo == null) {
+            return;
+        }
         try {
             String message = firstNonEmpty(
                     jo.optString("errorMsg", ""),
@@ -657,6 +662,23 @@ public class MessageUtil {
 
     /** 400000040「不支持rpc调用」；它不等于任务做不了，见另一种实现方案。 */
     public static final String CODE_UNSUPPORTED_RPC = "400000040";
+
+    /**
+     * 失败响应的错误码原文（code/errorCode/resultCode/error 依次取，取不到为 ""）。
+     * 各接口字段不统一，诊断材料要带码时统一从这里取，别各处抄一份字段表。
+     */
+    public static String errorCode(JSONObject jo) {
+        if (jo == null) {
+            return "";
+        }
+        for (String field : new String[]{"code", "errorCode", "resultCode", "error"}) {
+            String v = jo.optString(field, "").trim();
+            if (!v.isEmpty()) {
+                return v;
+            }
+        }
+        return "";
+    }
 
     /** 失败响应是否命中"接口不支持调用"（按错误码，不按文案）。 */
     public static boolean isUnsupportedRpc(JSONObject jo) {

@@ -48,6 +48,8 @@ public abstract class ModelTask extends Model {
         volatile Thread thread;
         /** 线程是否已经起来过（起来过又退出才算结束） */
         volatile boolean started;
+        /** 派发时登记的分组作用域：同分组多模型（保护）共享一个，汇总成一组 */
+        volatile Log.Scope groupScope;
 
         TaskRun(long generation) {
             this.generation = generation;
@@ -166,20 +168,21 @@ public abstract class ModelTask extends Model {
             ScriptRunState.publish(true);
             ModelGroup group = task.getGroup();
             String prevModule = Log.beginModule(group == null ? null : group.getCode());
-            long startAt = System.currentTimeMillis();
-            Log.beginBreadcrumb(group == null ? task.getName() : group.getName());
-            Log.resetResultCounter();
-            Log.resetTaskFailed();
-            Log.resetTaskInterrupted();
             long execGeneration = ExecContext.generation();
             String trigger = io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
                     ? "强制执行" : lastTriggerLabel;
             Log.setTrigger(trigger);
             groupRoundBegin(group);
             String account = Log.getThreadAccountLabel();
-            Log.moduleSummary(Log.breadcrumb() + " 开始"
-                    + (account == null ? "" : "（" + account + "）")
-                    + "（触发方式：" + trigger + "）");
+            // 分组开始行只记一次（保护两个模型并发，首个起跑的记）；开始行打在装作用域之前，
+            // 不然它自己会把「本轮无操作」的日志条数撑起来
+            Log.Scope groupScope = run.groupScope;
+            if (groupScope != null && Log.markGroupStarted(groupScope, account)) {
+                Log.moduleSummary(groupScope.path() + " 开始"
+                        + (account == null ? "" : "（" + account + "）")
+                        + "（触发方式：" + trigger + "）");
+            }
+            Log.Scope prevScope = Log.installScope(groupScope);
             // 风控归属：本轮的风控事件记到这个分组 / 模块名下；收尾时清空
             io.github.aw1y2z.sesame.util.RiskControlLogger.setTask(
                     group == null ? "" : group.getName(), task.getName());
@@ -187,17 +190,16 @@ public abstract class ModelTask extends Model {
             io.github.aw1y2z.sesame.data.GroupRoundCounter.record(
                     io.github.aw1y2z.sesame.util.idMap.UserIdMap.getCurrentUid(),
                     group == null ? "" : group.getCode(), run.roundId);
-            Log.startModuleLogCount();
-            Log.resetUnresolved();
             try {
                 task.run();
             } catch (TaskCancelledException e) {
                 // 取消单列中断，不与失败混算，汇总单独报中断
-                Log.markTaskInterrupted();
+                Log.markScopeInterrupted();
                 Log.record(task.getName() + "⏹中断：代际已作废，本轮提前结束");
             } catch (Throwable t) {
-                // Error 也要兜住标失败，不能穿透 finally 后汇总假完成/线程无声死
-                Log.markTaskFailed(); Log.countFailed();
+                // Error 也要兜住记在本层，不能穿透 finally 后汇总假完成/线程无声死；
+                // 异常只降级结果词，不硬造一个失败任务数（旧法这里加一次、configItem 再加一次）
+                Log.markScopeException();
                 Log.printStackTrace(t);
             } finally {
                 // 作废期间被静音的错误日志条数一并报告，避免真故障无声丢失
@@ -208,25 +210,11 @@ public abstract class ModelTask extends Model {
                 Log.restoreDroppedStaleLogCount(droppedPrev);
                 // 还原而非清空：isSync 会在同一线程嵌套起跑，清掉会抹掉外层令牌
                 RunGeneration.restore(prevGen);
-                // 轮次结束行按 XR 简洁样式中文化；有失败/异常不得假完成
-                long costSec = Math.max(0, (System.currentTimeMillis() - startAt) / 1000);
-                int moduleLogs = Log.stopModuleLogCount();
-                int[] counts0 = Log.resultCounts();
-                // 旧分组未上报内部计数：不假报成功，汇总如实显示未上报
-                String summary = Log.resultSummary();
-                int[] counts = Log.resultCounts();
-                boolean failed = Log.isTaskFailed() || counts[1] > 0;
-                boolean pending = Log.isUnresolved() || counts[3] > 0;
-                Log.moduleSummary(task.getName()
-                        + (failed && pending ? " ⚠️本轮部分完成（有失败，且仍有待处理）"
-                        : failed ? " ⚠️本轮部分完成"
-                        : pending ? " ⏳仍有待完成或待领取任务"
-                        : Log.isTaskInterrupted() ? " ⏹本轮中断"
-                        : (moduleLogs == 0 ? " ✅本轮无操作" : " ✅本轮完成"))
-                        + (summary.isEmpty() ? "" : "：" + summary)
-                        + "；耗时" + costSec + "秒");
+                // 分组完成行由登记簿出：引用归零且派发结束才关组，保护两个模型只出一行；
+                // 还没到时候（同步模型、派发中跑完的）等 groupDispatchDone 出
+                Log.restoreScope(prevScope);
                 groupRoundEnd(group);
-                Log.endBreadcrumb();
+                Log.finishGroupScope(groupScope);
                 Log.endModule(prevModule);
                 io.github.aw1y2z.sesame.util.RiskControlLogger.clear();
                 // 身份化移除：只删本代登记的那条，避免旧代收尾误删新一代条目
@@ -358,6 +346,13 @@ public abstract class ModelTask extends Model {
         run.roundId = currentRoundId;
         startRun = run;
         MAIN_TASK_MAP.put(this, run);
+        // 分组作用域在抢槽成功时登记（不是线程起来时）：先跑完的模型才不会在
+        // 同组下一个还没派发时把组关掉。没能提交的下面要把引用还回去。
+        ModelGroup group = getGroup();
+        run.groupScope = Log.registerGroupScope(run.roundId,
+                group == null ? "MODEL:" + getName() : group.getCode(),
+                group == null ? getName() : group.getName(),
+                group == null ? null : group.getCode());
         try {
             if (isSync()) {
                 mainRunnable.run();
@@ -368,6 +363,7 @@ public abstract class ModelTask extends Model {
                     // 没能提交就要归还槽，否则该模型再也起不来
                     running.set(false);
                     MAIN_TASK_MAP.remove(this, run);
+                    Log.finishGroupScope(run.groupScope);
                     publishScriptIdleIfEmpty();
                     throw t;
                 }
@@ -377,6 +373,11 @@ public abstract class ModelTask extends Model {
             Log.printStackTrace(e);
             running.set(false);
             MAIN_TASK_MAP.remove(this, run);
+            // 同步模型在 mainRunnable 里已经还过引用，这里只兜没跑起来的；
+            // finishGroupScope 对已关的组无害（引用减成负数也不会重复出汇总）
+            if (!run.started) {
+                Log.finishGroupScope(run.groupScope);
+            }
             publishScriptIdleIfEmpty();
             return false;
         }
@@ -425,6 +426,7 @@ public abstract class ModelTask extends Model {
         NotificationUtil.startRound();
         // 新一轮：轮次号递增，派发的模型都归到这一轮（分组轮次计数与风控归属用）
         currentRoundId = ROUND_SEQ.incrementAndGet();
+        final long roundId = currentRoundId;
         // 自动触发备份配置文件
         if (!Status.hasFlagToday("Config::backup")) {
             FileUtil.backupConfigV2WithRolling(UserIdMap.getCurrentUid());
@@ -434,6 +436,7 @@ public abstract class ModelTask extends Model {
         taskRpcRequest();
         // 本轮开始：派发期间一律视为「本轮未完成」，直到最后一个模型起跑完
         roundDispatching = true;
+        Log.beginGroupDispatch(roundId);
         int startedCount = 0;
         try {
             for (Model model : getModelArray()) {
@@ -459,6 +462,7 @@ public abstract class ModelTask extends Model {
             }
         } finally {
             roundDispatching = false;
+            Log.groupDispatchDone(roundId);
             // 一个都没启动（如选中模型全被开关/check 挡）：选择到此消费完，立即清理
             if (startedCount == 0 && MAIN_TASK_MAP.isEmpty()) {
                 ExecContext.clearIfCurrent(ExecContext.generation());
@@ -540,8 +544,10 @@ public abstract class ModelTask extends Model {
         NotificationUtil.startRound();
         // 新一轮：轮次号递增（与 startAllTask 同款语义）
         currentRoundId = ROUND_SEQ.incrementAndGet();
+        final long roundId = currentRoundId;
         int count = 0;
         roundDispatching = true;
+        Log.beginGroupDispatch(roundId);
         try {
             for (Model model : targets) {
                 if (((ModelTask) model).startTask(false)) {
@@ -550,6 +556,7 @@ public abstract class ModelTask extends Model {
             }
         } finally {
             roundDispatching = false;
+            Log.groupDispatchDone(roundId);
             if (count == 0 && MAIN_TASK_MAP.isEmpty()) {
                 ExecContext.clearIfCurrent(ExecContext.generation());
             }
@@ -788,7 +795,9 @@ public abstract class ModelTask extends Model {
             }
             this.id = id;
             this.group = group;
-            this.runnable = runnable;
+            // 子任务（能量蹲点/喂鸡定时/预约浇水等）触发时原轮多半已封口：
+            // 构造时捕获作用域与归属，迟到定论转轮外汇总，不污染已出的轮，也不静默丢
+            this.runnable = Log.wrap(runnable);
             this.execTime = execTime;
         }
 

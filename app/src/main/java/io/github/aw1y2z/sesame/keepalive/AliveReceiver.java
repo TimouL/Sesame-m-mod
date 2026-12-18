@@ -13,7 +13,7 @@ import io.github.aw1y2z.sesame.util.Log;
  * exported=false 时系统根本不会把跨应用的广播投递进来。
  * 发送方校验：Android 14+ 用 getSentFromPackage() 认支付宝包名；
  * 低版本取不到发送方，直接放行——心跳只带一个时间戳，没有敏感信息，
- * 伪造它最多让一次唤醒晚 10 分钟。
+ * 伪造它最多让一次唤醒晚一轮检查。
  * <p>收到心跳只写时间戳，不每条记日志（5 分钟一条会刷屏）；
  * 只在首次收到、或与上次间隔超过唤醒阈值（说明刚从死亡中恢复）时记一行。
  */
@@ -35,8 +35,8 @@ public class AliveReceiver extends BroadcastReceiver {
                     return;
                 }
             }
-            // 心跳带 user：主分身分开记、分开判活；旧版宿主没带 user 时按主应用记
-            int userId = intent.getIntExtra(KeepAlive.EXTRA_USER_ID, KeepAlive.USER_MAIN);
+            // 心跳带 user；广播只在本 user 内投递，收到的必然是本 user，旧版宿主没带时按本 user 记
+            int userId = intent.getIntExtra(KeepAlive.EXTRA_USER_ID, KeepAlive.ownUserId());
             if (KeepAlive.ACTION_MASTER_STATE.equals(intent.getAction())) {
                 boolean enabled = intent.getBooleanExtra(KeepAlive.EXTRA_ENABLED, true);
                 KeepAliveStore.setMasterEnabled(context, userId, enabled);
@@ -53,7 +53,9 @@ public class AliveReceiver extends BroadcastReceiver {
                         + "总开关已" + (enabled ? "开启，保活恢复" : "关闭，保活未运行（原因：总开关已关闭）"));
                 return;
             }
-            KeepAliveStore.setMasterEnabled(context, userId, true);
+            // 心跳只证明进程活着，绝不碰总开关状态（2026-12-18）：以前收到心跳就无条件
+            // 翻 true，总开关关着、强制执行复活的心跳会把 false 盖掉，守护照样拉。
+            // 总开关状态只认 ACTION_MASTER_STATE，宿主初始化两分支都会播报。
             long now = System.currentTimeMillis();
             long prev = KeepAliveStore.getLastAlipaySeen(context, userId);
             KeepAliveStore.setLastAlipaySeen(context, userId, now);

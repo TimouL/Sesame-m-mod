@@ -96,6 +96,7 @@ public final class ChongYaTask {
                 String title = task.optString("taskName", taskId);
                 if ("TRANSFORMER".equals(type)) {
                     skippedTransformer++;
+                    Log.reportTask(CHONGYA_KEY_PREFIX + taskId, Log.Bucket.SKIPPED);
                     continue;
                 }
                 if (!"BROWSER".equals(type)) {
@@ -103,6 +104,7 @@ public final class ChongYaTask {
                         Status.flagToday("chongyaUnknownType::" + taskId);
                         Log.magicBox("魔盒🦆冲鸭任务[" + title + "]#未知任务类型[" + type + "]，跳过");
                     }
+                    Log.reportTask(CHONGYA_KEY_PREFIX + taskId, Log.Bucket.SKIPPED);
                     continue;
                 }
                 // v2：要点商品的任务（bizTaskType=denghuoClickType，需真点 3 个商品，不是纯停留）
@@ -111,11 +113,13 @@ public final class ChongYaTask {
                         Status.flagToday("chongyaV2Deferred::" + taskId);
                         Log.magicBox("魔盒🦆冲鸭任务[" + title + "]#需点3个商品，第二版再做");
                     }
+                    Log.reportTask(CHONGYA_KEY_PREFIX + taskId, Log.Bucket.SKIPPED);
                     continue;
                 }
                 if (isChongyaBlackListed(title)) {
                     // 黑名单只挡「做」不挡「领」（与 P2E/农场一致）；冲鸭完成即到账、无领奖接口，
                     // 故命中直接跳过
+                    Log.reportTask(CHONGYA_KEY_PREFIX + taskId, Log.Bucket.SKIPPED);
                     continue;
                 }
                 TaskAttemptPolicy.handle(CHONGYA_KEY_PREFIX + taskId, title,
@@ -129,6 +133,7 @@ public final class ChongYaTask {
             }
             // 轮次汇总通知（XR 式事件粒度）：只发一条，且只有到账 > 0 才发；逐任务发会刷屏
             if (roundGained > 0) {
+                Log.addReward("充值金", roundGained);
                 NotificationUtil.notifyReward("本轮冲鸭任务完成" + roundCompleted + "个，获得" + roundGained + "充值金", "2021004113642010");
             }
         }

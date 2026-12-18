@@ -51,28 +51,25 @@ public final class KeepAliveStatus {
         public final Boolean batteryExempt;
         /** 守护服务两个检查周期内是否有心跳 */
         public final boolean guardAlive;
-        /** 上次收到支付宝心跳的时间（毫秒，合并展示值）；从未收到为 0 */
+        /** 本 user 上次收到支付宝心跳的时间（毫秒）；从未收到为 0。
+         * 只带本 user：另一边的心跳这份守护收不到，状态卡写它就是编（2026-12-18）。 */
         public final long lastAlipaySeen;
-        /** 主应用（user 0）上次心跳；从未收到为 0 */
-        public final long lastAlipaySeenMain;
-        /** 分身（user 999）上次心跳；从未收到为 0（无分身或分身从未跑过） */
-        public final long lastAlipaySeenClone;
+        /** 本进程的 Android user（0 主应用 / 999 分身），显示文案据此写 */
+        public final int ownUserId;
         /** 守护服务上次活跃的时间（毫秒）；从未活跃为 0 */
         public final long lastGuardTick;
         /** 当前实际生效的唤醒方式 */
         public final WakeMethod effectiveWake;
         /** effectiveWake == NONE 时不唤醒的原因；否则为 null */
         public final String wakeNoneReason;
-        /** 主应用总开关（启用模块）是否开着；关了不需要保活 */
-        public final boolean moduleMasterMainOn;
-        public final boolean moduleMasterCloneOn;
+        /** 本 user 总开关（启用模块）：TRUE 开 / FALSE 关 / null 未知（宿主没播报过） */
+        public final Boolean moduleMasterOn;
 
         public Snapshot(boolean masterOn, boolean wakeAccessibilityOn, boolean wakeAlarmOn,
                         Boolean accessibilityEnabled, Boolean exactAlarmAllowed, Boolean batteryExempt,
                         boolean guardAlive, long lastAlipaySeen, long lastGuardTick,
                         WakeMethod effectiveWake, String wakeNoneReason,
-                        long lastAlipaySeenMain, long lastAlipaySeenClone,
-                        boolean moduleMasterMainOn, boolean moduleMasterCloneOn) {
+                        int ownUserId, Boolean moduleMasterOn) {
             this.masterOn = masterOn;
             this.wakeAccessibilityOn = wakeAccessibilityOn;
             this.wakeAlarmOn = wakeAlarmOn;
@@ -84,10 +81,8 @@ public final class KeepAliveStatus {
             this.lastGuardTick = lastGuardTick;
             this.effectiveWake = effectiveWake;
             this.wakeNoneReason = wakeNoneReason;
-            this.lastAlipaySeenMain = lastAlipaySeenMain;
-            this.lastAlipaySeenClone = lastAlipaySeenClone;
-            this.moduleMasterMainOn = moduleMasterMainOn;
-            this.moduleMasterCloneOn = moduleMasterCloneOn;
+            this.ownUserId = ownUserId;
+            this.moduleMasterOn = moduleMasterOn;
         }
     }
 
@@ -99,7 +94,8 @@ public final class KeepAliveStatus {
         Boolean accessibilityEnabled = isAccessibilityServiceEnabled(context);
         Boolean exactAlarmAllowed = canScheduleExactAlarms(context);
         Boolean batteryExempt = isBatteryExempt(context);
-        long lastAlipaySeen = KeepAliveStore.getLastAlipaySeen(context);
+        int ownUserId = KeepAlive.ownUserId();
+        long lastAlipaySeen = KeepAliveStore.getLastAlipaySeen(context, ownUserId);
         long lastGuardTick = KeepAliveStore.getLastGuardTick(context);
         boolean guardAlive = lastGuardTick > 0
                 && System.currentTimeMillis() - lastGuardTick <= GUARD_ALIVE_MILLIS;
@@ -107,14 +103,16 @@ public final class KeepAliveStatus {
         String wakeNoneReason = null;
         // 特权阶梯不被旧的无障碍/闹钟唤醒开关门控：总开关开着，root 硬拉与
         // 广播唤醒恒在；旧开关只决定最后是否允许无障碍闪前台兜底。
-        boolean moduleMasterMainOn = KeepAliveStore.isMasterEnabled(context, KeepAlive.USER_MAIN);
-        boolean moduleMasterCloneOn = KeepAliveStore.isMasterEnabled(context, KeepAlive.USER_CLONE);
+        Boolean moduleMasterOn = KeepAliveStore.getMasterEnabled(context, ownUserId);
         if (!masterOn) {
             effectiveWake = WakeMethod.NONE;
             wakeNoneReason = "保活总开关已关闭";
-        } else if (!moduleMasterMainOn && !moduleMasterCloneOn) {
+        } else if (Boolean.FALSE.equals(moduleMasterOn)) {
             effectiveWake = WakeMethod.NONE;
             wakeNoneReason = "总开关已关闭";
+        } else if (moduleMasterOn == null) {
+            effectiveWake = WakeMethod.NONE;
+            wakeNoneReason = "总开关状态未知";
         } else if (wakeAccessibilityOn && Boolean.TRUE.equals(accessibilityEnabled)) {
             effectiveWake = WakeMethod.ACCESSIBILITY;
         } else {
@@ -123,9 +121,7 @@ public final class KeepAliveStatus {
         return new Snapshot(masterOn, wakeAccessibilityOn, wakeAlarmOn,
                 accessibilityEnabled, exactAlarmAllowed, batteryExempt,
                 guardAlive, lastAlipaySeen, lastGuardTick, effectiveWake, wakeNoneReason,
-                KeepAliveStore.getLastAlipaySeen(context, KeepAlive.USER_MAIN),
-                KeepAliveStore.getLastAlipaySeen(context, KeepAlive.USER_CLONE),
-                moduleMasterMainOn, moduleMasterCloneOn);
+                ownUserId, moduleMasterOn);
     }
 
     /** 当前实际生效的唤醒方式文案（设置页状态卡与守护通知共用） */

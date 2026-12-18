@@ -478,16 +478,25 @@ JSONObject result = parse(requestString(
 + ",\"stickerIds\":" + new JSONArray(ids)));
 if (result!= null) {
 Log.magicBox("贴纸世界领取成功[" + String.join(",", names) + "]");
+for (String id: ids) {
+Log.reportTask("领贴纸::" + id, true);
+}
+} else {
+for (String id: ids) {
+Log.reportTask("领贴纸::" + id, false);
+}
 }
 }
 }
 
 private void blockWorld() {
 if (Status.hasFlagToday("stickerBlockWorld")) {
+Log.reportTask("积木合成", Log.Bucket.SKIPPED);
 return;
 }
 home = refreshHome("initialization");
 if (home == null) {
+Log.reportTask("积木合成", false);
 return;
 }
 int changes = 0;
@@ -507,14 +516,17 @@ break;
 changes++;
 }
 if (stopped) {
+Log.reportTask("积木合成", changes > 0 ? Log.Bucket.PENDING : Log.Bucket.FAILED);
 return;
 }
 if (changes >= 100) {
 Log.magicBox("贴纸世界达到100次动作保护上限，停止本轮");
+Log.reportTask("积木合成", Log.Bucket.PENDING);
 return;
 }
 JSONObject finalHome = refreshHome("finalization");
 if (finalHome == null) {
+Log.reportTask("积木合成", false);
 return;
 }
 ChapterCheck check = checkChapter(finalHome);
@@ -525,9 +537,11 @@ boolean pending = check.queryFailed || check.chapterTask!= null
 || (reclaimTaskPending(finalHome) && reclaimCandidate(finalHome)!= null);
 if (pending) {
 Log.magicBox("贴纸世界仍有待处理状态，本轮不写入完成标记");
+Log.reportTask("积木合成", Log.Bucket.PENDING);
 return;
 }
 Status.flagToday("stickerBlockWorld");
+Log.reportTask("积木合成", changes > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
 if (changes > 0) {
 Log.magicBox("贴纸世界本轮完成" + changes + "个状态变更");
 }
@@ -558,12 +572,16 @@ JSONObject result = parse(requestString(
 if (result!= null) {
 Log.magicBox("贴纸世界升级成功[" + sticker.optString("name", "") + "]"
 + upgradable.optString("levelName", ""));
+Log.reportTask("升级::" + sticker.optString("stickerConfigId", ""), true);
+} else {
+Log.reportTask("升级::" + sticker.optString("stickerConfigId", ""), false);
 }
 }
 }
 
 private void collectDailyCoin() {
 if (Status.hasFlagToday("collectDailyProductCoin")) {
+Log.reportTask("每日产币", Log.Bucket.SKIPPED);
 return;
 }
 JSONObject jo = parse(ApplicationHook.requestString(
@@ -571,11 +589,16 @@ JSONObject jo = parse(ApplicationHook.requestString(
 if (jo!= null) {
 Log.magicBox("贴纸世界领取成功+" + jo.optString("gainedCoinAmt", "")
 + ",当前余额" + jo.optString("coinBalance", ""));
+Log.reportTask("每日产币", true);
+try {
+Log.addReward("贴纸币", Long.parseLong(jo.optString("gainedCoinAmt", "0").trim()));
+} catch (Throwable ignored) { /* 金额不是整数就不进收益，不猜 */ }
+} else {
+Log.reportTask("每日产币", false);
 }
 }
 
 public void run() {
-Log.magicBox("贴纸世界 › stickerWorldPlay 开始");
 try {
 receiveStickers();
 } catch (Throwable t) {
@@ -596,6 +619,5 @@ collectDailyCoin();
 } catch (Throwable t) {
 Log.err("StickerWorld", "collectDailyCoin err:", t);
 }
-Log.magicBox("贴纸世界 › stickerWorldPlay 结束");
 }
 }

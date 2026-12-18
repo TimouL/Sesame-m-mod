@@ -93,6 +93,7 @@ public class ParcelJourney {
                 Log.magicBox(info.isEmpty()
                         ? "包裹游历📦[" + UserIdMap.getShowName(ApplicationHook.getUserId()) + "]今日已处理;"
                         : info);
+                Log.reportTask("包裹游历", Log.Bucket.SKIPPED);
                 return;
             }
             Log.magicBox("包裹游历📦执行开始");
@@ -122,6 +123,11 @@ public class ParcelJourney {
                     ? (balanceAfter - balanceBefore) : -1;
             if (actualGain > 0) {
                 Log.magicBox("包裹游历📦[裹力橙到账]#实得[" + actualGain + "裹力橙] 当前余额[" + balanceAfter + "]");
+                // 余额差是服务端确认的实得，进收益；任务预计数不进
+                Log.addReward("裹力橙", actualGain);
+            }
+            if (remainingPending > 0) {
+                Log.reportTask("待领裹力橙", Log.Bucket.PENDING);
             }
             // 仅当任务查询成功、一键领取成功且无残余待领裹力橙时打当日标记；否则允许下轮自动补领
             if (listQueryOk && receive && remainingPending <= 0) {
@@ -188,9 +194,11 @@ public class ParcelJourney {
         String errorCode = response.optString("errorCode");
         if (success || "S200".equals(errorCode)) {
             Log.magicBox("包裹游历📦[一键领包裹奖励]" + (round > 1 ? "(第" + round + "次补领)" : "") + "#成功");
+            Log.reportTask("一键领包裹奖励", true);
             return true;
         }
         Log.magicBox("包裹游历📦[一键领包裹奖励]#未成功:" + response.optString("errorCode") + response.optString("msg"));
+        Log.reportTask("一键领包裹奖励", false);
         return false;
     }
 
@@ -294,8 +302,10 @@ public class ParcelJourney {
         }
         if (signed > 0 || rolls > 0) {
             Log.magicBox("包裹游历📦[连续向前冲]报名" + signed + "组/掷骰" + rolls + "轮");
+            Log.reportTask("连续向前冲", true);
             return true;
         }
+        Log.reportTask("连续向前冲", Log.Bucket.SKIPPED);
         Log.magicBox("包裹游历📦[连续向前冲]无可掷棋盘");
         return false;
     }
@@ -395,9 +405,11 @@ public class ParcelJourney {
         }
         if (ok) {
             Log.magicBox("包裹游历📦[连续向前冲]主奖励领取#" + (title.isEmpty() ? "成功" : title));
+            Log.reportTask("棋盘主奖励::" + orderId, true);
             return true;
         }
         Log.magicBox("包裹游历📦[连续向前冲]主奖励领取#未成功:" + response.optString("errorCode") + response.optString("msg"));
+        Log.reportTask("棋盘主奖励::" + orderId, false);
         return false;
     }
 
@@ -407,12 +419,14 @@ public class ParcelJourney {
         JSONObject response = rpc(RPC_LIST, json("consultAccessFlag", true, "taskCenInfo", TASK_CEN_INFO));
         if (response == null || !response.optBoolean("success")) {
             Log.magicBox("包裹游历📦[攒芝麻粒]任务列表查询失败");
+            Log.reportTask("攒芝麻粒任务查询", false);
             return false;
         }
         listQueryOk = true;
         JSONArray list = response.optJSONArray("taskDetailList");
         if (list == null || list.length() == 0) {
             Log.magicBox("包裹游历📦[攒芝麻粒]没有任务");
+            Log.reportTask("攒芝麻粒任务", Log.Bucket.SKIPPED);
             return false;
         }
         int scanned = 0;
@@ -441,6 +455,7 @@ public class ParcelJourney {
             if (total > 0 && current >= total) {
                 infoFinished++;
                 Log.magicBox("包裹游历📦[攒芝麻粒]跳过[" + title + "] 已完成 " + current + "/" + total);
+                Log.reportTask("芝麻粒::" + appletId, Log.Bucket.SKIPPED);
                 continue;
             }
             if (appletId.isEmpty()) {
@@ -451,6 +466,7 @@ public class ParcelJourney {
             // [10000005]参数错误, promoprod不允许完成事件规则任务
             if (!"USER_TRIGGER".equals(task.optString("sendCampTriggerType")) || !isImmediateClaim(task)) {
                 Log.magicBox("包裹游历📦[攒芝麻粒]跳过[" + title + "] 需真实浏览/行为（事件规则任务）");
+                Log.reportTask("芝麻粒::" + appletId, Log.Bucket.SKIPPED);
                 continue;
             }
             infoDirect++;
@@ -460,10 +476,12 @@ public class ParcelJourney {
                 done++;
                 infoBeans += rewardOf(task);
                 Log.magicBox("包裹游历📦[攒芝麻粒][" + title + "]#成功(补发)");
+                Log.reportTask("芝麻粒::" + appletId, true);
                 continue;
             }
             if (!canAccess) {
                 Log.magicBox("包裹游历📦[攒芝麻粒][" + title + "]今日报名次数已用完#未成功");
+                Log.reportTask("芝麻粒::" + appletId, Log.Bucket.SKIPPED);
                 continue;
             }
             if (trigger(appletId, "signup")) {
@@ -472,10 +490,12 @@ public class ParcelJourney {
                     done++;
                     infoBeans += rewardOf(task);
                     Log.magicBox("包裹游历📦[攒芝麻粒][" + title + "]#成功");
+                    Log.reportTask("芝麻粒::" + appletId, true);
                     continue;
                 }
             }
             Log.magicBox("包裹游历📦[攒芝麻粒][" + title + "]#未成功");
+            Log.reportTask("芝麻粒::" + appletId, false);
         }
         infoScanned = scanned;
         infoAttempted = attempted;

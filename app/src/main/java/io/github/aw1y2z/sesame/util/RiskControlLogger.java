@@ -142,6 +142,23 @@ public final class RiskControlLogger {
         return resolve();
     }
 
+    /**
+     * 只取本线程归属（{@code Log.wrap} 捕获用）：不能用 {@link #snapshot}，
+     * 它会回落到「最近在跑的任务」，非任务线程 wrap 时会把别人的归属偷过来。
+     */
+    public static Context currentLocal() {
+        return LOCAL.get();
+    }
+
+    /** 装上/还原本线程归属（wrap 进出子线程用）；null 表示本线程没有归属，登记表一并清。 */
+    public static void installLocal(Context context) {
+        if (context == null) {
+            clear();
+        } else {
+            register(context);
+        }
+    }
+
     /** 取本线程归属，没有时回落到全局快照（UI 线程异步事件用）。 */
     private static Context resolve() {
         Context c = LOCAL.get();

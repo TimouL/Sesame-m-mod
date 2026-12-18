@@ -56,12 +56,18 @@ public final class KeepAliveStore {
         }
     }
 
-    /** 该 user 总开关是否开着（默认开；宿主总开关关时广播告知，守护停唤醒） */
-    public static boolean isMasterEnabled(Context context, int userId) {
+    /**
+     * 该 user 总开关状态：TRUE 开 / FALSE 关 / null 未知（宿主从没播报过）。
+     * 以前缺省按开着算，全新 prefs 或宿主只 attach 没初始化时，守护会对一个
+     * 总开关可能关着的支付宝硬拉闪前台（2026-12-18）。未知就不动手，
+     * 代价是那种状态下进程真死了守护不救，等宿主下次初始化播报了再说。
+     */
+    public static Boolean getMasterEnabled(Context context, int userId) {
         try {
-            return prefs(context).getBoolean(KeepAlive.KEY_MASTER_ENABLED_PREFIX + userId, true);
+            String key = KeepAlive.KEY_MASTER_ENABLED_PREFIX + userId;
+            return prefs(context).contains(key) ? prefs(context).getBoolean(key, false) : null;
         } catch (Throwable t) {
-            return true;
+            return null;
         }
     }
 
@@ -212,6 +218,24 @@ public final class KeepAliveStore {
         putInt(context, "accessibilityWasEnabled", 1);
     }
 
+    /** 某 user 本轮死亡已用掉的无障碍闪前台次数（落盘：守护重启不清，心跳恢复才清） */
+    public static int getAccessibilityWakeUsed(Context context, int userId) {
+        return getInt(context, "accessibilityWakeUsed_" + userId);
+    }
+
+    public static void setAccessibilityWakeUsed(Context context, int userId, int used) {
+        putInt(context, "accessibilityWakeUsed_" + userId, used);
+    }
+
+    /** 某 user 无障碍预算用完通知是否已发（同一轮死亡只通知一次） */
+    public static boolean isAccessibilityExhaustedNotified(Context context, int userId) {
+        return getInt(context, "accessibilityExhaustedNotified_" + userId) == 1;
+    }
+
+    public static void setAccessibilityExhaustedNotified(Context context, int userId, boolean notified) {
+        putInt(context, "accessibilityExhaustedNotified_" + userId, notified ? 1 : 0);
+    }
+
     /** 心跳验收通过：清该 user 硬拉失败计数、待验收与停手通知标记 */
     public static void clearHardPullState(Context context, int userId) {
         try {
@@ -219,6 +243,8 @@ public final class KeepAliveStore {
                     .putInt("hardPullFailCount_" + userId, 0)
                     .putLong("hardPullPendingSince_" + userId, 0L)
                     .putInt("hardPullExhaustedNotified_" + userId, 0)
+                    .putInt("accessibilityWakeUsed_" + userId, 0)
+                    .putInt("accessibilityExhaustedNotified_" + userId, 0)
                     .apply();
         } catch (Throwable t) {
             // 同上

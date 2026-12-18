@@ -129,8 +129,10 @@ public final class TaskAlternative {
      * XR 的精确语义：description 只在 lb 返回 false 时才 push K（lb 返回 false
      * 只有入口 early return 一种情况，即 hasToday 已记或 spaceCode 为空）。
      * 0.1927：0.1892–0.1926 把「facade 217 / 无卡 / finish 失败」也记进去的
-     * 有意偏离已拿掉（见 spec-0.1927 §2.2）；同一广告位一天只调一次 facade
-     * 已由 lb 级的 markVerifiedToday（finally 无条件记）保证。
+     * 有意偏离已拿掉（见 spec-0.1927 §2.2）。
+     * 2026-12-18：lb 级当日门改为只在 finish 602（到头）时关，入口命中时
+     * 照 XR 原语义把 spaceCode 记进本列表；0.1958 的「每轮清空列表」已删，
+     * 列表只由 Status 每日重置清。
      */
     public static boolean isXlightFailed(String spaceCode) {
         return Status.hasFlagToday("TaskAlternative::xlightFailed::" + spaceCode);
@@ -139,16 +141,6 @@ public final class TaskAlternative {
     /** 记下「该 spaceCode 今天已失败」，后续轮次不再调 facade。 */
     public static void markXlightFailed(String spaceCode) {
         Status.flagToday("TaskAlternative::xlightFailed::" + spaceCode);
-    }
-
-    /**
-     * 0.1958：清掉 Ca 级失败列表里的全部 spaceCode。0.1956 的入口去重 bug
-     * 把 SFLBQFDC（及可能同轮的其它广告位）误记进列表，使 0.1957 全天跳过、
-     * 0 克；0.1957 起 markXlightFailed 无人调用，列表里只剩脏数据。
-     * 由 xlightFertilizerUnified 每轮开头调用。
-     */
-    public static void clearAllXlightFailed() {
-        Status.clearFlagsByPrefix("TaskAlternative::xlightFailed::");
     }
 
     /**
@@ -319,9 +311,76 @@ public final class TaskAlternative {
     public static final class VerifyOutcome {
         public final int confirmed;
         public final int blacklisted;
+        /** 核对那一刻不在列表里的（只记行，不算成功不计数；旧两路版恒 0） */
+        public final int absent;
         public VerifyOutcome(int confirmed, int blacklisted) {
+            this(confirmed, blacklisted, 0);
+        }
+        public VerifyOutcome(int confirmed, int blacklisted, int absent) {
             this.confirmed = confirmed;
             this.blacklisted = blacklisted;
+            this.absent = absent;
+        }
+    }
+
+    /** 重拉任务列表并返回 id -> 状态原文（TODO/FINISHED/RECEIVED…）；拉取失败返回 null。 */
+    public interface TaskStatusSnapshot {
+        Map<String, String> statuses() throws Exception;
+    }
+
+    /**
+     * 三路核对（2026-12-18）：仍 TODO / FINISHED 或 RECEIVED / 不在列表，分开定论。
+     * <p>旧 {@link #verifyDetailed} 只拿到「仍 TODO 的集合」，不在集合里就记成功——
+     * 任务在清单里时有时无时（农场「逛好物」70000 五次实证，任务数 40/41 来回跳），
+     * 消失那一刻被算成做成了，成功数、遍数、当日标记一起被污染，当天稍后它又以
+     * TODO 出现。不在列表这一路既不算成功也不计数拉黑（计数会把偶发消失攒成
+     * 熔断），只记一行，下轮清单里还在就由正常流程再做。状态原文认不出的按不在
+     * 列表同等处理——没证实的状态不许当成功。
+     * <p>游戏中心与金豆还走旧两路版（它们的列表状态词不同），本批只接农场。
+     */
+    public static VerifyOutcome verifyDetailedByStatus(Map<String, String> pending, VerifyConfig cfg,
+                                                       TaskStatusSnapshot snapshot) {
+        if (pending == null || pending.isEmpty()) {
+            return new VerifyOutcome(0, 0);
+        }
+        Map<String, String> batch = new LinkedHashMap<>(pending);
+        pending.clear();
+        try {
+            TimeUtil.sleep(3000);
+            Map<String, String> statuses = snapshot.statuses();
+            if (statuses == null) {
+                return new VerifyOutcome(0, 0);
+            }
+            int confirmed = 0;
+            int blacklisted = 0;
+            int absent = 0;
+            for (Map.Entry<String, String> item : batch.entrySet()) {
+                String key = item.getKey();
+                String title = item.getValue();
+                String status = statuses.get(key);
+                if ("TODO".equals(status)) {
+                    cfg.sink.log(cfg.logPrefix + "⚠️未完成[" + title + "]，已交给自动拉黑机制");
+                    Log.i(cfg.logPrefix + "⚠️未完成[" + title + "]，已交给自动拉黑机制");
+                    MessageUtil.MarkTaskBlackList(cfg.moduleName, cfg.taskListField, cfg.listDisplay,
+                            cfg.blacklistByTitle ? title : key);
+                    blacklisted++;
+                    Log.reportTask(key, Log.Bucket.SKIPPED);
+                } else if ("FINISHED".equals(status) || "RECEIVED".equals(status)) {
+                    markVerifiedToday(key);
+                    confirmed++;
+                    Log.reportTask(key, true);
+                } else {
+                    absent++;
+                    Log.reportTask(key, Log.Bucket.PENDING);
+                    cfg.sink.log(cfg.logPrefix + "⏭️[" + title + "]#核对时不在任务列表里"
+                            + (status == null ? "" : "（状态 " + status + "）")
+                            + "，不算完成也不拉黑，下轮清单里还在再做");
+                }
+            }
+            return new VerifyOutcome(confirmed, blacklisted, absent);
+        } catch (Throwable t) {
+            Log.err("TaskAlternative", "verifyDetailedByStatus err:", t);
+            return new VerifyOutcome(0, 0);
         }
     }
 
@@ -349,10 +408,12 @@ public final class TaskAlternative {
                     MessageUtil.MarkTaskBlackList(cfg.moduleName, cfg.taskListField, cfg.listDisplay,
                             cfg.blacklistByTitle ? title : key);
                     blacklisted++;
+                    Log.reportTask(key, Log.Bucket.SKIPPED);
                 } else {
                     // 核对通过是过程、不是结果：结果由调用方的完成/领取行表达，这里再记一条只会重复
                     markVerifiedToday(key);
                     confirmed++;
+                    Log.reportTask(key, true);
                 }
             }
             return new VerifyOutcome(confirmed, blacklisted);

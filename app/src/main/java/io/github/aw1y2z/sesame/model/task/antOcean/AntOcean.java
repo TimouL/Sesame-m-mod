@@ -123,23 +123,23 @@ public class AntOcean extends ModelTask {
             queryHomePage();
 
             if (queryTaskList.getValue()) {
-                queryTaskList();
+                Log.configItem("海洋任务", "queryTaskList", this::queryTaskList);
             }
             if (cleanOceanType.getValue() != CleanOceanType.NONE) {
-                queryUserRanking();
+                Log.configItem("清理海域", "cleanOceanType", this::queryUserRanking);
             }
             if (exchangeUniversalPiece.getValue()) {
-                exchangeUniversalPiece();
+                Log.configItem("万能拼图制作", "exchangeUniversalPiece", AntOcean::exchangeUniversalPiece);
             }
             if (useUniversalPiece.getValue()) {
-                useUniversalPiece();
+                Log.configItem("万能拼图使用", "useUniversalPiece", AntOcean::useUniversalPiece);
             }
 
             //开启新海域修复
             openWAIT_FOR_UNLOCK();
 
             if (replica.getValue()) {
-                queryReplicaHome();
+                Log.configItem("潘多拉海域", "replica", AntOcean::queryReplicaHome);
             }
 
             //添加蹲点清理自己海洋
@@ -147,7 +147,7 @@ public class AntOcean extends ModelTask {
 
             // 神秘海洋（摸鱼）功能
             if (antfishEnable.getValue()) {
-                antfishRun();
+                Log.configItem("海洋摸鱼", "antfishEnable", this::antfishRun);
             }
 
         } catch (Throwable t) {
@@ -346,6 +346,8 @@ public class AntOcean extends ModelTask {
                                 if (retBubble != null) {
                                     int collectedEnergy = retBubble.getInt("collectedEnergy");
                                     Log.other("神奇海洋🐳收取[" + UserIdMap.getMaskName(userId) + "]的海洋能量#" + collectedEnergy + "g");
+                                    Log.reportTask(null, true);
+                                    Log.addReward("海洋能量g", collectedEnergy);
                                     Statistics.addData(Statistics.DataType.COLLECTED, collectedEnergy);
                                 }
                             }
@@ -369,6 +371,7 @@ public class AntOcean extends ModelTask {
                         checkReward(cleanRewardVOS);
                     }
                     Log.other("神奇海洋🐳清理[" + UserIdMap.getMaskName(userId) + "]海域");
+                    Log.reportTask(null, true);
                 }
             }
         } catch (Throwable t) {
@@ -833,6 +836,7 @@ public class AntOcean extends ModelTask {
             }
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 Log.other("神奇海洋🐳帮助[" + UserIdMap.getMaskName(userId) + "]清理海域");
+                Log.reportTask(null, true);
                 JSONArray cleanRewardVOS = jo.getJSONArray("cleanRewardVOS");
                 checkReward(cleanRewardVOS);
                 return true;
@@ -953,6 +957,7 @@ public class AntOcean extends ModelTask {
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 String awardCount = jo.optString("incAwardCount");
                 Log.other("海洋任务🎖️领取[" + taskTitle + "]奖励#获得[" + awardCount + "块拼图]");
+                try { Log.addReward("拼图", Long.parseLong(awardCount.trim())); } catch (Throwable ignored) { }
                 return;
             }
             // 领奖收口：先按任务列表复核"已领到"，未确认才交自动拉黑（顺序由 TaskAward 固定）
@@ -1148,6 +1153,7 @@ public class AntOcean extends ModelTask {
                 String duplicatePieceNum = jo.getString("duplicatePieceNum");
                 String exchangeNum = jo.getString("exchangeNum");
                 Log.other("神奇海洋🐳制作[万能拼图*" + exchangeNum + "]#剩余[重复拼图*" + duplicatePieceNum + "]");
+                Log.reportTask("万能拼图制作", true);
                 return true;
             }
         } catch (Throwable t) {
@@ -1257,6 +1263,7 @@ public class AntOcean extends ModelTask {
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 int userCount = assetsDetails.length();
                 Log.other("神奇海洋🐳使用[万能拼图*" + userCount + "]迎回[" + name + "]#剩余[万能拼图*" + holdsNum + "]");
+                Log.reportTask("迎回::" + name, true);
                 return true;
             }
         } catch (Throwable t) {
@@ -1575,6 +1582,8 @@ public class AntOcean extends ModelTask {
                 Log.i(TAG + "点赞摸鱼：今日已达上限（本轮点" + count + "次无奖励）");
             } else if (count > 0) {
                 Log.other("海洋摸鱼🎖️点赞[" + count + "]次共获得" + totalEnergy + "g能量");
+                Log.reportTask("摸鱼点赞", count > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
+                Log.addReward("能量g", totalEnergy);
             } else {
                 Log.i(TAG + "点赞摸鱼：今日无可点赞次数");
             }
@@ -1837,6 +1846,8 @@ public class AntOcean extends ModelTask {
 
             if (touchCount > 0) {
                 Log.other("海洋摸鱼🐟[本次]#摸鱼" + touchCount + "次#获得" + totalEnergy + "g能量");
+                Log.reportTask("摸鱼", touchCount > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
+                Log.addReward("能量g", totalEnergy);
                 Toast.show("海洋摸鱼🐟获得" + totalEnergy + "g能量");
             }
 

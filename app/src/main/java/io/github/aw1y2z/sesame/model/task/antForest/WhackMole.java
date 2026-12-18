@@ -145,7 +145,8 @@ public class WhackMole {
      * 异步启动打地鼠
      */
     public static void start(Mode mode) {
-        EXECUTOR.submit(() -> startSuspend(mode));
+        // 异步不 join：wrap 带作用域过去，森林轮先收口的迟到上报自动转轮外汇总
+        EXECUTOR.submit(Log.wrap(() -> startSuspend(mode)));
     }
     
     /**

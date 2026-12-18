@@ -415,7 +415,8 @@ public class ApplicationHook extends XposedModule {
                 protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                     context = (Context) param.args[0];
                     // attach 即注册广播接收器 + 起心跳：不等 RuntimePowerService 创建，
-                    // 否则服务没起来时唤醒/受控广播没人接、心跳也不发，守护会误判已死。
+                    // 否则服务没起来时唤醒/受控广播没人接。心跳只证明活着、不带总开关
+                    // 状态，守护在状态未知时不动手，所以只 attach 不会被误救也不会误拉。
                     // 注册幂等，Service.onCreate 再调不会重复注册。
                     try {
                         if (mainHandler == null) {
@@ -1057,10 +1058,13 @@ public class ApplicationHook extends XposedModule {
                 AccountSwitchController.requestAccountSync();
 
                 boolean enableModule = Model.getModel(BaseModel.class).getEnableField().getValue();
+                // 两分支都播报（2026-12-18）：以前开着不发、靠心跳把状态翻 true，
+                // 心跳不再碰状态以后，不播报守护就一直是未知、永远不动手
+                sendMasterState(enableModule);
                 if (!enableModule) {
-                    // 总开关关了不需要保活：告知守护停唤醒并显示未运行原因，
-                    // 否则守护误判已死、每轮无障碍拉前台无限循环
-                    sendMasterState(false);
+                    // 总开关关了不需要保活：守护停唤醒并显示未运行原因；
+                    // 心跳 destroyHandler 已经停了，这里也不再起
+                    stopAliveHeartbeat();
                     Log.record("芝麻粒已禁用");
                     Toast.show("芝麻粒已禁用");
                     return false;
@@ -1428,7 +1432,8 @@ public class ApplicationHook extends XposedModule {
         @Override
         public void run() {
             try {
-                if (AccountSwitchConfig.isKeepAliveEnabled() && context != null) {
+                if (AccountSwitchConfig.isKeepAliveEnabled() && context != null
+                        && !Boolean.FALSE.equals(knownMasterEnabled)) {
                     Intent alive = new Intent(KeepAlive.ACTION_ALIVE);
                     alive.setPackage(KeepAlive.MODULE_PACKAGE_NAME);
                     // 带 Android user id（uid / 100000）：主应用 0、分身 999，
@@ -1446,7 +1451,16 @@ public class ApplicationHook extends XposedModule {
         }
     };
 
+    /**
+     * 本进程已知的总开关状态：null = 还没读过配置（只 attach），心跳照发但守护
+     * 那边状态未知不动手；FALSE = 关着，心跳一律不起。强制执行空分组走
+     * initHandler(false) 跳过总开关检查、直达 startAliveHeartbeat，以前就是
+     * 这么把关着的总开关复活成心跳+翻 true 的（2026-12-18 三条边角路之一）。
+     */
+    private static volatile Boolean knownMasterEnabled;
+
     private static void sendMasterState(boolean enabled) {
+        knownMasterEnabled = enabled;
         try {
             if (context == null) return;
             Intent intent = new Intent(KeepAlive.ACTION_MASTER_STATE);
@@ -1465,6 +1479,9 @@ public class ApplicationHook extends XposedModule {
                 return;
             }
             mainHandler.removeCallbacks(ALIVE_TICK);
+            if (Boolean.FALSE.equals(knownMasterEnabled)) {
+                return; // 总开关关着不起心跳；强制执行任务照跑，不靠心跳
+            }
             if (AccountSwitchConfig.isKeepAliveEnabled()) {
                 mainHandler.post(ALIVE_TICK);
             }
@@ -2071,14 +2088,14 @@ public class ApplicationHook extends XposedModule {
                         }
                     }
                     if (!batchIds.isEmpty()) {
-                        new Thread(() -> {
+                        new Thread(Log.wrap(() -> {
                             io.github.aw1y2z.sesame.model.task.antMember.AntMemberExchange
                                     .processBatch(batchIds);
                             io.github.aw1y2z.sesame.model.task.antMember.AntMemberExchange
                                     .scheduleWishPoolSecKill();
                             io.github.aw1y2z.sesame.model.task.antMember.AntMemberExchange
                                     .scheduleWishPoolDailyCheck();
-                        }, "Sesame-BenefitBatch").start();
+                        }), "Sesame-BenefitBatch").start();
                     }
                 } else {
                     Log.i(TAG, "memberBenefitBatch 跳过：账号不一致");
@@ -2277,6 +2294,12 @@ public class ApplicationHook extends XposedModule {
                 ConfigV2.load(UserIdMap.getCurrentUid());
                 // 强制执行忽略总开关（启用模块）及其他开关（2026-12-15 定稿），只插件未激活时不跑；
                 // 普通手动执行仍受总开关约束。权益列表刷新只拉库不兑换，同样不受总开关挡。
+                // 配置刚重载，顺手把总开关真实状态播报给守护：强制执行/手动拉库
+                // 都绕过总开关检查，不播报的话守护那边可能是旧状态或未知
+                try {
+                    sendMasterState(Boolean.TRUE.equals(
+                            Model.getModel(BaseModel.class).getEnableField().getValue()));
+                } catch (Throwable ignored) { /* 模型还没建好时读不到，保持未知 */ }
                 boolean force = io.github.aw1y2z.sesame.data.task.ExecContext.isForce();
                 if (!manualBenefitRefresh && !force
                         && !Boolean.TRUE.equals(Model.getModel(BaseModel.class).getEnableField().getValue())) {

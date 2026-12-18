@@ -136,12 +136,14 @@ public class SesameSports {
             debug("pageroute", describeRaw(pageroute));
             if (pageroute == null) {
                 Log.magicBox("体育游乐记⏸️ 活动探测失败: 无可用的授权 token");
+                Log.reportTask("活动探测", false);
                 flushDebug(0, 0, -1);
                 return;
             }
             if (!pageroute.ok) {
                 warn("pageroute", pageroute);
                 Log.magicBox("体育游乐记⏸️ 活动探测失败: " + pageroute.brief() + " | " + pageroute.note);
+                Log.reportTask("活动探测", false);
                 flushDebug(0, 0, -1);
                 return;
             }
@@ -150,6 +152,7 @@ public class SesameSports {
             // Lovesky：APPLET_HOME 也是正常活动页路由，与 DOG_HOME 同认
             if (!StringUtil.isEmpty(route) && !"DOG_HOME".equals(route) && !"APPLET_HOME".equals(route)) {
                 Log.magicBox("体育游乐记⏸️ 活动路由=" + route + "(非 DOG_HOME/APPLET_HOME), 本次不执行");
+                Log.reportTask("体育前进", Log.Bucket.SKIPPED);
                 flushDebug(0, 0, -1);
                 return;
             }
@@ -162,6 +165,7 @@ public class SesameSports {
                 warn("playState", stateResult);
                 Log.magicBox("体育游乐记⏸️ 活动状态读取失败: "
                         + (stateResult == null ? "无响应" : stateResult.brief() + " | " + stateResult.note));
+                Log.reportTask("活动状态", false);
                 flushDebug(0, 0, -1);
                 return;
             }
@@ -171,6 +175,7 @@ public class SesameSports {
             boolean initialize = "INITIALIZE".equals(playState);
             if (!"PLAYING".equals(playState) && !initialize) {
                 Log.magicBox("体育游乐记⏸️ 活动状态=" + playState + "(非 PLAYING), 本次不前进");
+                Log.reportTask("体育前进", Log.Bucket.SKIPPED);
                 flushDebug(0, 0, -1);
                 return;
             }
@@ -183,12 +188,14 @@ public class SesameSports {
             debug("index", describeRaw(index));
             if (index == null) {
                 Log.magicBox("体育游乐记⏸️ 未取到 alisports 授权 token, 本轮无法前进");
+                Log.reportTask("体育首页", false);
                 flushDebug(0, 0, -1);
                 return;
             }
             if (!index.ok) {
                 warn("index", index);
                 Log.magicBox("体育游乐记⏸️ 首页返回失败: " + index.brief() + " | " + index.note);
+                Log.reportTask("体育首页", false);
                 flushDebug(0, 0, -1);
                 return;
             }
@@ -214,6 +221,7 @@ public class SesameSports {
             if (!"PLAYING".equals(nodeState)) {
                 Log.magicBox("体育游乐记⏸️ 当前节点状态=" + nodeState + ", 本次不前进"
                         + (initialize ? "；自动开通未成功，请先在支付宝打开体育游乐记玩一次" : ""));
+                Log.reportTask("体育前进", Log.Bucket.SKIPPED);
                 flushDebug(0, 0, points);
                 return;
             }
@@ -232,6 +240,7 @@ public class SesameSports {
             }
             if (points >= 0 && points < unit) {
                 Log.magicBox("体育游乐记⏸️ 体力不足(" + points + " < " + unit + "), 本轮不前进");
+                Log.reportTask("体育前进", Log.Bucket.SKIPPED);
                 if (scratchRemind) {
                     scratchStatus();
                 }
@@ -249,6 +258,7 @@ public class SesameSports {
             List<Record> records = listRecords(playingId, cityName);
             if (records.isEmpty()) {
                 Log.magicBox("体育游乐记⏸️ 没有可用的游玩记录");
+                Log.reportTask("体育前进", Log.Bucket.SKIPPED);
                 flushDebug(0, 0, points);
                 return;
             }
@@ -342,6 +352,8 @@ public class SesameSports {
             }
 
             // 6) 汇总
+            // 前进按本轮整体定论（次数在汇总行里）：走了才算成功，一次没走是跳过
+            Log.reportTask("体育前进", totalForward > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
             if (totalForward == 0 && switched == 0) {
                 Log.magicBox("体育游乐记: 没有可前进的城市记录(体力不足或城市均已走完)");
             } else {
@@ -517,14 +529,18 @@ public class SesameSports {
                 Log.magicBox("体育游乐记: 已领取任务奖励 " + (p >= 0 ? p + "体力" : "?")
                         + (k > 0 ? " + " + k + "卡币" : "") + "(" + task.title + ", 任务卡面额 "
                         + task.reward + "体力; 连续任务按档发放)");
+                // 同键状态转移：本轮做完又领到的还是一个任务，领奖失败搬到失败桶
+                Log.reportTask("体育任务::" + task.taskId, true);
                 TimeUtil.sleep(1500L);
             } else if (SesameSportsRpcCall.isAlreadyClaimed(claim)) {
                 Log.magicBox("体育游乐记: 任务已领取过, 跳过(" + task.title + ")");
+                Log.reportTask("体育任务::" + task.taskId, Log.Bucket.SKIPPED);
             } else {
                 failed++;
                 warn("claim", claim);
                 Log.magicBox("体育游乐记⚠️ 领取任务奖励失败(" + task.title + "): "
                         + (claim == null ? "无响应" : claim.brief() + " | " + claim.note));
+                Log.reportTask("体育任务::" + task.taskId, false);
             }
         }
         if (claimable.size() > 1) {
@@ -593,6 +609,7 @@ public class SesameSports {
             if (!task.autoCompletable()) {
                 if (task.online && !task.done() && !task.claimed()) {
                     skipped++;
+                    Log.reportTask("体育任务::" + task.taskId, Log.Bucket.SKIPPED);
                 }
                 continue;
             }
@@ -614,8 +631,10 @@ public class SesameSports {
                 if (pre != null && pre.ok) {
                     completed++;
                     Log.magicBox("体育游乐记✅ 任务已完成: " + task.title + "(" + task.taskId + ")");
+                    Log.reportTask("体育任务::" + task.taskId, true);
                 } else {
                     failed++;
+                    Log.reportTask("体育任务::" + task.taskId, false);
                 }
                 TimeUtil.sleep(700L);
                 continue;
@@ -626,10 +645,12 @@ public class SesameSports {
             if (done != null && done.ok) {
                 completed++;
                 Log.magicBox("体育游乐记✅ 任务已完成: " + task.title + "(" + task.taskId + ")");
+                Log.reportTask("体育任务::" + task.taskId, true);
             } else {
                 failed++;
                 Log.magicBox("体育游乐记⚠️ 任务未完成(" + task.title + "): "
                         + (done == null ? "无响应" : done.brief() + " | " + done.note));
+                Log.reportTask("体育任务::" + task.taskId, false);
             }
             TimeUtil.sleep(700L);
         }

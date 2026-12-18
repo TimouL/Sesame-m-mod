@@ -693,15 +693,6 @@ public class AntOrchardRpcCall {
         }
     }
 
-    /**
-     * 农场抽抽乐-完成任务（互备腿：基于抓包证据，果园任务完成走 com.alipay.antiep.finishTask，NORMAL+userId+version 格式）
-     */
-    public static String finishTaskantorchardV2(String taskType, String sceneCode, String userId) {
-        String outBizNo = userId + System.currentTimeMillis();
-        String requestData = "[{\"outBizNo\":\"" + outBizNo + "\",\"requestType\":\"NORMAL\",\"sceneCode\":\"" + sceneCode + "\",\"source\":\"antorchard\",\"taskType\":\"" + taskType + "\",\"userId\":\"" + userId + "\",\"version\":\"20250812.01\"}]";
-        return ApplicationHook.requestString("com.alipay.antiep.finishTask", requestData);
-    }
-
 
     /**
      * 带参数的 orchardSyncIndex（适配第二个文件中的调用）

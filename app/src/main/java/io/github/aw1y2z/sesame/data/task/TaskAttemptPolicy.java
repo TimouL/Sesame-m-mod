@@ -412,30 +412,43 @@ public class TaskAttemptPolicy {
      */
     public static Outcome handle(String key, String title, Award award, Attempt attempt,
                                  Consumer<String> log, Site site) {
-        Outcome outcome = handleInternal(key, title, award, attempt, log, site);
-        // 内部任务统一上报：所有走任务尝试框架的分组都在这里计数，汇总不再少计
+        String[] unableReason = new String[1];
+        Outcome outcome = handleInternal(key, title, award, attempt, log, site, unableReason);
+        // 内部任务统一上报：按定位键状态转移，不是调一次加一次——完成后再补领奖
+        // 还是一个任务，领奖失败就搬到失败桶（旧法三个任务六次调用记成成功4/失败1/待1）。
+        // UNABLE 必须带成因：额度用尽是今日已完成、交易类不申报、交黑名单，都是跳过；
+        // 伪申报用完仍未完成是待处理；只有 attempt 自己做不了才算失败。旧法一律失败，
+        // 结果词于是天天部分完成（verify-2026-12-18 用例 4、5）。
+        Log.Bucket bucket;
         switch (outcome) {
             case DONE:
             case AWARDED:
-                Log.countSuccess();
+                bucket = Log.Bucket.SUCCESS;
                 break;
             case FAILED:
-            case UNABLE:
-                Log.countFailed();
+                bucket = Log.Bucket.FAILED;
                 break;
             case SKIPPED:
             case TRIED_TODAY:
-                Log.countSkipped();
+                bucket = Log.Bucket.SKIPPED;
+                break;
+            case UNABLE:
+                String reason = unableReason[0];
+                bucket = ("exhausted".equals(reason) || "transaction".equals(reason)
+                        || "blacklisted".equals(reason)) ? Log.Bucket.SKIPPED
+                        : "trigger_max".equals(reason) ? Log.Bucket.PENDING
+                        : Log.Bucket.FAILED;
                 break;
             default:
-                Log.countPending();
+                bucket = Log.Bucket.PENDING;
                 break;
         }
+        Log.reportTask(key, bucket);
         return outcome;
     }
 
     private static Outcome handleInternal(String key, String title, Award award, Attempt attempt,
-                                          Consumer<String> log, Site site) {
+                                          Consumer<String> log, Site site, String[] unableReason) {
         // 风控归属：本次尝试的子任务就是这个标题（步骤由尝试内部登记，如冲鸭的「报名」）；
         // 同时清掉上一次尝试残留的「已记明确风控事件」标志，疑似启发式只看本次尝试。
         RiskControlLogger.setSubTask(title);
@@ -483,6 +496,7 @@ public class TaskAttemptPolicy {
             Status.flagToday(flag);
             log.accept("任务尝试⏭️交易/履约类[" + title + "]"
                     + (blacklisted ? "#不申报，已永久拉黑" : "#不申报（自动黑名单列表未登记）"));
+            unableReason[0] = "transaction";
             return Outcome.UNABLE;
         }
         // **同一天内**又见到它（上次已伪申报、这轮仍在待办）⇒ 兜底没写成 ⇒ 按自动黑名单规则停掉。
@@ -494,6 +508,7 @@ public class TaskAttemptPolicy {
             clearTriggered(key);
             Status.flagToday(flag);
             log.accept("任务尝试🧊兜底未生效[" + title + "]#已交自动黑名单");
+            unableReason[0] = "blacklisted";
             return Outcome.UNABLE;
         }
         if (Status.hasFlagToday(flag)) {
@@ -510,6 +525,7 @@ public class TaskAttemptPolicy {
         if (site != null && site.exhausted != null && site.exhausted.exhausted(key)) {
             Status.flagToday(flag);
             log.accept("任务尝试🎯当日已完成[" + title + "]#额度已用尽，今日不再尝试");
+            unableReason[0] = "exhausted";
             return Outcome.UNABLE;
         }
         // 响应触发的自动拉黑先入缓冲：等列表核对后决定落盘/丢弃（列表确认完成就不该拉黑）
@@ -562,6 +578,7 @@ public class TaskAttemptPolicy {
                 if (!RunGeneration.isStale()) {
                     Status.flagToday(flag);
                 }
+                unableReason[0] = "trigger_max";
                 return Outcome.UNABLE;
             } else {
                 // 伪申报：doFarmTask 响应不可信（常回 102 而任务已生效），成败一律以任务列表为准
@@ -586,6 +603,7 @@ public class TaskAttemptPolicy {
         // 而那一发会被上面的伪申报去重计数挡住，既不会重复上报、也不会每轮重打。
         if (outcome == Outcome.UNSUPPORTED && Status.getIntFlagToday("attemptTrigger::" + sanitize(key)) > 0) {
             log.accept("任务尝试⏳未完成[" + title + "]#兜底已用过一次");
+            unableReason[0] = "trigger_max";
             return Outcome.UNABLE;
         }
         // 临时故障：计数后放行（次数上限由入口的前置检查把关，避免服务端状态不推进时整天重试）
@@ -604,6 +622,7 @@ public class TaskAttemptPolicy {
             return outcome;
         }
         if (outcome == Outcome.UNABLE) {
+            unableReason[0] = "attempt";
             log.accept("任务尝试⏳未完成[" + title + "]#今日不再尝试");
         }
         // 0.1890：代际已作废（本轮被打断，如配置重载/停止任务）时不要记当日标记——

@@ -208,6 +208,7 @@ public class ProtectEcology extends ModelTask {
         try {
             JSONObject jo = new JSONObject(CooperateRpcCall.queryUserCooperatePlantList());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("合种列表", false);
                 return;
             }
             String userId = UserIdMap.getCurrentUid();
@@ -243,10 +244,12 @@ public class ProtectEcology extends ModelTask {
             int energyCount = getEnergyCount(userId, cooperationId, waterDayLimit);
             if (energyCount <= 0) {
                 Log.record("合种浇水🚿跳过[" + name + "]#可浇量不足10g(日目标" + waterNum + "g,当日上限" + waterDayLimit + "g)");
+                Log.reportTask("合种::" + cooperationId, Log.Bucket.SKIPPED);
                 return;
             }
             if (energyCount > userCurrentEnergy) {
                 Log.record("合种浇水🚿跳过[" + name + "]#能量不足,需" + energyCount + "g,当前" + userCurrentEnergy + "g");
+                Log.reportTask("合种::" + cooperationId, Log.Bucket.SKIPPED);
                 return;
             }
             if (cooperateWater(userId, cooperationId, energyCount, name)) {
@@ -264,12 +267,14 @@ public class ProtectEcology extends ModelTask {
             if (MessageUtil.checkResultCode(TAG, jo)) {
                 Log.forest("合种浇水🚿[" + name + "]#" + jo.getString("barrageText"));
                 Toast.show("合种浇水🚿[" + name + "]#" + jo.getString("barrageText"));
+                Log.reportTask("合种::" + cooperationId, true);
                 return true;
             }
         }
         catch (Throwable t) {
             Log.err(TAG, "cooperateWater err:", t);
         }
+        Log.reportTask("合种::" + cooperationId, false);
         return false;
     }
     
@@ -315,6 +320,7 @@ public class ProtectEcology extends ModelTask {
     
     private static void protectTree() {
         Map<String, Integer> map = protectTreeList.getValue();
+        if (map.isEmpty()) Log.reportTask("植树列表", Log.Bucket.SKIPPED);
         for (Map.Entry<String, Integer> entry : map.entrySet()) {
             Integer count = entry.getValue();
             if (count == null || count < 0) {
@@ -337,6 +343,7 @@ public class ProtectEcology extends ModelTask {
     
     private static void protectReserve() {
         Map<String, Integer> map = protectReserveList.getValue();
+        if (map.isEmpty()) Log.reportTask("保护地列表", Log.Bucket.SKIPPED);
         for (Map.Entry<String, Integer> entry : map.entrySet()) {
             Integer count = entry.getValue();
             if (count == null || count < 0) {
@@ -362,6 +369,7 @@ public class ProtectEcology extends ModelTask {
     
     private static void protectAnimal() {
         Set<String> set = protectAnimalList.getValue();
+        if (set.isEmpty()) Log.reportTask("护林员列表", Log.Bucket.SKIPPED);
         for (String s : set) {
             int projectId = Integer.parseInt(s);
             ExchangeableTree exchangeableTree = queryTreeForExchange(projectId);
@@ -404,10 +412,12 @@ public class ProtectEcology extends ModelTask {
             exchangeableTree.projectName = jo.getString("projectName");
             if (!Objects.equals("AVAILABLE", applyAction)) {
                 Log.record("生态保护🏕️保护[" + exchangeableTree.projectName + "]停止:数量不足");
+                Log.reportTask("项目::" + projectId, Log.Bucket.SKIPPED);
                 return exchangeableTree;
             }
             if (currentEnergy < jo.getInt("energy")) {
                 Log.record("生态保护🏕️保护[" + exchangeableTree.projectName + "]停止:能量不足");
+                Log.reportTask("项目::" + projectId, Log.Bucket.SKIPPED);
                 return exchangeableTree;
             }
             if (Objects.equals("ANIMAL", jo.getString("type"))) {
@@ -439,6 +449,7 @@ public class ProtectEcology extends ModelTask {
         try {
             JSONObject jo = new JSONObject(ProtectTreeRpcCall.exchangeTree(projectId));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask(null, false);
                 return false;
             }
             int vitalityAmount = jo.optInt("vitalityAmount", 0);
@@ -451,6 +462,9 @@ public class ProtectEcology extends ModelTask {
                 str = "#获得[" + jo.getString("projectName") + "]";
             }
             Log.forest("生态保护🏕️保护[" + projectName + "]" + str);
+            // 同项目一轮能换多次，每次兑换单独算，不按键合并
+            Log.reportTask(null, true);
+            Log.addReward("活力值", vitalityAmount);
             return true;
         }
         catch (Throwable t) {
@@ -467,6 +481,7 @@ public class ProtectEcology extends ModelTask {
             }
             jo = jo.getJSONObject("goldAnimalCertVO");
             Log.forest("生态保护🏕️点亮[" + jo.getString("name") + "]");
+            Log.reportTask("点亮::" + projectId, true);
         }
         catch (Throwable t) {
             Log.err(TAG, "applyGoldAnimalCert err:", t);
@@ -477,6 +492,7 @@ public class ProtectEcology extends ModelTask {
         try {
             JSONArray treeItems = queryTreeItemsForExchange("AVAILABLE", "special");
             if (treeItems == null) {
+                Log.reportTask("碳汇活动列表", false);
                 return;
             }
             for (int i = 0; i < treeItems.length(); i++) {
@@ -591,12 +607,14 @@ public class ProtectEcology extends ModelTask {
             paramMap.put("incrNum", donateNum);
             JSONObject jo = new JSONObject(ProtectTreeRpcCall.doRubickActivity(actionCode, activityId, paramMap));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("碳汇::" + activityId, false);
                 return false;
             }
             jo = jo.getJSONObject("resultData").getJSONObject("activityCertVO");
             String name = jo.getString("name");
             int energy = jo.getInt("energy");
             Log.forest("生态保护🏕️助力[" + name + "]#累计[" + energy + "g能量]");
+            Log.reportTask("碳汇::" + activityId, true);
             return true;
         }
         catch (Throwable t) {
@@ -622,6 +640,7 @@ public class ProtectEcology extends ModelTask {
             try {
                 JSONArray treeItems = queryTreeItemsForExchange("AVAILABLE", "project");
                 if (treeItems == null) {
+                    Log.reportTask("保护地列表", false);
                     return;
                 }
                 for (int i = 0; i < treeItems.length(); i++) {
@@ -633,7 +652,7 @@ public class ProtectEcology extends ModelTask {
                     if (Objects.equals("RESERVE", jo.getString("projectType"))) {
 
                         if(certCountForAlias>=protectReserveNum)
-                        {continue;}
+                        {Log.reportTask("项目::" + projectId, Log.Bucket.SKIPPED); continue;}
                         while (certCountForAlias<protectReserveNum) {
                             ExchangeableTree exchangeableTree = queryTreeForExchange(projectId);
                             if (!exchangeableTree.canExchange) {
@@ -664,6 +683,7 @@ public class ProtectEcology extends ModelTask {
             try {
                 JSONArray cultivationList = queryCultivationList();
                 if (cultivationList == null) {
+                    Log.reportTask("海滩列表", false);
                     return;
                 }
                 for (int i = 0; i < cultivationList.length(); i++) {
@@ -677,6 +697,9 @@ public class ProtectEcology extends ModelTask {
                     int energy = jo.optInt("energy", 0);
                     if (energy > 1000) {
                         continue;
+                    }
+                    if (protectBeachNum <= certNum) {
+                        Log.reportTask("海滩::" + cultivationCode, Log.Bucket.SKIPPED);
                     }
                     while (protectBeachNum > certNum && queryCultivationDetail(cultivationCode, projectCode)) {
                         certNum++;
@@ -693,6 +716,7 @@ public class ProtectEcology extends ModelTask {
     
     private static void protectBeach() {
         Map<String, Integer> map = protectBeachList.getValue();
+        if (map.isEmpty()) Log.reportTask("海滩列表", Log.Bucket.SKIPPED);
         try {
             JSONArray cultivationList = queryCultivationList();
             if (cultivationList == null) {
@@ -709,6 +733,9 @@ public class ProtectEcology extends ModelTask {
                 Integer count = map.get(cultivationCode);
                 if (count == null) {
                     continue;
+                }
+                if (count <= certNum) {
+                    Log.reportTask("海滩::" + cultivationCode, Log.Bucket.SKIPPED);
                 }
                 while (count > certNum && queryCultivationDetail(cultivationCode, projectCode)) {
                     certNum++;
@@ -732,10 +759,12 @@ public class ProtectEcology extends ModelTask {
             String cultivationName = jo.getString("cultivationName");
             if (!Objects.equals("AVAILABLE", jo.getString("applyAction"))) {
                 Log.record("保护海洋🏖️保护[" + cultivationName + "]停止:数量不足");
+                Log.reportTask("海滩::" + cultivationCode, Log.Bucket.SKIPPED);
                 return false;
             }
             if (currentEnergy < jo.getInt("energy")) {
                 Log.record("保护海洋🏖️保护[" + cultivationName + "]停止:能量不足");
+                Log.reportTask("海滩::" + cultivationCode, Log.Bucket.SKIPPED);
                 return false;
             }
             int count = jo.getInt("certNum") + 1;
@@ -752,6 +781,7 @@ public class ProtectEcology extends ModelTask {
         try {
             JSONObject jo = new JSONObject(ProtectOceanRpcCall.oceanExchangeTree(cultivationCode, projectCode));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask(null, false);
                 return false;
             }
             JSONArray awardInfos = jo.getJSONArray("rewardItemVOs");
@@ -764,6 +794,7 @@ public class ProtectEcology extends ModelTask {
                 award.append(jo.getString("name")).append("*").append(jo.getInt("num"));
             }
             Log.forest("保护海洋🏖️保护[" + cultivationName + "]#获得[" + award + "]");
+            Log.reportTask(null, true);
             return true;
         }
         catch (Throwable t) {

@@ -400,7 +400,7 @@ public final class ReadForestTask {
             return null;
         }
         try {
-            return CHAPTER_POOL.submit(() -> fetchChapter(bookId, nextId, token));
+            return CHAPTER_POOL.submit(Log.wrapCallable(() -> fetchChapter(bookId, nextId, token)));
         } catch (Throwable t) {
             return null;
         }
@@ -458,7 +458,7 @@ public final class ReadForestTask {
      * 时长上报超时只记一行继续（能量由下次进度查询按差值补记）；最近阅读只影响展示，走 4s 短超时，失败静默。
      */
     private static Future<?>[] submitReadingReport(String bookId, String chapterId, String chapterName, String token, String bookName) {
-        Future<?> timeReport = REPORT_POOL.submit(() -> {
+        Future<?> timeReport = REPORT_POOL.submit(Log.wrap(() -> {
             try {
                 ReadForestRpcCall.updateReadingTime(bookId, chapterId, RANDOM.nextInt(668) + 333, token, VERSION);
             } catch (java.net.SocketTimeoutException ignored) {
@@ -466,13 +466,13 @@ public final class ReadForestTask {
             } catch (Throwable t) {
                 Log.record(TAG + "[" + bookName + "]阅读时长上报失败: " + t);
             }
-        });
-        Future<?> recentlyReport = REPORT_POOL.submit(() -> {
+        }));
+        Future<?> recentlyReport = REPORT_POOL.submit(Log.wrap(() -> {
             try {
                 ReadForestRpcCall.setReadRecently(bookId, chapterId, chapterName, token, VERSION);
             } catch (Throwable ignored) {
             }
-        });
+        }));
         return new Future<?>[]{timeReport, recentlyReport};
     }
 

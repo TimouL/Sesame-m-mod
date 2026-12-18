@@ -233,11 +233,12 @@ public class Log {
         @Override public String generateFileName(int logLevel, long timestamp) { return name; }
     }
 
-    /** 写风控任务日志：账号已由调用方写进正文（字段里），这里不再补 [账号N] 前缀，避免重复。 */
+    /** 写风控任务日志：账号已由调用方写进正文（字段里），这里不再补 [账号N] 前缀，避免重复。
+     *  脱敏走框架唯一一份规则（2026-12-18：此前这里是唯一完全绕开脱敏的写入口）。 */
     public static void riskControl(String s) {
         try {
             rotateIfTooLarge(new java.io.File(FileUtil.LOG_DIRECTORY_FILE, "riskcontrol.log"), 8L * 1024 * 1024);
-            riskControlLogger.i(s);
+            riskControlLogger.i(desensitize(s));
             runtimeWrite("风控事件：" + (s == null ? "" : s.split("\n", 2)[0]));
         } catch (Throwable ignored) {
             // 日志写入失败也不影响任务
@@ -309,6 +310,20 @@ public class Log {
     }
 
     /**
+     * 抓包专用前缀：只补账号简称，<b>不脱敏</b>（2026-12-18 用户定：抓包与本地日志
+     * 不脱敏，脱敏只管运行/异常日志那条路，抓包原样留着抠参数用）。
+     * 此前抓包跟运行日志共用 withUser，旧规则已经在悄悄洗它；新规则更严，
+     * 再共用会把链路关联 id 和 URL 内部参数一起洗废，所以抓包单独走这里。
+     */
+    private static String withUserRaw(String msg) {
+        String label = THREAD_ACCOUNT_LABEL.get();
+        if (label == null) {
+            label = accountLabel;
+        }
+        return label == null ? msg : "[" + label + "]" + msg;
+    }
+
+    /**
      * 模块结果日志双写（2026-12-15 定稿）：专项文件简洁结果 + 运行日志完整时间线。
      * 专项开关只管专项文件，关专项不影响运行完整；运行开关只管运行那份。
      */
@@ -351,8 +366,8 @@ public class Log {
         }
         boolean toError = io.github.aw1y2z.sesame.data.AppConfig.INSTANCE.getEnableViewErrorLog();
         boolean toRuntime = io.github.aw1y2z.sesame.data.AppConfig.INSTANCE.getEnableViewRuntimeLog();
-        // 先标失败再 return：日志开关全关也不能让汇总假完成（代际作废走中断单列，不在此标）
-        markTaskFailed();
+        // 先记错误再 return：日志开关全关也不能让汇总假完成（代际作废走中断单列，不在此标）
+        recordScopeError();
         if (!toError && !toRuntime) {
             return;
         }
@@ -379,31 +394,14 @@ public class Log {
     }
 
     /**
-     * 当前任务线程的模块日志计数：用于判断某模块本轮是否产生了实际动作。
-     * 计数与各日志开关无关，开关关闭时同样计数。
+     * 模块日志条数记到分组作用域上：只用来分清「本轮无操作」和「打过日志却没报计数」，
+     * 不再当计数用。计数与各日志开关无关，开关关闭时同样计数。
      */
-    private static final ThreadLocal<int[]> MODULE_LOG_COUNTER = new ThreadLocal<>();
-
-    /**
-     * 开始统计当前线程的模块日志条数（由 ModelTask 在模块 run() 前调用）
-     */
-    public static void startModuleLogCount() {
-        MODULE_LOG_COUNTER.set(new int[]{0});
-    }
-
-    /**
-     * 结束统计并返回当前线程的模块日志条数
-     */
-    public static int stopModuleLogCount() {
-        int[] counter = MODULE_LOG_COUNTER.get();
-        MODULE_LOG_COUNTER.remove();
-        return counter == null ? 0 : counter[0];
-    }
-
     private static void countModuleLog() {
-        int[] counter = MODULE_LOG_COUNTER.get();
-        if (counter != null) {
-            counter[0]++;
+        Scope scope = CURRENT_SCOPE.get();
+        if (scope != null) {
+            Scope root = scope.root();
+            synchronized (root.lock) { root.logLines++; }
         }
     }
 
@@ -463,25 +461,6 @@ public class Log {
      * <p>路由：森林/物种（FOREST/SPECIES）→ forest；庄园/新村/农场（FARM/STALL/ORCHARD）→ farm；
      * 金豆（GOLDENBEANS）→ goldenBeans；其余（海洋/运动/会员/经营/保护/AI/其他）→ other。
      */
-    /** 本线程本轮是否还有未处理完的任务（模块可显式声明，见 {@link #markUnresolved}） */
-    private static final ThreadLocal<Boolean> MODULE_UNRESOLVED = ThreadLocal.withInitial(() -> false);
-
-    /** 重置本轮未完成标记（由 {@code ModelTask} 在模块 run() 前调用） */
-    public static void resetUnresolved() {
-        MODULE_UNRESOLVED.set(false);
-    }
-
-    /** 模块声明本轮仍有待完成/待领取的任务，收尾汇总会据此打「⏳仍有待处理」 */
-    public static void markUnresolved() {
-        MODULE_UNRESOLVED.set(true);
-    }
-
-    /** 本线程本轮是否有未完成的任务 */
-    public static boolean isUnresolved() {
-        Boolean v = MODULE_UNRESOLVED.get();
-        return v != null && v;
-    }
-
     public static void moduleSummary(String s) {
         String tag = MODULE_TAG.get();
         if ("FOREST".equals(tag) || "SPECIES".equals(tag)) {
@@ -663,7 +642,7 @@ public class Log {
             return;
         }
         if ("WebSocket".equals(category) || s == null) {
-            debugLogger.d(withUser("\u0001" + category + "\u0001" + s));
+            debugLogger.d(withUserRaw("\u0001" + category + "\u0001" + s));
             return;
         }
         String methodLine = captureField(s, "方法: ", "\n参数: ");
@@ -672,7 +651,7 @@ public class Log {
         String data = dataStart < 0 ? "" : s.substring(dataStart + 5).trim();
         String key = normalizeMethodLine(methodLine);
         if (key.isEmpty()) {
-            debugLogger.d(withUser("\u0001" + category + "\u0001" + s));
+            debugLogger.d(withUserRaw("\u0001" + category + "\u0001" + s));
             return;
         }
         long now = System.currentTimeMillis();
@@ -696,7 +675,7 @@ public class Log {
             }
         }
         if (entry.priority >= 3) {
-            debugLogger.d(withUser("\u0001" + category + "\u0001" + s));
+            debugLogger.d(withUserRaw("\u0001" + category + "\u0001" + s));
             return;
         }
         // 低优先级延迟落盘：1 秒内高优先级同键到达则丢弃本条（MTOP/RPC 优先）
@@ -713,7 +692,7 @@ public class Log {
                         }
                     }
                 }
-                debugLogger.d(withUser("\u0001" + category + "\u0001" + s));
+                debugLogger.d(withUserRaw("\u0001" + category + "\u0001" + s));
             } catch (Throwable ignored) {
             }
         }, 1000, java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -800,160 +779,852 @@ public class Log {
     }
 
 
-    // ===== 三层面包屑与失败诊断框架（2026-12-15 日志定稿）=====
-    private static final ThreadLocal<java.util.Deque<String>> BREADCRUMB = ThreadLocal.withInitial(java.util.ArrayDeque::new);
-    private static final ThreadLocal<int[]> RESULT_COUNTER = new ThreadLocal<>(); // 成功/失败/跳过/待处理
-    private static final ThreadLocal<java.util.Map<String, Long>> REWARD_COUNTER = new ThreadLocal<>();
+    // ===== 作用域计数与失败诊断框架（2026-12-15 定稿，2026-12-18 换作用域对象）=====
+    // 旧法是 ThreadLocal int[4] 加拍快照求差：子线程计数器为 null 静默丢数、同任务调几次
+    // 加几次、关着的入口/入口兜底跳过1/内部任务挤一个计数器、配置项结果词只看抛没抛异常。
+    // 12-17 日志复审的「全零还报部分完成、体育跑 116 秒跳过1」就这么来的。
+    // 新法照验证原型 verify-2026-12-18/scope_counter.py（13/13 过）：显式作用域对象树
+    // 分组›入口›配置项，内部任务按键状态转移，错误只降级结果词不进任务计数，关着不登记，
+    // 空壳明说未上报，同父同 code 多段累计，子线程靠 wrap 显式捕获（禁 InheritableThreadLocal，
+    // 池复用会把上报记回上一轮），作用域封口后的迟到上报转轮外汇总，不丢也不污染已出汇总的轮。
     private static final java.util.concurrent.atomic.AtomicLong DIAGNOSIS_SEQ = new java.util.concurrent.atomic.AtomicLong();
 
     public static String nextDiagnosisId() {
         return Long.toHexString(DIAGNOSIS_SEQ.incrementAndGet() & 0xFFFFF).toUpperCase(Locale.ROOT);
     }
 
-    public static void beginBreadcrumb(String name) {
-        if (!StringUtil.isEmpty(name)) BREADCRUMB.get().addLast(name);
-    }
+    /** 内部任务的四个桶；结果词（完成/部分完成/失败/跳过/待处理/中断/未上报）由作用域推导，模块不自己拼。 */
+    public enum Bucket { SUCCESS, FAILED, SKIPPED, PENDING }
 
-    public static void endBreadcrumb() {
-        java.util.Deque<String> d = BREADCRUMB.get();
-        if (!d.isEmpty()) d.removeLast();
-    }
+    private enum ScopeKind { GROUP, ENTRY, CONFIG, ORPHAN }
 
-    public static String breadcrumb() {
-        return String.join(" › ", BREADCRUMB.get());
-    }
+    /**
+     * 一层作用域：分组、魔盒入口、配置启用项，或轮外汇总。
+     * <p>键是（父作用域, 层级, code）——农场和新村都有 assistFriend，只用 code 会串；
+     * 同一父下同 code 跑多段拿到同一个对象，计数累计。整棵树共用一把锁，
+     * 保护分组两个模型并发往同一分组里报也不会丢数。
+     */
+    public static final class Scope {
+        final ScopeKind kind;
+        final String name;
+        final String code;
+        final Scope parent;
+        final Object lock;
+        final Map<String, Scope> children = new java.util.LinkedHashMap<>();
+        final Map<String, Bucket> tasks = new java.util.LinkedHashMap<>();
+        final Map<String, Long> rewards = new java.util.LinkedHashMap<>();
+        /** 花费单列：会员兑换花的积分不是收益，混进去轮末「收益积分500」就是假的。 */
+        final Map<String, Long> spending = new java.util.LinkedHashMap<>();
+        int errors;
+        int segments;
+        int anonSeq;
+        int logLines;
+        String skipReason;
+        boolean exception;
+        boolean interrupted;
+        boolean unresolved;
+        volatile boolean sealed;
+        // 分组登记簿用：派发时引用计数、首个模型起跑时快照的账号/触发/起始时刻
+        long roundId;
+        int refs;
+        boolean started;
+        long startAt;
+        String accountLabel;
+        String moduleTag;
 
-    public static void resetResultCounter() {
-        RESULT_COUNTER.set(new int[4]);
-        REWARD_COUNTER.set(new java.util.LinkedHashMap<>());
-    }
+        Scope(ScopeKind kind, String name, String code, Scope parent) {
+            this.kind = kind;
+            this.name = name == null ? "" : name;
+            this.code = code == null ? "" : code;
+            this.parent = parent;
+            this.lock = parent != null ? parent.lock : new Object();
+        }
 
-    /** 配置启用项开始/完成配对：面包屑带开关字段名，完成行汇总内部计数与耗时；异常标失败后原样抛出 */
-    public static void configItem(String name, String code, Runnable body) {
-        beginBreadcrumb(name + " › " + code);
-        int[] before = resultCounts();
-        long startAt = System.currentTimeMillis();
-        moduleSummary(breadcrumb() + " 开始");
-        boolean ok = true;
-        try {
-            body.run();
-        } catch (RuntimeException | Error e) {
-            ok = false;
-            countFailed();
-            throw e;
-        } finally {
-            int[] after = resultCounts();
-            long costSec = Math.max(0, (System.currentTimeMillis() - startAt) / 1000);
-            moduleSummary(breadcrumb() + " 完成：" + (ok ? "完成" : "失败")
-                    + "；成功" + (after[0] - before[0]) + "、失败" + (after[1] - before[1])
-                    + "、跳过" + (after[2] - before[2]) + "、待处理" + (after[3] - before[3])
-                    + "；耗时" + costSec + "秒");
-            endBreadcrumb();
+        /** 面包屑：分组只带名，入口/配置项带「名 › code」（2026-12-15 定稿的形状不变）。 */
+        public String path() {
+            String self = (kind == ScopeKind.GROUP || kind == ScopeKind.ORPHAN || code.isEmpty())
+                    ? name : name + " › " + code;
+            return parent == null ? self : parent.path() + " › " + self;
+        }
+
+        Scope child(ScopeKind childKind, String childName, String childCode) {
+            synchronized (lock) {
+                String key = childKind + "|" + childCode;
+                Scope c = children.get(key);
+                if (c == null) {
+                    c = new Scope(childKind, childName, childCode, this);
+                    children.put(key, c);
+                }
+                return c;
+            }
+        }
+
+        Scope root() {
+            Scope s = this;
+            while (s.parent != null) s = s.parent;
+            return s;
+        }
+
+        boolean sealedChain() {
+            for (Scope s = this; s != null; s = s.parent) {
+                if (s.sealed) return true;
+            }
+            return false;
+        }
+
+        /** 内部任务层计数 {成功,失败,跳过,待处理}，含全部下层。 */
+        public int[] counts() {
+            synchronized (lock) {
+                int[] c = new int[4];
+                collectCounts(c);
+                return c;
+            }
+        }
+
+        private void collectCounts(int[] c) {
+            for (Bucket b : tasks.values()) c[b.ordinal()]++;
+            for (Scope s : children.values()) s.collectCounts(c);
+        }
+
+        private Map<String, Long> collectAmounts(boolean spend) {
+            Map<String, Long> out = new java.util.LinkedHashMap<>();
+            collectAmounts(out, spend);
+            return out;
+        }
+
+        private void collectAmounts(Map<String, Long> out, boolean spend) {
+            for (Map.Entry<String, Long> e : (spend ? spending : rewards).entrySet()) {
+                out.merge(e.getKey(), e.getValue(), Long::sum);
+            }
+            for (Scope s : children.values()) s.collectAmounts(out, spend);
+        }
+
+        int allErrors() {
+            int n = errors;
+            for (Scope s : children.values()) n += s.allErrors();
+            return n;
+        }
+
+        private boolean anyUnresolved() {
+            if (unresolved) return true;
+            for (Scope s : children.values()) if (s.anyUnresolved()) return true;
+            return false;
+        }
+
+        private boolean anyException() {
+            if (exception) return true;
+            for (Scope s : children.values()) if (s.anyException()) return true;
+            return false;
+        }
+
+        private boolean anyInterrupted() {
+            if (interrupted) return true;
+            for (Scope s : children.values()) if (s.anyInterrupted()) return true;
+            return false;
+        }
+
+        /**
+         * 结果词只从作用域推导（原型 result_word）：有错误/异常最多部分完成、绝不假完成；
+         * 中断保留已成计数但结果词不报完成；什么都没报就是未上报，不兜底算跳过或成功。
+         */
+        public String resultWord() {
+            synchronized (lock) {
+                if (skipReason != null) return "跳过";
+                int[] c = new int[4];
+                collectCounts(c);
+                boolean pending = c[3] > 0 || anyUnresolved();
+                if (anyInterrupted()) return "中断";
+                if (anyException() || allErrors() > 0) return c[0] > 0 ? "部分完成" : "失败";
+                if (c[1] > 0) return c[0] > 0 ? "部分完成" : "失败";
+                if (pending) return c[0] > 0 ? "部分完成" : "待处理";
+                if (c[0] > 0 || !collectAmounts(false).isEmpty()) return "完成";
+                if (c[2] > 0) return "跳过";
+                return "未上报";
+            }
+        }
+
+        /**
+         * 配置项层计数（与内部任务层分开，规范第 2 条）：配置项各算一项；
+         * 没包配置项的入口（体育这类内部开关一堆、整段跑的）按入口算一项，
+         * 不然它跑了却在配置项层查无此人。跳过的配置项不污染内部任务数。
+         */
+        Map<String, Integer> itemCounts() {
+            Map<String, Integer> out = new java.util.LinkedHashMap<>();
+            synchronized (lock) {
+                collectItems(out);
+            }
+            return out;
+        }
+
+        private void collectItems(Map<String, Integer> out) {
+            for (Scope s : children.values()) {
+                if (s.kind == ScopeKind.CONFIG) {
+                    out.merge(s.resultWord(), 1, Integer::sum);
+                } else if (s.kind == ScopeKind.ENTRY && !s.hasConfig()) {
+                    out.merge(s.resultWord(), 1, Integer::sum);
+                } else {
+                    s.collectItems(out);
+                }
+            }
+        }
+
+        private boolean hasConfig() {
+            for (Scope s : children.values()) {
+                if (s.kind == ScopeKind.CONFIG || s.hasConfig()) return true;
+            }
+            return false;
+        }
+
+        boolean isEmpty() {
+            synchronized (lock) {
+                return children.isEmpty() && tasks.isEmpty() && rewards.isEmpty()
+                        && spending.isEmpty() && errors == 0 && !exception && !unresolved;
+            }
+        }
+
+        /** 「成功2、失败0、跳过1、待处理0[；错误1][；收益 体力6000][；花费 积分500]」；收益为零也打印（规范第 2 条）。 */
+        String summaryText() {
+            synchronized (lock) {
+                int[] c = new int[4];
+                collectCounts(c);
+                StringBuilder sb = new StringBuilder("成功").append(c[0])
+                        .append("、失败").append(c[1])
+                        .append("、跳过").append(c[2])
+                        .append("、待处理").append(c[3]);
+                int err = allErrors();
+                if (err > 0) sb.append("；错误").append(err);
+                sb.append("；收益 ").append(amountText(collectAmounts(false)));
+                Map<String, Long> spend = collectAmounts(true);
+                if (!spend.isEmpty()) sb.append("；花费 ").append(amountText(spend));
+                return sb.toString();
+            }
+        }
+
+        private static String amountText(Map<String, Long> m) {
+            if (m.isEmpty()) return "0";
+            StringBuilder sb = new StringBuilder();
+            for (Map.Entry<String, Long> e : m.entrySet()) {
+                if (sb.length() > 0) sb.append("、");
+                sb.append(e.getKey()).append(e.getValue());
+            }
+            return sb.toString();
+        }
+
+        String itemCountsText() {
+            Map<String, Integer> m = itemCounts();
+            if (m.isEmpty()) return "";
+            StringBuilder sb = new StringBuilder();
+            for (String word : new String[]{"完成", "部分完成", "失败", "跳过", "待处理", "中断", "未上报"}) {
+                Integer n = m.get(word);
+                if (n == null || n == 0) continue;
+                if (sb.length() > 0) sb.append("、");
+                sb.append(word).append(n);
+            }
+            return sb.toString();
         }
     }
 
-    /** 内部任务一行最终结果：成功带服务端确认奖励，失败带人话原因；同时计数供汇总 */
+    private static final ThreadLocal<Scope> CURRENT_SCOPE = new ThreadLocal<>();
+    /** 本线程的轮外汇总：轮外线程或封口后的迟到上报先攒这里，wrap 收尾时出汇总行。 */
+    private static final ThreadLocal<Scope> ORPHAN_SCOPE = new ThreadLocal<>();
+
+    public static String breadcrumb() {
+        Scope s = CURRENT_SCOPE.get();
+        return s == null ? "" : s.path();
+    }
+
+    /** 装上作用域，返回上一个（收尾原样传回 {@link #restoreScope}，嵌套不串）。 */
+    public static Scope installScope(Scope scope) {
+        Scope prev = CURRENT_SCOPE.get();
+        if (scope == null) CURRENT_SCOPE.remove();
+        else CURRENT_SCOPE.set(scope);
+        return prev;
+    }
+
+    public static void restoreScope(Scope prev) {
+        installScope(prev);
+    }
+
+    /**
+     * 上报落点：当前作用域没封口就落它；封口了（打地鼠异步不 join、3 小时定时提交、
+     * 许愿池到点线程）转轮外汇总并标明迟到来源，没有作用域（轮外线程）也落轮外。
+     * 已出汇总的轮不被污染，上报也不像旧法那样静默丢。
+     */
+    private static Scope targetScope() {
+        Scope cur = CURRENT_SCOPE.get();
+        if (cur != null && !cur.sealedChain()) return cur;
+        Scope orphan = ORPHAN_SCOPE.get();
+        if (orphan == null) {
+            orphan = new Scope(ScopeKind.ORPHAN, "轮外", Thread.currentThread().getName(), null);
+            ORPHAN_SCOPE.set(orphan);
+        }
+        return cur == null ? orphan
+                : orphan.child(ScopeKind.CONFIG, "迟到：" + cur.path(), "late:" + cur.path());
+    }
+
+    /** 轮外汇总出账：wrap 收尾调。没攒下东西就不记行，正常轮次零噪声。 */
+    private static void flushOrphanScope() {
+        Scope orphan = ORPHAN_SCOPE.get();
+        ORPHAN_SCOPE.remove();
+        if (orphan == null || orphan.isEmpty()) return;
+        String items = orphan.itemCountsText();
+        moduleSummary("轮外汇总（" + Thread.currentThread().getName() + "）：" + orphan.resultWord()
+                + (items.isEmpty() ? "" : "；" + items)
+                + "；" + orphan.summaryText());
+    }
+
+    // ===== 分组登记簿：同分组多模型（保护=古树+生态，用户 2026-12-18 定汇总成一组）=====
+    // 引用计数在派发抢槽成功时加（不是线程起来时），派发完且引用归零才关组出汇总；
+    // 裸引用计数会让先跑完的古树提前关组、生态还没派发就出第一次分组行（原型用例 11）。
+    private static final Object GROUP_LOCK = new Object();
+    private static final Map<String, Scope> GROUP_SCOPES = new java.util.LinkedHashMap<>();
+    private static final java.util.Set<Long> DISPATCHING_ROUNDS = new java.util.HashSet<>();
+
+    public static void beginGroupDispatch(long roundId) {
+        synchronized (GROUP_LOCK) {
+            DISPATCHING_ROUNDS.add(roundId);
+        }
+    }
+
+    /** 派发抢槽成功时登记：同轮同分组拿到同一个作用域，引用 +1。 */
+    public static Scope registerGroupScope(long roundId, String code, String name, String moduleTag) {
+        synchronized (GROUP_LOCK) {
+            String key = roundId + "|" + code;
+            Scope s = GROUP_SCOPES.get(key);
+            if (s == null) {
+                s = new Scope(ScopeKind.GROUP, name, code, null);
+                s.roundId = roundId;
+                s.moduleTag = moduleTag;
+                s.startAt = System.currentTimeMillis();
+                GROUP_SCOPES.put(key, s);
+            }
+            s.refs++;
+            return s;
+        }
+    }
+
+    /** 首个模型起跑才返回 true（分组开始行只记一次），顺手快照账号与起始时刻。 */
+    public static boolean markGroupStarted(Scope scope, String account) {
+        synchronized (GROUP_LOCK) {
+            if (scope.started) return false;
+            scope.started = true;
+            scope.startAt = System.currentTimeMillis();
+            scope.accountLabel = account;
+            return true;
+        }
+    }
+
+    /** 一个模型跑完：引用 -1，派发已结束且归零就关组出汇总。 */
+    public static void finishGroupScope(Scope scope) {
+        if (scope == null) return;
+        Scope closed = null;
+        synchronized (GROUP_LOCK) {
+            scope.refs--;
+            if (scope.refs <= 0 && !DISPATCHING_ROUNDS.contains(scope.roundId)
+                    && GROUP_SCOPES.remove(scope.roundId + "|" + scope.code) == scope) {
+                scope.sealed = true;
+                closed = scope;
+            }
+        }
+        if (closed != null) printGroupSummary(closed);
+    }
+
+    /** 派发结束：这一轮引用已归零的分组（同步模型、跑得比派发快的）现在才关组。 */
+    public static void groupDispatchDone(long roundId) {
+        java.util.List<Scope> closed = new java.util.ArrayList<>();
+        synchronized (GROUP_LOCK) {
+            DISPATCHING_ROUNDS.remove(roundId);
+            java.util.Iterator<Map.Entry<String, Scope>> it = GROUP_SCOPES.entrySet().iterator();
+            while (it.hasNext()) {
+                Scope s = it.next().getValue();
+                if (s.roundId == roundId && s.refs <= 0) {
+                    it.remove();
+                    s.sealed = true;
+                    closed.add(s);
+                }
+            }
+        }
+        for (Scope s : closed) printGroupSummary(s);
+    }
+
+    /**
+     * 分组完成行（规范第 2、5 条）：配置项层与内部任务层分开报，收益分币种不混加，
+     * 收益为零也打印。有配置项抛异常/有错误最多部分完成；整组什么都没登记也没打日志
+     * 才算本轮无操作，打过日志却没上报的明说未上报。
+     */
+    private static void printGroupSummary(Scope scope) {
+        String prevModule = beginModule(scope.moduleTag);
+        String prevAccount = THREAD_ACCOUNT_LABEL.get();
+        if (scope.accountLabel != null) bindThreadAccountLabel(scope.accountLabel);
+        try {
+            long costSec = Math.max(0, (System.currentTimeMillis() - scope.startAt) / 1000);
+            if (scope.isEmpty() && scope.logLines == 0) {
+                moduleSummary(scope.name + " ✅本轮无操作；耗时" + costSec + "秒");
+                return;
+            }
+            String word = scope.resultWord();
+            String head;
+            switch (word) {
+                case "完成": head = " ✅本轮完成"; break;
+                case "待处理": head = " ⏳仍有待完成或待领取任务"; break;
+                case "中断": head = " ⏹本轮中断"; break;
+                case "跳过": head = " ✅本轮跳过"; break;
+                case "失败": head = " ⚠️本轮失败"; break;
+                case "未上报": head = " ⚠️本轮未上报（跑了但没报计数）"; break;
+                default: head = " ⚠️本轮部分完成"; break;
+            }
+            String items = scope.itemCountsText();
+            moduleSummary(scope.name + head
+                    + (items.isEmpty() ? "" : "：配置项 " + items)
+                    + (items.isEmpty() ? "：" : "；内部 ") + scope.summaryText()
+                    + "；耗时" + costSec + "秒");
+        } finally {
+            bindThreadAccountLabel(prevAccount);
+            endModule(prevModule);
+        }
+    }
+
+    /**
+     * 配置启用项开始/完成配对：面包屑带开关字段名，完成行汇总本项累计计数、收益与耗时，
+     * 结果词从作用域推导（空壳明说未上报，不再「没抛异常就算完成」）。
+     * 异常记在本层后原样抛出，模块顶层 catch 全部也瞒不住这一项失败。
+     * 关着的配置项根本不调这里（关着不记）。
+     */
+    public static void configItem(String name, String code, Runnable body) {
+        runScope(ScopeKind.CONFIG, name, code, body, false);
+    }
+
+    /**
+     * 魔盒入口一层：入口内抛异常记本层、不拖垮后续入口（旧 entry 的行为保留）；
+     * 没有「四计数没动就跳过1」的兜底了，跑了没报就明说未上报，有收益没任务算完成。
+     */
+    public static void entry(String name, String code, Runnable body) {
+        runScope(ScopeKind.ENTRY, name, code, body, true);
+    }
+
+    private static void runScope(ScopeKind kind, String name, String code, Runnable body,
+                                 boolean swallow) {
+        Scope parent = targetScope();
+        Scope scope = parent.child(kind, name, code);
+        int segment;
+        synchronized (scope.lock) {
+            segment = ++scope.segments;
+            scope.skipReason = null; // 之前跳过、这段真跑了：以真跑为准
+        }
+        Scope prev = installScope(scope);
+        long startAt = System.currentTimeMillis();
+        moduleSummary(scope.path() + " 开始" + (segment > 1 ? "（第" + segment + "段）" : ""));
+        try {
+            body.run();
+        } catch (TaskCancelledException e) {
+            synchronized (scope.lock) { scope.interrupted = true; }
+            if (!swallow) throw e;
+        } catch (RuntimeException | Error e) {
+            synchronized (scope.lock) { scope.exception = true; }
+            if (!swallow) throw e;
+            err("Log", name + "入口 err:", e);
+        } finally {
+            long costSec = Math.max(0, (System.currentTimeMillis() - startAt) / 1000);
+            moduleSummary(scope.path() + " 完成：" + scope.resultWord()
+                    + (segment > 1 ? "（累计）" : "")
+                    + "；" + scope.summaryText() + "；耗时" + costSec + "秒");
+            restoreScope(prev);
+        }
+    }
+
+    /** 开着但时间未到/今日已完成/条件不满足：记跳过加人话原因（关着的不调，关着不记）。 */
+    public static void configItemSkipped(String name, String code, String reason) {
+        Scope scope = targetScope().child(ScopeKind.CONFIG, name, code);
+        synchronized (scope.lock) {
+            scope.segments++;
+            if (scope.tasks.isEmpty() && scope.children.isEmpty()) scope.skipReason = reason;
+        }
+        moduleSummary(scope.path() + " 跳过：" + reason);
+    }
+
+    /**
+     * 内部任务上报（只计数不记行，模块自己的结果行照旧打）：按键状态转移，
+     * 同键覆盖——DONE 后补领奖 AWARDED 不双计，DONE 后领奖失败搬到失败桶。
+     * 键要在本配置项内稳定唯一（taskType、好友 id、商品 id 这类）；传 null 算匿名一次，
+     * 只适合确实分不出个体的场合。
+     */
+    public static void reportTask(String key, Bucket bucket) {
+        Scope scope = targetScope();
+        synchronized (scope.lock) {
+            scope.tasks.put(key == null || key.isEmpty() ? "#anon" + (++scope.anonSeq) : key, bucket);
+        }
+    }
+
+    public static void reportTask(String key, boolean success) {
+        reportTask(key, success ? Bucket.SUCCESS : Bucket.FAILED);
+    }
+
+    /** 内部任务一行最终结果：成功带服务端确认奖励，失败带人话原因；任务名就是去重键。 */
     public static void taskResult(String task, boolean success, String detail) {
-        int[] c = RESULT_COUNTER.get();
-        if (c != null) c[success ? 0 : 1]++;
+        reportTask(task, success ? Bucket.SUCCESS : Bucket.FAILED);
         String crumb = breadcrumb();
         moduleSummary((crumb.isEmpty() ? "" : crumb + " › ") + task + (success ? " 成功" : " 失败")
                 + (StringUtil.isEmpty(detail) ? "" : "：" + detail));
     }
 
     public static void taskSkipped(String task, String reason) {
-        int[] c = RESULT_COUNTER.get();
-        if (c != null) c[2]++;
+        reportTask(task, Bucket.SKIPPED);
         String crumb = breadcrumb();
         moduleSummary((crumb.isEmpty() ? "" : crumb + " › ") + task + " 跳过：" + reason);
     }
 
-    public static void addReward(String currency, long amount) {
-        java.util.Map<String, Long> m = REWARD_COUNTER.get();
-        if (m != null && !StringUtil.isEmpty(currency)) m.merge(currency, amount, Long::sum);
+    /** 待处理：内部任务未完成/待领取时调用，汇总真实反映。 */
+    public static void taskPending(String task, String reason) {
+        reportTask(task, Bucket.PENDING);
+        String crumb = breadcrumb();
+        moduleSummary((crumb.isEmpty() ? "" : crumb + " › ") + task + " 待处理"
+                + (StringUtil.isEmpty(reason) ? "" : "：" + reason));
     }
 
-    public static String resultSummary() {
-        int[] c = RESULT_COUNTER.get();
-        if (c == null) return "";
-        StringBuilder sb = new StringBuilder("成功").append(c[0]).append("、失败").append(c[1])
-                .append("、跳过").append(c[2]).append("、待处理").append(c[3]);
-        java.util.Map<String, Long> m = REWARD_COUNTER.get();
-        sb.append("；收益 ");
-        if (m == null || m.isEmpty()) sb.append("0");
-        else {
-            boolean first = true;
-            for (java.util.Map.Entry<String, Long> e : m.entrySet()) {
-                if (!first) sb.append("、");
-                sb.append(e.getKey()).append(e.getValue());
-                first = false;
-            }
+    /** 服务端确认过的收益才进这里（未确认不计，规范第 4 条），币种带单位如「饲料g」「体力」。 */
+    public static void addReward(String currency, long amount) {
+        if (StringUtil.isEmpty(currency) || amount == 0) return;
+        Scope scope = targetScope();
+        synchronized (scope.lock) {
+            scope.rewards.merge(currency, amount, Long::sum);
         }
-        return sb.toString();
+    }
+
+    /** 花费（会员兑换积分这类）单列，不冒充收益。 */
+    public static void addSpending(String currency, long amount) {
+        if (StringUtil.isEmpty(currency) || amount == 0) return;
+        Scope scope = targetScope();
+        synchronized (scope.lock) {
+            scope.spending.merge(currency, amount, Long::sum);
+        }
+    }
+
+    /**
+     * 错误只降级结果词、不进任务计数（附二）：writeError 和非预期 diagnosis 都走这里。
+     * 任务本身成败由调用方 reportTask 定论，厂商失败 diagnosis 已标错误，
+     * 调用方再报失败任务也不会把一个任务数成两个。
+     */
+    static void recordScopeError() {
+        Scope cur = CURRENT_SCOPE.get();
+        if (cur == null) return; // 任务外线程的错误不硬造轮外汇总
+        Scope scope = targetScope();
+        synchronized (scope.lock) { scope.errors++; }
+    }
+
+    public static void markScopeException() {
+        Scope scope = targetScope();
+        synchronized (scope.lock) { scope.exception = true; }
+    }
+
+    public static void markScopeInterrupted() {
+        Scope scope = targetScope();
+        synchronized (scope.lock) { scope.interrupted = true; }
+    }
+
+    /** 模块声明本轮仍有待完成/待领取的任务（数不出个体时的兜底；能数就用 PENDING）。 */
+    public static void markUnresolved() {
+        Scope scope = targetScope();
+        synchronized (scope.lock) { scope.unresolved = true; }
     }
 
     private static final ThreadLocal<String> TRIGGER = new ThreadLocal<>();
     public static void setTrigger(String trigger) { TRIGGER.set(trigger); }
     public static String getTrigger() { String t = TRIGGER.get(); return t == null ? "" : t; }
 
-    private static final ThreadLocal<Boolean> TASK_INTERRUPTED = ThreadLocal.withInitial(() -> false);
-    public static void resetTaskInterrupted() { TASK_INTERRUPTED.set(false); }
-    public static void markTaskInterrupted() { TASK_INTERRUPTED.set(true); }
-    public static boolean isTaskInterrupted() { Boolean v = TASK_INTERRUPTED.get(); return v != null && v; }
+    /**
+     * 子线程/线程池/定时器的显式捕获：作用域（面包屑随它走）、模块标签、触发方式、
+     * 账号简称、风控归属一起带过去，用完在 finally 还原——池线程下一轮复用不串轮，
+     * 这正是不能用 InheritableThreadLocal 的原因（原型用例 2）。
+     * 捕获的作用域到执行时已封口的，上报自动转轮外汇总，收尾出汇总行。
+     */
+    private static final class CapturedContext {
+        final Scope scope = CURRENT_SCOPE.get();
+        final String moduleTag = MODULE_TAG.get();
+        final String trigger = TRIGGER.get();
+        final String account = THREAD_ACCOUNT_LABEL.get();
+        final RiskControlLogger.Context risk = RiskControlLogger.currentLocal();
 
-    /** 待处理计数 API：内部任务未完成/待领取时调用，计数+标未解决，汇总真实反映 */
-    public static void taskPending(String task, String reason) {
-        int[] c = RESULT_COUNTER.get();
-        if (c != null) c[3]++;
-        markUnresolved();
-        String crumb = breadcrumb();
-        moduleSummary((crumb.isEmpty() ? "" : crumb + " › ") + task + " 待处理"
-                + (StringUtil.isEmpty(reason) ? "" : "：" + reason));
+        CapturedContext install() {
+            CapturedContext prev = new CapturedContext();
+            installScope(scope);
+            beginModule(moduleTag);
+            if (trigger == null) TRIGGER.remove(); else TRIGGER.set(trigger);
+            bindThreadAccountLabel(account);
+            RiskControlLogger.installLocal(risk);
+            return prev;
+        }
+
+        void restore() {
+            installScope(scope);
+            beginModule(moduleTag);
+            if (trigger == null) TRIGGER.remove(); else TRIGGER.set(trigger);
+            bindThreadAccountLabel(account);
+            RiskControlLogger.installLocal(risk);
+        }
     }
 
-    /** 只计数不记行（入口关着跳过：关着不记行，但汇总计数真实） */
-    public static void countSuccess() {
-        int[] c = RESULT_COUNTER.get();
-        if (c != null) c[0]++;
+    public static Runnable wrap(Runnable body) {
+        CapturedContext captured = new CapturedContext();
+        return () -> {
+            CapturedContext prev = captured.install();
+            try {
+                body.run();
+            } finally {
+                flushOrphanScope();
+                prev.restore();
+            }
+        };
     }
 
-    public static void countFailed() {
-        int[] c = RESULT_COUNTER.get();
-        if (c != null) c[1]++;
+    public static <T> java.util.concurrent.Callable<T> wrapCallable(
+            java.util.concurrent.Callable<T> body) {
+        CapturedContext captured = new CapturedContext();
+        return () -> {
+            CapturedContext prev = captured.install();
+            try {
+                return body.call();
+            } finally {
+                flushOrphanScope();
+                prev.restore();
+            }
+        };
     }
 
-    public static void countPending() {
-        int[] c = RESULT_COUNTER.get();
-        if (c != null) c[3]++;
+    /**
+     * 脱敏唯一规则（2026-12-18 定死，验证脚本 verify-2026-12-18/verify_desensitize.py
+     * 在 12-11 真实运行日志上跑过：2677 条明文清零，诊断字段基本全留；本方法照脚本原样搬，
+     * 改规则先改脚本重跑）。只管运行/异常日志这条路（含专项、风控、上传打包），
+     * 抓包走 {@link #withUserRaw} 原样留。全仓不许再写第二份名单。
+     * <p>三层：①字段名判定（JSON 字符串/数字、转义嵌套 JSON、key=value、URL 查询串都认），
+     * 豁免字段先护住再放回，免得 appId/taskType 这类排查必需品被形态兜底洗掉
+     * （旧规则就毁过 appid）；②code/key 看长度（授权码 32 位、业务码不超过 9 位），
+     * ip 看原始大小写（yxtIp 中，errorTip/tips 不中），sign 只认本名或长值后缀；
+     * ③值形态兜底，不管键名：JWT、IPv4、手机号、24 位以上 hex（指纹掩码，
+     * 同一值同一个指纹，请求响应还能对上）、40 位以上且数字大小写齐全的 base64 载荷、
+     * 16 位以上长数字。
+     */
+    private static final java.util.Set<String> DESENSITIZE_EXEMPT = new java.util.HashSet<>();
+    static {
+        for (String k : ("taskType spaceCode sceneCode action_code sub_code retCode errorCode"
+                + " resultCode errCode sspErrorCode loginErrCode submitErrCode appId appid"
+                + " unionAppId gameid gameId gameCode chInfo sign_type signStatus signFlag"
+                + " signActivityId signResult creativeSignId creativeSignIdForDeduplicate"
+                + " hasToken hasUid hasCode changePwdCount phone_model lbsAuthStatus trackerKey"
+                + " rewardNumber rewardDisplayAmount rewardType playingType taskId pitId playingId"
+                + " awardId siteId currentSiteId cityId moduleId tabId taskActivityId browseTime"
+                + " goalFinishCount finishCount api apiName apiVersion bizCode shareBizCode chn"
+                + " scope mode").split(" ")) {
+            DESENSITIZE_EXEMPT.add(desensitizeNorm(k));
+        }
     }
 
-    public static void countSkipped() {
-        int[] c = RESULT_COUNTER.get();
-        if (c != null) c[2]++;
+    // 字符串值用展开写法 [^"\\]*(?:\\.[^"\\]*)*，跟脚本的 (?:\\.|[^"\\])* 认的一样；
+    // Java 正则对后者在长字符串上会爆栈（真日志实测 StackOverflow），不能照抄
+    private static final java.util.regex.Pattern DESENSITIZE_JSON = java.util.regex.Pattern.compile(
+            "(\\\\?\")([A-Za-z_][A-Za-z0-9_\\-\\.]{0,60})(\\\\?\"\\s*:\\s*)"
+                    + "(?:(\\\\?\")([^\"\\\\]*(?:\\\\.[^\"\\\\]*)*)(\\\\?\")|(-?\\d+(?:\\.\\d+)?))");
+    private static final java.util.regex.Pattern DESENSITIZE_KV = java.util.regex.Pattern.compile(
+            "(^|[&?\\s;,\\{\\(])([A-Za-z_][A-Za-z0-9_\\-]{1,40})=([^&\\s,\\]}\"]*)",
+            java.util.regex.Pattern.MULTILINE);
+    private static final java.util.regex.Pattern DESENSITIZE_JWT = java.util.regex.Pattern.compile(
+            "eyJ[A-Za-z0-9_\\-]{10,}\\.[A-Za-z0-9_\\-]{10,}\\.[A-Za-z0-9_\\-]{5,}");
+    private static final java.util.regex.Pattern DESENSITIZE_IPV4 = java.util.regex.Pattern.compile(
+            "(?<!\\d)(?:\\d{1,3}\\.){3}\\d{1,3}(?!\\d)");
+    private static final java.util.regex.Pattern DESENSITIZE_PHONE = java.util.regex.Pattern.compile(
+            "(?<!\\d)1[3-9]\\d{9}(?!\\d)");
+    private static final java.util.regex.Pattern DESENSITIZE_HEX = java.util.regex.Pattern.compile(
+            "\\b[0-9a-fA-F]{24,}\\b");
+    private static final java.util.regex.Pattern DESENSITIZE_B64 = java.util.regex.Pattern.compile(
+            "[A-Za-z0-9+/_-]{40,}={0,2}");
+    private static final java.util.regex.Pattern DESENSITIZE_LONG_DIGITS = java.util.regex.Pattern.compile(
+            "(?<!\\d)\\d{16,}(?!\\d)");
+    private static final java.util.regex.Pattern DESENSITIZE_PLACEHOLDER = java.util.regex.Pattern.compile(
+            "\u0000(\\d+)\u0000");
+
+    /** 字段名归一：小写并去掉下划线横线等分隔符，open_id/openId 归到同一个 */
+    private static String desensitizeNorm(String key) {
+        return key.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
     }
 
-    /** 本轮计数快照 {成功,失败,跳过,待处理}，无计数器返回全零 */
-    public static int[] resultCounts() {
-        int[] c = RESULT_COUNTER.get();
-        return c == null ? new int[4] : c.clone();
+    /** 字段敏感判定：豁免表优先；词根定死（朴素包含 sign/ip/code 会误伤一堆排查字段，脚本验过） */
+    private static boolean desensitizeSensitive(String key, String val) {
+        String k = desensitizeNorm(key);
+        if (DESENSITIZE_EXEMPT.contains(k)) return false;
+        if (k.equals("code") || k.equals("key")) return val.length() >= 16;
+        switch (k) {
+            case "ip": case "account": case "nick": case "uname": case "bgid": case "sig":
+            case "alipayminimark": case "track": case "session": case "uid": case "mobile":
+            case "avatar": case "address": case "cert": case "nonce": case "salt":
+                return true;
+            default:
+                break;
+        }
+        if (k.equals("sign") || (k.endsWith("sign") && val.length() >= 16)) return true;
+        for (String root : new String[]{"token", "cookie", "secret", "password", "openid",
+                "unionid", "authcode", "authorcode", "authinfo", "authorization",
+                "authentication", "authtoken", "minimark", "apikey", "privatekey", "sessionid",
+                "deviceid", "androidid", "idfa", "udid", "uuid", "usercode", "username",
+                "useremail", "nickname", "credential", "snsid", "trackid", "refreshtoken"}) {
+            if (k.contains(root)) return true;
+        }
+        if (k.contains("pwd") || k.contains("sso")) return true;
+        if (k.endsWith("uid") || k.endsWith("userid") || k.endsWith("avatar")
+                || k.endsWith("avatarurl") || k.endsWith("mobile") || k.endsWith("email")) {
+            return true;
+        }
+        // ip 看原始大小写：yxtIp/clientIP/user_ip 中，errorTip/tips 不中
+        if (key.equals("ip") || key.endsWith("Ip") || key.endsWith("IP") || key.endsWith("_ip")) {
+            return true;
+        }
+        return k.startsWith("device") && !k.equals("deviceos");
     }
 
-    private static final ThreadLocal<Boolean> TASK_FAILED = ThreadLocal.withInitial(() -> false);
-    public static void resetTaskFailed() { TASK_FAILED.set(false); }
-    public static void markTaskFailed() { TASK_FAILED.set(true); }
-    public static boolean isTaskFailed() { Boolean v = TASK_FAILED.get(); return v != null && v; }
-
-    /** 脱敏：令牌/Cookie/授权/签名/密钥/完整标识/手机号/地址掩码。
-     * 覆盖 JSON 字符串形态 "key":"v"、JSON 数字形态 "key":123、key=value、key: v 与 URL 参数。 */
     public static String desensitize(String s) {
         if (s == null) return "";
-        String keys = "token|cookie|authorization|sign|secret|password|api[_-]?key|openid|uid|userId|loginId|mobile|phone|address";
-        String out = s.replaceAll("(?i)(\"(" + keys + ")\"\\s*:\\s*\")[^\"]*(\")", "$1***$3");
-        out = out.replaceAll("(?i)(\"(" + keys + ")\"\\s*:\\s*)[0-9]{6,}", "$1***");
-        out = out.replaceAll("(?i)((" + keys + ")(\\s*[:=]\\s*|\\s*:\\s*\"))([^\",\\s}&]+)", "$1***");
-        out = out.replaceAll("(?<!\\d)1[3-9]\\d{9}(?!\\d)", "***手机号***");
-        out = out.replaceAll("(?<!\\d)\\d{16,}(?!\\d)", "***长账号***");
+        if (s.isEmpty()) return s;
+        java.util.List<String> protectedValues = new java.util.ArrayList<>();
+        String out = desensitizeFields(s, protectedValues);
+        out = DESENSITIZE_JWT.matcher(out).replaceAll("***JWT***");
+        out = desensitizeReplace(out, DESENSITIZE_IPV4, m -> {
+            for (String part : m.group().split("\\.")) {
+                if (Integer.parseInt(part) > 255) return m.group(); // 版本号之类不是 IP
+            }
+            return "***IP***";
+        });
+        out = DESENSITIZE_PHONE.matcher(out).replaceAll("***手机号***");
+        out = desensitizeReplace(out, DESENSITIZE_HEX, m -> "***hex:"
+                + shortHash(m.group().toLowerCase(Locale.ROOT)).substring(0, 8)
+                + ":" + m.group().length() + "***");
+        out = desensitizeReplace(out, DESENSITIZE_B64, m -> {
+            String v = m.group();
+            boolean digit = false, lower = false, upper = false;
+            for (int i = 0; i < v.length(); i++) {
+                char c = v.charAt(i);
+                digit |= c >= '0' && c <= '9';
+                lower |= c >= 'a' && c <= 'z';
+                upper |= c >= 'A' && c <= 'Z';
+            }
+            // 防误伤：数字+大小写齐全才当载荷（taskType 等已在字段层护住）
+            return digit && lower && upper ? "***b64:" + v.length() + "***" : v;
+        });
+        out = DESENSITIZE_LONG_DIGITS.matcher(out).replaceAll("***长账号***");
+        // 占位符可能被外层再护一层（嵌套里的豁免值回外层又被 key=value 认走），
+        // 循环放到没有为止；下标越界的（原文自带控制符）原样留着
+        for (int i = 0; i < 16 && out.indexOf('\u0000') >= 0; i++) {
+            String before = out;
+            out = desensitizeReplace(out, DESENSITIZE_PLACEHOLDER, m -> {
+                int index = Integer.parseInt(m.group(1));
+                return index < protectedValues.size() ? protectedValues.get(index) : m.group();
+            });
+            if (out.equals(before)) break;
+        }
         return out;
+    }
+
+    /** 字段层：敏感值换 ***，豁免值先换成占位符护住，形态兜底跑完再放回 */
+    private static String desensitizeFields(String s, java.util.List<String> protectedValues) {
+        String out = desensitizeReplace(s, DESENSITIZE_JSON, m -> {
+            String key = m.group(2);
+            if (m.group(5) != null) {
+                String v = m.group(5);
+                if (!v.isEmpty() && desensitizeSensitive(key, v)) {
+                    return m.group(1) + key + m.group(3) + m.group(4) + "***" + m.group(6);
+                }
+                if (v.contains("\\\"")) {
+                    // 转义嵌套 JSON：外层匹配会一口吞掉整串，不递归的话内层 token 短一点
+                    // 就漏（脚本在真日志上没撞到短凭据，合成用例撞到了）。豁免也不整串护，
+                    // 内层该护的豁免字段递归里照样护。
+                    return m.group(1) + key + m.group(3) + m.group(4)
+                            + desensitizeNested(v, protectedValues) + m.group(6);
+                }
+                String k = desensitizeNorm(key);
+                if (DESENSITIZE_EXEMPT.contains(k)
+                        || ((k.equals("code") || k.equals("key")) && !desensitizeSensitive(key, v))) {
+                    return m.group(1) + key + m.group(3) + m.group(4)
+                            + desensitizeProtect(v, protectedValues) + m.group(6);
+                }
+                return m.group();
+            }
+            String v = m.group(7);
+            if (desensitizeSensitive(key, v)) return m.group(1) + key + m.group(3) + "***";
+            String k = desensitizeNorm(key);
+            if (DESENSITIZE_EXEMPT.contains(k) || k.equals("code")) {
+                return m.group(1) + key + m.group(3) + desensitizeProtect(v, protectedValues);
+            }
+            return m.group();
+        });
+        return desensitizeReplace(out, DESENSITIZE_KV, m -> {
+            String key = m.group(2);
+            String v = m.group(3);
+            if (!v.isEmpty() && desensitizeSensitive(key, v)) return m.group(1) + key + "=***";
+            if (DESENSITIZE_EXEMPT.contains(desensitizeNorm(key))) {
+                return m.group(1) + key + "=" + desensitizeProtect(v, protectedValues);
+            }
+            return m.group();
+        });
+    }
+
+
+    /**
+     * 转义嵌套 JSON 递归一层：先把 \" 还原成裸引号（\\\" 变回 \"，层数减一），
+     * 跑同一套字段规则，再把引号转义回去。直接拿原串递归不行——分隔符本身是 \"，
+     * 字符串值会贪心吃过后面的字段。外层值里不可能有裸引号（有就提前结束了），
+     * 所以还原是无损的。
+     */
+    private static String desensitizeNested(String v, java.util.List<String> protectedValues) {
+        StringBuilder unescaped = new StringBuilder(v.length());
+        for (int i = 0; i < v.length();) {
+            int slashes = 0;
+            while (i + slashes < v.length() && v.charAt(i + slashes) == '\\') slashes++;
+            if (slashes > 0 && i + slashes < v.length() && v.charAt(i + slashes) == '"'
+                    && slashes % 2 == 1) {
+                for (int n = (slashes - 1) / 2; n > 0; n--) unescaped.append('\\');
+                unescaped.append('"');
+                i += slashes + 1;
+            } else if (slashes > 0) {
+                unescaped.append(v, i, i + slashes);
+                i += slashes;
+            } else {
+                unescaped.append(v.charAt(i++));
+            }
+        }
+        String done = desensitizeFields(unescaped.toString(), protectedValues);
+        StringBuilder reescaped = new StringBuilder(done.length());
+        for (int i = 0; i < done.length();) {
+            int slashes = 0;
+            while (i + slashes < done.length() && done.charAt(i + slashes) == '\\') slashes++;
+            if (i + slashes < done.length() && done.charAt(i + slashes) == '"') {
+                for (int n = slashes * 2 + 1; n > 0; n--) reescaped.append('\\');
+                reescaped.append('"');
+                i += slashes + 1;
+            } else if (slashes > 0) {
+                reescaped.append(done, i, i + slashes);
+                i += slashes;
+            } else {
+                reescaped.append(done.charAt(i++));
+            }
+        }
+        return reescaped.toString();
+    }
+
+    private static String desensitizeProtect(String v, java.util.List<String> protectedValues) {
+        protectedValues.add(v);
+        return "\u0000" + (protectedValues.size() - 1) + "\u0000";
+    }
+
+    private interface DesensitizeReplacement {
+        String apply(java.util.regex.Matcher m);
+    }
+
+    private static String desensitizeReplace(String s, java.util.regex.Pattern pattern,
+                                             DesensitizeReplacement replacement) {
+        java.util.regex.Matcher m = pattern.matcher(s);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(replacement.apply(m)));
+        }
+        m.appendTail(sb);
+        return sb.toString();
     }
 
     /** 截断原始返回：统一约 4KB，截断写明原长 */
@@ -989,14 +1660,15 @@ public class Log {
                                  String expectedText, String actualText) {
         String crumb = breadcrumb();
         if (expected) {
-            // 预期业务失败不进异常，但必须计数标失败，汇总不得假完成
-            int[] c = RESULT_COUNTER.get();
-            if (c != null) c[1]++;
-            markTaskFailed();
+            // 预期业务失败不进异常，也不在这里计数：任务落哪个桶由调用方定论处上报
+            // （400000040 当日关腿是跳过、达上限是跳过），这里硬记一个失败会跟定论双计、
+            // 还把跳过说成失败。调用方没上报的，配置项会明说未上报，不会假完成。
             moduleSummary((crumb.isEmpty() ? "" : crumb + " ") + "失败：" + message);
             return;
         }
-        markTaskFailed();
+        // 非预期：只记错误降级结果词，不进任务计数。厂商失败走这里已经标了错误，
+        // 调用方再把任务报失败是一个任务一个数，不双计。
+        recordScopeError();
         long now = System.currentTimeMillis();
         String dedupeKey = crumb + "|" + api + "|" + errorCode + "|"
                 + (message == null ? "" : message.substring(0, Math.min(80, message.length())));

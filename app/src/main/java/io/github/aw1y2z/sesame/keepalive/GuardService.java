@@ -25,14 +25,15 @@ import io.github.aw1y2z.sesame.util.TimeUtil;
  * <p>跑在模块 App 自己的主进程里（不另开 :guard 进程），常驻前台：
  * <ul>
  *   <li>前台服务 + 常驻通知，START_STICKY，被系统杀掉后由系统拉起；</li>
- *   <li>5 分钟 exact alarm 检查（<= 判死阈值 6 分钟）：服务活着时由 onStartCommand 续挂，
+ *   <li>15 分钟 exact alarm 检查：服务活着时由 onStartCommand 续挂，
  *       服务死了靠闹钟的 PendingIntent.getForegroundService 拉起；</li>
  *   <li>被划掉时（onTaskRemoved）5 秒自启并重挂心跳；</li>
- *   <li>每次启动都做一次唤醒检查：某 user 超过 6 分钟没心跳就按阶梯唤醒它。
- *       唤醒主路是广播（照 XR 的 StartApp 广播 + 进程内起服务，全程不跳前台）；
- *       广播连续失败 {@link KeepAlive#BROADCAST_WAKE_FAIL_THRESHOLD} 次后，
- *       才改走无障碍拉起（会闪一下前台），且记一行明确日志。
- *       两个唤醒开关都关了就不唤醒并记日志。</li>
+ *   <li>每次启动都做一次唤醒检查：本 user 超过 20 分钟没心跳（宿主 5 分钟一发，
+ *       4 条全丢）就按阶梯唤醒。只判本 user——广播只在本 user 内投递，
+ *       对看不见心跳的 user 动手必然误判（2026-12-18，分身那份天天认定
+ *       主应用死了、一天闪前台 84 次）。总开关状态未知或从未见过心跳都不动手。
+ *       无障碍一轮死亡最多闪 {@link KeepAlive#ACCESSIBILITY_WAKE_BUDGET} 次，
+ *       用完只发广播。</li>
  * </ul>
  * <p>开关在全局配置 config_common.json（keepAliveEnabled 等），与设置页共用同一份：
  * 关了就停服务并取消闹钟，不再唤醒。
@@ -152,7 +153,7 @@ public class GuardService extends Service {
 
     // ============ 闹钟 ============
 
-    /** 5 分钟检查闹钟：ELAPSED_REALTIME_WAKEUP + getForegroundService，服务死了靠它拉起 */
+    /** 15 分钟检查闹钟：ELAPSED_REALTIME_WAKEUP + getForegroundService，服务死了靠它拉起 */
     public static void scheduleHeartbeatAlarm(Context context) {
         scheduleServiceAlarm(context, KeepAlive.REQUEST_CODE_HEARTBEAT,
                 SystemClock.elapsedRealtime() + KeepAlive.HEARTBEAT_INTERVAL_MILLIS);
@@ -212,30 +213,30 @@ public class GuardService extends Service {
     // ============ 唤醒检查 ============
 
     /**
-     * 主分身分开判活、分开唤醒：某 user 超过判死阈值没心跳才对它动手，
-     * 另一边活着不掩盖它。唤醒走特权阶梯，不被旧的无障碍/闹钟开关门控
+     * 只判本 user（2026-12-18 三用途拆分）：每份守护只收得到自己 user 的心跳，
+     * 主和分身各有一份守护各管各的。没了「主守护 root 拉分身」的跨 user 救援，
+     * 但那条救援本来就是假的——看不见分身心跳、活着也判死、硬拉 3 次就停；
+     * 真要跨 user 救援得先有跨 user 心跳通道，手动重启仍可跨 user 冷启。
+     * 唤醒走特权阶梯，不被旧的无障碍/闹钟开关门控
      * （旧开关只决定最后是否允许无障碍闪前台）：
      * <ul>
-     *   <li>root：硬拉该 user，发起后落盘待验收；下轮心跳仍不新鲜记一次失败，
+     *   <li>root/Shizuku：硬拉本 user，发起后落盘待验收；下轮心跳仍不新鲜记一次失败，
      *       心跳恢复由 AliveReceiver 清计数；失败满 3 次停手并通知一次，
      *       之后只走广播/无障碍下层，不再硬拉。</li>
-     *   <li>Shizuku 不可用：如实记日志+节流通知，立即降级广播/无障碍，不堵下层。</li>
-     *   <li>无特权：广播唤醒（只达主应用）；连续失败满阈值后无障碍兜底闪前台，
-     *       无障碍开关开着但服务未启动时发通知提醒，不静默。</li>
+     *   <li>下层：广播唤醒（本 user 必然可达，分身也一样）；连续失败满阈值后
+     *       无障碍兜底闪前台，一轮死亡最多 3 次，用完只广播并通知一次。</li>
      * </ul>
      * 档位每轮强制重探：root 刚授权/Shizuku 刚启动下一轮就生效。
+     * 题库合并单独判条件，不跟判活走。
      */
     private void doWakeCheck() {
         try {
             long now = System.currentTimeMillis();
             PrivilegeLadder.Tier tier = PrivilegeLadder.tier(this, true);
             KeepAliveStatus.Snapshot snap = KeepAliveStatus.snapshot(this);
-            java.util.List<Integer> users = PrivilegeLadder.expectedUsers(this);
-            for (int userId : users) {
-                checkUser(userId, now, tier, snap);
-            }
-            // root 到位时守护顺带合并主/分身题库（没 root 各自独立，靠导入导出）
-            if (tier == PrivilegeLadder.Tier.ROOT && users.contains(KeepAlive.USER_CLONE)) {
+            checkUser(PrivilegeLadder.judgedUser(), now, tier, snap);
+            // root 到位时主应用那份守护顺带合并主/分身题库（没 root 各自独立，靠导入导出）
+            if (PrivilegeLadder.shouldMergeAnswerBank(this)) {
                 mergeAnswerBankViaRootAsync();
             }
         } catch (Throwable t) {
@@ -299,12 +300,26 @@ public class GuardService extends Service {
     private void checkUser(int userId, long now, PrivilegeLadder.Tier tier,
                            KeepAliveStatus.Snapshot snap) {
         String label = PrivilegeLadder.userLabel(userId);
-        if (!KeepAliveStore.isMasterEnabled(this, userId)) {
+        Boolean master = KeepAliveStore.getMasterEnabled(this, userId);
+        if (Boolean.FALSE.equals(master)) {
             return; // 总开关关了不需要保活，不唤醒（状态显示未运行+原因）
         }
+        if (master == null) {
+            // 宿主从没播报过总开关（只 attach 没初始化、全新 prefs）：未知不动手，
+            // 缺省按开着算正是以前闪前台的一条路。代价是这种状态下进程真死了不救。
+            logThrottled("masterUnknown", "保活#" + label
+                    + "总开关状态未知（宿主还没初始化播报），不动手");
+            return;
+        }
         long lastSeen = KeepAliveStore.getLastAlipaySeen(this, userId);
-        if (lastSeen > 0 && now - lastSeen <= KeepAlive.WAKE_STALE_MILLIS) {
-            return; // 该 user 心跳新鲜，验收/清计数已由 AliveReceiver 做
+        if (lastSeen <= 0) {
+            // 总开关开着却一次心跳都没见过：多半宿主还没真正跑起来过，
+            // 只记日志不动手，别对一个没存在过的心跳硬拉
+            logThrottled("neverSeen", "保活#" + label + "从未收到心跳，只记录不动手");
+            return;
+        }
+        if (now - lastSeen <= KeepAlive.WAKE_STALE_MILLIS) {
+            return; // 本 user 心跳新鲜，验收/清计数已由 AliveReceiver 做
         }
         // 待验收的硬拉到这一轮心跳仍不新鲜：记一次失败（落盘）
         long pendingSince = KeepAliveStore.getHardPullPendingSince(this, userId);
@@ -350,42 +365,64 @@ public class GuardService extends Service {
         }
     }
 
-    /** 阶梯下层：广播唤醒，连续失败满阈值后无障碍兜底（仅主应用可达） */
+    /**
+     * 阶梯下层：广播唤醒，连续失败满阈值后无障碍兜底。
+     * 判活只剩本 user 以后广播和无障碍必然可达（分身那份守护拉的就是分身自己），
+     * 以前写死「只有主应用走下层」会让分身整个失去兜底，2026-12-18 一并去掉。
+     * 无障碍一轮死亡最多闪 3 次（用户定）：计数落盘、心跳恢复才清，用完只广播
+     * 并通知一次。广播失败计数每条路都递增——以前无障碍可用就 return 不计数，
+     * 计数恒在 9、闪了 84 次日志上看不出来。
+     */
     private void wakeByLowerRungs(int userId, String label, KeepAliveStatus.Snapshot snap, PrivilegeLadder.Tier tier) {
-        if (userId != KeepAlive.USER_MAIN) {
-            // 广播/无障碍都只达主应用 user，分身无 root 时如实记+节流通知，不假装已唤醒
-            boolean rootExhausted = tier == PrivilegeLadder.Tier.ROOT;
-            Log.other("保活#" + label + "心跳已停且" + (rootExhausted ? "root硬拉已停手" : "无 root") + "，广播/无障碍达不到分身，无法冷启");
-            notifyAlertThrottled("cloneNoRoot", NOTIFICATION_ID_CLONE,
-                    "保活：分身支付宝已停",
-                    (rootExhausted ? "root硬拉已停手" : "无 root") + "，广播/无障碍达不到分身，请手动打开分身支付宝");
-            return;
-        }
         int failCount = KeepAliveStore.getBroadcastWakeFailCount(this, userId);
         boolean accessibilityAvailable = snap.wakeAccessibilityOn
                 && Boolean.TRUE.equals(snap.accessibilityEnabled);
-        if (failCount >= KeepAlive.BROADCAST_WAKE_FAIL_THRESHOLD) {
-            if (accessibilityAvailable) {
-                Log.other("保活#后台唤醒连续失败 " + failCount
-                        + " 次，改走无障碍拉起（会闪一下前台）");
+        if (failCount >= KeepAlive.BROADCAST_WAKE_FAIL_THRESHOLD && accessibilityAvailable) {
+            int used = KeepAliveStore.getAccessibilityWakeUsed(this, userId);
+            if (used < KeepAlive.ACCESSIBILITY_WAKE_BUDGET) {
+                KeepAliveStore.setAccessibilityWakeUsed(this, userId, used + 1);
+                KeepAliveStore.setBroadcastWakeFailCount(this, userId, failCount + 1);
+                Log.other("保活#" + label + "后台唤醒连续失败 " + failCount
+                        + " 次，无障碍拉起第 " + (used + 1) + "/"
+                        + KeepAlive.ACCESSIBILITY_WAKE_BUDGET + " 次（会闪一下前台）");
                 wakeByAccessibility();
+                if (used + 1 >= KeepAlive.ACCESSIBILITY_WAKE_BUDGET
+                        && !KeepAliveStore.isAccessibilityExhaustedNotified(this, userId)) {
+                    KeepAliveStore.setAccessibilityExhaustedNotified(this, userId, true);
+                    notifyAlert(NOTIFICATION_ID_ACCESSIBILITY + userId,
+                            "保活：" + label + "支付宝拉不起来",
+                            "无障碍已闪前台 " + KeepAlive.ACCESSIBILITY_WAKE_BUDGET
+                                    + " 次停手，之后只发广播，请手动打开" + label + "支付宝");
+                }
                 return;
             }
+            Log.other("保活#" + label + "无障碍预算已用完（" + used + " 次），只发广播");
+        } else if (failCount >= KeepAlive.BROADCAST_WAKE_FAIL_THRESHOLD) {
             if (snap.wakeAccessibilityOn) {
                 // 开关开着但服务没启动：明确通知，不静默继续广播
-                Log.other("保活#后台唤醒连续失败 " + failCount
+                Log.other("保活#" + label + "后台唤醒连续失败 " + failCount
                         + " 次，无障碍服务未启动，继续广播唤醒");
                 notifyAlertThrottled("accessibility", NOTIFICATION_ID_ACCESSIBILITY,
                         "保活：无障碍未启动",
                         "无障碍保活服务未启用，后台唤醒失败后没有兜底，请到系统设置开启");
             } else {
-                Log.other("保活#后台唤醒连续失败 " + failCount
+                Log.other("保活#" + label + "后台唤醒连续失败 " + failCount
                         + " 次，无障碍兜底已关闭，继续广播唤醒");
             }
         }
         wakeByBroadcast();
         // 广播发出去不等于唤醒成功：下次心跳新鲜时计数清零，否则继续攒
         KeepAliveStore.setBroadcastWakeFailCount(this, userId, failCount + 1);
+    }
+
+    /** 同类只记日志不动手的行节流到 6 小时一条，免得每 15 分钟刷一行 */
+    private void logThrottled(String kind, String message) {
+        long now = System.currentTimeMillis();
+        if (now - KeepAliveStore.getLastAlertAt(this, "log_" + kind) < ALERT_THROTTLE_MILLIS) {
+            return;
+        }
+        KeepAliveStore.setLastAlertAt(this, "log_" + kind, now);
+        Log.other(message);
     }
 
     /** 主路：发唤醒广播给支付宝进程（显式定向到宿主包，不跳前台）。 */
@@ -503,8 +540,11 @@ public class GuardService extends Service {
         }
         return builder
                 .setSmallIcon(R.drawable.logo)
-                .setContentTitle(KeepAliveStore.isMasterEnabled(this, KeepAlive.USER_MAIN)
-                        ? "smm｜保活运行中" : "smm｜保活未运行（原因：总开关已关闭）")
+                .setContentTitle(Boolean.FALSE.equals(
+                                KeepAliveStore.getMasterEnabled(this, KeepAlive.ownUserId()))
+                        ? "smm｜保活未运行（原因：总开关已关闭）"
+                        : KeepAliveStore.getMasterEnabled(this, KeepAlive.ownUserId()) == null
+                                ? "smm｜保活未运行（原因：总开关状态未知）" : "smm｜保活运行中")
                 .setContentText(content)
                 .setContentIntent(pi)
                 .setOngoing(true)
@@ -512,20 +552,16 @@ public class GuardService extends Service {
                 .build();
     }
 
-    /** 通知正文：上次支付宝心跳时间（用户一眼能看出保活链是否还活着） */
+    /** 通知正文：本 user 上次支付宝心跳时间（用户一眼能看出保活链是否还活着）。
+     * 只显示本 user——另一边的守护有它自己的通知，这边看不见它的心跳，写了就是编。 */
     private String heartbeatText() {
         try {
-            long main = KeepAliveStore.getLastAlipaySeen(this, KeepAlive.USER_MAIN);
-            long clone = KeepAliveStore.getLastAlipaySeen(this, KeepAlive.USER_CLONE);
-            if (main <= 0 && clone <= 0) {
+            int userId = KeepAlive.ownUserId();
+            long seen = KeepAliveStore.getLastAlipaySeen(this, userId);
+            if (seen <= 0) {
                 return "尚未收到支付宝心跳";
             }
-            StringBuilder sb = new StringBuilder("心跳 主");
-            sb.append(main > 0 ? TimeUtil.getTimeStr(main) : "无");
-            if (clone > 0) {
-                sb.append(" · 分身").append(TimeUtil.getTimeStr(clone));
-            }
-            return sb.toString();
+            return "心跳 " + PrivilegeLadder.userLabel(userId) + TimeUtil.getTimeStr(seen);
         } catch (Throwable t) {
             return "保活运行中";
         }

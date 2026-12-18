@@ -542,7 +542,7 @@ public abstract class BaseAntMember extends ModelTask {
                     continue;
                 }
                 String ex = left == right && left == 1 ? "" : "(" + (i + 1) + "/" + right + ")";
-                Log.countSuccess(); Log.other(label + "🎖️完成[" + name + ex + "]#获得[" + awardParamPoint + "积分]");
+                Log.reportTask(name + ex, true); try { Log.addReward("积分", Long.parseLong(awardParamPoint.trim())); } catch (Throwable ignored) { } Log.other(label + "🎖️完成[" + name + ex + "]#获得[" + awardParamPoint + "积分]");
                 doubleCheck = true;
             }
         } catch (Throwable t) {
@@ -588,7 +588,7 @@ public abstract class BaseAntMember extends ModelTask {
                 MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberAdTaskList", name, finishJo);
                 return false;
             }
-            Log.countSuccess(); Log.other(label + "🎖️完成[" + name + "]#获得[" + awardNum + "积分]");
+            Log.reportTask(name, true); Log.addReward("积分", awardNum); Log.other(label + "🎖️完成[" + name + "]#获得[" + awardNum + "积分]");
             return true;
         } catch (Throwable t) {
             Log.err(TAG, "doAdTask err:", t);

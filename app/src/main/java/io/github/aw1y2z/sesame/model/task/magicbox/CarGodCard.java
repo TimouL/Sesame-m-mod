@@ -25,7 +25,7 @@ return ApplicationHook.requestString(api, "[{" + bodyFragment + "}]");
 }
 
 public void run() {
-Log.magicBox("车神卡 › carGodCardPlay 开始");
+// 开始/完成行由框架出，模块不自己再打一份
 int claimed = 0;
 boolean failed = false;
 boolean noBenefit = false;
@@ -71,11 +71,10 @@ Log.taskResult("车神卡" + line, true, "");
 }
 } catch (Throwable t) {
 failed = true;
-Log.markTaskFailed();
 Log.err("CarGodCard", "run err:", t);
 }
-String result = failed ? (claimed > 0 ? "部分完成" : "失败")
-: noBenefit ? "完成（无可领权益）" : "完成";
-Log.magicBox("车神卡 › carGodCardPlay 结束：" + result + "，领取" + claimed + "项");
+if (noBenefit) {
+Log.reportTask("车神卡权益", Log.Bucket.SKIPPED);
+}
 }
 }

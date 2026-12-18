@@ -38,9 +38,9 @@ public final class KeepAlive {
 
     /** 守护服务专用的 SharedPreferences 文件名（仅模块 App 进程内读写） */
     public static final String PREFS_NAME = "keepalive";
-    /** 上次收到支付宝心跳的 wall clock（毫秒）：主分身合并的展示值，判活不用它 */
+    /** 上次收到支付宝心跳的 wall clock（毫秒）：旧合并展示值，判活和显示都不用它了（只留写入兼容） */
     public static final String KEY_LAST_ALIPAY_SEEN = "lastAlipaySeen";
-    /** 心跳广播带的 Android user id（0=主应用，999=分身）：主分身分开判活 */
+    /** 心跳广播带的 Android user id（0=主应用，999=分身） */
     public static final String EXTRA_USER_ID = "userId";
     /** 分用户上次心跳 key 前缀：lastAlipaySeen_0 / lastAlipaySeen_999 */
     public static final String KEY_LAST_ALIPAY_SEEN_PREFIX = "lastAlipaySeen_";
@@ -55,19 +55,36 @@ public final class KeepAlive {
     /** 广播唤醒连续失败次数：心跳恢复时清零；攒够阈值就改走无障碍兜底 */
     public static final String KEY_BROADCAST_WAKE_FAIL_COUNT = "broadcastWakeFailCount";
 
-    /** 守护检查周期：5 分钟，必须 <= 判死阈值 WAKE_STALE_MILLIS，
-     * 否则判死后还要等一整个检查周期才动手（原 15 分钟 > 判死 6 分钟） */
+    // 联动关系（2026-12-18 全查，改任何一个先看其余）：宿主心跳 5 分钟一发；
+    // 判死 20 分钟 = 4 条心跳全丢才判；守护 15 分钟查一轮，所以进程真死后
+    // 首个动作落在 15-35 分钟之间（看相位）；冷却 5 分钟比检查周期短，
+    // 定时路径碰不到它，它只挡手动/重启连着触发的检查；广播阈值 3 和硬拉 3
+    // 各约 45 分钟走完，root 档从死亡到第一次闪前台约 2 小时；守护存活显示
+    // 30 分钟 = 两倍检查周期（KeepAliveStatus.GUARD_ALIVE_MILLIS 自动跟）。
+    /** 守护检查周期：15 分钟 */
     public static final long HEARTBEAT_INTERVAL_MILLIS = 15 * 60 * 1000L;
     /** 宿主心跳发送间隔：5 分钟 */
     public static final long ALIVE_INTERVAL_MILLIS = 5 * 60 * 1000L;
-    /** 超过这么久没收到某 user 的心跳就判定该 user 支付宝已死：6 分钟 */
-    public static final long WAKE_STALE_MILLIS = 20 * 60 * 1000L; // 判死提速（2026-12-15），不再等45-60分钟
-    /** 同一 user 两次唤醒尝试的最短间隔：5 分钟，避免循环拉起 */
+    /** 超过这么久没收到本 user 的心跳就判定支付宝已死：20 分钟（4 条心跳） */
+    public static final long WAKE_STALE_MILLIS = 20 * 60 * 1000L;
+    /** 同一 user 两次唤醒尝试的最短间隔：5 分钟，只挡连着触发的检查 */
     public static final long WAKE_COOLDOWN_MILLIS = 5 * 60 * 1000L;
     /** 被划掉后自启的延迟：5 秒（照 XR 的 onTaskRemoved） */
     public static final long RESTART_DELAY_MILLIS = 5 * 1000L;
     /** 广播唤醒连续失败多少次后改走无障碍兜底：3 次（照 XR 的 600 秒 3 次限流数） */
     public static final int BROADCAST_WAKE_FAIL_THRESHOLD = 3;
+    /** 一轮死亡里无障碍最多闪几次前台：3 次（2026-12-18 用户定），用完只发广播，
+     * 心跳恢复才清。以前没有上限，分身那份守护一天闪了 84 次。 */
+    public static final int ACCESSIBILITY_WAKE_BUDGET = 3;
+
+    /**
+     * 本进程所在的 Android user（0 主应用 / 999 分身）。
+     * 广播只在本 user 内投递，所以每份守护只收得到自己 user 的心跳，
+     * 判活、状态卡、通知全只认这个（2026-12-18 三用途拆分，见 PrivilegeLadder）。
+     */
+    public static int ownUserId() {
+        return android.os.Process.myUid() / 100000;
+    }
 
     /** 0.1945：宿主进程配置变更通知：上次收到 CONFIG_CHANGED 广播的 wall clock（毫秒） */
     public static final String KEY_CONFIG_CHANGED_AT = "configChangedAt";

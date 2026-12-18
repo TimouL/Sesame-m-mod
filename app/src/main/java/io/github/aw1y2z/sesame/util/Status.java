@@ -80,7 +80,16 @@ public class Status {
      * <p>随 status.json 的每日重置自动清空（updateDay -> unload -> new Status()）。
      */
     private final Map<String, Integer> intFlagLogList = new HashMap<>();
-    
+
+    /**
+     * 当日字符串标记：tag -> 字符串（2026-12-18 熔断收口新增）。
+     * <p>指纹、待核对表这类结构化当日状态塞不进布尔/整型标记——指纹哈希成 int
+     * 撞了就吞变化，故存字符串原样。随 status.json 按账号落盘、每日重置自动清空
+     * （updateDay -> unload -> new Status()）；值里仍建议自带日期，防「昨天的
+     * 文件还没触发重置就被读到」。
+     */
+    private final Map<String, String> stringFlagLogList = new HashMap<>();
+
     // 保存时间
     private Long saveTime = 0L;
     
@@ -129,15 +138,42 @@ public class Status {
      * 读取当日整型标记（不存在时返回 0）
      */
     public static synchronized int getIntFlagToday(String tag) {
+        // 2026-12-18：补归属对齐（原先没先 ensureLoaded，切号瞬间可能读到上个账号计数）
+        ensureLoadedForCurrentUid();
         Integer value = INSTANCE.intFlagLogList.get(tag);
         return value == null ? 0 : value;
     }
-    
+
     /**
      * 写入当日整型标记（用于累计类额度，如芝麻粒换豆当日已兑换金豆数）
      */
     public static synchronized void setIntFlagToday(String tag, int value) {
+        // 写也要先对齐：put 进旧账号的内存再由 save() 重载，这一笔会丢
+        ensureLoadedForCurrentUid();
         INSTANCE.intFlagLogList.put(tag, value);
+        save();
+    }
+
+    /** 读取当日字符串标记（不存在时返回 ""） */
+    public static synchronized String getStringFlagToday(String tag) {
+        ensureLoadedForCurrentUid();
+        String value = INSTANCE.stringFlagLogList.get(tag);
+        return value == null ? "" : value;
+    }
+
+    /** 写入当日字符串标记；value 为 null/空时删掉该标记 */
+    public static synchronized void setStringFlagToday(String tag, String value) {
+        ensureLoadedForCurrentUid();
+        if (value == null || value.isEmpty()) {
+            if (INSTANCE.stringFlagLogList.remove(tag) == null) {
+                return;
+            }
+        } else {
+            if (value.equals(INSTANCE.stringFlagLogList.get(tag))) {
+                return;
+            }
+            INSTANCE.stringFlagLogList.put(tag, value);
+        }
         save();
     }
     

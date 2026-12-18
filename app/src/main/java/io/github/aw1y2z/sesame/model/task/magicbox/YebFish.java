@@ -86,8 +86,7 @@ return 0;
 }
 
 public void run() {
-long start = System.currentTimeMillis();
-log("余额宝 › 余额宝养鱼 开始");
+// 开始/结束由框架配置项行管，不再无条件报「完成」
 try {
 signInSection();
 feedTaskSection();
@@ -96,8 +95,6 @@ redeemSection();
 } catch (Throwable t) {
 Log.printStackTrace(t);
 }
-log("余额宝 › 余额宝养鱼 结束：完成，耗时"
-+ ((System.currentTimeMillis() - start) / 1000) + "秒");
 }
 
 private void signInSection() {
@@ -107,20 +104,29 @@ JSONObject resp = requestString("com.alipay.yebscenebff.needle.registration.quer
 JSONObject result = resp == null? null: resp.optJSONObject("result");
 JSONArray list = result == null? null: result.optJSONArray("prizeDetailList");
 if (list == null) {
+Log.reportTask("养鱼签到", false);
 return;
 }
+boolean signedAny = false;
 for (JSONObject item: toList(list)) {
 String status = item.optString("signStatus", "");
 if ("NOT_STARTED".equals(status) || "SIGNED_IN".equals(status)) {
 continue;
 }
+signedAny = true;
 JSONObject trig = requestString("com.alipay.yebscenebff.needle.registration.trigger",
 "\"playActionCode\": \"SIGNIN_TRIGGER\",\"playEntrance\": \"INCOME_PLUS_SIGN_IN_AWARD\",\"prizeId\": \""
 + item.optString("prizeId", "") + "\"");
 if (trig!= null) {
 log("签到" + item.optString("prizeDayText", "") + "+"
 + item.optString("prizeName", "") + item.optString("prizeAmountText", ""));
+Log.reportTask("养鱼签到", true);
+} else {
+Log.reportTask("养鱼签到", false);
 }
+}
+if (!signedAny) {
+Log.reportTask("养鱼签到", Log.Bucket.SKIPPED);
 }
 } catch (Throwable t) {
 Log.printStackTrace(t);
@@ -134,6 +140,7 @@ JSONObject result = resp == null? null: resp.optJSONObject("result");
 JSONObject info = result == null? null: result.optJSONObject("taskListInfo");
 JSONArray list = info == null? null: info.optJSONArray("uncompletedList");
 if (list == null) {
+Log.reportTask("喂鱼任务查询", false);
 return;
 }
 log("喂鱼任务列表[" + list.length() + "个]");
@@ -152,8 +159,10 @@ continue;
 JSONObject recv = requestString("com.alipay.yebscenebff.promosdk.index.forward",
 fragment + "task.receive\"");
 if (recv == null) {
+Log.reportTask(task.optString("taskId", ""), false);
 continue;
 }
+Log.reportTask(task.optString("taskId", ""), true);
 JSONObject ext = task.optJSONObject("taskExtProps");
 JSONObject detail = ext == null? null: ext.optJSONObject("TASK_MORPHO_DETAIL");
 if (detail!= null) {
@@ -172,6 +181,7 @@ JSONObject resp = requestString("com.alipay.yebscenebff.needle.incomePlus.index"
 JSONObject result = resp == null? null: resp.optJSONObject("result");
 if (result == null) {
 log("养鱼主页无数据");
+Log.reportTask("养鱼主页", false);
 return;
 }
 String contractId = result.optString("contractId", "");
@@ -200,6 +210,7 @@ break;
 }
 String coinAmount = coin.optString("amount", coin.optString("coinAmount", ""));
 log("领取" + (coinAmount.isEmpty() ? "" : "+" + coinAmount) + "金泡泡");
+Log.reportTask("金泡泡::" + coin.optString("orderId", ""), true);
 }
 }
 } catch (Throwable t) {
@@ -212,9 +223,13 @@ JSONObject feed = requestString("com.alipay.yebscenebff.needle.incomePlus.feedin
 "\"amount\": \"" + foodAmount + "\",\"contractId\": \"" + contractId + "\"");
 if (feed!= null) {
 log("喂鱼-" + foodAmount + "鱼粮");
+Log.reportTask("喂鱼", true);
+} else {
+Log.reportTask("喂鱼", false);
 }
 } else {
 log("无鱼粮可喂");
+Log.reportTask("喂鱼", Log.Bucket.SKIPPED);
 }
 } catch (Throwable t) {
 Log.printStackTrace(t);
@@ -261,6 +276,7 @@ break;
 }
 expire -= amount;
 log("过期捐赠[" + benefit.optString("title", "") + "]-" + amount + "金泡泡");
+Log.reportTask(null, true);
 if (expire <= 0) {
 break;
 }
@@ -291,6 +307,7 @@ JSONObject redeem = requestString("com.alipay.yebscenebff.needle.incomePlus.rede
 if (redeem!= null) {
 log("兑换[" + prize.optString("prizeValue", "") + prize.optString("title", "")
 + "]-" + amount + "金泡泡");
+Log.reportTask("兑换::" + prize.optString("prizeId", ""), true);
 }
 }
 } catch (Throwable t) {

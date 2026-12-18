@@ -77,7 +77,7 @@ public final class ChongYaHttp {
             JSONObject tokenJo = new JSONObject(httpRequest("GET",
                     "/goduck/getToken?authCode=" + authCode + "&" + COMMON_QUERY, null, null, null, null, true));
             if (!tokenJo.optBoolean("success", false)) {
-                Log.magicBox(logPrefix + "⚠️接口失败：" + tokenJo);
+                Log.magicBox(logPrefix + "⚠️getToken 接口失败：" + failureSummary(tokenJo));
                 return null;
             }
             JSONObject tokenData = tokenJo.optJSONObject("data");
@@ -90,7 +90,7 @@ public final class ChongYaHttp {
             JSONObject keyJo = new JSONObject(httpRequest("GET",
                     "/gdbizweb/query/key?authCode=" + authCode, null, null, null, null, true));
             if (!keyJo.optBoolean("success", false)) {
-                Log.magicBox(logPrefix + "⚠️接口失败：" + keyJo);
+                Log.magicBox(logPrefix + "⚠️query/key 接口失败：" + failureSummary(keyJo));
                 return null;
             }
             Object keyData = keyJo.opt("data");
@@ -105,6 +105,26 @@ public final class ChongYaHttp {
             Log.err(TAG, "newSession err:", t);
             return null;
         }
+    }
+
+
+    /**
+     * 建会话失败只记码和文案，绝不记 data（2026-12-18）：getToken/query-key 的
+     * data 里就是 token 和签名 key，整包进日志等于把凭据写进运行日志；
+     * 签名 key 的键名没样本证实，靠脱敏名单兜不住，不记 data 才关得死。
+     */
+    private static String failureSummary(JSONObject jo) {
+        if (jo == null) return "无响应";
+        StringBuilder sb = new StringBuilder();
+        for (String key : new String[]{"success", "code", "errorCode", "resultCode",
+                "msg", "message", "errorMsg", "errorMessage", "desc"}) {
+            if (jo.has(key) && !jo.isNull(key)) {
+                String v = String.valueOf(jo.opt(key));
+                if (v.length() > 80) v = v.substring(0, 80) + "…";
+                sb.append(sb.length() == 0 ? "" : " ").append(key).append('=').append(v);
+            }
+        }
+        return sb.length() == 0 ? "响应无码和文案（data 不记）" : sb.toString();
     }
 
     /** 签名 GET（返回原始响应字符串，调用方解析；余额查询用） */

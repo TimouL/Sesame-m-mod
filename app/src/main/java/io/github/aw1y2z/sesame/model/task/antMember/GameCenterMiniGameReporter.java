@@ -457,7 +457,7 @@ public class GameCenterMiniGameReporter {
             }
         }
         if (openId.isEmpty()) {
-            Log.i("游戏中心🎮[" + spec.title + "]登录响应：" + trim(loginResp));
+            MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]登录未取到凭据", loginResp);
             Log.i("游戏中心🎮[" + spec.title + "]登录未取到openid，跳过(bgid=" + spec.bgid + ",action=" + spec.action + ")");
             return 0;
         }
@@ -466,15 +466,12 @@ public class GameCenterMiniGameReporter {
         for (int i = 0; i < times; i++) {
             // 提交：事件体发给 /ZfbSop/behavior；成功 = code "0"
             String body = dianwanshidaiSubmitBody(spec, openId);
-            Log.i("游戏中心🎮[" + spec.title + "]上报请求：" + body
-                    + " | headers=" + headers + " | base=" + base);
             String resp = http(base + "/api_v2/v1/ZfbSop/behavior", headers, body, "POST");
-            Log.i("游戏中心🎮[" + spec.title + "]上报响应：" + clip2(resp));
             if (isCodeZero(resp) || isCode200(resp)) {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]上报失败", resp);
                 break;
             }
             TimeUtil.sleep(1200);
@@ -539,7 +536,7 @@ public class GameCenterMiniGameReporter {
         String token = valueByPath(loginResp, "data", "token");
         boolean loginOk = "1".equals(valueByPath(loginResp, "code")) && !token.isEmpty();
         if (!loginOk) {
-            Log.i("游戏中心🎮[" + spec.title + "]登录失败：" + trim(loginResp));
+            MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]登录失败", loginResp);
             return 0;
         }
 
@@ -558,7 +555,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]上报失败", resp);
                 break;
             }
             TimeUtil.sleep(1200);
@@ -609,7 +606,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]上报失败", resp);
                 break;
             }
             TimeUtil.sleep(1200);
@@ -664,7 +661,7 @@ public class GameCenterMiniGameReporter {
                 switched = true;
                 continue;
             }
-            Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+            MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]上报失败", resp);
             break;
         }
         return done;
@@ -715,11 +712,11 @@ public class GameCenterMiniGameReporter {
         if (token.isEmpty()) {
             token = fallback(spec.appId, "token");
             if (token.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]登录响应：" + trim(lastLogin));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]登录未取到凭据", lastLogin);
                 Log.i("游戏中心🎮[" + spec.title + "]登录未取到token，跳过(action=" + spec.action + ")");
                 return 0;
             }
-            Log.i("游戏中心🎮[" + spec.title + "]登录响应：" + trim(lastLogin));
+            MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]登录未取到凭据", lastLogin);
             Log.i("游戏中心🎮[" + spec.title + "]登录未取到token，使用本机缓存凭据");
         }
 
@@ -733,14 +730,11 @@ public class GameCenterMiniGameReporter {
             String payload = MiniGameVendorReporter.mmhygameSubmitBody(spec.action, channelOf(spec));
             String url = mmhyLink(base + "/api/reqZfbGameEvent", payload, headers);
             String resp = http(url, headers, payload, "POST");
-            if (done == 0) {
-                Log.i("游戏中心🎮[" + spec.title + "]上报响应：" + trim(resp));
-            }
             if (isMmhySuccess(resp)) {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]上报失败", resp);
                 break;
             }
             TimeUtil.sleep(1200);
@@ -766,7 +760,7 @@ public class GameCenterMiniGameReporter {
             for (String path : enterPaths) {
                 String url = mmhyLink(base + path, "{}", headers);
                 String resp = http(url, headers, "{}", "POST");
-                Log.i("游戏中心🎮[" + spec.title + "]mmhygame 启动会话 " + path + " → " + trim(resp));
+                Log.i("游戏中心🎮[" + spec.title + "]mmhygame 启动会话 " + path);
                 TimeUtil.sleep(400);
             }
         } catch (Throwable t) {
@@ -800,7 +794,7 @@ public class GameCenterMiniGameReporter {
                 openId = valueByPath(resp, "open_id");
             }
             if (openId.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]登录响应：" + trim(resp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]登录未取到凭据", resp);
             } else {
                 http("https://sdk.askb48.com/game/pc/ali_action_finish_channel.php?action_finish_channel="
                         + channelOf(spec) + "&gameid=" + gameid + "&open_id=" + openId,
@@ -838,7 +832,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, submits);
             } else {
-                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]上报失败", resp);
                 break;
             }
             TimeUtil.sleep(1200);
@@ -884,7 +878,7 @@ public class GameCenterMiniGameReporter {
                     openId = valueByPath(plain, "open_id");
                 }
                 if (openId.isEmpty()) {
-                    Log.i("游戏中心🎮[" + spec.title + "]登录响应：" + trim(resp) + " | " + trim(plain));
+                    MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]登录未取到openid", resp + "\n第二路：" + plain);
                 }
             }
         }
@@ -908,7 +902,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]上报失败", resp);
                 break;
             }
             TimeUtil.sleep(1200);
@@ -935,7 +929,7 @@ public class GameCenterMiniGameReporter {
             for (String url : enterUrls) {
                 String resp = http(url, headers, null, "GET");
                 Log.i("游戏中心🎮[" + spec.title + "]haligame 启动会话 "
-                        + url.substring(url.indexOf('/', 8)) + " → " + trim(resp));
+                        + url.substring(url.indexOf('/', 8)));
                 TimeUtil.sleep(400);
             }
         } catch (Throwable t) {
@@ -958,7 +952,7 @@ public class GameCenterMiniGameReporter {
             String resp = http(base + "/auth/login-ali", loginHeaders, body, "POST");
             token = valueByPath(resp, "data", "token");
             if (token.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]登录响应：" + trim(resp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]登录未取到凭据", resp);
             }
         }
         if (token.isEmpty()) {
@@ -982,7 +976,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]上报失败", resp);
                 break;
             }
             TimeUtil.sleep(1200);
@@ -1073,7 +1067,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]上报失败", resp);
                 break;
             }
             TimeUtil.sleep(1200);
@@ -1114,7 +1108,7 @@ public class GameCenterMiniGameReporter {
                 Log.i("游戏中心🎮[" + spec.title + "]登录未取到authentication，跳过");
                 return 0;
             }
-            Log.i("游戏中心🎮[" + spec.title + "]登录响应：" + trim(lastLogin));
+            MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]登录未取到凭据", lastLogin);
             Log.i("游戏中心🎮[" + spec.title + "]登录未取到authentication，使用本机缓存凭据");
         }
 
@@ -1147,7 +1141,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]上报失败", resp);
                 break;
             }
             TimeUtil.sleep(1200);
@@ -1181,7 +1175,7 @@ public class GameCenterMiniGameReporter {
                 openId = valueByPath(resp, "data", "openId");
             }
             if (openId.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]getOpenId 响应：" + trim(resp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]getOpenId 未取到openid", resp);
             }
         }
         if (openId.isEmpty()) {
@@ -1210,7 +1204,7 @@ public class GameCenterMiniGameReporter {
                     // 这里生成一个 32 位随机串当「安装标识」，服务端会回真正的 uuid。
                     String gen = randomUuid();
                     loginHeaders.put("uuid", gen);
-                    Log.i("游戏中心🎮[" + spec.title + "]login 缺 uuid，用随机安装标识重试：" + gen);
+                    Log.i("游戏中心🎮[" + spec.title + "]login 缺 uuid，用随机安装标识重试");
                 }
                 String resp = http(loginUrl, loginHeaders, null, "GET");
                 String freshUuid = valueByPath(resp, "data", "uuid");
@@ -1218,7 +1212,7 @@ public class GameCenterMiniGameReporter {
                     freshUuid = valueByPath(resp, "uuid");
                 }
                 if (freshUuid.isEmpty()) {
-                    Log.i("游戏中心🎮[" + spec.title + "]login 响应：" + trim(resp));
+                    MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]login 未取到uuid", resp);
                 }
                 if (!freshUuid.isEmpty()) {
                     uuid = freshUuid;
@@ -1257,7 +1251,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(resp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]上报失败", resp);
                 break;
             }
             TimeUtil.sleep(1200);
@@ -1299,14 +1293,10 @@ public class GameCenterMiniGameReporter {
         }
     }
 
+    /** 登录凭据只记取到了没和长度：值前缀、uid 都不进日志（2026-12-18） */
     private static void logLoginIdentity(Spec spec, String field, String value) {
-        String uid = "";
-        try {
-            uid = UserIdMap.getCurrentUid();
-        } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
-        String masked = value == null ? "" : (value.length() <= 10 ? value
-                : value.substring(0, 10) + "…(" + value.length() + ")");
-        Log.i("游戏中心🎮[" + spec.title + "]" + field + "=" + masked + " uid=" + uid);
+        Log.i("游戏中心🎮[" + spec.title + "]" + field + " 已取到（长度"
+                + (value == null ? 0 : value.length()) + "）");
     }
 
     private static String fallback(String appId, String key) {
@@ -1327,8 +1317,7 @@ public class GameCenterMiniGameReporter {
         }
         if (!owner.equals(current)) {
             if (FALLBACK_SKIPPED.add(appId + ":" + current)) {
-                Log.i("游戏中心🎮[" + appId + "]缓存凭据属于账号[" + owner + "]，当前账号[" + current
-                        + "]，已跳过（避免把进度记到别的账号）");
+                Log.i("游戏中心🎮[" + appId + "]缓存凭据属于其他账号，已跳过（避免把进度记到别的账号）");
             }
             return "";
         }
@@ -1471,7 +1460,7 @@ public class GameCenterMiniGameReporter {
                 }
             }
             if (deviceId.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]JY app/init 未取到 device_id，跳过：" + jyClip(initResp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]JY app/init 未取到 device_id，跳过", initResp);
                 return 0;
             }
             // --- 第 2 步 platform/login（XR [152]/[153]）：init 体原样复用 + 服务端 device_id + 授权码 ---
@@ -1492,11 +1481,11 @@ public class GameCenterMiniGameReporter {
                 }
                 pfOpenId = user.optString("pf_openid", "");
             }
-            Log.i("游戏中心🎮[" + spec.title + "]JY platform/login 响应：" + jyClip(resp));
             // XR [153] 收紧判定（dis L7941–L8012）：code===0 且 token、user.user_id、user.open_id、
             // user.pf_openid 四者全非空。旧判定只看 openId 非空，不校验 code 与其余三项。
             if (!jyCodeZero(jo) || token.isEmpty() || userId.isEmpty() || openId.isEmpty() || pfOpenId.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]JY 登录未通过 [153] 判定，跳过");
+                MiniGameVendorReporter.vendorFailure(
+                        "游戏中心🎮[" + spec.title + "]JY 登录未通过 [153] 判定，跳过", resp);
                 return 0;
             }
             jySave(uid, "open_id", openId);
@@ -1527,7 +1516,7 @@ public class GameCenterMiniGameReporter {
                 }
             }
             if (token.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]JY 登录失败：" + jyClip(resp));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]JY 登录失败", resp);
                 return 0;
             }
         }
@@ -1550,8 +1539,12 @@ public class GameCenterMiniGameReporter {
             String resp = jyPost(JY_BASE + "/api/v1/platform/action_report", params, token);
             JSONObject jo = jyJson(resp);
             boolean ok = jyCodeZero(jo);
-            Log.i("游戏中心🎮[" + spec.title + "]JY 上报第" + (i + 1) + "/" + times + "次"
-                    + (ok ? " 成功" : " 失败：" + jyClip(resp)));
+            if (ok) {
+                Log.i("游戏中心🎮[" + spec.title + "]JY 上报第" + (i + 1) + "/" + times + "次 成功");
+            } else {
+                MiniGameVendorReporter.vendorFailure(
+                        "游戏中心🎮[" + spec.title + "]JY 上报第" + (i + 1) + "/" + times + "次 失败", resp);
+            }
             if (ok) {
                 done++;
             } else if (i == 0) {
@@ -1718,12 +1711,6 @@ public class GameCenterMiniGameReporter {
         }
     }
 
-    private static String jyClip(String text) {
-        if (text == null) {
-            return "";
-        }
-        return text.length() > 240 ? text.substring(0, 240) + "…" : text;
-    }
 
     private static String jyScope(String uid) {
         if (uid == null || uid.isEmpty()) {
@@ -1790,7 +1777,7 @@ public class GameCenterMiniGameReporter {
         String resp = http("https://common.ultralisk.cn/sdkserver/userlogin", headers, loginBody, "POST");
         String openId = valueByPath(resp, "openId");
         if (openId.isEmpty()) {
-            Log.i("游戏中心🎮[" + spec.title + "]userlogin 响应：" + trim(resp));
+            MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]userlogin 未取到openid", resp);
             return 0;
         }
         logLoginIdentity(spec, "openid", openId);
@@ -1805,7 +1792,7 @@ public class GameCenterMiniGameReporter {
                 done++;
                 progress(spec, done, times);
             } else {
-                Log.i("游戏中心🎮[" + spec.title + "]上报失败：" + trim(r));
+                MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]上报失败", r);
                 break;
             }
             TimeUtil.sleep(900);
@@ -1814,12 +1801,14 @@ public class GameCenterMiniGameReporter {
     }
 
     private static String http(String url, Map<String, String> headers, String body, String method) {
+        long startAt = System.currentTimeMillis();
+        String effectiveMethod = method == null ? "GET" : method;
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(url).openConnection();
             connection.setConnectTimeout(15000);
             connection.setReadTimeout(20000);
-            connection.setRequestMethod(method == null ? "GET" : method);
+            connection.setRequestMethod(effectiveMethod);
             connection.setRequestProperty("Accept-Encoding", "identity");
             // 默认 JSON：mihuangame/mmhygame 这类服务端用表单编码解析会直接回 9999 System Error
             // 注意：这里不再给所有请求强行加 Content-Type: application/json。
@@ -1844,12 +1833,16 @@ public class GameCenterMiniGameReporter {
             int code = connection.getResponseCode();
             InputStream in = code >= 400 ? connection.getErrorStream() : connection.getInputStream();
             String text = readAll(in);
-            if (code >= 400) {
-                return "HTTP_ERROR:" + code + " " + text;
-            }
-            return text;
+            String result = code >= 400 ? "HTTP_ERROR:" + code + " " + text : text;
+            // 一行结果+最近交换共用游戏任务那套；失败包由调用方判完交 vendorFailure
+            MiniGameVendorReporter.recordVendorExchange(effectiveMethod, url, body, headers,
+                    code, System.currentTimeMillis() - startAt, result);
+            return result;
         } catch (Throwable t) {
-            return "HTTP_ERROR:" + t;
+            String result = "HTTP_ERROR:" + t;
+            MiniGameVendorReporter.recordVendorExchange(effectiveMethod, url, body, headers,
+                    -1, System.currentTimeMillis() - startAt, result);
+            return result;
         } finally {
             if (connection != null) {
                 connection.disconnect();
@@ -1921,18 +1914,5 @@ public class GameCenterMiniGameReporter {
         }
     }
 
-    /** 排查用：保留前 600 字符，避免把回执截断到看不出内容 */
-    private static String clip2(String s) {
-        if (s == null) {
-            return "null";
-        }
-        return s.length() <= 600 ? s : s.substring(0, 600) + "…(len=" + s.length() + ")";
-    }
 
-    private static String trim(String text) {
-        if (text == null) {
-            return "";
-        }
-        return text.length() > 200 ? text.substring(0, 200) : text;
-    }
 }

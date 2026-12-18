@@ -32,6 +32,23 @@ public class NewRpcBridge implements RpcBridge {
 
     private Method newRpcCallMethod;
 
+    /**
+     * 桥层对一次响应的判定：0=原包交调用方，1=标失败并整包报错，2=只标失败不报错。
+     * <p>声明过的无 success 字段接口（{@link RpcBridge#NO_SUCCESS_FIELD_METHODS}）
+     * 一律免判业务成败——retCode=217 带卡是正常形态；唯独登录超时（error=2000）
+     * 不能一起免掉，否则离线检测会被广告位绕开，故它只标失败、走调用方已有的
+     * 2000 处理，但不整包进异常。没声明的接口判定一字不变。
+     */
+    private static int bridgeJudgement(String method, Object obj) {
+        if (RpcBridge.isNoSuccessFieldMethod(method)) {
+            Object error = XHelpers.callMethod(obj, "getString", "error");
+            return "2000".equals(error) ? 2 : 0;
+        }
+        boolean noSuccess = !(Boolean) XHelpers.callMethod(obj, "containsKey", "success")
+                && !(Boolean) XHelpers.callMethod(obj, "containsKey", "isSuccess");
+        return noSuccess ? 1 : 0;
+    }
+
     @Override
     public RpcVersion getVersion() {
         return RpcVersion.NEW;
@@ -138,10 +155,12 @@ public class NewRpcBridge implements RpcBridge {
                                         try {
                                             Object obj = args[0];
                                             rpcEntity.setResponseObject(obj, (String) XHelpers.callMethod(obj, "toJSONString"));
-                                            if (!(Boolean) XHelpers.callMethod(obj, "containsKey", "success")
-                                                    && !(Boolean) XHelpers.callMethod(obj, "containsKey", "isSuccess")) {
+                                            int judgement = bridgeJudgement(method, obj);
+                                            if (judgement != 0) {
                                                 rpcEntity.setError();
-                                                Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod() + " args: " + rpcEntity.getRequestData() + " | data: " + rpcEntity.getResponseString());
+                                                if (judgement == 1) {
+                                                    Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod() + " args: " + rpcEntity.getRequestData() + " | data: " + rpcEntity.getResponseString());
+                                                }
                                             }
                                         } catch (Exception e) {
                                             rpcEntity.setError();
@@ -241,10 +260,12 @@ public class NewRpcBridge implements RpcBridge {
                                                     Object obj = innerArgs[0];
                                                     String result = (String) XHelpers.callMethod(obj, "toJSONString");
                                                     rpcEntity.setResponseObject(obj, result);
-                                                    if (!(Boolean) XHelpers.callMethod(obj, "containsKey", "success")
-                                                            && !(Boolean) XHelpers.callMethod(obj, "containsKey", "isSuccess")) {
+                                                    int judgement = bridgeJudgement(method, obj);
+                                                    if (judgement != 0) {
                                                         rpcEntity.setError();
-                                                        Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod() + " args: " + rpcEntity.getRequestData() + " | data: " + rpcEntity.getResponseString());
+                                                        if (judgement == 1) {
+                                                            Log.error("new rpc response | id: " + rpcEntity.hashCode() + " | method: " + rpcEntity.getRequestMethod() + " args: " + rpcEntity.getRequestData() + " | data: " + rpcEntity.getResponseString());
+                                                        }
                                                     }
                                                     Thread thread = rpcEntity.getRequestThread();
                                                     if (thread != null) {

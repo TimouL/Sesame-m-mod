@@ -35,6 +35,16 @@ public final class XlightRpcCall {
     public static final String FINISH_OP = "com.alipay.adtask.biz.mobilegw.service.interaction.finish";
     public static final String CREATE_OP = "com.alipay.adtask.biz.mobilegw.service.interaction.create";
 
+    /**
+     * finish 的 errCode（544 个历史 adtask 实包 + 2026-12-18 分身实测）：
+     * 0 正常；602 发奖失败，每次都是当天最后一包——<b>唯一的到头信号</b>，
+     * facade 到头后照样给卡；600 达到频控限制、051 偶发，后续仍能成功，
+     * 这两个不许关当天门。
+     */
+    public static final String FINISH_EXHAUSTED = "602";
+    public static final String FINISH_RATE_LIMITED = "600";
+    public static final String FINISH_TRANSIENT = "051";
+
     /** 丰收扩展 spaceCode（XR AntOrchard.js [65] Aa）。 */
     public static final String SPACE_CODE_EXPAND_FEEDS = "BABA_FARM_EXPAND_FEEDS";
 
@@ -48,10 +58,21 @@ public final class XlightRpcCall {
     public static final class FacadeResult {
         public final String playingBizId;
         public final List<JSONObject> cards;
+        /**
+         * 响应顶层 retCode 原样（缺失为 ""）。只作诊断材料、不作判定：
+         * 217「cheating traffic」带卡是正常形态（XR 抓包 101/103），
+         * 到头与否只有 finish 的 errCode 说了算。
+         */
+        public final String retCode;
 
         public FacadeResult(String playingBizId, List<JSONObject> cards) {
+            this(playingBizId, cards, "");
+        }
+
+        public FacadeResult(String playingBizId, List<JSONObject> cards, String retCode) {
             this.playingBizId = playingBizId;
             this.cards = cards;
+            this.retCode = retCode == null ? "" : retCode;
         }
     }
 
@@ -79,9 +100,10 @@ public final class XlightRpcCall {
         }
         try {
             JSONObject root = new JSONObject(resp);
+            String retCode = root.optString("retCode", "");
             JSONObject playingResult = root.optJSONObject("playingResult");
             if (playingResult == null) {
-                return new FacadeResult(null, new ArrayList<>());
+                return new FacadeResult(null, new ArrayList<>(), retCode);
             }
             String playingBizId = playingResult.optString("playingBizId", null);
             if (playingBizId != null && playingBizId.isEmpty()) {
@@ -98,7 +120,7 @@ public final class XlightRpcCall {
                     }
                 }
             }
-            return new FacadeResult(playingBizId, cards);
+            return new FacadeResult(playingBizId, cards, retCode);
         } catch (Throwable t) {
             return null;
         }
@@ -146,6 +168,25 @@ public final class XlightRpcCall {
         }
         try {
             return new JSONObject(resp).optString("errCode", "");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** finish 响应的服务端文案（errMsg/errMessage/resultDesc，取不到为 ""），诊断用。 */
+    public static String finishErrMessage(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return "";
+        }
+        try {
+            JSONObject jo = new JSONObject(resp);
+            for (String field : new String[]{"errMsg", "errMessage", "errorMsg", "resultDesc", "memo"}) {
+                String v = jo.optString(field, "").trim();
+                if (!v.isEmpty()) {
+                    return v;
+                }
+            }
+            return "";
         } catch (Throwable t) {
             return "";
         }

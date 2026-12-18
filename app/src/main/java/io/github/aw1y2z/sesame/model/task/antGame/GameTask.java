@@ -206,7 +206,7 @@ public enum GameTask {
     public void report(String gameType,int eggCount) {
         int totalNeeded = eggCount * (this.requestsPerEgg + 1); // 多1次确保网络请求不会错误
         final String reportUid = UserIdMap.getCurrentUid();
-        new Thread(() -> {
+        new Thread(Log.wrap(() -> {
             if (!java.util.Objects.equals(reportUid, UserIdMap.getCurrentUid())) {
                 Log.record("任务流程⚠️账号已切换，停止上报");
                 return;
@@ -237,7 +237,7 @@ public enum GameTask {
                 }
             }
             Log.record("任务流程🏁运行结束");
-        }).start();
+        })).start();
     }
 
     /**

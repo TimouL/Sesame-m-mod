@@ -35,7 +35,7 @@ return null;
 }
 
 public void run() {
-Log.magicBox("余额宝体验金 › yebExpGoldPlay 开始");
+// 开始/结束由框架配置项行管
 try {
 signInAndTasks();
 } catch (Throwable t) {
@@ -46,7 +46,6 @@ activateTrials();
 } catch (Throwable t) {
 Log.err("YebExpGold", "activateTrials err:", t);
 }
-Log.magicBox("余额宝体验金 › yebExpGoldPlay 结束");
 }
 
 private void signInAndTasks() {
@@ -63,6 +62,7 @@ JSONObject jo = parse(requestString(
 JSONObject a = jo == null? null: jo.optJSONObject("resultData");
 if (a == null) {
 Log.magicBox("余额宝体验金💰主页查询无数据");
+Log.reportTask("体验金主页", false);
 return;
 }
 signIn(a);
@@ -86,6 +86,7 @@ JSONObject signInfo = item.optJSONObject("signInfo");
 String signStatus = signInfo == null? "": signInfo.optString("signStatus", "");
 if ("SIGNED".equals(signStatus)) {
 Log.magicBox("余额宝体验金💰今日已签到");
+Log.reportTask("体验金签到", Log.Bucket.SKIPPED);
 return;
 }
 needSign = true;
@@ -98,6 +99,7 @@ JSONObject jo = parse(requestString(
 "com.alipay.yebscenebff.needle.yebExpGold.signIn",
 "\"signInPlayId\":\"PLAY102253251\""));
 if (jo == null) {
+Log.reportTask("体验金签到", false);
 return;
 }
 JSONObject resultData = jo.optJSONObject("resultData");
@@ -110,7 +112,9 @@ if (customMemo!= null) {
 line += "[" + customMemo.optString("PRIZE_AMOUNT", "")
 + customMemo.optString("PRIZE_UNIT", "") + "]";
 }
+// 签到响应回来不等于领到：有奖品订单才算成功
 Log.magicBox("余额宝体验金💰" + line);
+Log.reportTask("体验金签到", customMemo != null ? Log.Bucket.SUCCESS : Log.Bucket.PENDING);
 } catch (Throwable t) {
 Log.err("YebExpGold", "signIn err:", t);
 }
@@ -144,6 +148,7 @@ String triggerResp = requestString(
 goComplete = triggerResp!= null &&!triggerResp.isEmpty();
 }
 if (!goComplete) {
+Log.reportTask(task.optString("taskId", title), false);
 continue;
 }
 JSONObject jo = parse(requestString(
@@ -158,9 +163,11 @@ if (extInfo!= null) {
 Log.magicBox("余额宝体验金💰完成任务[" + title + "]+"
 + extInfo.optString("PRIZE_AMOUNT", "")
 + extInfo.optString("PRIZE_UNIT", ""));
+Log.reportTask(task.optString("taskId", title), true);
 } else {
 Log.magicBox("余额宝体验金💰任务[" + title + "]未领到奖#status="
 + task.optString("simplifiedStatus", ""));
+Log.reportTask(task.optString("taskId", title), Log.Bucket.PENDING);
 }
 } catch (Throwable t) {
 Log.err("YebExpGold", "doTask err:", t);
@@ -194,6 +201,9 @@ Log.magicBox("余额宝体验金💰使用["
 + (amount == null? "": amount.optString("amount", ""))
 + "元]开始计算收益[" + p.optString("confirmDate", "")
 + "]第一笔收益到账[" + p.optString("profitDate", "") + "]");
+Log.reportTask("激活::" + trialId, true);
+} else {
+Log.reportTask("激活::" + trialId, false);
 }
 } catch (Throwable t) {
 Log.err("YebExpGold", "activate err:", t);

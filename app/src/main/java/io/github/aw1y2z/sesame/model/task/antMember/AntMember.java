@@ -217,6 +217,7 @@ public class AntMember extends BaseAntMember {
             }
             
             if (AntMemberTask.getValue()) {
+              Log.configItem("会员任务", "AntMemberTask", () -> {
                 if (!Status.hasFlagToday("MemberTask::queryPointCertDone")) {
                     if (queryPointCert(1, 8)) {
                         Status.flagToday("MemberTask::queryPointCertDone");
@@ -226,8 +227,10 @@ public class AntMember extends BaseAntMember {
                 // 不能因为 signPageTaskList 被限流就整体跳过
                 runSignPageTaskList(false, AntMemberTaskList.getValue());
                 runQueryAllStatusTaskList(false, AntMemberTaskList.getValue());
+              });
             }
             if (enableAdTask.getValue()) {
+              Log.configItem("会员广告任务", "AntMemberAdTask", () -> {
                 if (AutoAntMemberAdTaskList.getValue()) {
                     Set<String> blackList = MessageUtil.presetBlackList("AntMember", "AntMemberAdTaskList");
                     Set<String> whiteList = new LinkedHashSet<>();
@@ -244,11 +247,15 @@ public class AntMember extends BaseAntMember {
                 // 广告任务：复用会员任务的取数结果(共享缓存)，只处理 adTask=true 且无 targetBusiness 的任务
                 runSignPageTaskList(true, AntMemberAdTaskList.getValue());
                 runQueryAllStatusTaskList(true, AntMemberAdTaskList.getValue());
+              });
             }
             
             // 许愿池每日检查：checkTime 到点 + 领分后各一次；开关关不置标记，
             // 强制执行立即处理不消费每日标记。checkTime 定时线程与秒杀排程每轮重排校准。
-            AntMemberExchange.dailyWishPoolCheck(ExecContext.isForce());
+            if (memberPointExchangeBenefit.getValue() || ExecContext.isForce()) {
+                Log.configItem("会员兑换许愿池", "memberPointExchangeBenefit",
+                        () -> AntMemberExchange.dailyWishPoolCheck(ExecContext.isForce()));
+            }
             AntMemberExchange.scheduleWishPoolDailyCheck();
             AntMemberExchange.scheduleWishPoolSecKill();
             // 我的快递福利加已搬进魔盒「我的快递」入口（2026-12-11），不在会员组跑了
@@ -256,6 +263,7 @@ public class AntMember extends BaseAntMember {
                 Log.configItem("黄金票", "enableGoldTicketTask", this::goldTicket);
             }
             if (enableGameCenter.getValue()) {
+              Log.configItem("游戏中心乐园豆", "enableGameCenter", () -> {
                 //检查并执行签到
                 checkAndDoSignIn();
                 //查询并处理任务列表
@@ -265,11 +273,11 @@ public class AntMember extends BaseAntMember {
 
                 //查询玩乐豆小球列表，有则领取
                 queryPointBallList();
-                
+              });
             }
             if (welfareFund.getValue()) {
-                WelfareFund.run(welfareFundSign.getValue(), welfareFundTask.getValue(),
-                        AutoWelfareFundTaskList.getValue(), WelfareFundTaskList.getValue());
+                Log.configItem("福利金", "welfareFund", () -> WelfareFund.run(welfareFundSign.getValue(), welfareFundTask.getValue(),
+                        AutoWelfareFundTaskList.getValue(), WelfareFundTaskList.getValue()));
             }
         }
         catch (Throwable t) {
@@ -373,12 +381,18 @@ public class AntMember extends BaseAntMember {
     
     private void memberSign() {
         try {
-            if (!Status.hasFlagToday("member::sign")) {
+            if (Status.hasFlagToday("member::sign")) {
+                Log.reportTask("会员签到", Log.Bucket.SKIPPED);
+            } else {
                 JSONObject jo = new JSONObject(AntMemberRpcCall.queryMemberSigninCalendar());
                 TimeUtil.sleep(500);
                 if (MessageUtil.checkResultCode(TAG, jo)) {
                     if (jo.getBoolean("autoSignInSuccess")) {
                         Log.other("会员任务📅签到[坚持" + jo.getString("signinSumDay") + "天]#获得[" + jo.getString("signinPoint") + "积分]");
+                        Log.reportTask("会员签到", true);
+                        try { Log.addReward("积分", Long.parseLong(jo.getString("signinPoint").trim())); } catch (Throwable ignored) { }
+                    } else {
+                        Log.reportTask("会员签到", Log.Bucket.SKIPPED);
                     }
                     Status.flagToday("member::sign");
                 }
@@ -444,6 +458,8 @@ public class AntMember extends BaseAntMember {
                 jo = new JSONObject(AntMemberRpcCall.receivePointByUser(id));
                 if (MessageUtil.checkResultCode(TAG, jo)) {
                     Log.other("会员任务🎖️领取[" + bizTitle + "]奖励#获得[" + pointAmount + "积分]");
+                    Log.reportTask("积分凭证::" + id, true);
+                    Log.addReward("积分", pointAmount);
                 } else {
                     // 领奖收口：先按积分凭证列表复核"已领到"，未确认才交自动拉黑（顺序由 TaskAward 固定）
                     // 失败响应另存 final：jo 在循环里会被反复赋值，不能直接被 lambda 捕获

@@ -62,6 +62,7 @@ public class BasePromoTaskRpcCall {
             JSONObject jo = new JSONObject(s);
             if (!jo.optBoolean("success")) {
                 Log.i(tag + ".doTask.taskQuery", jo.optString("resultDesc"));
+                Log.reportTask(name + "任务查询", false);
                 return;
             }
             JSONObject result = jo.getJSONObject("result");
@@ -87,6 +88,7 @@ public class BasePromoTaskRpcCall {
                     jo = new JSONObject(s);
                     if (!jo.optBoolean("success")) {
                         Log.i(tag + ".doTask.receive", jo.optString("resultDesc"));
+                        Log.reportTask(name + "::" + taskId, false);
                         continue;
                     }
                 } else if ("NONE_SIGNUP".equals(status)) {
@@ -95,6 +97,7 @@ public class BasePromoTaskRpcCall {
                     jo = new JSONObject(s);
                     if (!jo.optBoolean("success")) {
                         Log.i(tag + ".doTask.signup", jo.optString("resultDesc"));
+                        Log.reportTask(name + "::" + taskId, false);
                         continue;
                     }
                 }
@@ -104,6 +107,7 @@ public class BasePromoTaskRpcCall {
                     jo = new JSONObject(s);
                     if (!jo.optBoolean("success")) {
                         Log.i(tag + ".doTask.send", jo.optString("resultDesc"));
+                        Log.reportTask(name + "::" + taskId, false);
                         continue;
                     }
                 } else if (!"TO_RECEIVE".equals(status)) {
@@ -111,6 +115,7 @@ public class BasePromoTaskRpcCall {
                 }
                 //RECEIVE_SUCCESS一次性已完成的
                 Log.other(name + "[" + JsonUtil.getValueByPath(taskDetail, "taskExtProps.TASK_MORPHO_DETAIL.title") + "]任务完成");
+                Log.reportTask(name + "::" + taskId, true);
             }
         } catch (Throwable th) {
             Log.i(tag, "doTask err:");

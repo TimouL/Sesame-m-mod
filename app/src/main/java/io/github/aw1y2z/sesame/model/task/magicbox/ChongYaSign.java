@@ -24,31 +24,37 @@ public final class ChongYaSign {
         io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("冲鸭");
         io.github.aw1y2z.sesame.util.RiskControlLogger.setSubTask("签到");
         if (!force && Status.hasFlagToday("chongyaSignIn")) {
+            Log.reportTask("冲鸭签到", Log.Bucket.SKIPPED);
             return;
         }
         try {
             ChongYaHttp.Session session = ChongYaHttp.newSession("魔盒🦆冲鸭签到");
             if (session == null) {
+                Log.reportTask("冲鸭签到", false);
                 return;
             }
 
             JSONObject queryJo = ChongYaHttp.post(session,
                     "/gdbizweb/task/signin/query?" + ChongYaHttp.COMMON_QUERY, new JSONObject());
             if (failed(queryJo)) {
+                Log.reportTask("冲鸭签到", false);
                 return;
             }
             JSONObject queryData = queryJo.optJSONObject("data");
             if (queryData == null) {
+                Log.reportTask("冲鸭签到", false);
                 return;
             }
             if (queryData.optBoolean("signinToday", false)) {
                 Status.flagToday("chongyaSignIn");
+                Log.reportTask("冲鸭签到", Log.Bucket.SKIPPED);
                 return;
             }
 
             JSONObject signJo = ChongYaHttp.post(session,
                     "/gdbizweb/task/signin/execute/v3?" + ChongYaHttp.COMMON_QUERY, new JSONObject());
             if (failed(signJo)) {
+                Log.reportTask("冲鸭签到", false);
                 return;
             }
             JSONObject signData = signJo.optJSONObject("data");
@@ -60,6 +66,7 @@ public final class ChongYaSign {
                 }
             }
             Log.magicBox("魔盒🦆冲鸭签到#获得[" + (prize.isEmpty() ? "?" : prize) + "充值金]");
+            Log.reportTask("冲鸭签到", true);
             Status.flagToday("chongyaSignIn");
         }
         catch (Throwable t) {

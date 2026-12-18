@@ -62,10 +62,9 @@ public class LoanPromoWeb {
     }
 
     public void run() {
-        long start = System.currentTimeMillis();
-        log("网商银行 › wsyhPlay 开始");
-        try {
-            if (taskEnabled) {
+        // 开始/结束由框架的配置项行管，模块不再自己记一对还无条件报「完成」
+        if (taskEnabled) {
+            Log.configItem("网商银行任务", "wsyhTaskPlay", () -> {
                 BasePromoTaskRpcCall.doTask("AP10363203", TAG, "网商银行福利日");
                 BasePromoTaskRpcCall.doTask("AP1269301", TAG, "网商银行福利金");
                 try {
@@ -74,29 +73,34 @@ public class LoanPromoWeb {
                 } catch (Throwable t) {
                     Log.printStackTrace(t);
                 }
-            }
-            if (lotteryEnabled && !Status.hasFlagToday("wsyhLottery")) {
-                try {
-                    lottery();
-                } catch (Throwable t) {
-                    Log.printStackTrace(t);
-                }
+            });
+        }
+        if (lotteryEnabled) {
+            if (Status.hasFlagToday("wsyhLottery")) {
+                Log.configItemSkipped("过期福利金抽奖", "wsyhLotteryPlay", "今天已跑过，每天只跑一次");
+            } else {
+                Log.configItem("过期福利金抽奖", "wsyhLotteryPlay", () -> {
+                    try {
+                        lottery();
+                    } catch (Throwable t) {
+                        Log.printStackTrace(t);
+                    }
+                });
                 Status.flagToday("wsyhLottery");
             }
-        } catch (Throwable t) {
-            Log.printStackTrace(t);
         }
-        log("网商银行 › wsyhPlay 结束：完成，耗时" + (System.currentTimeMillis() - start) / 1000 + "s");
     }
 
     /** 数币签到（XR 函数 f） */
     private void signIn() {
         if (Status.hasFlagToday("wsyhConsultSignInInfo")) {
+            Log.reportTask("数币签到", Log.Bucket.SKIPPED);
             return;
         }
         JSONObject resp = requestString("alipay.dceppromo.task.consultSignInInfo", "");
         JSONArray list = resp == null ? null : resp.optJSONArray("signInInfoList");
         if (list == null) {
+            Log.reportTask("数币签到", false);
             return;
         }
         for (int i = 0; i < list.length(); i++) {
@@ -107,12 +111,14 @@ public class LoanPromoWeb {
             Object prizeAmount = item.opt("prizeAmount");
             if (item.optBoolean("signedIn")) {
                 Status.flagToday("wsyhConsultSignInInfo");
+                Log.reportTask("数币签到", Log.Bucket.SKIPPED);
                 continue;
             }
             JSONObject signResp = requestString("alipay.dceppromo.task.signIn",
                     "\"requestId\":\"" + UUID.randomUUID() + "\"");
             if (signResp != null) {
                 log("数币签到" + signResp.optInt("continuousNum", 0) + "天+" + prizeAmount + "福利金");
+                Log.reportTask("数币签到", true);
                 Status.flagToday("wsyhConsultSignInInfo");
                 return;
             }
@@ -124,10 +130,12 @@ public class LoanPromoWeb {
         JSONObject resp = requestString("alipay.dceppromo.task.consultTask",
                 "\"taskCenId\": \"AP10338218\"");
         if (resp == null) {
+            Log.reportTask("数币任务查询", false);
             return;
         }
         JSONArray taskVOS = resp.optJSONArray("taskVOS");
         if (taskVOS == null) {
+            Log.reportTask("数币任务查询", false);
             return;
         }
         for (int i = 0; i < taskVOS.length(); i++) {
@@ -143,8 +151,13 @@ public class LoanPromoWeb {
             boolean ok = task.optBoolean("canReceive")
                     || (!isBlacklisted(appletId) && trigger(prefix + "SEND\",\"requestId\":\""
                             + UUID.randomUUID() + "\"") != null);
-            if (ok && trigger(prefix + "RECEIVE\",\"requestId\":\"" + UUID.randomUUID() + "\"") != null) {
+            if (isBlacklisted(appletId) && !task.optBoolean("canReceive")) {
+                Log.reportTask("数币任务::" + appletId, Log.Bucket.SKIPPED);
+            } else if (ok && trigger(prefix + "RECEIVE\",\"requestId\":\"" + UUID.randomUUID() + "\"") != null) {
                 log("数币任务[" + taskName + "]+" + prizeAmount + "福利金");
+                Log.reportTask("数币任务::" + appletId, true);
+            } else {
+                Log.reportTask("数币任务::" + appletId, false);
             }
         }
     }
@@ -168,20 +181,24 @@ public class LoanPromoWeb {
         JSONObject resp = requestString("com.alipay.loanpromoweb.promo.group.point.pointBanlance",
                 "\"queryExpireEndDate\": \"" + today + "\",\"sceneCode\": \"SUPER930\"");
         if (resp == null) {
+            Log.reportTask("福利金余额查询", false);
             return;
         }
         JSONObject result = resp.optJSONObject("result");
         if (result == null) {
+            Log.reportTask("福利金余额查询", false);
             return;
         }
         JSONObject expire = result.optJSONObject("assignDateExpirePoint");
         if (expire == null) {
+            Log.reportTask("福利金余额查询", false);
             return;
         }
         log("总福利金[" + result.optInt("pointBalance", 0) + "]今年快过期["
                 + result.optInt("currentYearExpirePoint", 0) + "]过期[" + expire + "]");
         int expiringToday = expire.optInt(today.replace("-", ""), 0);
         if (expiringToday == 0) {
+            Log.reportTask("过期福利金抽奖", Log.Bucket.SKIPPED);
             return;
         }
         int times = expiringToday / 300;
@@ -202,6 +219,9 @@ public class LoanPromoWeb {
                 }
             }
             log("抽奖[" + prizeName + "]");
+            // 抽奖响应回来才算抽成；奖品名为空是服务端没给奖，不算成功
+            Log.reportTask("抽奖第" + (i + 1) + "次", prizeName.isEmpty()
+                    ? Log.Bucket.PENDING : Log.Bucket.SUCCESS);
         }
     }
 }

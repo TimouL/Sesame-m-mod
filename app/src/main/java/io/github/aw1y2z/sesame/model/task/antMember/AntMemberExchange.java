@@ -1449,7 +1449,7 @@ public class AntMemberExchange {
                     Log.memberExchange("会员积分兑换[" + name + "]成功，花费" + point + "积分"
                             + (attempt > 1 ? "（第" + attempt + "次尝试）" : ""));
                     Log.taskResult("会员兑换[" + name + "]", true, "花费" + point + "积分");
-                    if (point != 0) Log.addReward("积分花费", point);
+                    if (point != 0) Log.addSpending("积分", point);
                     WishPool.clearPending(benefitId);
                     WishPool.updateEntryPriceAfterExchange(benefitId, point, yuan);
                     return new ExchangeResult(ExchangeKind.SUCCESS, point, benefitId, name, point, "成功");
@@ -2027,7 +2027,7 @@ public class AntMemberExchange {
             dailyScheduledUid = uid;
             generation = ++dailyGeneration;
         }
-        new Thread(() -> {
+        new Thread(Log.wrap(() -> {
             try {
                 while (true) {
                     synchronized (DAILY_LOCK) {
@@ -2051,7 +2051,7 @@ public class AntMemberExchange {
             } catch (Throwable t) {
                 Log.err(TAG, "wishPoolDailyCheck err:", t);
             }
-        }, "Sesame-WishPoolDaily").start();
+        }), "Sesame-WishPoolDaily").start();
         Log.i(TAG, "许愿池每日检查已排程 " + new java.util.Date(at));
     }
 
@@ -2245,7 +2245,7 @@ public class AntMemberExchange {
                 generation = ++secKillGeneration;
             }
             final long at = best;
-            new Thread(() -> runSecKillSchedule(scheduleUid, at, generation),
+            new Thread(Log.wrap(() -> runSecKillSchedule(scheduleUid, at, generation)),
                     "Sesame-WishPoolSecKill").start();
             Log.i(TAG, "许愿池秒杀已排程 " + new java.util.Date(at));
         } catch (Throwable t) {
@@ -2429,7 +2429,7 @@ public class AntMemberExchange {
                         final String benefitId = e.optString("benefitId");
                         final String name = e.optString("name", benefitId);
                         final int point = parsePositive(MemberBenefitIdMap.getPoint(benefitId));
-                        futures.add(exec.submit(() -> {
+                        futures.add(exec.submit(Log.wrapCallable(() -> {
                             if (riskStop.get()) {
                                 return ExchangeResult.of(ExchangeKind.RISK, benefitId, name, point,
                                         "风控停池未提交");
@@ -2437,7 +2437,7 @@ public class AntMemberExchange {
                             ExchangeResult r = exchangeByBenefitId(benefitId, name, point, 100, false);
                             if (r.kind == ExchangeKind.RISK) riskStop.set(true);
                             return r;
-                        }));
+                        })));
                     }
                     for (int i = 0; i < futures.size(); i++) {
                         ExchangeResult r = futures.get(i).get();

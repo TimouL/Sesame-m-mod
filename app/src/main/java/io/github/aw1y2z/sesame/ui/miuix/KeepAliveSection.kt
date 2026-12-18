@@ -110,17 +110,16 @@ internal fun KeepAliveStatusCard(activated: Boolean) {
         snapshot.guardAlive -> "运行中"
         else -> "未运行"
     }
-    val summaryLine1 = if (!snapshot.moduleMasterMainOn) {
-        "保活未运行 · 原因：总开关已关闭"
-    } else {
-        "保活$guardText · ${KeepAliveStatus.wakeMethodLabel(snapshot)}"
+    // 只显示本 user：另一边的守护有它自己的状态，这边收不到它的心跳（2026-12-18）
+    val summaryLine1 = when (snapshot.moduleMasterOn) {
+        false -> "保活未运行 · 原因：总开关已关闭"
+        null -> "保活未运行 · 原因：总开关状态未知"
+        else -> "保活$guardText · ${KeepAliveStatus.wakeMethodLabel(snapshot)}"
     }
-    // 保活小结第二行：支付宝心跳
-    val summaryLine2 = if (snapshot.lastAlipaySeenMain > 0 || snapshot.lastAlipaySeenClone > 0) {
-        "心跳 主" + keepAliveHeartbeatText(snapshot.lastAlipaySeenMain) +
-            if (snapshot.lastAlipaySeenClone > 0) {
-                " · 分身" + keepAliveHeartbeatText(snapshot.lastAlipaySeenClone)
-            } else ""
+    // 保活小结第二行：本 user 支付宝心跳
+    val summaryLine2 = if (snapshot.lastAlipaySeen > 0) {
+        "心跳 " + (if (snapshot.ownUserId == 999) "分身" else "主应用") +
+            keepAliveHeartbeatText(snapshot.lastAlipaySeen)
     } else {
         "尚未收到心跳"
     }

@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
  * root 后台拉服务不跳界面（已实证 am startservice RuntimePowerService）；
  * Shizuku/Sui 已接入真冷启（binder+授权+shell 拉服务），不可用时降级广播/无障碍；
  * 无特权无障碍闪前台如实写不能后台冷启。
- * 硬拉主分身分开拉、分开落盘计数（见 KeepAliveStore），心跳恢复才算验收通过，
+ * 判活只认本 user、手动冷启才跨 user（见下方三用途），计数落盘，心跳恢复才算验收通过，
  * 满 {@link #MAX_HARD_PULL} 次停手并通知（通知由 GuardService 发）。
  * 档位带 TTL 缓存并可强制重探：root 刚授权/Shizuku 刚启动不能被旧缓存挡住。
  */
@@ -75,35 +75,89 @@ public final class PrivilegeLadder {
         }
     }
 
+    // ============ user 列表三用途（2026-12-18 拆分，别再合并） ============
+    // 以前一份 expectedUsers（主应用恒在+分身看探测）同时供判活、手动冷启、
+    // 题库合并三处用。广播只在本 user 内投递，分身那份守护一次主应用心跳都
+    // 收不到，却因为主应用恒在判活表里，天天认定主应用死了、无障碍闪前台
+    // 84 次（闪的其实是分身自己）。一刀切成只管本 user 又会连带砍掉手动跨
+    // user 冷启和题库合并，所以三用途分开写、各按自己的可达性来。
+
+    /** 判活只认本 user：只有本 user 的心跳收得到，对看不见心跳的 user 动手必然误判 */
+    public static int judgedUser() {
+        return KeepAlive.ownUserId();
+    }
+
     /**
-     * 要判活/拉起的 user 列表：主应用恒在；分身只在确有分身时纳入
-     * （收到过分身心跳，或 root 探测到 999 装了支付宝），
-     * 免得没分身的机器每轮对 999 硬拉失败、攒满 3 次误报停手。
+     * 手动冷启的 user 列表：root/Shizuku 的 am 命令跨 user 可达，所以保留全列表
+     * （主应用 + 探测到装了支付宝的分身），两边的界面都能冷启主+分身。
+     * 无特权只剩本 user，调用方如实走打开前台。
      */
-    public static synchronized List<Integer> expectedUsers(Context ctx) {
+    public static synchronized List<Integer> manualColdStartUsers(Context ctx) {
         List<Integer> users = new ArrayList<>();
+        if (tier(ctx) == Tier.NONE) {
+            users.add(KeepAlive.ownUserId());
+            return users;
+        }
         users.add(KeepAlive.USER_MAIN);
-        boolean cloneSeen = KeepAliveStore.getLastAlipaySeen(ctx, KeepAlive.USER_CLONE) > 0;
-        if (cloneSeen || cloneInstalled(ctx)) {
+        if (cloneInstalled(ctx)) {
             users.add(KeepAlive.USER_CLONE);
         }
         return users;
     }
 
+    /**
+     * 题库 root 合并该不该跑：只主应用那份跑（分身那份路径 replace 不变，
+     * 以前本来就直接 return），条件不再依赖判活表里有没有 999。
+     * 总开关关着也合——题库跟保活唤醒是两回事。
+     */
+    public static synchronized boolean shouldMergeAnswerBank(Context ctx) {
+        return KeepAlive.ownUserId() == KeepAlive.USER_MAIN
+                && tier(ctx) == Tier.ROOT && cloneInstalled(ctx);
+    }
+
+    /** 分身装没装支付宝：root 和 Shizuku 都能探（以前只 root 探，Shizuku 档分身整个看不见） */
     private static boolean cloneInstalled(Context ctx) {
         long now = System.currentTimeMillis();
         if (cachedCloneInstalled != null && now - cachedCloneAt < CLONE_CACHE_MILLIS) {
             return cachedCloneInstalled;
         }
         boolean installed = false;
-        if (tier(ctx) == Tier.ROOT) {
-            String out = runSu("pm path --user " + KeepAlive.USER_CLONE
-                    + " " + KeepAlive.HOST_PACKAGE_NAME);
+        Tier t = tier(ctx);
+        if (t != Tier.NONE) {
+            String cmd = "pm path --user " + KeepAlive.USER_CLONE
+                    + " " + KeepAlive.HOST_PACKAGE_NAME;
+            String out = t == Tier.ROOT ? runSu(cmd) : runShizuku(cmd);
             installed = out != null && out.contains("package:");
         }
         cachedCloneInstalled = installed;
         cachedCloneAt = now;
         return installed;
+    }
+
+    /**
+     * 哪些 user 的支付宝主进程真在跑（root/Shizuku 看 pidof 的 uid）。
+     * 手动重启靠它分清「主活分身死」——文件锁只看得见本 user，心跳也只有本 user 的，
+     * 不探进程的话主活着就只发重启广播、永远走不到分身冷启（2026-12-18 补的第二块）。
+     * 探不了（无特权/命令失败）返回 null，调用方不拿它当「全死了」。
+     */
+    public static synchronized java.util.Set<Integer> hostRunningUsers(Context ctx) {
+        Tier t = tier(ctx, true);
+        if (t == Tier.NONE) return null;
+        // 末尾 echo 保住退出码：没进程时 pidof 回非 0，runSu 会把整个输出丢成 null
+        String cmd = "for p in $(pidof " + KeepAlive.HOST_PACKAGE_NAME
+                + "); do grep '^Uid:' /proc/$p/status; done; echo PROBE_DONE";
+        String out = t == Tier.ROOT ? runSu(cmd) : runShizuku(cmd);
+        if (out == null || !out.contains("PROBE_DONE")) return null;
+        java.util.Set<Integer> running = new java.util.HashSet<>();
+        for (String line : out.split("\n")) {
+            String[] parts = line.trim().split("\\s+");
+            if (parts.length >= 2 && "Uid:".equals(parts[0])) {
+                try {
+                    running.add(Integer.parseInt(parts[1]) / 100000);
+                } catch (NumberFormatException ignored) { /* 非数字行跳过 */ }
+            }
+        }
+        return running;
     }
 
     public static String userLabel(int userId) {
@@ -236,15 +290,19 @@ public final class PrivilegeLadder {
             String comp = ctx.getPackageName() + "/"
                     + KeepAliveAccessibilityService.class.getName();
             boolean useRoot = tier(ctx) == Tier.ROOT;
-            String cur = useRoot ? runSu("settings get secure enabled_accessibility_services")
-                    : runShizuku("settings get secure enabled_accessibility_services");
+            // settings 不带 --user 默认改 user 0：分身那份自愈以前改的是主应用的列表，
+            // 自己的无障碍永远恢复不了（2026-12-18）
+            String userArg = " --user " + KeepAlive.ownUserId();
+            String getCmd = "settings" + userArg + " get secure enabled_accessibility_services";
+            String cur = useRoot ? runSu(getCmd) : runShizuku(getCmd);
             cur = cur == null ? "" : cur.trim();
             if ("null".equals(cur)) cur = "";
             if (cur.contains(comp)) return;
             String next = cur.isEmpty() ? comp : cur + ":" + comp;
             // 组件名与冒号无 shell 特殊字符，单引号包裹防解析
-            String putCmd = "settings put secure enabled_accessibility_services '"
-                    + next + "' && settings put secure accessibility_enabled 1 && echo OK";
+            String putCmd = "settings" + userArg + " put secure enabled_accessibility_services '"
+                    + next + "' && settings" + userArg
+                    + " put secure accessibility_enabled 1 && echo OK";
             String out = useRoot ? runSu(putCmd) : runShizuku(putCmd);
             Log.other("保活#无障碍授权被摘掉，特权自愈"
                     + (out != null && out.contains("OK") ? "已恢复" : "失败，请去系统设置手动重开"));

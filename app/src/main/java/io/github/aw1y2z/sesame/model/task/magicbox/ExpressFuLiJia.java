@@ -34,6 +34,7 @@ public class ExpressFuLiJia {
             // 获取 taskDetailList 数组
             JSONArray taskDetailList = jsonResponse.optJSONArray("taskDetailList");
             if (taskDetailList == null) {
+                Log.reportTask("推荐任务查询", false);
                 return;
             }
             // 遍历 taskDetailList
@@ -60,6 +61,7 @@ public class ExpressFuLiJia {
                     // 不做标记会每轮重复调用触发与领奖接口
                     String welfareFlag = "AntMember::welfarePlus::" + taskCode;
                     if (Status.hasFlagToday(welfareFlag)) {
+                        Log.reportTask(taskCode, Log.Bucket.SKIPPED);
                         continue;
                     }
                     if ("WELFARE_PLUS_ANT_FOREST".equals(taskCode)) {
@@ -75,6 +77,8 @@ public class ExpressFuLiJia {
                         String oceanreceiveTaskAward = AntMemberRpcCall.oceanreceiveTaskAward();
                     }
                     Status.flagToday(welfareFlag);
+                    // 触发和领奖的响应 F 原版就没看：记待处理，不跟着日志假报完成
+                    Log.reportTask(taskCode, Log.Bucket.PENDING);
                     if (taskBaseInfo != null) {
                         String appletName = taskBaseInfo.optString("appletName", "Unknown Applet");
                         Log.magicBox("我的快递💌完成[" + appletName + "]");
@@ -101,7 +105,12 @@ public class ExpressFuLiJia {
                         String promoCampName = extInfo.optString("promoCampName", "Unknown Promo Campaign");
                         // 输出日志信息
                         Log.magicBox("我的快递💌完成[" + promoCampName + "]");
+                        Log.reportTask("推荐::" + taskId, true);
+                    } else {
+                        Log.reportTask("推荐::" + taskId, Log.Bucket.PENDING);
                     }
+                } else {
+                    Log.reportTask("推荐::" + taskId, false);
                 }
             }
         }
@@ -142,9 +151,11 @@ public class ExpressFuLiJia {
                             // 获取 prizeName
                             String prizeName = prizeSendInfo.getJSONObject(0).getString("prizeName");
                             Log.magicBox("我的快递💌完成[" + prizeName + "]");
+                            Log.reportTask("普通::" + taskId, true);
                         }
                         else {
                             Log.magicBox("我的快递💌普通任务 sendtrigger 失败 taskId=" + taskId);
+                            Log.reportTask("普通::" + taskId, false);
                         }
                         TimeUtil.sleep(1000);
                     }

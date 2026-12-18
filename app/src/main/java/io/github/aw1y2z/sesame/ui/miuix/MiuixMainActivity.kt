@@ -709,43 +709,65 @@ fun HomeTab(activity: MiuixMainActivity) {
             text = "当前档位：$tierLabel。支付宝活着发重启广播，死了按档位冷启；正在执行的轮次会中断。确认吗？",
             onConfirm = {
                 showRestartDialog = false
-                // 即时判活：宿主主进程持 host.lock 文件锁，进程死内核即释放；
-                // 心跳 5 分钟一发、判死阈值 6 分钟，退出后最长 6 分钟假活，不能拿来判手动重启
-                val alive = io.github.aw1y2z.sesame.util.FileUtil.isHostRunning()
-                if (alive) {
-                    val sent = HostBridge.send(context, "restart", null, null, false)
-                    ToastUtil.show(context, if (sent) {
-                        "主应用活着，重启广播已发出（$tierLabel）"
+                // 本 user 即时判活认 host.lock 文件锁（心跳 5 分钟一发、判死 20 分钟，
+                // 退出后会假活很久）；其他 user 的锁和心跳都看不见，root/Shizuku 探
+                // 进程分清「主活分身死」——以前本 user 活着就只发重启广播，分身死了
+                // 永远走不到冷启（2026-12-18 手动救援补的两块之一，另一块是
+                // Shizuku 档也探分身）。手动不占自动硬拉 3 次额度（不计数）。
+                Thread {
+                    val tier = PrivilegeLadder.tier(context, true)
+                    val own = KeepAlive.ownUserId()
+                    val ownAlive = io.github.aw1y2z.sesame.util.FileUtil.isHostRunning()
+                    val running = PrivilegeLadder.hostRunningUsers(context)
+                    val users = PrivilegeLadder.manualColdStartUsers(context)
+                    val dead = (if (running != null) {
+                        users.filter { it !in running }
+                    } else if (ownAlive) {
+                        emptyList()
                     } else {
-                        "重启广播未发出：未与支付宝配对，先打开支付宝再试"
-                    })
-                } else {
-                    Thread {
-                        // 手动冷启逐 user 真实结果；手动不占自动硬拉 3 次额度（不计数）
-                        val tier = PrivilegeLadder.tier(context, true)
-                        val results = PrivilegeLadder.expectedUsers(context).map { user ->
-                            user to PrivilegeLadder.hardPullUser(context, user)
+                        listOf(own)
+                    }).toMutableSet()
+                    // 本 user 以文件锁为准：锁在就不冷启；锁没了就算进程还在也拉一次
+                    // 服务（am startservice 对活进程无害，插件没加载时正需要它）
+                    if (ownAlive) dead.remove(own) else if (own in users) dead.add(own)
+                    val restartSent = if (ownAlive) {
+                        HostBridge.send(context, "restart", null, null, false)
+                    } else null
+                    val results = dead.sorted().map { user ->
+                        user to PrivilegeLadder.hardPullUser(context, user)
+                    }
+                    activity.runOnUiThread {
+                        val initiated = results.filter {
+                            it.second == PrivilegeLadder.PullResult.INITIATED
+                        }.map { PrivilegeLadder.userLabel(it.first) }
+                        val failed = results.filter {
+                            it.second != PrivilegeLadder.PullResult.INITIATED
+                        }.map { PrivilegeLadder.userLabel(it.first) }
+                        val parts = mutableListOf<String>()
+                        if (restartSent == true) {
+                            parts += "${PrivilegeLadder.userLabel(own)}活着，重启广播已发出"
+                        } else if (restartSent == false) {
+                            parts += "重启广播未发出：未与支付宝配对，先打开支付宝再试"
                         }
-                        activity.runOnUiThread {
-                            val initiated = results.filter {
-                                it.second == PrivilegeLadder.PullResult.INITIATED
-                            }.map { PrivilegeLadder.userLabel(it.first) }
-                            when {
-                                initiated.isNotEmpty() -> ToastUtil.show(context,
-                                    "冷启已发起：${initiated.joinToString("、")}，等心跳验收（$tierLabel）")
-                                tier == PrivilegeLadder.Tier.SHIZUKU -> {
-                                    // Shizuku 不可用如实降级：打开主应用前台
-                                    openAlipayForeground(context,
-                                        "Shizuku/Sui 冷启失败，已打开支付宝前台（分身需手动打开）")
-                                }
-                                tier == PrivilegeLadder.Tier.NONE -> openAlipayForeground(context,
-                                    "无特权不能后台冷启，已打开支付宝前台")
-                                else -> ToastUtil.show(context,
-                                    "冷启命令失败：$tierLabel，请看日志")
-                            }
+                        if (initiated.isNotEmpty()) {
+                            parts += "冷启已发起：${initiated.joinToString("、")}，等心跳验收"
                         }
-                    }.start()
-                }
+                        if (failed.isNotEmpty() && tier != PrivilegeLadder.Tier.NONE) {
+                            parts += "冷启失败：${failed.joinToString("、")}，请看日志"
+                        }
+                        when {
+                            // 本 user 死了又冷启不成：如实降级打开前台，别只弹一句话
+                            !ownAlive && own in dead && initiated.isEmpty() ->
+                                openAlipayForeground(context, if (tier == PrivilegeLadder.Tier.NONE) {
+                                    "无特权不能后台冷启，已打开支付宝前台"
+                                } else {
+                                    "冷启失败，已打开支付宝前台（另一边需手动打开）"
+                                })
+                            parts.isEmpty() -> ToastUtil.show(context, "支付宝都在跑（$tierLabel）")
+                            else -> ToastUtil.show(context, parts.joinToString("；") + "（$tierLabel）")
+                        }
+                    }
+                }.start()
             },
             onDismiss = { showRestartDialog = false }
         )

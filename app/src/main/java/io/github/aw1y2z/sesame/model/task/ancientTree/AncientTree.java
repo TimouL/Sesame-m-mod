@@ -79,8 +79,10 @@ public class AncientTree extends ModelTask {
     private static void ancientTree(Collection<String> ancientTreeCityCodeList) {
         try {
             for (String cityCode : ancientTreeCityCodeList) {
-                if (!Status.canAncientTreeToday(cityCode))
-                    continue; ancientTreeProtect(cityCode); Thread.sleep(1000L);
+                if (!Status.canAncientTreeToday(cityCode)) {
+                    Log.reportTask("古树城市::" + cityCode, Log.Bucket.SKIPPED);
+                    continue;
+                } ancientTreeProtect(cityCode); Thread.sleep(1000L);
             }
         } catch (Throwable th) {
             Log.i(TAG, "ancientTree err:"); Log.printStackTrace(TAG, th);
@@ -160,6 +162,9 @@ public class AncientTree extends ModelTask {
                     jo = new JSONObject(AncientTreeRpcCall.protect(activityId, projectId, cityCode));
                     if (MessageUtil.checkResultCode(TAG, jo)) {
                         Log.forest("保护古树🎐[" + cityName + "-" + districtName + "]#" + age + "年" + name + ",消耗能量" + protectExpense + "g");
+                        Log.reportTask("古树::" + projectId, true);
+                    } else {
+                        Log.reportTask("古树::" + projectId, false);
                     }
                 } TimeUtil.sleep(500L);
             }

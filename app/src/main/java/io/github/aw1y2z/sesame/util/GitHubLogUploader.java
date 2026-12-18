@@ -20,7 +20,6 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
-import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -58,18 +57,8 @@ private static final long MAX_SINGLE_FILE_BYTES = 8L * 1024 * 1024;
 /** 字面 token 替换只对足够长的串做，避免短串误伤正常日志。 */
 private static final int MIN_LITERAL_TOKEN_LEN = 20;
 
-/** 凭证类 JSON 字段：值改 ***（token/authCode/accessToken/refreshToken/password/secret/apiKey/http_token）。 */
-private static final Pattern JSON_SECRET_FIELD = Pattern.compile(
-"(?i)(\"(?:token|authCode|accessToken|refreshToken|password|secret|apiKey|api_key|http_token|uid|userId|loginId|mobile|phone|address)\"\\s*:\\s*\")[^\"]*(\")");
-/** JSON 数字形态标识：\"uid\":2088... / \"mobile\":138... 值改 ***。 */
-private static final Pattern JSON_ID_NUMBER_FIELD = Pattern.compile(
-"(?i)(\"(?:uid|userId|loginId|mobile|phone)\"\\s*:\\s*)\\d{6,}");
-/** 裸手机号与长账号（16 位以上纯数字，如支付宝 uid）：掩码，防 JSON 外裸奔。 */
-private static final Pattern BARE_PHONE = Pattern.compile("(?<!\\d)1[3-9]\\d{9}(?!\\d)");
-private static final Pattern BARE_LONG_ACCOUNT = Pattern.compile("(?<!\\d)\\d{16,}(?!\\d)");
-/** URL 参数里的凭证：token=/auth_code=/access_token= 的值改 ***。 */
-private static final Pattern URL_SECRET_PARAM = Pattern.compile(
-"(?i)([?&](?:token|auth_code|access_token|authCode|uid|userId|loginId|mobile|phone|address)=)[^&\\s\"]+");
+// 脱敏规则全仓只有 Log.desensitize 一份（2026-12-18 删掉上传器自带的窄名单，
+// 那份兜不住 jwttoken/userPwd/ip 一类，明文就是这么进私有仓库的）
 
 private GitHubLogUploader() {
 }
@@ -234,23 +223,19 @@ result.sort(Comparator.comparing(File::getName));
 return result.toArray(new File[0]);
 }
 
-/** 脱敏：凭证类字段值改 ***；token 字面值（够长才换）也改 ***。 */
+/** 脱敏：先换掉已知 token 的字面值（够长才换），再走框架唯一一份规则。 */
 private static String scrub(String text, String githubToken, String giteeToken) {
 if (text == null || text.isEmpty()) {
 return "";
 }
-String out = JSON_SECRET_FIELD.matcher(text).replaceAll("$1***$2");
-out = JSON_ID_NUMBER_FIELD.matcher(out).replaceAll("$1***");
-out = URL_SECRET_PARAM.matcher(out).replaceAll("$1***");
-out = BARE_PHONE.matcher(out).replaceAll("***手机号***");
-out = BARE_LONG_ACCOUNT.matcher(out).replaceAll("***长账号***");
+String out = text;
 if (githubToken!= null && githubToken.length() >= MIN_LITERAL_TOKEN_LEN) {
 out = out.replace(githubToken, "***");
 }
 if (giteeToken!= null && giteeToken.length() >= MIN_LITERAL_TOKEN_LEN) {
 out = out.replace(giteeToken, "***");
 }
-return out;
+return Log.desensitize(out);
 }
 
 /** 传文件到 logs/：先 GET 取 sha（不存在返回 null 即新建），再 PUT；成功返回文件页链接，失败返回 null。 */
