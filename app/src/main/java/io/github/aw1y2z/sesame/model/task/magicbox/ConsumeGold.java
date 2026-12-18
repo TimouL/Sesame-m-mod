@@ -87,7 +87,7 @@ public class ConsumeGold {
             return;
         }
         long nowMinutes = System.currentTimeMillis() / 60000L;
-        long lastMinutes = Status.getConsumeGoldLastRunEpochMinutes();
+        long lastMinutes = Status.consumeGoldLastRunMinutes();
         long elapsed = nowMinutes - lastMinutes;
         // 门三：运行间隔（epoch 分钟，跨午夜照算；时钟回拨出负数就当到期，
         // 别把模块卡死到时钟追上来）
@@ -127,7 +127,7 @@ public class ConsumeGold {
             MagicBox.reportCatch("消费金", t);
         } finally {
             if (sawResponse) {
-                Status.setConsumeGoldLastRunEpochMinutes(nowMinutes);
+                Status.markConsumeGoldLastRun(nowMinutes);
             }
         }
     }

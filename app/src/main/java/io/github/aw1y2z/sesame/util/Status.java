@@ -883,13 +883,19 @@ public class Status {
         save();
     }
 
-    /** 消费金上次跑的 epoch 分钟（0 = 没跑过）。读写都先对齐账号归属。 */
-    public static synchronized long getConsumeGoldLastRunEpochMinutes() {
+    /**
+     * 消费金上次跑的 epoch 分钟（0 = 没跑过）。读写都先对齐账号归属。
+     * <p>方法名故意不叫 get/setConsumeGoldLastRunEpochMinutes：Lombok 看见
+     * 同名方法（静态的也算）就不生成实例 getter/setter，Jackson 随之
+     * 认不出这个字段、status.json 里根本不落盘——0.2209 装机实测抓到的，
+     * 跑完一波 status.json 里没这个键，间隔等于只活在内存里。
+     */
+    public static synchronized long consumeGoldLastRunMinutes() {
         ensureLoadedForCurrentUid();
         return INSTANCE.consumeGoldLastRunEpochMinutes;
     }
 
-    public static synchronized void setConsumeGoldLastRunEpochMinutes(long minutes) {
+    public static synchronized void markConsumeGoldLastRun(long minutes) {
         ensureLoadedForCurrentUid();
         INSTANCE.consumeGoldLastRunEpochMinutes = minutes;
         save();
