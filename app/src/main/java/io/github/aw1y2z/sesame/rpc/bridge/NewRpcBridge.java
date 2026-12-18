@@ -40,7 +40,7 @@ public class NewRpcBridge implements RpcBridge {
      * 2000 处理，但不整包进异常。没声明的接口判定一字不变。
      */
     private static int bridgeJudgement(String method, Object obj) {
-        if (RpcBridge.isNoSuccessFieldMethod(method)) {
+        if (RpcBridge.isNoSuccessFieldMethod(method) || RpcBridge.isCallerJudgedMethod(method)) {
             Object error = XHelpers.callMethod(obj, "getString", "error");
             return "2000".equals(error) ? 2 : 0;
         }

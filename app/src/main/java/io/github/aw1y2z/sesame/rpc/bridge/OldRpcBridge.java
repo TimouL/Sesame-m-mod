@@ -182,6 +182,7 @@ public class OldRpcBridge implements RpcBridge {
                     }
                     // 声明过的无 success 字段接口免判：原包交调用方自判（见 RpcBridge）
                     if (!RpcBridge.isNoSuccessFieldMethod(method)
+                            && !RpcBridge.isCallerJudgedMethod(method)
                             && !resultObject.optBoolean("success")
                             && !resultObject.optBoolean("isSuccess")) {
                         rpcEntity.setError();

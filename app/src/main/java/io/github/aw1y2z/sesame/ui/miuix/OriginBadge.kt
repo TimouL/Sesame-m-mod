@@ -47,9 +47,10 @@ internal val F_ORIGIN_FIELD_CODES: Set<String> = setOf(
     "expressPlay", "KuaiDiFuLiJia", "parcelJourney",
     // 天天赚现金
     "dailyCashPlay", "dailyCashCheckIn", "dailyCashReceiveCash",
-    // 好运卡 / 实体红包
+    // 好运卡 / 实体红包 / 消费金
     "luckCardPlay", "luckCardIntervalHours", "luckCardInspect",
     "promoprodPlay", "promoprodIntervalHours", "promoprodInspect", "promoprodClaimCompleted",
+    "consumeGoldPlay", "consumeGoldIntervalHours",
     "videoRewardsPlay", "videoRewardsIntervalHours", "videoRewardsMinPlaybackSeconds", "videoRewardsReserve",
     "youthPrivilegePlay", "youthPrivilegeIntervalHours", "youthPrivilegeCheckIn",
     // 健康岛红包碎片兑换（运动分组）

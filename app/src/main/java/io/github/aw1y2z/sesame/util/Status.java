@@ -110,6 +110,15 @@ public class Status {
 
     /** 装修商城兑换上次运行的年-周（XR TaskRecord.hasWeek('decoration')，跨天保留） */
     private String decorationWeek = "";
+
+    /**
+     * 消费金上次真正跑过一波的 epoch 分钟（跨天保留，抄 decorationWeek 先例）。
+     * <p>原先存当日整型标记：23:00 跑过、午夜一重置标记就没了，6 小时间隔
+     * 跨午夜直接失效（附三用例实演过）。存绝对分钟 + updateDay 保留，
+     * 间隔按真实流逝时间算；随 status.json 按账号落盘，切号走 unload/load
+     * 不保值，防串号。
+     */
+    private long consumeGoldLastRunEpochMinutes = 0L;
     
     public static synchronized Boolean hasFlagToday(String tag) {
         // 读也要先对齐归属，否则会拿「别的账号/空的状态」判断
@@ -874,6 +883,18 @@ public class Status {
         save();
     }
 
+    /** 消费金上次跑的 epoch 分钟（0 = 没跑过）。读写都先对齐账号归属。 */
+    public static synchronized long getConsumeGoldLastRunEpochMinutes() {
+        ensureLoadedForCurrentUid();
+        return INSTANCE.consumeGoldLastRunEpochMinutes;
+    }
+
+    public static synchronized void setConsumeGoldLastRunEpochMinutes(long minutes) {
+        ensureLoadedForCurrentUid();
+        INSTANCE.consumeGoldLastRunEpochMinutes = minutes;
+        save();
+    }
+
     private static String currentWeekKey() {
         Calendar calendar = Calendar.getInstance();
         return calendar.get(Calendar.YEAR) + "-" + TimeUtil.getWeekNumber(new Date());
@@ -965,8 +986,10 @@ public class Status {
         if (TimeUtil.isLessThanSecondOfDays(INSTANCE.saveTime, nowCalendar.getTimeInMillis())) {
             // 周标记跨天保留：每日重置只清当日状态（切号走 unload/load 不保值，防串号）
             String decorationWeek = INSTANCE.decorationWeek;
+            long consumeGoldLastRun = INSTANCE.consumeGoldLastRunEpochMinutes;
             Status.unload();
             INSTANCE.decorationWeek = decorationWeek;
+            INSTANCE.consumeGoldLastRunEpochMinutes = consumeGoldLastRun;
             // 跨天：解禁超期的"自动拉黑"任务，给它们一次重试机会
             MessageUtil.sweepExpiredBlackList();
             // 跨天：释放原先预置拉黑的技术性不可自动化项，交给自动拉黑机制判定

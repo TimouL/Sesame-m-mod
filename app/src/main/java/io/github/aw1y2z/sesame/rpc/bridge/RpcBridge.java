@@ -24,6 +24,21 @@ public interface RpcBridge {
         return method != null && NO_SUCCESS_FIELD_METHODS.contains(method);
     }
 
+    /**
+     * 声明过的「成败全由调用方自判」接口族（2026-12-18 消费金恢复时加）。
+     * <p>消费金正常回包有 success，不该进上面的无 success 名单；但它被网关
+     * 1009 拒的时候回的是 {"error":1009,...} 裸形状，桥层拿 success 缺失判
+     * 失败、整包进异常——1009 对这个模块是预期业务失败（当日熔断、一天一行），
+     * 桥层再报一遍就又刷异常了。调用方（ConsumeGold）对每包都分类：1009
+     * 熔断、其他失败交 Log.diagnosis 带原始返回、结构异常保留堆栈，材料
+     * 比桥层裸整包还全。唯独登录超时（error=2000）不免，离线检测照常。
+     * <p>只认消费金这一族前缀；别的接口判定一字不变。
+     */
+    static boolean isCallerJudgedMethod(String method) {
+        return method != null
+                && method.startsWith("alipay.mobile.ipsponsorprod.consume.gold.");
+    }
+
     RpcVersion getVersion();
 
     void load() throws Exception;

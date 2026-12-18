@@ -477,6 +477,12 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf("dailyCashCheckIn", "dailyCashReceiveCash"),
         setOf("dailyCashPlay"),
         switchCode = "dailyCashPlay"
+    ),
+    MagicBoxSubpage(
+        "consumegold", "消费金", "签到开箱 · 做任务 · 投币抽奖",
+        setOf("consumeGoldIntervalHours"),
+        setOf("consumeGoldPlay"),
+        switchCode = "consumeGoldPlay"
     )
 )
 

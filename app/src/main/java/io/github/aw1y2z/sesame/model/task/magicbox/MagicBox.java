@@ -127,6 +127,8 @@ public class MagicBox extends ModelTask {
     private BooleanModelField dailyCashPlay;
     private BooleanModelField dailyCashCheckIn;
     private BooleanModelField dailyCashReceiveCash;
+    private BooleanModelField consumeGoldPlay;
+    private IntegerModelField consumeGoldIntervalHours;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
     private static final String WANZHUAN_KEY_PREFIX = "wanzhuan::";
@@ -223,6 +225,8 @@ public class MagicBox extends ModelTask {
         modelFields.addField(dailyCashPlay = new BooleanModelField("dailyCashPlay", "天天赚现金", false).setDescription("天天赚现金入口总开关：关掉后签到和满5元领取都不跑"));
         modelFields.addField(dailyCashCheckIn = new BooleanModelField("dailyCashCheckIn", "每日签到", false).setDescription("搜索入口签到，用查询返回的场景码签"));
         modelFields.addField(dailyCashReceiveCash = new BooleanModelField("dailyCashReceiveCash", "累计满5元领取(每日最多一次)", false).setDescription("累计满5元自动领取到账"));
+        modelFields.addField(consumeGoldPlay = new BooleanModelField("consumeGoldPlay", "消费金", false).setDescription("消费金入口总开关：签到开箱、做任务领消费金、投币抽奖；接口风控严，被拒绝（1009）当天自动停"));
+        modelFields.addField(consumeGoldIntervalHours = new IntegerModelField("consumeGoldIntervalHours", "运行间隔(小时)", 6, 1, 24).setDescription("多久跑一轮消费金；F 原版固定 6 小时"));
         return modelFields;
     }
 
@@ -245,6 +249,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("threeHoursPlay", "3小时公益", "3小时公益：投票、捐步、益起读、写回复、派对爱能"));
         units.add(new ExecUnit("wsyhPlay", "网商银行", "网商银行：福利日/福利金任务、数币签到任务、过期福利金抽奖"));
         units.add(new ExecUnit("dailyCashPlay", "天天赚现金", "天天赚现金：每日签到、累计满5元领取"));
+        units.add(new ExecUnit("consumeGoldPlay", "消费金", "消费金：签到开箱、做任务、投币抽奖"));
         return units;
     }
 
@@ -401,6 +406,10 @@ public class MagicBox extends ModelTask {
                 ExecContext.switchOn(dailyCashPlay.getValue(), "dailyCashPlay")
                         && (dailyCashCheckIn.getValue() || dailyCashReceiveCash.getValue()),
                 () -> new DailyCash(dailyCashCheckIn.getValue(), dailyCashReceiveCash.getValue()).run());
+        // 消费金（2026-12-18 用户拍板恢复）：默认关，任一接口 1009 当日整模块
+        // 熔断只记一行，解析/间隔/计数都已接好，细节见 ConsumeGold 类注释
+        entry("消费金", "consumeGoldPlay", ExecContext.switchOn(consumeGoldPlay.getValue(), "consumeGoldPlay"),
+                () -> new ConsumeGold(consumeGoldIntervalHours.getValue()).run());
         entry("我的快递", "expressPlay",
                 ExecContext.switchOn(expressPlay.getValue(), "expressPlay")
                         && (KuaiDiFuLiJia.getValue() || parcelJourney.getValue()),

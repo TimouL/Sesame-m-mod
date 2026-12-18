@@ -122,9 +122,14 @@ public class MessageUtil {
                 return v;
             }
         }
-        String code = jo.optString("resultCode", "").trim();
-        if (code.isEmpty()) {
-            code = jo.optString("errorCode", "").trim();
+        // 网关层形状（消费金 1009：{"error":1009,"errorMessage":"访问被拒绝"}）
+        // 码在 error/errorTip 里，文案在的时候走文案，只有码的时候也得认得出来
+        String code = "";
+        for (String f : new String[]{"resultCode", "errorCode", "error", "errorTip"}) {
+            code = jo.optString(f, "").trim();
+            if (!code.isEmpty()) {
+                break;
+            }
         }
         switch (code) {
             case "4007":
@@ -498,7 +503,10 @@ public class MessageUtil {
                         "当日跳过");
                 return;
             }
-            if (isRiskCode(jo, "1009")) {
+            // 文案只在这里（风控日志记录）兜底：isRiskCode 本身只认码，
+            // 拿它当熔断判据的调用方不会被「人气太旺」文案误关一整天
+            if (isRiskCode(jo, "1009")
+                    || jo.optString("errorMessage", "").contains("人气太旺")) {
                 RiskControlLogger.log(RiskControlLogger.Type.RATE_LIMIT_1009,
                         "code=1009" + (message.isEmpty() ? "" : "：" + message),
                         "当日跳过");
@@ -514,15 +522,24 @@ public class MessageUtil {
         }
     }
 
-    /** 几个常见字段里有没有这个码（BaseAntMember.isRiskControl 的同款判据）。 */
-    private static boolean isRiskCode(JSONObject jo, String code) {
+    /**
+     * 几个常见字段里有没有这个码（BaseAntMember.isRiskControl 的同款字段表）。
+     * <p>**只认码、不混文案**（2026-12-18 附三验证后公开）：原先末尾还兜一句
+     * 「人气太旺」，记风控日志无妨，拿来当当日熔断判据就会把会员那种临时
+     * 人气太旺也关一整天。文案兜底挪回了唯一的记录处 recordRiskSignal，
+     * 那里的行为一字不变；熔断类调用方（消费金 1009）用这个方法只认码。
+     */
+    public static boolean isRiskCode(JSONObject jo, String code) {
+        if (jo == null) {
+            return false;
+        }
         String[] fields = {"error", "errorTip", "code", "resultCode", "sub_code"};
         for (String field : fields) {
-            if (code.equals(jo.optString(field, ""))) {
+            if (code.equals(jo.optString(field, "").trim())) {
                 return true;
             }
         }
-        return jo.optString("errorMessage", "").contains("人气太旺");
+        return false;
     }
 
     private static String firstNonEmpty(String... values) {
