@@ -36,6 +36,7 @@ import io.github.aw1y2z.sesame.model.task.xlight.XlightRpcCall;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.Status;
+import io.github.aw1y2z.sesame.util.TaskCancelledException;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 
 import org.json.JSONArray;
@@ -655,6 +656,15 @@ public class AntOrchard extends ModelTask {
 
         } catch (Throwable t) {
             Log.err(TAG, "start.run err:", t);
+        }
+    }
+
+    /** 异常计数（和新村/海洋一个口径）：轮次被打断记中断，其余记一条失败，计数不留空。 */
+    private static void reportException(String key, Throwable t) {
+        if (t instanceof TaskCancelledException) {
+            Log.markScopeInterrupted();
+        } else {
+            Log.reportTask(key, Log.Bucket.FAILED);
         }
     }
 
@@ -2197,17 +2207,46 @@ public class AntOrchard extends ModelTask {
     private static final String FLAG_QUERY_OPTIONAL_PLAY = "orchard::queryOptionalPlay";
 
     /**
+     * 乐园这一趟报过任何任务没有（queryOptionalPlay 开头清）。收尾靠它判断要不要
+     * 补一句跳过：金蛋和乐园同在一个配置项里，拿 currentScopeEmpty() 判会被
+     * 金蛋的上报骗过去，乐园这边就又成了查无此人。
+     */
+    private boolean playAnyReported;
+    /** 乐园这一趟没任务可报的原因（活动/任务清单没下发这类）；有任务上报时不用它。 */
+    private String playEmptyReason;
+    /** 本遍已经领完奖（RECEIVED）的乐园任务数；全是这种时收尾拿它写跳过原因。 */
+    private int playReceivedCount;
+
+    /** 乐园任务的去重键：标题优先（黑名单、熔断、同轮已报都按标题认），空了才退任务 id。 */
+    private static String playTaskKey(JSONObject task, String title) {
+        return "乐园任务::" + (title == null || title.isEmpty() ? task.optString("taskId") : title);
+    }
+
+    /** 乐园任务上报的统一入口：报了就记下这一趟不空，收尾不再塞假跳过。 */
+    private void reportPlayTask(String key, Log.Bucket bucket) {
+        playAnyReported = true;
+        Log.reportTask(key, bucket);
+    }
+
+    /**
      * 0.1915 P0-8：照 XR Ea [78]——整轮门控 hasToday + endTime 锁存；每轮最多 4 遍
      * （arg 3→0），有进展且 arg>0 才递归，无 sleep；TODO 先走 V（悬浮球 1 次 +
      * 游戏上报），V 真立即领奖、V 假直接跳过（无 finishTask 回落）；FINISHED
      * 直接领奖（全任务对象展开体）；其余状态跳过。
      */
     private void queryOptionalPlay() {
+        playAnyReported = false;
+        playEmptyReason = null;
+        playReceivedCount = 0;
         try {
             int passes = 0;
             boolean anyProgressed = false;
             for (int arg = 3; ; arg--) {
                 if (Status.hasFlagToday(FLAG_QUERY_OPTIONAL_PLAY)) {
+                    // 这个当日门只有活动 endTime 已过那一处会关，原因写死没错
+                    if (!playAnyReported) {
+                        Log.taskSkipped("农场乐园限定", "活动已经结束了，今天不再查询");
+                    }
                     return;
                 }
                 boolean progressed = queryOptionalPlayPass(arg);
@@ -2222,8 +2261,21 @@ public class AntOrchard extends ModelTask {
             // 0.1944：多遍合 1 行（原每遍 1 行「第N遍#任务M#进展有/无」；任务数 -1（从未取到列表）时按 0 显示）。
             Log.farm("农场乐园#共" + passes + "遍#任务" + Math.max(0, lastOrchardGameTaskCount)
                     + "#进展" + (anyProgressed ? "有" : "无"));
+            if (!playAnyReported) {
+                // 跑了几遍却一条任务都没报：不是计数没接，是真没活——
+                // 原因按这一趟实际看到的写，别留「未上报」让人猜
+                Log.taskSkipped("农场乐园限定", playEmptyReason != null ? playEmptyReason
+                        : playReceivedCount > 0
+                                ? "下发的任务都已经领完奖了（" + playReceivedCount + "个）"
+                                : "本轮没活可做（下发的任务都不在待做或待领奖状态，或缺任务信息）");
+            }
         } catch (Throwable th) {
             Log.err(TAG, "queryOptionalPlay err:", th);
+            if (!playAnyReported) {
+                reportException("农场乐园限定", th);
+            } else if (th instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            }
         }
     }
 
@@ -2233,13 +2285,23 @@ public class AntOrchard extends ModelTask {
         try {
             jo = new JSONObject(AntOrchardRpcCall.queryOptionalPlay());
         } catch (Throwable t) {
+            // 查询本身失败是失败、不是跳过；打断轮次的除外，那记中断
+            playAnyReported = true;
+            if (t instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            } else {
+                Log.taskResult("乐园查询", false, "查乐园任务时请求或解析失败，下轮再试");
+            }
             return false;
         }
         if (!MessageUtil.checkSuccess(TAG, jo)) {
+            Log.taskResult("乐园查询", false, "服务端没给成功响应，下轮再试");
+            playAnyReported = true;
             return false;
         }
         JSONObject playInfo = jo.optJSONObject("taskTriggerPlayInfo");
         if (playInfo == null) {
+            playEmptyReason = "服务端本轮没下发乐园活动";
             return false;
         }
         // Ea off 91–147：endTime < now 则 save 后返回。缺失（-1）时照常继续
@@ -2248,13 +2310,17 @@ public class AntOrchard extends ModelTask {
         if (endTime != -1 && endTime < System.currentTimeMillis()) {
             Status.flagToday(FLAG_QUERY_OPTIONAL_PLAY, userId);
             Log.farm("农场乐园#活动已结束（endTime 已过），今日不再查询");
+            reportPlayTask("农场乐园限定", Log.Bucket.SKIPPED);
             // 0.1944：活动已结束，任务数归 0（轮末汇总不再用旧数）。
             lastOrchardGameTaskCount = 0;
             return false;
         }
         JSONArray taskList = playInfo.optJSONArray("taskList");
-        if (taskList == null) {
-            return false;
+        if (taskList == null || taskList.length() == 0) {
+            playEmptyReason = "活动还在，但服务端本轮没下发乐园任务";
+            if (taskList == null) {
+                return false;
+            }
         }
         // 首遍打一行查询摘要（endTime 单位核对用，见 spec-0.1915 §6；只在 arg==3 时打）。
         // 0.1944：任务数不变时省（只在变化时打，endTime 同日不变）。
@@ -2263,6 +2329,9 @@ public class AntOrchard extends ModelTask {
         }
         // 0.1944：记下本遍任务数（供下轮查询行去重与轮末汇总用）。
         lastOrchardGameTaskCount = taskList.length();
+        // 已领完的按本遍数：上一遍刚领成的这一遍会变 RECEIVED，
+        // 但那条已经报过成功，收尾的跳过根本不会触发，不怕它把成功顶掉
+        playReceivedCount = 0;
         boolean progressed = false;
         for (int j = 0; j < taskList.length(); j++) {
             JSONObject task = taskList.optJSONObject(j);
@@ -2283,13 +2352,19 @@ public class AntOrchard extends ModelTask {
                 continue;
             }
             if (!TaskStatus.TODO.name().equals(taskStatus)) {
+                // 已领完的不逐个报（报跳过会把本轮刚领成的成功同键顶掉），只数个数
+                if (TaskStatus.RECEIVED.name().equals(taskStatus)) {
+                    playReceivedCount++;
+                }
                 continue;
             }
+            String playKey = playTaskKey(task, title);
             // 黑名单任务跳过（只拦截待完成任务的尝试；黑名单机制本身不动）。
             // 0.1944：按「首次记 + 变化记 + 汇总数」约定，首遍记 1 次，后几遍静默。
             if (AntOrchardTaskList.getValue().contains(title)) {
                 logSkipOncePerRound("blacklist:" + title,
                         "⏭️[" + title + "]#黑名单任务，不做");
+                reportPlayTask(playKey, Log.Bucket.SKIPPED);
                 continue;
             }
             // 交易/支付/充值类一律不做（mod 安全底线；XR Ea 内无此检查，有意保留）。
@@ -2302,6 +2377,7 @@ public class AntOrchard extends ModelTask {
                 MessageUtil.MarkTaskBlackListPermanent("AntOrchard", "AntOrchardTaskList",
                         "农场乐园限定任务", title, taskType, groupId);
                 Log.farm("⏭️[" + title + "]#不申报，已永久拉黑");
+                reportPlayTask(playKey, Log.Bucket.SKIPPED);
                 continue;
             }
             // TODO：先走 V；V 真 → 同遍立即领奖（Ea off 222–259）；V 假 → 直接跳过本项，
@@ -2314,12 +2390,14 @@ public class AntOrchard extends ModelTask {
             if (Status.getIntFlagToday(playFailKey) >= FUSE_LIMIT) {
                 logSkipOncePerRound("playcircuit:" + title,
                         "⏭️[" + title + "]#今日已失败5轮，当日跳过（领奖不受影响）");
+                reportPlayTask(playKey, Log.Bucket.SKIPPED);
                 continue;
             }
             // 2026-12-18：同轮已上报成功的后几遍不再重报——后几遍的用处是重查
             // 列表领奖（FINISHED 在上面已领），隔几秒再报一次厂商没有意义，
             // 招募英雄原先就是这样一轮报四遍
             if (playReportedThisRound.contains(title)) {
+                // 上一遍报过厂商、也报过计数（领成成功/没领成待处理），这里不重报
                 continue;
             }
             if (tryOptionalPlayVendor(task, bizInfo, title)) {
@@ -2332,6 +2410,8 @@ public class AntOrchard extends ModelTask {
                 }
             } else {
                 countFuseOncePerRound(playFailKey);
+                // 悬浮球和厂商上报都没成：记待处理，下轮再试，攒满 5 轮熔断后改记跳过
+                reportPlayTask(playKey, Log.Bucket.PENDING);
             }
         }
         // 0.1944：遍数行移出（多遍合 1 行，见 queryOptionalPlay 轮末汇总）。
@@ -2349,9 +2429,11 @@ public class AntOrchard extends ModelTask {
         String title = bizInfo == null ? "" : bizInfo.optString("title");
         String desc = bizInfo == null ? "" : bizInfo.optString("desc");
         int awardCount = task.optInt("awardCount");
+        String playKey = playTaskKey(task, title);
         try {
             String resp = AntOrchardRpcCall.receiveOptionalPlayAward(task);
             if (resp == null || resp.isEmpty()) {
+                reportPlayTask(playKey, Log.Bucket.PENDING);
                 return false;
             }
             JSONObject joReceived = new JSONObject(resp);
@@ -2362,6 +2444,8 @@ public class AntOrchard extends ModelTask {
                         "农场乐园[" + title + "]领奖响应异常#code=" + joReceived.optString("resultCode", "")
                                 + "#desc=" + joReceived.optString("resultDesc", "")
                                 + "#memo=" + joReceived.optString("memo", "") + "，下遍重查");
+                // 没领成先记待处理：下遍重查领成了同键覆盖成成功
+                reportPlayTask(playKey, Log.Bucket.PENDING);
                 return false;
             }
             if (awardCount > 0) {
@@ -2369,9 +2453,15 @@ public class AntOrchard extends ModelTask {
             } else {
                 Log.farm("农场乐园[" + title + "-" + desc + "]");
             }
+            reportPlayTask(playKey, Log.Bucket.SUCCESS);
+            // 服务端确认了领奖才计收益，克数和日志行一个来源（任务对象自身的 awardCount）；
+            // 同一任务领成后就变 RECEIVED，后几遍不会再进领奖，不会重复加
+            Log.addReward("肥料g", awardCount);
             return true;
         } catch (Throwable t) {
             Log.err(TAG, "claimOptionalPlayAward err:", t);
+            playAnyReported = true;
+            reportException(playKey, t);
             return false;
         }
     }
@@ -6741,8 +6831,12 @@ public class AntOrchard extends ModelTask {
      *                             失败时的退化来源；正常走 queryGameCenter 的 goldenEggInfoVO）
      */
     private void earnGoldenEggChancesAndSmash(JSONObject orchardGoldenEggInfo) {
+        // 砸没砸已经有定论了没有：异常收尾靠它，别把砸成的成功同键顶成失败
+        boolean eggSettled = false;
         try {
             if (Status.hasFlagToday("AntOrchard::smashedGoldenEgg")) {
+                // 这个当日门只有「机会到上限且过了 4 点」那一处会关
+                Log.taskSkipped("砸金蛋", "今天的金蛋机会已经到上限了，今天不再查");
                 return;
             }
             String resp = AntOrchardRpcCall.queryGameCenter();
@@ -6757,12 +6851,17 @@ public class AntOrchard extends ModelTask {
                 }
             }
             if (egg == null) {
+                // 查询失败记失败、不是跳过；退化砸成的蛋另报，两件事不互相遮
+                Log.taskResult("金蛋查询", false, (resp == null || resp.length() == 0
+                        ? "查游戏中心时服务端没响应" : "游戏中心响应里没有金蛋信息")
+                        + "，本轮不赚机会，下轮再试");
                 // 退化：只砸 orchardIndex 里的现成蛋，不赚机会（下轮再试）。
-                if (orchardGoldenEggInfo != null) {
-                    int unsmashed = orchardGoldenEggInfo.optInt("unsmashedGoldenEggs");
-                    if (unsmashed > 0) {
-                        smashedGoldenEgg(unsmashed);
-                    }
+                int unsmashed = orchardGoldenEggInfo == null ? 0
+                        : orchardGoldenEggInfo.optInt("unsmashedGoldenEggs");
+                if (unsmashed > 0) {
+                    smashedGoldenEgg(unsmashed);
+                } else {
+                    Log.taskPending("砸金蛋", "农场首页里也没有现成蛋，本轮没得砸");
                 }
                 return;
             }
@@ -6788,6 +6887,8 @@ public class AntOrchard extends ModelTask {
             if (d > 0 && !allEarned) {
                 Log.i(TAG, "金蛋老路补足：遍历未赚满，hammer 上车车补 " + d + " 个机会");
                 GameTask.Orchard_ncscc.report("农场", d);
+                // 老路是异步新线程上报，补的机会这轮多半还没到账，记待处理不记成功
+                Log.reportTask("金蛋机会::农场上车车老路", Log.Bucket.PENDING);
             }
             // 0.1900：砸前重查——厂商授信异步到账（0.1899：15:58:14 砸时服务端说 0 个，
             // 16:02 再查已到账 10 个；XR 间隔约 4 秒，mod 只隔 0.2 秒），假设的 c += d
@@ -6809,16 +6910,34 @@ public class AntOrchard extends ModelTask {
             } catch (Throwable t) {
                 Log.i(TAG, "金蛋砸前重查失败，回退假设值 " + c + ": " + t.getMessage());
             }
+            eggSettled = true;
             if (requeryOk && smashCount <= 0) {
                 Log.i(TAG, "金蛋本轮不砸：重查新鲜 unsmashed=0（机会未到账或已无，下轮再试）");
+                if (d > 0) {
+                    Log.taskPending("砸金蛋", "本轮报的机会还没到账（重查还是 0 个蛋），下轮再砸");
+                } else {
+                    Log.taskSkipped("砸金蛋", "今天没有未砸的金蛋了（已砸 " + smashed
+                            + (limit > 0 ? "/" + limit : "") + "）");
+                }
             } else if (smashCount > 0) {
                 smashedGoldenEgg(smashCount);
+            } else if (d > 0) {
+                // 重查没成功、假设值也是 0：机会没赚满，蛋到没到账也不知道
+                Log.taskPending("砸金蛋", "机会没赚满，砸前重查也没成功，本轮没蛋可砸，下轮再试");
+            } else {
+                Log.taskSkipped("砸金蛋", "今天没有未砸的金蛋了（已砸 " + smashed
+                        + (limit > 0 ? "/" + limit : "") + "）");
             }
             if (d <= 0 && java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) >= 4) {
                 Status.flagToday("AntOrchard::smashedGoldenEgg", UserIdMap.getCurrentUid());
             }
         } catch (Throwable t) {
             Log.err(TAG, "earnGoldenEggChancesAndSmash err:", t);
+            if (!eggSettled) {
+                reportException("砸金蛋", t);
+            } else if (t instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            }
         }
     }
 
@@ -6943,14 +7062,23 @@ public class AntOrchard extends ModelTask {
         int target = maxRemaining * perChance / perComplete;
         int times = Math.max(1, (target + every - 1) / every);
         int done = MiniGameVendorReporter.report(gameId, title, "nongchangleyuan", action, times, "AntOrchard");
+        // 只报真发了厂商上报的游戏：前面那些时长型、仅登录厂商、解析不了的是
+        // 资格筛选（游戏中心一两百个游戏），数成跳过会把计数淹了
+        String chanceKey = "金蛋机会::" + gameId;
         if (done <= 0) {
+            // 厂商一次都没收（登录失败这类）：遍历还会接着试后面的游戏，记待处理
+            Log.reportTask(chanceKey, Log.Bucket.PENDING);
             return remaining;
         }
         int earned = done * every * perComplete / perChance;
         if (earned <= 0) {
+            Log.reportTask(chanceKey, Log.Bucket.PENDING);
             return remaining;
         }
         Log.i(TAG, "金蛋赚机会[" + title + "]+" + earned + "次（上报 " + done + "/" + times + " 次）");
+        // 上报成算这个游戏做完了；机会数是本地折算、服务端还没确认到账，不进收益，
+        // 真到账的蛋在砸蛋那一步按回包的肥料克数记
+        Log.reportTask(chanceKey, true);
         return remaining - earned;
     }
 
@@ -7027,6 +7155,7 @@ public class AntOrchard extends ModelTask {
             Log.reportTask("砸金蛋", true);
         } catch (Throwable t) {
             Log.err(TAG, "smashedGoldenEgg err:", t);
+            reportException("砸金蛋", t);
         }
     }
 

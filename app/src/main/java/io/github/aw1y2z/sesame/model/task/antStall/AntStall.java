@@ -162,6 +162,9 @@ public class AntStall extends ModelTask {
         try {
             JSONObject selfHome = querySelfHome();
             if (selfHome == null) {
+                // 主页拿不到整轮就退了，但开着的配置项得有个说法，
+                // 不然分组留个「未上报」，看不出是没开通还是查询挂了
+                explainSelfHomeMissing();
                 return;
             }
             
@@ -225,14 +228,35 @@ public class AntStall extends ModelTask {
         }
     }
     
-    private static JSONObject querySelfHome() {
+    /**
+     * 上一次查主页为什么没拿到（querySelfHome 开头清，run() 拿不到主页时读）。
+     * 三种情况说法不一样：没开通/已退出是跳过，查询失败是失败，
+     * 轮次被打断记中断、别给每个配置项编一句跳过。
+     * 解锁回读和新村任务里「进芭芭农场」也会调 querySelfHome，那时 run() 早就
+     * 过了拿不到主页那一关，覆盖这里不影响本轮的说法。实例字段，免得串号。
+     */
+    private String selfHomeMissingReason;
+    private boolean selfHomeNotRegistered;
+    private boolean selfHomeCancelled;
+
+    private JSONObject querySelfHome() {
+        selfHomeMissingReason = null;
+        selfHomeNotRegistered = false;
+        selfHomeCancelled = false;
         try {
             JSONObject jo = new JSONObject(AntStallRpcCall.selfHome(""));
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                selfHomeMissingReason = "查新村主页时服务端没给成功响应";
                 return null;
             }
-            if (!jo.getBoolean("hasRegister") || jo.getBoolean("hasQuit")) {
+            boolean hasRegister = jo.getBoolean("hasRegister");
+            // 短路照旧：没开通就不读 hasQuit，服务端没给这个字段时别把没开通变成查询失败
+            boolean hasQuit = hasRegister && jo.getBoolean("hasQuit");
+            if (!hasRegister || hasQuit) {
                 Log.i("蚂蚁新村⛪请先开启蚂蚁新村");
+                selfHomeNotRegistered = true;
+                selfHomeMissingReason = hasQuit
+                        ? "这个账号已经退出蚂蚁新村了" : "这个账号还没开通蚂蚁新村";
                 return null;
             }
             String currentVillageType = jo.getJSONObject("userInfo").getString("currentVillageType");
@@ -241,6 +265,7 @@ public class AntStall extends ModelTask {
                 TimeUtil.sleep(2000);
                 jo = new JSONObject(AntStallRpcCall.selfHome(currentVillageType));
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
+                    selfHomeMissingReason = "切到当前村子重查主页时服务端没给成功响应";
                     return null;
                 }
             }
@@ -248,8 +273,64 @@ public class AntStall extends ModelTask {
         }
         catch (Throwable t) {
             Log.err(TAG, "querySelfHome err:", t);
+            selfHomeCancelled = t instanceof TaskCancelledException;
+            selfHomeMissingReason = "查新村主页时请求或解析失败";
         }
         return null;
+    }
+
+    /**
+     * 主页没拿到时给整轮一个说法：查询失败先在分组层记一条失败，
+     * 开着的配置项逐个记跳过并写明原因（关着的不记，和正常轮一个规矩）。
+     * 开关的判法和 run()/selfHomeHandler() 里逐个对齐，包括收肥那项是反着的
+     * （「手动收取」关着才自动收）；「新村收取」没开关、每轮都该跑，照样给一句。
+     * 邀请开通只在新村任务里顺带做、自己没有配置项，这里也不给它造一项。
+     */
+    private void explainSelfHomeMissing() {
+        if (selfHomeCancelled) {
+            Log.markScopeInterrupted();
+            return;
+        }
+        String why = selfHomeMissingReason == null ? "新村主页没查到" : selfHomeMissingReason;
+        if (!selfHomeNotRegistered) {
+            Log.taskResult("新村主页查询", false, why + "，本轮新村没跑成，下轮再试");
+        }
+        String reason = selfHomeNotRegistered
+                ? why + "，本轮不跑" : why + "，本轮没跑成，下轮再试";
+        if (donate.getValue()) {
+            Log.configItemSkipped("新村捐赠", "donate", reason);
+        }
+        if (nextVillage.getValue()) {
+            Log.configItemSkipped("新村解锁", "nextVillage", reason);
+        }
+        Log.configItemSkipped("新村收取", "selfHomeSettle", reason);
+        if (sendBackShop.getValue()) {
+            Log.configItemSkipped("新村请走小摊", "sendBackShop", reason);
+        }
+        if (inviteOpenShopType.getValue() != InviteOpenShopType.NONE) {
+            Log.configItemSkipped("新村邀请摆摊", "inviteOpenShopType", reason);
+        }
+        if (throwManureType.getValue() != ThrowManureType.NONE) {
+            Log.configItemSkipped("新村投肥", "throwManureType", reason);
+        }
+        if (!manualCollectManure.getValue()) {
+            Log.configItemSkipped("新村收肥", "manualCollectManure", reason);
+        }
+        if (closeShop.getValue()) {
+            Log.configItemSkipped("新村关店", "closeShop", reason);
+        }
+        if (openShopType.getValue() != OpenShopType.NONE) {
+            Log.configItemSkipped("新村开店", "openShopType", reason);
+        }
+        if (taskList.getValue()) {
+            Log.configItemSkipped("新村任务", "taskList", reason);
+        }
+        if (assistFriend.getValue()) {
+            Log.configItemSkipped("新村助力好友", "assistFriend", reason);
+        }
+        if (pasteTicketType.getValue() != PasteTicketType.NONE) {
+            Log.configItemSkipped("新村贴票", "pasteTicketType", reason);
+        }
     }
     
     private void selfHomeHandler(JSONObject selfHome) {

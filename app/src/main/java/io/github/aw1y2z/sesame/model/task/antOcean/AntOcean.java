@@ -429,19 +429,30 @@ public class AntOcean extends ModelTask {
         }
     }
 
+    /**
+     * 排蹲点清理自己海洋。排上不计数——这一步只是排期，真清理在蹲点子任务里
+     * 按「海洋主页」报，记成功就是把没干的活算成干完了。查主页失败得报：
+     * 这轮的蹲点没排上，原来什么都不记，日志里看不出蹲点为什么断了。
+     */
     private void autocleanOcean(String UserId) {
         try {
             String homePage = AntOceanRpcCall.queryHomePage();
             if (StringUtil.isEmpty(homePage)) {
                 Log.record(TAG + "queryHomePage返回为空");
+                Log.taskResult("蹲点清理自己海洋", false,
+                        "查主页时服务端没响应，这轮的蹲点没排上，下轮再排");
                 return;
             }
             JSONObject joHomePage = new JSONObject(homePage);
             if (!MessageUtil.checkResultCode(TAG, joHomePage)) {
+                Log.taskResult("蹲点清理自己海洋", false,
+                        "查主页时服务端没给成功响应，这轮的蹲点没排上，下轮再排");
                 return;
             }
             JSONObject userInfoVO = joHomePage.optJSONObject("userInfoVO");
             if (userInfoVO == null) {
+                Log.taskResult("蹲点清理自己海洋", false,
+                        "主页响应里没有用户信息，拿不到可清理时间，这轮的蹲点没排上");
                 return;
             }
             long canCleanLaterTime = userInfoVO.optLong("canCleanLaterTime", 0L);
@@ -454,6 +465,7 @@ public class AntOcean extends ModelTask {
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryHomePage err:", t);
+            reportException("蹲点清理自己海洋", t);
         }
     }
 
