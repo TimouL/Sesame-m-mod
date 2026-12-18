@@ -38,11 +38,28 @@ final class AntForestProp {
         this.host = host;
     }
 
+    /** 上一次「在用道具」查询是不是接口失败：-1 同时表示「在用不用续」和「没查到」，计数得把两者分开 */
+    private boolean lastCardCheckQueryFailed;
+
+    /** 上一次背包查询是不是接口失败：空背包和没查到背包不能都报跳过 */
+    static boolean lastPropListQueryFailed;
+
     void continuousUseCardOptions() {
-        //双击卡
-        continuousUseAndExchangeCard("doubleClick", "SK20240805004754");
+        // 三个开关各包一项，但请求顺序照旧（双击→倍卡→保护罩→隐身），
+        // 所以连续用卡分成两段，框架按同一 code 累计。没选任何卡的段根本不记。
+        boolean smart = host.smartUseRobExpandCard != null && host.smartUseRobExpandCard.getValue();
+        if (host.continuousUseCardOptions.contains("doubleClick")
+                || (!smart && host.continuousUseCardOptions.contains("robExpandCard"))) {
+            Log.configItem("连续用卡", "continuousUseCardOptions", () -> {
+                continuousUseAndExchangeCard("doubleClick", "SK20240805004754");
+                if (!smart) {
+                    continuousUseAndExchangeCard("robExpandCard", "");
+                }
+            });
+        }
         //收能量倍卡：智能使用开走路线规划，关照旧连续逻辑（原开关保留）
-        if (host.smartUseRobExpandCard != null && host.smartUseRobExpandCard.getValue()) {
+        if (smart) {
+          Log.configItem("翻倍卡智能使用", "smartUseRobExpandCard", () -> {
             Map<String, Integer> limits = host.robExpandCardLimits.getValue();
             MultiplierCardPlanner.planAndUse(MultiplierCardPlanner.defaultConfig(
                     host.robExpandCardPlanMode.getValue(), host.robExpandCardMaxRouteDays.getValue(),
@@ -53,24 +70,44 @@ final class AntForestProp {
                     AntForestV2.robExpandCardLimit(limits, "rate15", 162),
                     AntForestV2.robExpandCardLimit(limits, "doubleBefore", 45),
                     AntForestV2.robExpandCardLimit(limits, "doubleEnd", 88)));
-        } else {
-            continuousUseAndExchangeCard("robExpandCard", "");
+          });
         }
         //保护罩：自动续用为独立开关，不受「连续兑换使用道具卡片」选项限制
         if (host.autoUseShieldCard.getValue()) {
-            continuousUseAndExchangeCard("shield", "CR20230516000370");
+            Log.configItem("自动续用保护罩", "autoUseShieldCard",
+                    () -> continuousUseAndExchangeCard("shield", "CR20230516000370"));
         }
         //隐身卡
-        continuousUseAndExchangeCard("stealthCard", "SK20230521000206");
+        if (host.continuousUseCardOptions.contains("stealthCard")) {
+            Log.configItem("连续用卡", "continuousUseCardOptions",
+                    () -> continuousUseAndExchangeCard("stealthCard", "SK20230521000206"));
+        }
         //炸弹卡
         //continuousUseAndExchangeCard("energyBombCard", "SK20250219006517");
     }
 
+    /**
+     * 一类卡算一个内部任务：本轮真用上至少一张才成功，在用/充足/无卡/今日用满是跳过，
+     * 在用状态或背包没查到、用卡被拒、抛异常是失败。内层所有返回路径都给出定论，
+     * 这里统一上报，避免某个提前 return 忘了报、整项变成未上报。
+     */
     private void continuousUseAndExchangeCard(String propGroupType, String exchangeProp) {
+        Log.Bucket bucket = continuousUseCardOutcome(propGroupType, exchangeProp);
+        if (bucket != null) {
+            Log.reportTask("用卡::" + propGroupType, bucket);
+        }
+    }
+
+    private Log.Bucket continuousUseCardOutcome(String propGroupType, String exchangeProp) {
+        int usedThisRun = 0;
+        boolean consumeFailed = false;
         try {
             if (propGroupType.equals("shield") || host.continuousUseCardOptions.contains(propGroupType)) {
                 long continuousUseCardSecond = continuousUseCardCheak(propGroupType);
                 // 未使用/已过期（==0）需新开；shield 且在用且剩余<阈值（>0）需续用延长；其余（-1 充足）不处理
+                if (lastCardCheckQueryFailed) {
+                    return Log.Bucket.FAILED;
+                }
                 if (continuousUseCardSecond == 0
                         || (propGroupType.equals("shield") && continuousUseCardSecond > 0)) {
                     // 每日使用次数上限（0 = 不限制）：达到后当天不再消耗该卡片，也不再兑换补充
@@ -80,42 +117,52 @@ final class AntForestProp {
                         int used = Status.getIntFlagToday("continuousUseCard::count::" + propGroupType);
                         if (used >= cardLimit) {
                             Log.forest("连续兑换使用道具卡片🌟[" + propGroupType + "]今日已用满[" + used + "/" + cardLimit + "]#停止");
-                            return;
+                            return Log.Bucket.SKIPPED;
                         }
                     }
                     TimeUtil.sleep(500);
                     JSONObject rightCard = chooseContinuousLIMITTIMECard(propGroupType);
                     if (rightCard == null) {
+                        AntForestMall.ExchangeOutcome exchangeOutcome = null;
                         if (exchangeProp != null) {
-                            AntForestMall.exchangeBenefit(exchangeProp);
+                            // 倍卡那处传的是空 sku，兑换本来就是空转，不拿它的结果定性
+                            exchangeOutcome = exchangeProp.isEmpty() ? null
+                                    : AntForestMall.exchangeBenefitOutcome(exchangeProp);
+                            if (exchangeProp.isEmpty()) {
+                                AntForestMall.exchangeBenefit(exchangeProp);
+                            }
                             TimeUtil.sleep(500);
                         }
                         rightCard = chooseContinuousLIMITTIMECard(propGroupType);
                         if (rightCard == null) {
-                            return;
+                            // 背包没查到、或兑换被拒，是失败；查到了确实没卡（活力值不足等）才是跳过
+                            return lastPropListQueryFailed
+                                    || exchangeOutcome == AntForestMall.ExchangeOutcome.FAILED
+                                    ? Log.Bucket.FAILED : Log.Bucket.SKIPPED;
                         }
                     }
                     int holdsNum = rightCard.optInt("holdsNum");
                     if (holdsNum == 0) {
-                        return;
+                        return Log.Bucket.SKIPPED;
                     }
                     int loopCount = 0; // 循环次数计数
                     final int MAX_LOOP = 10; // 最大循环次数，避免死循环
                     cardLoop: do {
                         rightCard = chooseContinuousLIMITTIMECard(propGroupType);
                         if (rightCard == null) {
-                            return;
+                            return usedThisRun > 0 ? Log.Bucket.SUCCESS
+                                    : lastPropListQueryFailed ? Log.Bucket.FAILED : Log.Bucket.SKIPPED;
                         }
                         holdsNum = rightCard.optInt("holdsNum");
                         if (holdsNum == 0) {
-                            return;
+                            return usedThisRun > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED;
                         }
                         if (!rightCard.has("propIdList")) {
-                            return;
+                            return usedThisRun > 0 ? Log.Bucket.SUCCESS : Log.Bucket.FAILED;
                         }
                         JSONArray propIdList = rightCard.optJSONArray("propIdList");
                         if (propIdList.length() == 0) {
-                            return;
+                            return usedThisRun > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED;
                         }
                         // 当日使用次数上限（0 = 不限制）：达到后不再消耗该道具卡片（在真正消耗前拦截）
                         // cardLimit 取自外层 if(==0) 块（每选项独立设置），此处直接复用
@@ -123,13 +170,14 @@ final class AntForestProp {
                             int used = Status.getIntFlagToday("continuousUseCard::count::" + propGroupType);
                             if (used >= cardLimit) {
                                 Log.forest("连续兑换使用道具卡片🌟[" + propGroupType + "]今日已用满[" + used + "/" + cardLimit + "]#停止");
-                                return;
+                                return usedThisRun > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED;
                             }
                         }
                         String propId = propIdList.optString(0);
                         String propType = rightCard.optString("propType");
                         String propName = rightCard.getJSONObject("propConfigVO").getString("propName");
                         JSONObject joResult = null;
+                        boolean consumeOk = false;
                         switch (propGroupType) {
                             case "doubleClick":
                             case "shield":
@@ -141,7 +189,7 @@ final class AntForestProp {
                                 }
                                 holdsNum--;
                                 TimeUtil.sleep(500);
-                                if (MessageUtil.checkResultCode(TAG, joResult)) {
+                                if (consumeOk = MessageUtil.checkResultCode(TAG, joResult)) {
                                     Log.forest("使用道具🎭[" + propName + "]");
                                 }
                                 break;
@@ -150,10 +198,17 @@ final class AntForestProp {
                                 joResult = new JSONObject(AntForestRpcCall.consumeProp(propGroupType, propId, propType));
                                 holdsNum--;
                                 TimeUtil.sleep(1000);
-                                if (MessageUtil.checkResultCode(TAG, joResult)) {
+                                if (consumeOk = MessageUtil.checkResultCode(TAG, joResult)) {
                                     Log.forest("使用道具🎭[" + propName + "]");
                                 }
                                 break;
+                        }
+                        if (consumeOk) {
+                            usedThisRun++;
+                            // 卡是花掉的东西，单列花费，不冒充收益
+                            Log.addSpending(propName + "张", 1);
+                        } else {
+                            consumeFailed = true;
                         }
                         // 保护罩：续用到剩余保护时间≥"自动续用保护罩(小时)"阈值即停止，避免一次用光背包多张
                         if (propGroupType.equals("shield") && continuousUseCardCheak("shield") == -1) {
@@ -166,15 +221,23 @@ final class AntForestProp {
                         }
                         continuousUseCardSecond = continuousUseCardCheak(propGroupType);
                         if (continuousUseCardSecond < 0) {
-                            return;
+                            return usedThisRun > 0 ? Log.Bucket.SUCCESS
+                                    : consumeFailed || lastCardCheckQueryFailed
+                                    ? Log.Bucket.FAILED : Log.Bucket.SKIPPED;
                         }
                         TimeUtil.sleep(500);
                     } while (holdsNum > 0 && ++loopCount < MAX_LOOP);
+                    return usedThisRun > 0 ? Log.Bucket.SUCCESS
+                            : consumeFailed ? Log.Bucket.FAILED : Log.Bucket.SKIPPED;
                 }
+                // 还在用、剩余充足，或这类卡当前不该新开
+                return Log.Bucket.SKIPPED;
             }
         } catch (Throwable th) {
             Log.err(TAG, "continuousUseAndExchangeCard err:", th);
+            return usedThisRun > 0 ? Log.Bucket.SUCCESS : Log.Bucket.FAILED;
         }
+        return null;
     }
 
     /**
@@ -189,12 +252,15 @@ final class AntForestProp {
     //判断是否可以使用道具卡片
     //返回值-1为不可用，0为可用，大于0为剩余时间
     private long continuousUseCardCheak(String propGroupType) {
+        lastCardCheckQueryFailed = false;
         try {
             JSONObject joMiscHomes = new JSONObject(AntForestRpcCall.queryMiscInfo());
             if (!MessageUtil.checkResultCode(TAG, joMiscHomes)) {
+                lastCardCheckQueryFailed = true;
                 return -1;
             }
             if (!joMiscHomes.has("combineHandlerVOMap")) {
+                lastCardCheckQueryFailed = true;
                 return -1;
             }
             long now = System.currentTimeMillis();
@@ -245,6 +311,7 @@ final class AntForestProp {
             return canStartWhenNotInUse(propGroupType) ? shieldFallback(now) : 0;
         } catch (Throwable th) {
             Log.err(TAG, "useDoubleCard err:", th);
+            lastCardCheckQueryFailed = true;
         }
         return -1;
     }
@@ -483,16 +550,20 @@ final class AntForestProp {
     /* 赠送道具 */
     void giveProp() {
         Set<String> set = host.whoYouWantToGiveTo.getValue();
+        // 没选好友等于关着，不记；选了才包配置项
         if (set.isEmpty()) {
             return;
         }
-        for (String userId : set) {
-            if (UserIdMap.getCurrentUid() == null || Objects.equals(UserIdMap.getCurrentUid(), userId)) {
-                continue;
+        Log.configItem("赠送道具", "whoYouWantToGiveTo", () -> {
+            for (String userId : set) {
+                if (UserIdMap.getCurrentUid() == null || Objects.equals(UserIdMap.getCurrentUid(), userId)) {
+                    continue;
+                }
+                giveProp(userId);
+                return;
             }
-            giveProp(userId);
-            break;
-        }
+            Log.reportTask("赠送::好友", Log.Bucket.SKIPPED);
+        });
     }
 
     private void giveProp(String targetUserId) {
@@ -501,6 +572,7 @@ final class AntForestProp {
                 try {
                     JSONObject jo = new JSONObject(AntForestRpcCall.queryPropList(true));
                     if (!MessageUtil.checkResultCode(TAG, jo)) {
+                        Log.reportTask("赠送::可送道具查询", false);
                         return;
                     }
                     JSONArray forestPropVOList = jo.optJSONArray("forestPropVOList");
@@ -513,10 +585,17 @@ final class AntForestProp {
                         jo = new JSONObject(AntForestRpcCall.giveProp(giveConfigId, propId, targetUserId));
                         if (MessageUtil.checkResultCode(TAG, jo)) {
                             Log.forest("赠送道具🎭[" + UserIdMap.getMaskName(targetUserId) + "]#" + propName);
+                            Log.reportTask("赠送::" + propId, true);
+                            Log.addSpending(propName + "个", 1);
                             if (holdsNum > 1 || forestPropVOList.length() > 1) {
                                 continue;
                             }
+                        } else {
+                            Log.reportTask("赠送::" + propId, false);
                         }
+                    } else if (Log.currentScopeEmpty()) {
+                        // 查到了、确实没有可送的道具
+                        Log.reportTask("赠送::无可送道具", Log.Bucket.SKIPPED);
                     }
                 } finally {
                     TimeUtil.sleep(1500);
@@ -525,6 +604,7 @@ final class AntForestProp {
             } while (true);
         } catch (Throwable th) {
             Log.err(TAG, "giveProp err:", th);
+            Log.reportTask("赠送::异常", false);
         }
     }
 
@@ -561,12 +641,16 @@ final class AntForestProp {
     }
 
     static JSONArray getForestPropVOList() {
+        lastPropListQueryFailed = false;
         JSONArray forestPropVOList = new JSONArray();
         try {
             String nextCursor = "";
             for (int page = 0; page < 10; page++) {
                 JSONObject jo = new JSONObject(AntForestRpcCall.queryPropList(false, nextCursor));
-                if (!MessageUtil.checkResultCode(TAG, jo)) break;
+                if (!MessageUtil.checkResultCode(TAG, jo)) {
+                    lastPropListQueryFailed = true;
+                    break;
+                }
                 JSONArray propList = jo.optJSONArray("forestPropVOList");
                 if (propList == null || propList.length() == 0) break;
                 for (int i = 0; i < propList.length(); i++) forestPropVOList.put(propList.get(i));
@@ -578,6 +662,7 @@ final class AntForestProp {
             }
         } catch (Throwable th) {
             Log.err(TAG, "getForestPropVOList err:", th);
+            lastPropListQueryFailed = true;
         }
         return forestPropVOList;
     }

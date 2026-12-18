@@ -72,6 +72,8 @@ public class LoanPromoWeb {
                     doPromoTasks();
                 } catch (Throwable t) {
                     Log.printStackTrace(t);
+                    // 数币签到抛了异常后面数币任务也不跑了：补一笔，别只剩福利日那两段
+                    MagicBox.reportCatch("数币任务", t);
                 }
             });
         }
@@ -84,6 +86,7 @@ public class LoanPromoWeb {
                         lottery();
                     } catch (Throwable t) {
                         Log.printStackTrace(t);
+                        MagicBox.reportCatch("过期福利金抽奖", t);
                     }
                 });
                 Status.flagToday("wsyhLottery");
@@ -103,11 +106,13 @@ public class LoanPromoWeb {
             Log.reportTask("数币签到", false);
             return;
         }
+        boolean sawToday = false;
         for (int i = 0; i < list.length(); i++) {
             JSONObject item = list.optJSONObject(i);
             if (item == null || !item.optBoolean("today")) {
                 continue;
             }
+            sawToday = true;
             Object prizeAmount = item.opt("prizeAmount");
             if (item.optBoolean("signedIn")) {
                 Status.flagToday("wsyhConsultSignInInfo");
@@ -122,6 +127,11 @@ public class LoanPromoWeb {
                 Status.flagToday("wsyhConsultSignInInfo");
                 return;
             }
+            Log.reportTask("数币签到", false);
+        }
+        if (!sawToday) {
+            // 日历里没有今天这一项，判不了签没签
+            Log.reportTask("数币签到", false);
         }
     }
 
@@ -138,9 +148,16 @@ public class LoanPromoWeb {
             Log.reportTask("数币任务查询", false);
             return;
         }
+        int reported = 0;
         for (int i = 0; i < taskVOS.length(); i++) {
             JSONObject task = taskVOS.optJSONObject(i);
-            if (task == null || task.optBoolean("haveDone")) {
+            if (task == null) {
+                continue;
+            }
+            reported++;
+            if (task.optBoolean("haveDone")) {
+                // 今日已完成：整表都做完时这一段以前是空的
+                Log.reportTask("数币任务::" + task.optString("appletId", ""), Log.Bucket.SKIPPED);
                 continue;
             }
             String appletId = task.optString("appletId", "");
@@ -159,6 +176,9 @@ public class LoanPromoWeb {
             } else {
                 Log.reportTask("数币任务::" + appletId, false);
             }
+        }
+        if (reported == 0) {
+            Log.reportTask("数币任务（本轮列表为空）", Log.Bucket.SKIPPED);
         }
     }
 
@@ -207,6 +227,7 @@ public class LoanPromoWeb {
                     "\"campId\":\"CP15205657\",\"extParams\": {\"bkPointUseMemo\":\"抽奖消耗\","
                             + "\"pcbfcCertMemo\":\"FULICenterUSE\"}");
             if (draw == null) {
+                Log.reportTask("抽奖第" + (i + 1) + "次", false);
                 break;
             }
             String prizeName = "";

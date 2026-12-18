@@ -32,7 +32,10 @@ public final class AntOrchardGameStayTask {
             scanIndexFeeds(taskList);
             scanIndexDelivery(taskList);
             if (taskList.isEmpty()) {
-                Log.i(TAG, "未发现待执行的农场游戏时长任务");
+                // 扫描时就把今天做完的过滤掉了，所以这里分不清「没下发」
+                // 和「下发了但都做完了」，原因里照实说两种都算在内
+                Log.taskSkipped("游戏时长任务",
+                        "没扫描到待做的悬浮球游戏（今天做完的在扫描时已过滤）");
                 return;
             }
             int finishedCount = 0;
@@ -47,14 +50,23 @@ public final class AntOrchardGameStayTask {
                     Status.flagToday(DONE_FLAG_PREFIX + taskInfo.appId, UserIdMap.getCurrentUid());
                     finishedCount++;
                     totalManure += manure;
+                    // 结项响应确认成功才走到这里（finish 失败返回 -1），
+                    // 肥料取响应的 deltaAwardCount，是服务端确认的数。
+                    // 一个游戏一个任务，键用 taskId
+                    Log.reportTask("游戏时长::" + taskInfo.taskId, true);
+                    Log.addReward("肥料g", manure);
+                } else {
+                    // 没打当日标记，下轮还会再扫到再试：待处理
+                    Log.reportTask("游戏时长::" + taskInfo.taskId, Log.Bucket.PENDING);
                 }
                 TimeUtil.sleep(1000);
             }
             if (finishedCount > 0) {
                 Log.farm(TAG + "本次共完成" + finishedCount + "个任务共获得肥料" + totalManure + "g");
-            } else {
-                Log.i(TAG, "本次扫描的所有任务均已在之前完成");
             }
+            // 原来这里 else 记「所有任务均已在之前完成」——不对：扫描时已完成的
+            // 早过滤掉了，走到这儿一个没成，只可能是全结项失败。上面每条已报待处理，
+            // 配置项完成行会照实报待处理，不用再补一句错的
         } catch (Throwable t) {
             Log.i(TAG, "execute err:");
             Log.printStackTrace(TAG, t);

@@ -1666,6 +1666,9 @@ public class ApplicationHook extends XposedModule {
 
     /** 延迟触发的一跳：提成常量才能在下一次排期前 removeCallbacks 掉旧链（重载/切号会重建 mainTask） */
     private static final Runnable MAIN_TICK = () -> {
+        // 定时 tick 自己标注：既说明这一轮是定时的，也把可能残留的手动标注
+        // （手动那轮没跑起来、标注没被取走）清掉，不让它串到定时轮上
+        ModelTask.markNextRoundTrigger("定时");
         tickScheduled = false;
         scheduledExecAt = 0;
         try {
@@ -2053,7 +2056,7 @@ public class ApplicationHook extends XposedModule {
                     hook.ensureRpcBridgeForManualRefresh();
                     io.github.aw1y2z.sesame.data.task.ExecContext.set(
                             new java.util.HashSet<>(java.util.Collections.singletonList("memberBenefitRefresh")), true);
-                    hook.executeGroup(io.github.aw1y2z.sesame.data.ModelGroup.MEMBER.getCode(), true);
+                    hook.executeGroup(io.github.aw1y2z.sesame.data.ModelGroup.MEMBER.getCode(), true, "手动");
                 }
                 return null;
             case "memberBenefitPreview":
@@ -2285,10 +2288,16 @@ public class ApplicationHook extends XposedModule {
 
     /** 跑一轮任务；执行前必须重载配置，否则「刚开启的模块点了执行却不跑」 */
     private void executeGroup(String groupCode) {
-        executeGroup(groupCode, false);
+        executeGroup(groupCode, false, null);
     }
 
-    private void executeGroup(String groupCode, boolean manualBenefitRefresh) {
+    /**
+     * @param trigger 这一轮怎么来的，发起方说了算；传 null 表示按 ExecContext 定
+     *                （弹窗强制执行 →「强制执行」，其余经受控通道进来的一律「手动」）。
+     *                首页「执行一轮」不带弹窗选择、走 initHandler 进主循环，
+     *                不在这里标注的话日志会把它写成定时（0.2205 实轮发现）。
+     */
+    private void executeGroup(String groupCode, boolean manualBenefitRefresh, String trigger) {
         new Thread(() -> {
             try {
                 ConfigV2.load(UserIdMap.getCurrentUid());
@@ -2312,6 +2321,11 @@ public class ApplicationHook extends XposedModule {
                     // 总开关关时 runInit 未装 RPC 桥，强制执行前补装（同手动拉库），否则第一条 RPC 就 NPE
                     ensureRpcBridgeForManualRefresh();
                 }
+                // 三条路（整轮 initHandler / 全部任务 / 单分组）开轮前统一标注触发方式，
+                // 开轮那处取走。权益刷新内部借了 force 绕开关，用户点的是刷新图标，
+                // 不是强制执行，调用方传「手动」压过这里的推导
+                ModelTask.markNextRoundTrigger(trigger != null ? trigger
+                        : force ? "强制执行" : "手动");
                 if (StringUtil.isEmpty(groupCode)) {
                     initHandler(false);
                 } else if (ModelGroup.BASE == ModelGroup.getByCode(groupCode)) {
@@ -2487,7 +2501,9 @@ public class ApplicationHook extends XposedModule {
                     }
                     // 定时整轮执行不经过「执行任务」弹窗：清掉可能残留的上次选择，避免被过滤
                     io.github.aw1y2z.sesame.data.task.ExecContext.clear();
-                    executeGroup(null);
+                    // 系统闹钟唤醒的整轮是定时的：它跟首页手动「执行一轮」走同一条
+                    // executeGroup(null) → initHandler，靠这里的标注分开
+                    executeGroup(null, false, "定时");
                     return;
                 case ACTION_CONTROL:
                     // uid 白名单在 API 34 以下取不到发送方，只能当补充；令牌才是这条通道的门

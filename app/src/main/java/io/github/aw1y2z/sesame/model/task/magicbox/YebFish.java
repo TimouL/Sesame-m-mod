@@ -94,6 +94,7 @@ indexSection();
 redeemSection();
 } catch (Throwable t) {
 Log.printStackTrace(t);
+MagicBox.reportCatch("余额宝养鱼", t);
 }
 }
 
@@ -130,6 +131,7 @@ Log.reportTask("养鱼签到", Log.Bucket.SKIPPED);
 }
 } catch (Throwable t) {
 Log.printStackTrace(t);
+MagicBox.reportCatch("养鱼签到", t);
 }
 }
 
@@ -144,7 +146,9 @@ Log.reportTask("喂鱼任务查询", false);
 return;
 }
 log("喂鱼任务列表[" + list.length() + "个]");
+int reported = 0;
 for (JSONObject task: toList(list)) {
+reported++;
 String fragment = "\"appName\": \"yebscenebff\",\"withJson\": false,\"extParams\": {\"appletId\": \""
 + task.optString("appletId", "") + "\",\"taskId\": \""
 + task.optString("taskId", "") + "\",\"version\": 2},\"path\": \"";
@@ -154,6 +158,8 @@ requestString("com.alipay.yebscenebff.promosdk.index.forward", fragment + "task.
 } else if ("SIGNUP_COMPLETE".equals(status) || "NOT_DONE".equals(status)) {
 requestStringAll("com.alipay.yebscenebff.promosdk.index.forward", fragment + "task.complete\"");
 } else if (!"TO_RECEIVE".equals(status)) {
+// 没见过的任务状态本轮不做：记跳过，不然整表这类时这一段是空的
+Log.reportTask(task.optString("taskId", ""), Log.Bucket.SKIPPED);
 continue;
 }
 JSONObject recv = requestString("com.alipay.yebscenebff.promosdk.index.forward",
@@ -169,8 +175,12 @@ if (detail!= null) {
 log("完成[" + detail.optString("title", "") + "]" + detail.optString("subTitle", ""));
 }
 }
+if (reported == 0) {
+Log.reportTask("喂鱼任务（本轮列表为空）", Log.Bucket.SKIPPED);
+}
 } catch (Throwable t) {
 Log.printStackTrace(t);
+MagicBox.reportCatch("喂鱼任务", t);
 }
 }
 
@@ -186,6 +196,7 @@ return;
 }
 String contractId = result.optString("contractId", "");
 JSONArray coinList = result.optJSONArray("coinOrderList");
+int coinReported = 0;
 try {
 if (coinList!= null &&!contractId.isEmpty()) {
 for (JSONObject coin: toList(coinList)) {
@@ -205,7 +216,9 @@ continue;
 JSONObject recv = requestString("com.alipay.yebscenebff.needle.incomePlus.receiveGold",
 "\"contractId\": \"" + contractId + "\",\"orderId\": \""
 + coin.optString("orderId", "") + "\"");
+coinReported++;
 if (recv == null) {
+Log.reportTask("金泡泡::" + coin.optString("orderId", ""), false);
 break;
 }
 String coinAmount = coin.optString("amount", coin.optString("coinAmount", ""));
@@ -215,6 +228,12 @@ Log.reportTask("金泡泡::" + coin.optString("orderId", ""), true);
 }
 } catch (Throwable t) {
 Log.printStackTrace(t);
+MagicBox.reportCatch("领金泡泡", t);
+coinReported++;
+}
+if (coinReported == 0) {
+// 没有到领取日的金泡泡（或主页没给订单/contractId）
+Log.reportTask("领金泡泡（没有可领的）", Log.Bucket.SKIPPED);
 }
 JSONObject food = result.optJSONObject("foodAmount");
 String foodAmount = food == null? "": food.optString("amount", "");
@@ -233,6 +252,7 @@ Log.reportTask("喂鱼", Log.Bucket.SKIPPED);
 }
 } catch (Throwable t) {
 Log.printStackTrace(t);
+MagicBox.reportCatch("养鱼主页", t);
 }
 }
 
@@ -242,8 +262,10 @@ JSONObject resp = requestStringNew(
 "com.alipay.yebscenebff.needle.incomePlus.queryPrizeRedemptionInfo", "[null]");
 JSONObject result = resp == null? null: resp.optJSONObject("result");
 if (result == null) {
+Log.reportTask("金泡泡兑换查询", false);
 return;
 }
+int redeemReported = 0;
 // XR：本月最后两天起（下月1日-2天 00:00 之后）先捐赠快过期金泡泡
 Calendar threshold = Calendar.getInstance();
 threshold.set(Calendar.DAY_OF_MONTH, 1);
@@ -271,7 +293,9 @@ JSONObject redeem = requestString(
 "\"amount\": " + amount + ",\"campId\": \""
 + benefit.optString("campId", "") + "\",\"prizeId\": \""
 + benefit.optString("prizeId", "") + "\"");
+redeemReported++;
 if (redeem == null) {
+Log.reportTask("过期金泡泡捐赠", false);
 break;
 }
 expire -= amount;
@@ -290,6 +314,9 @@ break;
 int current = parseInt(result.opt("currentGoldAmount"));
 JSONArray prizes = result.optJSONArray("prizeList");
 if (prizes == null) {
+if (redeemReported == 0) {
+Log.reportTask("金泡泡兑换查询", false);
+}
 return;
 }
 log("金泡泡余额[" + current + "]");
@@ -304,14 +331,22 @@ continue;
 JSONObject redeem = requestString("com.alipay.yebscenebff.needle.incomePlus.redeemPrize",
 "\"amount\": " + amount + ",\"campId\": \"" + prize.optString("campId", "")
 + "\",\"prizeId\": \"" + prize.optString("prizeId", "") + "\"");
-if (redeem!= null) {
+redeemReported++;
+if (redeem == null) {
+Log.reportTask("兑换::" + prize.optString("prizeId", ""), false);
+} else {
 log("兑换[" + prize.optString("prizeValue", "") + prize.optString("title", "")
 + "]-" + amount + "金泡泡");
 Log.reportTask("兑换::" + prize.optString("prizeId", ""), true);
 }
 }
+if (redeemReported == 0) {
+// 余额够不着任何有效奖品，也没有快过期的要捐
+Log.reportTask("金泡泡兑换（没有够得着的奖品）", Log.Bucket.SKIPPED);
+}
 } catch (Throwable t) {
 Log.printStackTrace(t);
+MagicBox.reportCatch("金泡泡兑换", t);
 }
 }
 }

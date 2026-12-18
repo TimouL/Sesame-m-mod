@@ -78,15 +78,18 @@ public class GreenFinance extends ModelTask {
             JSONObject jo = new JSONObject(s);
             if (!jo.optBoolean("success")) {
                 Log.i(TAG, jo.optString("resultDesc"));
+                Log.reportTask("绿色经营::首页查询", false);
                 return;
             }
             JSONObject result = jo.optJSONObject("result");
             if (result == null) {
                 Log.i(TAG + ".index", "响应缺少 result");
+                Log.reportTask("绿色经营::首页查询", false);
                 return;
             }
             if (!result.optBoolean("greenFinanceSigned", false)) {
                 Log.i("绿色经营📊未开通");
+                Log.reportTask("绿色经营::未开通", Log.Bucket.SKIPPED);
                 return;
             }
             // 缺字段只跳过收集:这里抛出去会把下面的签到/打卡/捐助一起跳过
@@ -120,23 +123,42 @@ public class GreenFinance extends ModelTask {
             }
         } catch (Throwable th) {
             Log.err(TAG, "index err:", th);
+            Log.reportTask("绿色经营::首页查询", false);
         }
 
         signIn("PLAY102632271");
 //            signIn("PLAY102932217");
         signIn("PLAY102232206");
 
+        // 开关判断放在入口：以前三项无条件进配置项、开关在里面才看，
+        // 关着的也记开始/完成，然后必然未上报
+        boolean anyTick = greenFinanceLsxd.getValue() || greenFinanceLscg.getValue()
+                || greenFinanceLswl.getValue() || greenFinanceLsbg.getValue()
+                || greenFinanceWdxd.getValue();
         if(TimeUtil.isNowAfterOrCompareTimeStr("0836")) {
-            //执行打卡
-            Log.configItem("绿色打卡", "behaviorTick", this::behaviorTick);
-            //收好友金币
-            Log.configItem("收好友金币", "batchStealFriend", this::batchStealFriend);
+            if (anyTick) {
+                Log.configItem("绿色打卡", "behaviorTick", this::behaviorTick);
+            }
+            if (greenFinancePointFriend.getValue()) {
+                Log.configItem("收好友金币", "batchStealFriend", this::batchStealFriend);
+            }
+        } else {
+            if (anyTick) {
+                Log.configItemSkipped("绿色打卡", "behaviorTick", "还没到08:36，到点再打卡");
+            }
+            if (greenFinancePointFriend.getValue()) {
+                Log.configItemSkipped("收好友金币", "batchStealFriend", "还没到08:36，到点再巡查");
+            }
         }
         //捐助
-        Log.configItem("绿色捐助", "greenFinanceDonation", this::donation);
+        if (greenFinanceDonation.getValue()) {
+            Log.configItem("绿色捐助", "greenFinanceDonation", this::donation);
+        }
         //评级奖品（CP14664674 已结束，暂时注释）
-        //绿色经营
-        GreenFinanceRpcCall.doTask("AP13159535", TAG, "绿色经营📊");
+        // 推广任务没自己的开关、每轮都跑：给它单独一项归属，
+        // 不然计数直接落分组，汇总里看不出这段跑没跑（空列表/全已领完由 doTask 记跳过）
+        Log.configItem("绿色经营推广任务", "greenFinancePromoTask",
+                () -> GreenFinanceRpcCall.doTask("AP13159535", TAG, "绿色经营📊"));
         TimeUtil.sleep(500);
     }
 
@@ -153,11 +175,16 @@ public class GreenFinance extends ModelTask {
                 JSONObject collectResult = joSelfCollect.optJSONObject("result");
                 int totalCollectPoint = collectResult == null ? 0 : collectResult.optInt("totalCollectPoint", 0);
                 Log.other("绿色经营📊[收集]#获得" + totalCollectPoint);
+                // 一批叶子一个匿名任务；这段没自己的开关，计数直接落分组
+                Log.reportTask(null, totalCollectPoint > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
+                Log.addReward("绿色金币", totalCollectPoint);
             } else {
                 Log.i(TAG + ".batchSelfCollect", joSelfCollect.optString("resultDesc"));
+                Log.reportTask(null, false);
             }
         } catch (Throwable th) {
             Log.err(TAG, "batchSelfCollect err:", th);
+            Log.reportTask(null, false);
         }
     }
 
@@ -168,7 +195,9 @@ public class GreenFinance extends ModelTask {
      */
     private void signIn(final String sceneId) {
         String signFlag = "greenFinance::signIn::" + sceneId;
+        String key = "绿色签到::" + sceneId;
         if (Status.hasFlagToday(signFlag)) {
+            Log.reportTask(key, Log.Bucket.SKIPPED);
             return;
         }
         try {
@@ -176,12 +205,14 @@ public class GreenFinance extends ModelTask {
             JSONObject jo = new JSONObject(s);
             if (!jo.optBoolean("success")) {
                 Log.i(TAG + ".signIn.signInQuery", jo.optString("resultDesc"));
+                Log.reportTask(key, false);
                 return;
             }
             JSONObject result = jo.optJSONObject("result");
             if (result != null && result.optBoolean("isTodaySignin", false)) {
                 // 服务端回读确认今日已签：落当日标记，之后不再查询/提交
                 Status.flagToday(signFlag);
+                Log.reportTask(key, Log.Bucket.SKIPPED);
                 return;
             }
             s = GreenFinanceRpcCall.signInTrigger(sceneId);
@@ -195,12 +226,18 @@ public class GreenFinance extends ModelTask {
                 if (verify.optBoolean("success")
                         && verifyResult != null && verifyResult.optBoolean("isTodaySignin", false)) {
                     Status.flagToday(signFlag);
+                    Log.reportTask(key, true);
+                } else {
+                    // 发出去了但回读没确认：下轮还会再查，记待处理不记成功
+                    Log.reportTask(key, Log.Bucket.PENDING);
                 }
             } else {
                 Log.i(TAG + ".signIn.signInTrigger", jo.optString("resultDesc"));
+                Log.reportTask(key, false);
             }
         } catch (Throwable th) {
             Log.err(TAG, "signIn err:", th);
+            Log.reportTask(key, false);
         }
     }
 
@@ -208,36 +245,25 @@ public class GreenFinance extends ModelTask {
      * 打卡
      */
     private void behaviorTick() {
-        //绿色行动
-        if (greenFinanceLsxd.getValue() && !Status.hasFlagToday("greenFinance::tick::lsxd")) {
-            TimeUtil.sleep(1000);
-            doTick("lsxd");
-            TimeUtil.sleep(1500);
+        tickIfEnabled(greenFinanceLsxd.getValue(), "lsxd", "绿色行动");
+        tickIfEnabled(greenFinanceLscg.getValue(), "lscg", "绿色采购");
+        tickIfEnabled(greenFinanceLswl.getValue(), "lswl", "绿色物流");
+        tickIfEnabled(greenFinanceLsbg.getValue(), "lsbg", "绿色办公");
+        tickIfEnabled(greenFinanceWdxd.getValue(), "wdxd", "绿色销售");
+    }
+
+    private void tickIfEnabled(boolean enabled, String type, String name) {
+        if (!enabled) {
+            return;
         }
-        //绿色采购
-        if (greenFinanceLscg.getValue() && !Status.hasFlagToday("greenFinance::tick::lscg")) {
-            TimeUtil.sleep(1000);
-            doTick("lscg");
-            TimeUtil.sleep(1500);
+        if (Status.hasFlagToday("greenFinance::tick::" + type)) {
+            Log.record("绿色经营📊[" + name + "]今日已打卡");
+            Log.reportTask("绿色打卡::" + type, Log.Bucket.SKIPPED);
+            return;
         }
-        //绿色物流
-        if (greenFinanceLswl.getValue() && !Status.hasFlagToday("greenFinance::tick::lswl")) {
-            TimeUtil.sleep(1000);
-            doTick("lswl");
-            TimeUtil.sleep(1500);
-        }
-        //绿色办公
-        if (greenFinanceLsbg.getValue() && !Status.hasFlagToday("greenFinance::tick::lsbg")) {
-            TimeUtil.sleep(1000);
-            doTick("lsbg");
-            TimeUtil.sleep(1500);
-        }
-        //绿色销售
-        if (greenFinanceWdxd.getValue() && !Status.hasFlagToday("greenFinance::tick::wdxd")) {
-            TimeUtil.sleep(1000);
-            doTick("wdxd");
-            TimeUtil.sleep(1500);
-        }
+        TimeUtil.sleep(1000);
+        doTick(type);
+        TimeUtil.sleep(1500);
     }
 
     /**
@@ -255,12 +281,21 @@ public class GreenFinance extends ModelTask {
             JSONObject jsonObject = new JSONObject(str);
             if (!jsonObject.optBoolean("success")) {
                 Log.i(TAG + ".doTick.queryUserTickItem", jsonObject.optString("resultDesc"));
+                Log.reportTask("绿色打卡::" + type, false);
                 return;
             }
             JSONArray jsonArray = jsonObject.getJSONArray("result");
+            if (jsonArray.length() == 0) {
+                Log.record("绿色经营📊打卡[" + type + "]跳过：服务端没下发打卡项");
+                Log.reportTask("绿色打卡::" + type, Log.Bucket.SKIPPED);
+                return;
+            }
             for (int i = 0; i < jsonArray.length(); i++) {
                 jsonObject = jsonArray.getJSONObject(i);
+                String key = "绿色打卡::" + type + "/" + jsonObject.optString("behaviorCode", String.valueOf(i));
                 if ("Y".equals(jsonObject.getString("status"))) {
+                    // 服务端说这项今天已打：跳过，不冒充本轮成功
+                    Log.reportTask(key, Log.Bucket.SKIPPED);
                     continue;
                 }
                 str = GreenFinanceRpcCall.submitTick(type, jsonObject.getString("behaviorCode"));
@@ -269,9 +304,11 @@ public class GreenFinance extends ModelTask {
                 if (!object.optBoolean("success")
                         || !String.valueOf(true).equals(JsonUtil.getValueByPath(object, "result.result"))) {
                     Log.other("绿色经营📊[" + jsonObject.getString("title") + "]打卡失败");
+                    Log.reportTask(key, false);
                     break;
                 }
                 Log.other("绿色经营📊[" + jsonObject.getString("title") + "]打卡成功");
+                Log.reportTask(key, true);
             }
             // 回读确认：服务端返回的行为项全部为 Y（今日已打卡）才落当日标记
             JSONObject verified = new JSONObject(GreenFinanceRpcCall.queryUserTickItem(type));
@@ -294,6 +331,8 @@ public class GreenFinance extends ModelTask {
             }
         } catch (Throwable th) {
             Log.err(TAG, "doTick err:", th);
+            // 类别键和打卡项键分开，解析异常不覆盖已经打上的项
+            Log.reportTask("绿色打卡::" + type, false);
         }
     }
 
@@ -301,10 +340,9 @@ public class GreenFinance extends ModelTask {
      * 捐助
      */
     private void donation() {
-        if (!greenFinanceDonation.getValue()) {
-            return;
-        }
         if (Status.hasFlagToday("greenFinance::donation")) {
+            Log.record("绿色经营📊捐助跳过：今日已处理完快过期的金币");
+            Log.reportTask("绿色捐助", Log.Bucket.SKIPPED);
             return;
         }
         try {
@@ -313,16 +351,21 @@ public class GreenFinance extends ModelTask {
             JSONObject jsonObject = new JSONObject(str);
             if (!jsonObject.optBoolean("success")) {
                 Log.i(TAG + ".donation.queryExpireMcaPoint", jsonObject.optString("resultDesc"));
+                Log.reportTask("绿色捐助", false);
                 return;
             }
             String strAmount = JsonUtil.getValueByPath(jsonObject, "result.expirePoint.amount");
             if (strAmount.isEmpty() || !strAmount.matches("-?\\d+(\\.\\d+)?")) {
+                // 回包里读不出过期金额是结构对不上，不能当成没有快过期的金币
+                Log.reportTask("绿色捐助", false);
                 return;
             }
             double amount = Double.parseDouble(strAmount);
             if (amount <= 0) {
                 // 服务端回读：已无过期金币可捐 → 落当日标记，后续运行不再查询
                 Status.flagToday("greenFinance::donation");
+                Log.record("绿色经营📊捐助跳过：没有快过期的金币");
+                Log.reportTask("绿色捐助", Log.Bucket.SKIPPED);
                 return;
             }
             //不管是否可以捐小于非100的倍数了，，第一次捐200，最后按amount-200*n
@@ -332,6 +375,7 @@ public class GreenFinance extends ModelTask {
             jsonObject = new JSONObject(str);
             if (!jsonObject.optBoolean("success")) {
                 Log.i(TAG + ".donation.queryAllDonationProjectNew", jsonObject.optString("resultDesc"));
+                Log.reportTask("绿色捐助", false);
                 return;
             }
             JSONArray result = jsonObject.getJSONArray("result");
@@ -348,7 +392,17 @@ public class GreenFinance extends ModelTask {
                 }
                 dicId.put(pId, jsonObject.optString("projectName"));
             }
+            if (dicId.isEmpty()) {
+                // 有快过期的金币却没项目可捐；以前这里会直接下标越界
+                Log.record("绿色经营📊捐助失败：服务端没下发捐助项目");
+                Log.reportTask("绿色捐助", false);
+                return;
+            }
             int[] r = calculateDeductions((int) amount, dicId.size());
+            if (r[0] <= 0) {
+                Log.reportTask("绿色捐助", Log.Bucket.SKIPPED);
+                return;
+            }
             String am = "200";
             for (int i = 0; i < r[0]; i++) {
                 String id = new ArrayList<>(dicId.keySet()).get(i);
@@ -361,9 +415,12 @@ public class GreenFinance extends ModelTask {
                 jsonObject = new JSONObject(str);
                 if (!jsonObject.optBoolean("success")) {
                     Log.i(TAG + ".donation." + id, jsonObject.optString("resultDesc"));
+                    Log.reportTask("绿色捐助::" + id, false);
                     return;
                 }
                 Log.other("绿色经营📊成功捐助[" + name + "]" + am + "金币");
+                Log.reportTask("绿色捐助::" + id, true);
+                Log.addSpending("绿色金币", Long.parseLong(am));
             }
             // 回读确认：过期金币清零才认为「今日该捐的已捐完」
             JSONObject afterJo = new JSONObject(GreenFinanceRpcCall.queryExpireMcaPoint(1));
@@ -378,6 +435,7 @@ public class GreenFinance extends ModelTask {
             }
         } catch (Throwable th) {
             Log.err(TAG, "donation err:", th);
+            Log.reportTask("绿色捐助", false);
         }
     }
 
@@ -431,8 +489,11 @@ public class GreenFinance extends ModelTask {
      * 收好友金币
      */
     private void batchStealFriend() {
+        boolean reported = false;
         try {
-            if (!Status.canGreenFinancePointFriend() || !greenFinancePointFriend.getValue()) {
+            if (!Status.canGreenFinancePointFriend()) {
+                Log.record("绿色经营🙋金币巡查今日已跑完");
+                Log.reportTask("金币巡查", Log.Bucket.SKIPPED);
                 return;
             }
             int n = 0;
@@ -441,7 +502,9 @@ public class GreenFinance extends ModelTask {
                 // 服务端恒回 lastPage=false 且游标不前进时，这里会一直翻同一页
                 if (++page > MAX_STEAL_PAGES) {
                     Log.i(TAG, "金币巡查翻页超过上限，本轮停止");
-                    break;
+                    // 没巡完就停：已收到的照算，巡查本身记待处理
+                    Log.reportTask("金币巡查", Log.Bucket.PENDING);
+                    return;
                 }
                 try {
                     String str = GreenFinanceRpcCall.queryRankingList(n);
@@ -449,19 +512,25 @@ public class GreenFinance extends ModelTask {
                     JSONObject jsonObject = new JSONObject(str);
                     if (!jsonObject.optBoolean("success")) {
                         Log.other("绿色经营🙋[金币巡查]#失败");
-                        break;
+                        Log.reportTask("金币巡查", false);
+                        return;
                     }
                     JSONObject result = jsonObject.getJSONObject("result");
                     if (result.getBoolean("lastPage")) {
                         Log.other("绿色经营🙋[金币巡查]#完成");
                         Status.greenFinancePointFriend();
+                        if (!reported) {
+                            Log.record("绿色经营🙋金币巡查本轮没有可收的好友金币");
+                            Log.reportTask("金币巡查", Log.Bucket.SKIPPED);
+                        }
                         return;
                     }
                     // 游标不前进会永远翻同一页，这种情况直接结束本轮
                     int nextStartIndex = result.getInt("nextStartIndex");
                     if (nextStartIndex <= n) {
                         Log.i(TAG, "金币巡查翻页游标未前进(" + n + " -> " + nextStartIndex + ")，本轮停止");
-                        break;
+                        Log.reportTask("金币巡查", Log.Bucket.PENDING);
+                        return;
                     }
                     n = nextStartIndex;
                     JSONArray list = result.getJSONArray("rankingList");
@@ -479,6 +548,8 @@ public class GreenFinance extends ModelTask {
                         jsonObject = new JSONObject(str);
                         if (!jsonObject.optBoolean("success")) {
                             Log.i(TAG + ".batchStealFriend.queryGuestIndexPoints", jsonObject.optString("resultDesc"));
+                            reported = true;
+                            Log.reportTask("收金币::" + friendId, false);
                             continue;
                         }
                         JSONArray points = (JSONArray) JsonUtil.getValueByPathObject(jsonObject, "result.pointDetailList");
@@ -498,20 +569,30 @@ public class GreenFinance extends ModelTask {
                         str = GreenFinanceRpcCall.batchSteal(jsonArray, friendId);
                         TimeUtil.sleep(1000);
                         jsonObject = new JSONObject(str);
+                        reported = true;
                         if (!jsonObject.optBoolean("success")) {
                             Log.i(TAG + ".batchStealFriend.batchSteal", jsonObject.optString("resultDesc"));
+                            Log.reportTask("收金币::" + friendId, false);
                             continue;
                         }
-                        Log.other("绿色经营🤩收[" + object.optString("nickName") + "]" +
-                                JsonUtil.getValueByPath(jsonObject, "result.totalCollectPoint") + "金币");
+                        String collected = JsonUtil.getValueByPath(jsonObject, "result.totalCollectPoint");
+                        Log.other("绿色经营🤩收[" + object.optString("nickName") + "]" + collected + "金币");
+                        Log.reportTask("收金币::" + friendId, true);
+                        try {
+                            Log.addReward("绿色金币", Long.parseLong(collected.trim()));
+                        } catch (Throwable ignored) {
+                            // 回包没给可数的量，收益不猜
+                        }
                     }
                 } catch (Exception e) {
                     Log.printStackTrace(e);
-                    break;
+                    Log.reportTask("金币巡查", false);
+                    return;
                 }
             }
         } catch (Throwable th) {
             Log.err(TAG, "batchStealFriend err:", th);
+            Log.reportTask("金币巡查", false);
         }
     }
 

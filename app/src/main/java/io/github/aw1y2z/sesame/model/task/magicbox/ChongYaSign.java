@@ -71,6 +71,7 @@ public final class ChongYaSign {
         }
         catch (Throwable t) {
             Log.err(TAG, "checkAndSignIn err:", t);
+            MagicBox.reportCatch("冲鸭签到", t);
         }
     }
 

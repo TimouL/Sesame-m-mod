@@ -234,11 +234,22 @@ final class AntForestMall {
         }
     }
 
-    /** 兑换活力值商品：spuId/skuId/skuName/exchangedCount/price[amount] */
+    /**
+     * 一次兑换的定论，给计数用：{@code SKIPPED} 是预期业务（达上限、活力值/库存不足、
+     * 权益已下架），{@code FAILED} 才是清单没取到、服务端拒了或抛异常。旧的布尔把两者
+     * 混在一起，调用方没法分清「今天不用兑了」和「兑失败了」。
+     */
+    enum ExchangeOutcome { SUCCESS, SKIPPED, FAILED }
+
     static Boolean exchangeBenefit(String skuId) {
+        return exchangeBenefitOutcome(skuId) == ExchangeOutcome.SUCCESS;
+    }
+
+    /** 兑换活力值商品：spuId/skuId/skuName/exchangedCount/price[amount] */
+    static ExchangeOutcome exchangeBenefitOutcome(String skuId) {
         // 当日已判定「达上限 / 连续繁忙停兑」：直接跳过，否则每轮都会重新判定并重复打同一条日志
         if (Boolean.TRUE.equals(Status.hasFlagToday("forest::exchangeLimit::" + skuId))) {
-            return false;
+            return ExchangeOutcome.SKIPPED;
         }
         // 清单为空、或上次只拉到一部分，都要重拉：残缺清单会漏掉配置里的 skuId
         if (skuInfo.isEmpty() || !skuListComplete) {
@@ -250,14 +261,15 @@ final class AntForestMall {
             // 不能拉黑，否则配置里的每项都会被当天判死，整天只刷「找不到要兑换的权益」
             if (skuInfo.isEmpty() || !skuListComplete) {
                 warnSkuListUnavailableOnce();
-                return false;
+                // 清单查询失败是失败，不当跳过（不然整天都报跳过、看不出接口坏了）
+                return ExchangeOutcome.FAILED;
             }
             // 清单完整且不含该 skuId：失效 skuId（权益下架/换号/服务端改 ID），打当日标记当天不再重试
             if (!Status.hasFlagToday("forest::exchangeSkuMissing::" + skuId)) {
                 Log.record("活力兑换🎐找不到要兑换的权益！" + skuId + "#今日不再重试");
                 Status.flagToday("forest::exchangeSkuMissing::" + skuId);
             }
-            return false;
+            return ExchangeOutcome.SKIPPED;
         }
         try {
             String skuName = sku.getString("skuName");
@@ -269,18 +281,18 @@ final class AntForestMall {
                     if (AntForestV2.ItemStatus.REACH_LIMIT.name().equals(itemStatus)) {
                         Status.flagToday("forest::exchangeLimit::" + skuId);
                     }
-                    return false;
+                    return ExchangeOutcome.SKIPPED;
                 }
             }
             String spuId = sku.getString("spuId");
             if (exchangeBenefit(spuId, skuId, skuName)) {
-                return true;
+                return ExchangeOutcome.SUCCESS;
             }
             getSkuInfoBySpuId(spuId);
         } catch (Throwable th) {
             Log.err(TAG, "exchangeBenefit err:", th);
         }
-        return false;
+        return ExchangeOutcome.FAILED;
     }
 
     static Boolean exchangeBenefit(String spuId, String skuId, String skuName) {

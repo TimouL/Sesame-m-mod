@@ -37,17 +37,20 @@ final class AntForestGreenLife {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.checkUserSecondSceneChance());
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                Log.reportTask("绿色租赁", false);
                 return;
             }
             // 本轮不发能量时再请求生成会被服务端拒：先看机会字段，直接跳过
             JSONObject chance = jo.optJSONObject("resultObject");
             if (chance != null && !chance.optBoolean("canSendEnergy", true)) {
                 Log.i(TAG, "绿色租赁⏭️本轮无可发能量，跳过");
+                Log.reportTask("绿色租赁", Log.Bucket.SKIPPED);
                 return;
             }
             TimeUtil.sleep(200);
             jo = new JSONObject(AntForestRpcCall.generateEnergy());
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                Log.reportTask("绿色租赁", false);
                 return;
             }
 
@@ -60,8 +63,12 @@ final class AntForestGreenLife {
                 AntForestV2.addTotalCollected(zulinshangpinliulan);
                 Statistics.addData(Statistics.DataType.COLLECTED, zulinshangpinliulan);
             }
+            // 生成接口已确认成功；克数是回包给的，0 克也算做完了、只是没收益
+            Log.reportTask("绿色租赁", true);
+            Log.addReward("能量g", zulinshangpinliulan);
         } catch (Throwable t) {
             Log.err(TAG, "greenRent err:", t);
+            Log.reportTask("绿色租赁", false);
         }
     }
 
@@ -69,17 +76,20 @@ final class AntForestGreenLife {
         try {
             JSONObject jo = new JSONObject(GreenLifeRpcCall.retrieveCurrentActivity());
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                Log.reportTask("森林集市打卡::活动查询", false);
                 return;
             }
             jo = jo.getJSONObject("data");
             if (!jo.has("currentActivity")) {
                 Log.i(TAG, "森林集市⏭️当前无集市活动");
+                Log.reportTask("森林集市打卡", Log.Bucket.SKIPPED);
                 return;
             }
             JSONObject currentActivity = jo.getJSONObject("currentActivity");
             int numberOfDaysCompleted = currentActivity.getInt("numberOfDaysCompleted") + 1;
             JSONObject currentTask = jo.getJSONObject("currentTask");
             if (currentTask.getBoolean("checkInCompleted")) {
+                Log.reportTask("森林集市打卡", Log.Bucket.SKIPPED);
                 return;
             }
             String taskTemplateId = currentTask.getString("taskTemplateId");
@@ -91,6 +101,7 @@ final class AntForestGreenLife {
                             .withScene("ANTFOREST"));
         } catch (Throwable t) {
             Log.err(TAG, "retrieveCurrentActivity err:", t);
+            Log.reportTask("森林集市打卡::异常", false);
         }
     }
 
@@ -114,6 +125,7 @@ final class AntForestGreenLife {
                 }
                 Log.forest("森林集市🛍️打卡[坚持" + numberOfDaysCompleted + "天]"
                         + (award.length() > 0 ? "#获得[" + award + "]" : ""));
+                // prizes 只有名字、没有数量和单位，收益不编，成败由 TaskAttemptPolicy 报
                 return Outcome.DONE;
             }
             if (MessageUtil.isRetryable(jo) || MessageUtil.isServerBusy(jo)) {
@@ -156,26 +168,31 @@ final class AntForestGreenLife {
         try {
             // 线上逛街每天仅可完成一次：当天已发出或额度用尽后不再问询
             if (Status.hasFlagToday("forest::greenLifeSendEnergy::" + sourceType)) {
+                Log.reportTask("森林集市线上逛街", Log.Bucket.SKIPPED);
                 return;
             }
             // 先问询再发送：服务端不允许时（如当日额度用尽）不发请求
             JSONObject jo = new JSONObject(GreenLifeRpcCall.consultForSendEnergyByAction(sourceType));
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                Log.reportTask("森林集市线上逛街", false);
                 return;
             }
             JSONObject data = jo.getJSONObject("data");
             if (!data.optBoolean("canSendEnergy", false)) {
                 Status.flagToday("forest::greenLifeSendEnergy::" + sourceType);
+                Log.reportTask("森林集市线上逛街", Log.Bucket.SKIPPED);
                 return;
             }
             jo = new JSONObject(GreenLifeRpcCall.sendEnergyByAction(sourceType));
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                Log.reportTask("森林集市线上逛街", false);
                 return;
             }
             data = jo.getJSONObject("data");
             if (!data.optBoolean("canSendEnergy", false)) {
                 // 受理但未发能量：记一行响应原文，供定位（额度正常时不会走到）
                 Log.i(TAG, "森林集市⏭️[" + sourceType + "]未发能量#" + data);
+                Log.reportTask("森林集市线上逛街", Log.Bucket.PENDING);
                 return;
             }
             int receivedEnergyAmount = data.getInt("receivedEnergyAmount");
@@ -187,8 +204,12 @@ final class AntForestGreenLife {
                 // 确认到账后才算当天已完成（线上逛街每天仅可完成一次）
                 Status.flagToday("forest::greenLifeSendEnergy::" + sourceType);
             }
+            Log.reportTask("森林集市线上逛街", receivedEnergyAmount > 0
+                    ? Log.Bucket.SUCCESS : Log.Bucket.PENDING);
+            Log.addReward("能量g", receivedEnergyAmount);
         } catch (Throwable t) {
             Log.err(TAG, "sendEnergyByAction err:", t);
+            Log.reportTask("森林集市线上逛街", false);
         }
     }
 }

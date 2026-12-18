@@ -142,7 +142,51 @@ public final class AntForestGame {
         }
     }
 
+    /**
+     * 本轮拼手速记过没有。它有三处触发（强制弹窗、主页状态、轮末兜底），
+     * 不去重的话一轮会出三项，异步打完之后那次还会把成功说成「今日已完成」的跳过。
+     */
+    private static volatile boolean whackReportedThisRound;
+    /** 「还没到时间」本轮记过没有：轮次跨过最早时间时后面的触发还得能真打，不能一并挡掉 */
+    private static volatile boolean whackTimeSkipReportedThisRound;
+
+    /** 森林每轮开始时调：清掉拼手速的本轮标记 */
+    public static void beginForestRound() {
+        whackReportedThisRound = false;
+        whackTimeSkipReportedThisRound = false;
+    }
+
     public static void checkAndHandleWhackMole() {
+        if (whackReportedThisRound || whackModeName == null || whackModeName.getValue() == 0) {
+            return;
+        }
+        try {
+            int hour = Integer.parseInt(Log.getFormatTime().split(":")[0]);
+            if (hour < earliestwhackMoleTime.getValue()) {
+                if (!whackTimeSkipReportedThisRound) {
+                    whackTimeSkipReportedThisRound = true;
+                    Log.configItemSkipped("6秒拼手速", "whackModeName",
+                            "还没到最早执行时间" + earliestwhackMoleTime.getValue() + "点");
+                }
+                return;
+            }
+            whackReportedThisRound = true;
+            if (Status.hasFlagToday("forest::whackMole::executed")) {
+                Log.configItemSkipped("6秒拼手速", "whackModeName", "今天已经打过了");
+                return;
+            }
+            // 异步不 join：先报待处理，WhackMole 用同一个键换成定论，克数也由它在结算确认后记。
+            // 配置项的完成行因此多半还是待处理，分组汇总里才是真数。
+            Log.configItem("6秒拼手速", "whackModeName", () -> {
+                Log.reportTask("拼手速", Log.Bucket.PENDING);
+                dispatchWhackMole();
+            });
+        } catch (Throwable t) {
+            Log.printStackTrace(TAG, t);
+        }
+    }
+
+    private static void dispatchWhackMole() {
         try {
             // 获取当前选择的索引 (0, 1, 或 2)
             int modeIndex = (whackModeName != null) ? whackModeName.getValue() : 0;
@@ -213,6 +257,8 @@ public final class AntForestGame {
             Log.forest("收能量雨🌧️" + energyRainLabel(sum) + "[" + sum + "g]");
             AntForestV2.addTotalCollected(sum);
             Statistics.addData(Statistics.DataType.COLLECTED, sum);
+            // 结算接口已确认，克数是开局下发的泡泡之和
+            Log.addReward("能量g", sum);
             TimeUtil.sleep(500);
             // 游戏局即救援队已换到额度，此标记只能由此处置位
             if (sum == ENERGY_RAIN_BY_GAME) {
@@ -245,22 +291,32 @@ public final class AntForestGame {
      * <p>兑换动作由主类注入——它依赖商品清单缓存与拉黑逻辑，属于主类的兑换能力；
      * 兑换哪个 SKU、换到卡后怎么用，才是能量雨自己的事。
      *
-     * @param exchangeCard 按 skuId 兑换，返回是否成功；主类传 {@code this::exchangeBenefit}
+     * @param exchangeCard 按 skuId 兑换，返回成功/预期跳过/失败；主类传商城的兑换方法
      */
-    public static void useEnergyRainCard(Function<String, Boolean> exchangeCard) {
+    public static void useEnergyRainCard(Function<String, AntForestMall.ExchangeOutcome> exchangeCard) {
         if (useEnergyRainLimit == null || !Boolean.TRUE.equals(useEnergyRainLimit.getValue())) {
             return;
         }
         // 今日兑换已达上限/停兑：不再空转兑换与背包轮询
         if (Boolean.TRUE.equals(Status.hasFlagToday("forest::exchangeLimit::" + ENERGY_RAIN_CARD_SKU))) {
+            Log.configItemSkipped("限时能量雨卡", "useEnergyRainLimit", "今天兑换已达上限或已停兑");
             return;
         }
-        if (exchangeCard == null) {
-            return;
-        }
+        Log.configItem("限时能量雨卡", "useEnergyRainLimit", () -> {
+            if (exchangeCard == null) {
+                Log.reportTask("能量雨卡::兑换能力", false);
+                return;
+            }
+            exchangeAndUseEnergyRainCard(exchangeCard);
+        });
+    }
+
+    private static void exchangeAndUseEnergyRainCard(Function<String, AntForestMall.ExchangeOutcome> exchangeCard) {
+        int used = 0;
         try {
-            // 商店兑换 限时能量雨卡
-            exchangeCard.apply(ENERGY_RAIN_CARD_SKU);
+            // 商店兑换 限时能量雨卡。兑换本身不单独算一项：最后用没用上卡才是定论，
+            // 但兑换被拒要留着定性，不能因为背包里没卡就说成跳过。
+            AntForestMall.ExchangeOutcome exchangeOutcome = exchangeCard.apply(ENERGY_RAIN_CARD_SKU);
             TimeUtil.sleep(2000);
             JSONObject jo;
             do {
@@ -274,12 +330,30 @@ public final class AntForestGame {
                 if (jo == null) {
                     break;
                 }
-                // 使用能量雨卡
-            } while (AntForestProp.consumeProp(jo));
+                // 使用能量雨卡（循环条件里消耗，成功了下一圈再查背包）
+                if (!AntForestProp.consumeProp(jo)) {
+                    Log.reportTask("能量雨卡::使用", used > 0 ? Log.Bucket.SUCCESS : Log.Bucket.FAILED);
+                    if (used > 0) {
+                        Log.reportTask("能量雨卡::后续卡片", false);
+                    }
+                    return;
+                }
+                used++;
+                Log.addSpending("能量雨卡张", 1);
+            } while (true);
+            Log.reportTask("能量雨卡::使用", used > 0 ? Log.Bucket.SUCCESS
+                    : AntForestProp.lastPropListQueryFailed
+                    || exchangeOutcome == AntForestMall.ExchangeOutcome.FAILED ? Log.Bucket.FAILED
+                    : exchangeOutcome == AntForestMall.ExchangeOutcome.SUCCESS
+                    ? Log.Bucket.PENDING : Log.Bucket.SKIPPED);
         } catch (Throwable th) {
             Log.err(TAG, "useEnergyRainCard err:", th);
+            Log.reportTask("能量雨卡::异常", false);
         }
     }
+
+    /** 本轮能量雨开到第几局：每局一个内部任务，键不能重（重了后一局会覆盖前一局） */
+    private static int rainGameSeq;
 
     /**
      * 收集能量雨：先开尽当前额度，再送好友，最后上报救援队等游戏局额度。
@@ -290,6 +364,11 @@ public final class AntForestGame {
         if (!isEnergyRainEnabled()) {
             return;
         }
+        rainGameSeq = 0;
+        Log.configItem("收集能量雨", "energyRain", AntForestGame::energyRainRound);
+    }
+
+    private static void energyRainRound() {
         try {
             // 1. 开掉当前额度（含受赠局、跨轮才生效的送出局）
             drainEnergyRainQuota();
@@ -297,8 +376,11 @@ public final class AntForestGame {
             // 2. 赠送：送出后自己会得一次，额度同样走 canPlayToday
             JSONObject joEnergyRainHome = new JSONObject(AntForestRpcCall.queryEnergyRainHome());
             TimeUtil.sleep(500);
-            if (MessageUtil.checkResultCode(TAG, joEnergyRainHome)
-                    && joEnergyRainHome.getBoolean("canGrantStatus")) {
+            boolean homeOk = MessageUtil.checkResultCode(TAG, joEnergyRainHome);
+            if (!homeOk) {
+                Log.reportTask("能量雨::主页查询", false);
+            }
+            if (homeOk && joEnergyRainHome.getBoolean("canGrantStatus")) {
                 Log.record("有送能量雨的机会");
                 JSONObject joGrantList = new JSONObject(AntForestRpcCall.queryEnergyRainCanGrantList());
                 TimeUtil.sleep(500);
@@ -320,18 +402,25 @@ public final class AntForestGame {
                     // 列表里没有可赠送的好友时不赠送
                     if (MessageUtil.checkResultCode(TAG, joChance)) {
                         Log.forest("送能量雨🌧️[" + UserIdMap.getMaskName(userId) + "]");
+                        Log.reportTask("能量雨::赠送好友", true);
                         // 送出换来的额度可能延迟生效，能开就开
                         drainEnergyRainQuota();
+                    } else {
+                        Log.reportTask("能量雨::赠送好友", false);
                     }
                     break;
                 }
                 if (!granted) {
                     Log.record("没有可以送的用户");
+                    Log.reportTask("能量雨::赠送好友", Log.Bucket.SKIPPED);
                 }
             }
 
             // 3. 游戏局：今天已换到过就收工
             if (Status.hasFlagToday("EnergyRain::PlayGame")) {
+                if (Log.currentScopeEmpty()) {
+                    Log.reportTask("能量雨::本轮额度", Log.Bucket.SKIPPED);
+                }
                 return;
             }
             // SLJYD_FLAG 只挡重复上报，不挡「把已下发的额度开掉」
@@ -349,8 +438,10 @@ public final class AntForestGame {
                 TimeUtil.sleep(ENERGY_RAIN_GRANT_INTERVAL_MS);
             }
             Log.record("能量雨🌧️游戏局额度未下发#下次运行重试");
+            Log.reportTask("能量雨::游戏局额度", Log.Bucket.PENDING);
         } catch (Throwable th) {
             Log.err(TAG, "energyRain err:", th);
+            Log.reportTask("能量雨::异常", false);
         }
     }
 
@@ -359,18 +450,27 @@ public final class AntForestGame {
         try {
             for (int round = 0; round < ENERGY_RAIN_MAX_ROUNDS_PER_RUN; round++) {
                 JSONObject jo = new JSONObject(AntForestRpcCall.queryEnergyRainHome());
-                if (!MessageUtil.checkResultCode(TAG, jo) || !jo.getBoolean("canPlayToday")) {
+                if (!MessageUtil.checkResultCode(TAG, jo)) {
+                    // 主页没查到是失败，不能和「没额度了」混成跳过
+                    Log.reportTask("能量雨::主页查询", false);
                     return;
                 }
+                if (!jo.getBoolean("canPlayToday")) {
+                    return;
+                }
+                String gameKey = "能量雨::第" + (++rainGameSeq) + "局";
                 if (startEnergyRain() < 0) {
                     // 开局/结算失败：额度没消耗掉，再问也是同样结果，直接交给下一轮
+                    Log.reportTask(gameKey, false);
                     return;
                 }
+                Log.reportTask(gameKey, true);
                 // 局间留随机间隔，否则连续开局是明显的机器节奏
                 TimeUtil.sleep(1000L + (long) (Math.random() * 4000L));
             }
         } catch (Throwable th) {
             Log.err(TAG, "drainEnergyRainQuota err:", th);
+            Log.reportTask("能量雨::开局异常", false);
         }
     }
 
@@ -429,6 +529,7 @@ public final class AntForestGame {
             String response = AntForestRpcCall.queryEnergyRainEndGameList();
             JSONObject jo = new JSONObject(response);
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("能量雨::救援队", false);
                 return;
             }
             boolean needInit = jo.optBoolean("needInitTask", false);
@@ -436,6 +537,7 @@ public final class AntForestGame {
                 // 无任务组且未要求接入 = 已做完或今天没下发，置位以免每轮重复查
                 Status.flagToday(SLJYD_FLAG);
                 Log.record("森林救援队🐱无未完结任务组#今日跳过");
+                Log.reportTask("能量雨::救援队", Log.Bucket.SKIPPED);
                 return;
             }
 
@@ -445,6 +547,7 @@ public final class AntForestGame {
                 String initResStr = AntForestRpcCall.initTask("GAME_DONE_SLJYD");
                 JSONObject initRes = new JSONObject(initResStr);
                 if (!MessageUtil.checkResultCode(TAG, initRes)) {
+                    Log.reportTask("能量雨::救援队", false);
                     return;
                 }
             }
@@ -455,6 +558,7 @@ public final class AntForestGame {
             if (!needInit && SLJYD_MISSING.equals(sljydStatus)) {
                 Status.flagToday(SLJYD_FLAG);
                 Log.record("森林救援队🐱已完结#任务项已从列表移除");
+                Log.reportTask("能量雨::救援队", Log.Bucket.SKIPPED);
                 return;
             }
 
@@ -474,12 +578,14 @@ public final class AntForestGame {
                 if (successes <= 0) {
                     // 一次都没发出去，不打标记，下一轮可再试
                     Log.record("森林救援队🐱上报失败#下次运行重试");
+                    Log.reportTask("能量雨::救援队", false);
                     return;
                 }
                 // 上报发出即置位：状态推进是异步的，没确认也不能每轮重发外网请求
                 Status.flagToday(SLJYD_FLAG);
                 if (isSljydDone(after[0])) {
                     Log.record("森林救援队🐱已完成[" + successes + "次上报](状态:" + after[0] + ")");
+                    Log.reportTask("能量雨::救援队", true);
                 } else {
                     // 未推进时继续轮询几轮作旁证，不额外发请求
                     for (int round = 0; round < SLJYD_PROBE_ROUNDS; round++) {
@@ -490,6 +596,9 @@ public final class AntForestGame {
                         }
                     }
                     Log.i(TAG, "森林救援队🐱上报已发出[" + successes + "次]，状态暂未推进(" + after[0] + ")");
+                    // 上报发出去了、服务端还没推进状态：待处理，不冒充完成
+                    Log.reportTask("能量雨::救援队", isSljydDone(after[0])
+                            ? Log.Bucket.SUCCESS : Log.Bucket.PENDING);
                 }
                 return;
             }
@@ -499,12 +608,15 @@ public final class AntForestGame {
                     Status.flagToday(SLJYD_NO_STATUS_FLAG);
                     Log.record("森林救援队🐱未取到任务状态#下次运行重试");
                 }
+                Log.reportTask("能量雨::救援队", false);
                 return;
             }
             Log.record("森林救援队🐱无需上报(状态:" + sljydStatus + ")，今日跳过");
             Status.flagToday(SLJYD_FLAG);
+            Log.reportTask("能量雨::救援队", Log.Bucket.SKIPPED);
         } catch (Throwable th) {
             Log.printStackTrace("执行能量雨后续任务出错:", th);
+            Log.reportTask("能量雨::救援队::异常", false);
         }
     }
 
@@ -517,8 +629,12 @@ public final class AntForestGame {
         if (drawGameCenterAward == null || !Boolean.TRUE.equals(drawGameCenterAward.getValue())) {
             return;
         }
-        doforestgame();
-        queryOptionalPlay(blackList);
+        // 宝箱和乐园限定任务共用这一个开关，归同一项；限定任务的成败本来就由
+        // TaskAttemptPolicy 按任务键报，只是以前没归属、直接落分组
+        Log.configItem("绿洲乐园", "drawGameCenterAward", () -> {
+            doforestgame();
+            queryOptionalPlay(blackList);
+        });
     }
 
     public static void doforestgame() {
@@ -529,10 +645,14 @@ public final class AntForestGame {
             // 验证请求是否成功
             if (!MessageUtil.checkResultCode(TAG, jo)) {
                 Log.error("queryGameList 失败: " + jo.optString("desc"));
+                Log.reportTask("绿洲乐园::宝箱", false);
                 return;
             }
 
             JSONObject drawRights = jo.optJSONObject("gameCenterDrawRights");
+            if (drawRights == null) {
+                Log.reportTask("绿洲乐园::宝箱", false);
+            }
             if (drawRights != null) {
                 int perTime = drawRights.optInt("quotaPerTime", 100);
 
@@ -546,6 +666,7 @@ public final class AntForestGame {
                     Log.record("森林乐园正在一次性开启 " + canUseCount + " 个宝箱...");
                     JSONObject drawJo = new JSONObject(AntForestRpcCall.drawGameCenterAward(canUseCount));
                     if (!MessageUtil.checkResultCode(drawJo)) {
+                        Log.reportTask("绿洲乐园::宝箱", false);
                         return;
                     }
                     JSONArray awardList = drawJo.optJSONArray("gameCenterDrawAwardList");
@@ -563,6 +684,10 @@ public final class AntForestGame {
                                 totalEnergy += count;
                             } else {
                                 otherAwards.add(name + "x" + count);
+                                // 道具类按名字分币种，不和能量混加
+                                if (!name.isEmpty()) {
+                                    Log.addReward(name, count);
+                                }
                             }
                         }
                     }
@@ -580,15 +705,21 @@ public final class AntForestGame {
                     }
                     Log.forest(logMsg.toString());
                     Toast.show(logMsg.toString());
-
+                    Log.reportTask("绿洲乐园::宝箱", true);
+                    Log.addReward("能量g", totalEnergy);
+                } else {
+                    Log.reportTask("绿洲乐园::宝箱", Log.Bucket.SKIPPED);
                 }
 
                 // 2. 判断是否需要刷任务
                 int remainToTask = limitCount - usedCount;
                 if (remainToTask > 0) {
+                    // report 是异步线程、没有回执，刷没刷成要下一轮看宝箱额度；报待处理不冒充完成
                     GameTask.Forest_slxcc.report("森林", remainToTask);
+                    Log.reportTask("绿洲乐园::刷游戏次数", Log.Bucket.PENDING);
                 } else {
                     Log.record("今日森林乐园游戏任务已满额");
+                    Log.reportTask("绿洲乐园::刷游戏次数", Log.Bucket.SKIPPED);
                 }
             }
 
@@ -596,6 +727,7 @@ public final class AntForestGame {
             throw e;
         } catch (Throwable t) {
             Log.printStackTrace("doforestgame 流程异常", t);
+            Log.reportTask("绿洲乐园::宝箱::异常", false);
         }
     }
 
@@ -606,6 +738,9 @@ public final class AntForestGame {
             // 每个任务的每个阶段（taskType#rightsTimes）本轮最多动作一次：同一阶段重复动作会白跑，
             // 但阶段推进（领取后 rightsTimes 递增）要允许再做，故去重键带序号。
             Set<String> attempted = new HashSet<>();
+            // 本轮已经领到奖的任务键：重拉列表时它多半还在 FINISHED、只是当日标记挡着，
+            // 不能再报一次跳过把成功覆盖掉
+            Set<String> claimedThisRun = new HashSet<>();
             int round = 0;
             // 首轮按实际任务阶段数算定上限（见 optionalPlayRoundLimit），之后不再变
             int roundLimit = 0;
@@ -613,21 +748,27 @@ public final class AntForestGame {
                 JSONObject jo = new JSONObject(AntForestRpcCall.queryOptionalPlay());
                 if (!MessageUtil.checkSuccess(TAG, jo)) {
                     Log.forest("森林乐园⚠️任务列表拉取失败[" + TaskAlternative.describe(jo) + "]");
+                    Log.reportTask("绿洲乐园::限定任务列表", false);
                     return;
                 }
                 if (!jo.has("taskTriggerPlayInfo")) {
                     Log.forest("森林乐园⚠️任务列表缺少任务信息");
+                    Log.reportTask("绿洲乐园::限定任务列表", false);
                     return;
                 }
                 JSONObject taskTriggerPlayInfo = jo.optJSONObject("taskTriggerPlayInfo");
                 if (taskTriggerPlayInfo == null || !taskTriggerPlayInfo.has("taskList")) {
                     Log.forest("森林乐园⚠️任务列表缺少任务明细");
+                    Log.reportTask("绿洲乐园::限定任务列表", false);
                     return;
                 }
                 JSONArray taskList = taskTriggerPlayInfo.getJSONArray("taskList");
                 // 账号当前没有乐园限定任务，直接收工
                 if (taskList.length() == 0) {
                     Log.forest("森林乐园🎈当前无限定任务");
+                    if (round <= 1) {
+                        Log.reportTask("绿洲乐园::限定任务", Log.Bucket.SKIPPED);
+                    }
                     return;
                 }
                 if (roundLimit == 0) {
@@ -665,9 +806,16 @@ public final class AntForestGame {
                     // 把同一笔能量反复记账。故按"任务+阶段"打当日标记，一天只领一次。
                     String awardKey = "forest::optionalplay::award::" + sceneCode + "/" + taskType
                             + "#" + rightsTimes;
+                    // 计数键和下面 TaskAttemptPolicy 的 policyKey 同一个：本轮做完、
+                    // 下一遍复核领奖还是一个任务（多阶段时 rightsTimes 推进了会换键，见报告）
+                    String reportKey = "forest::optionalplay::" + sceneCode + "/" + taskType
+                            + (rightsTimesLimit > 1 ? "#" + rightsTimes : "");
 
                     // 黑名单任务跳过
                     if (blackList != null && blackList.contains(title)) {
+                        if (!claimedThisRun.contains(reportKey)) {
+                            Log.reportTask(reportKey, Log.Bucket.SKIPPED);
+                        }
                         continue;
                     }
                     // 底线：交易/支付/充值类一律不申报、一次即永久拉黑，绝不伪造。
@@ -681,6 +829,7 @@ public final class AntForestGame {
                                     "森林乐园限定任务", AntForestV2.blackTaskKey(title));
                             Log.forest("森林乐园⏭️交易/履约类[" + title + "]#不申报，已永久拉黑");
                         }
+                        Log.reportTask(reportKey, Log.Bucket.SKIPPED);
                         continue;
                     }
 
@@ -701,10 +850,19 @@ public final class AntForestGame {
                                 if ("能量".equals(awardType) || "ENERGY".equals(awardType)) {
                                     Log.forest("森林乐园🎖️领取[" + title + "]奖励[" + incAwardCount + "g能量]");
                                     Statistics.addData(Statistics.DataType.COLLECTED, incAwardCount);
+                                    Log.addReward("能量g", incAwardCount);
                                 } else {
                                     Log.forest("森林乐园🎖️领取[" + title + "]奖励[" + awardType + "*" + incAwardCount + "]");
+                                    Log.addReward(awardType, incAwardCount);
                                 }
+                                claimedThisRun.add(reportKey);
+                                Log.reportTask(reportKey, true);
+                            } else {
+                                Log.reportTask(reportKey, false);
                             }
+                        } else if (!claimedThisRun.contains(reportKey)) {
+                            // 已领满，或这一阶段今天已经领过了
+                            Log.reportTask(reportKey, Log.Bucket.SKIPPED);
                         }
                         continue;
                     }
@@ -718,8 +876,7 @@ public final class AntForestGame {
                                 ? title + "(" + (rightsTimes + 1) + "/" + rightsTimesLimit + ")" : title;
                         // key 必须带轮次：多次任务每推进一档都是**新的**尝试，不带轮次会让第一档打上的
                         // 当日标记把后续档位全挡下、任务停在第一档。单次任务保持原 key，语义不变。
-                        String policyKey = "forest::optionalplay::" + sceneCode + "/" + taskType
-                                + (rightsTimesLimit > 1 ? "#" + rightsTimes : "");
+                        String policyKey = reportKey;
                         // 走统一策略：400000040 时由 TaskAttemptPolicy 代为 doFarmTask 伪申报，
                         // 开箱类任务的尝试动作 = 真去开箱（申报完成对它是无效动作）；
                         // 其余任务仍走 finishTask 上报
@@ -728,6 +885,7 @@ public final class AntForestGame {
                             // 开箱类任务（如"开10个乐园宝箱"）的完成条件是服务端累计开箱计数，由 doforestgame()
                             // 统一开箱（本方法之前已跑、用尽当天额度）；这里若再开必然读到 0 箱子、每轮重拉都刷
                             // "暂无可开宝箱"。未达满额时直接交给次日累计与上方 Finished 分支领奖即可。
+                            Log.reportTask(reportKey, Log.Bucket.PENDING);
                             continue;
                         }
                         Outcome outcome = TaskAttemptPolicy.handle(
@@ -744,6 +902,9 @@ public final class AntForestGame {
                                 || outcome == Outcome.AWARDED) {
                             progressed = true;
                         }
+                    } else if (!claimedThisRun.contains(reportKey)) {
+                        // 已领到（RECEIVED）或次数已满：这一阶段没活了
+                        Log.reportTask(reportKey, Log.Bucket.SKIPPED);
                     }
                 }
 
@@ -756,6 +917,7 @@ public final class AntForestGame {
             }
         } catch (Throwable th) {
             Log.err(TAG, "queryOptionalPlay err:", th);
+            Log.reportTask("绿洲乐园::限定任务::异常", false);
         }
     }
 

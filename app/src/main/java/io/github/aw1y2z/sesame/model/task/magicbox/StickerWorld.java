@@ -453,7 +453,12 @@ String[] my = monthYear();
 JSONObject jo = parse(requestString(
 "alipay.memberasset.sticker.queryStickerCanReceive",
 "\"month\": \"" + my[0] + "\",\"year\": \"" + my[1] + "\""));
-JSONArray pages = jo == null? new JSONArray(): arr(jo, "canReceivePageList");
+if (jo == null) {
+Log.reportTask("领贴纸查询", false);
+return;
+}
+int reported = 0;
+JSONArray pages = arr(jo, "canReceivePageList");
 for (JSONObject page: toList(pages)) {
 List<String> ids = new ArrayList<>();
 List<String> cfgIds = new ArrayList<>();
@@ -470,6 +475,7 @@ cfgIds.add(cfgId);
 if (ids.isEmpty()) {
 continue;
 }
+reported += ids.size();
 JSONObject result = parse(requestString(
 "alipay.memberasset.sticker.receiveSticker",
 "\"month\": \"" + page.optString("month", "")
@@ -486,6 +492,9 @@ for (String id: ids) {
 Log.reportTask("领贴纸::" + id, false);
 }
 }
+}
+if (reported == 0) {
+Log.reportTask("领贴纸（没有可领的）", Log.Bucket.SKIPPED);
 }
 }
 
@@ -554,12 +563,18 @@ JSONObject jo = parse(requestString(
 "alipay.memberasset.sticker.queryHomePage",
 monthYearBody + ",\"scene\": \"billIncomingExpenditurePage\""));
 JSONObject common = jo == null? null: jo.optJSONObject("commonStickerRes");
-JSONArray details = common == null? new JSONArray(): arr(common, "stickerDetailList");
+if (common == null) {
+Log.reportTask("贴纸升级查询", false);
+return;
+}
+int reported = 0;
+JSONArray details = arr(common, "stickerDetailList");
 for (JSONObject sticker: toList(details)) {
 JSONObject upgradable = sticker.optJSONObject("upgradableLevel");
 if (upgradable == null) {
 continue;
 }
+reported++;
 JSONObject current = sticker.optJSONObject("currentLevel");
 JSONObject result = parse(requestString(
 "alipay.memberasset.sticker.upgradeSticker",
@@ -576,6 +591,9 @@ Log.reportTask("升级::" + sticker.optString("stickerConfigId", ""), true);
 } else {
 Log.reportTask("升级::" + sticker.optString("stickerConfigId", ""), false);
 }
+}
+if (reported == 0) {
+Log.reportTask("贴纸升级（没有可升级的）", Log.Bucket.SKIPPED);
 }
 }
 
@@ -603,21 +621,25 @@ try {
 receiveStickers();
 } catch (Throwable t) {
 Log.err("StickerWorld", "receiveStickers err:", t);
+MagicBox.reportCatch("领贴纸", t);
 }
 try {
 blockWorld();
 } catch (Throwable t) {
 Log.err("StickerWorld", "blockWorld err:", t);
+MagicBox.reportCatch("积木合成", t);
 }
 try {
 upgradeStickers();
 } catch (Throwable t) {
 Log.err("StickerWorld", "upgradeStickers err:", t);
+MagicBox.reportCatch("贴纸升级", t);
 }
 try {
 collectDailyCoin();
 } catch (Throwable t) {
 Log.err("StickerWorld", "collectDailyCoin err:", t);
+MagicBox.reportCatch("每日产币", t);
 }
 }
 }

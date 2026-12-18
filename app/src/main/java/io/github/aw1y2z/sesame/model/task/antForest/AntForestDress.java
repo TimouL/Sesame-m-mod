@@ -65,7 +65,15 @@ public final class AntForestDress {
     public static void run() {
         String detail = dressDetailList.getValue();
         if (detail.isEmpty()) {
-            setDressDetail(getDressDetail().toString());
+            JSONObject current = getDressDetail();
+            if (current.length() == 0) {
+                // 主页没查到、或当前确实没装扮，接口分不出来；不保存空信息是原行为之外的事，
+                // 这里只报失败让它看得见，保存动作照旧
+                Log.reportTask("装扮::保存当前装扮", false);
+            } else {
+                Log.reportTask("装扮::保存当前装扮", true);
+            }
+            setDressDetail(current.toString());
         } else {
             checkDressDetail(detail);
         }
@@ -119,7 +127,10 @@ public final class AntForestDress {
                 if (jo.has(position)) {
                     batchType = jo.getString(position);
                 }
-                if (queryUserDressForBackpack(DRESS_MAP.get(position), batchType)) {
+                // 每个部位一个内部任务：恢复了才成功，本来就对/没存这个部位是跳过，查不到或穿脱被拒是失败
+                Log.Bucket bucket = queryUserDressForBackpack(DRESS_MAP.get(position), batchType);
+                Log.reportTask("装扮::" + position, bucket);
+                if (bucket == Log.Bucket.SUCCESS) {
                     isDressExchanged = true;
                 }
             }
@@ -128,39 +139,49 @@ public final class AntForestDress {
             }
         } catch (Throwable th) {
             Log.err(TAG, "checkDressDetail err:", th);
+            Log.reportTask("装扮::异常", false);
         }
     }
 
-    private static Boolean queryUserDressForBackpack(String positionType, String batchType) {
+    private static Log.Bucket queryUserDressForBackpack(String positionType, String batchType) {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.listUserDressForBackpack(positionType));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
-                return false;
+                return Log.Bucket.FAILED;
             }
             JSONArray userHoldDressVOList = jo.getJSONArray("userHoldDressVOList");
             boolean isTakeOff = false;
+            boolean takeOffFailed = false;
             for (int i = 0; i < userHoldDressVOList.length(); i++) {
                 jo = userHoldDressVOList.getJSONObject(i);
                 if (jo.optInt("remainNum", 1) == 0) {
                     if (batchType.equals(jo.getString("batchType"))) {
-                        return false;
+                        // 穿着的就是存的那件，不用动
+                        return Log.Bucket.SKIPPED;
                     }
                     String position = jo.getJSONArray("posList").getString(0);
                     isTakeOff = takeOffDress(jo.getString("dressType"), position);
+                    if (!isTakeOff) {
+                        takeOffFailed = true;
+                    }
                 } else if (batchType.equals(jo.getString("batchType"))) {
-                    return wearDress(jo.getString("dressType"));
+                    return wearDress(jo.getString("dressType"))
+                            ? Log.Bucket.SUCCESS : Log.Bucket.FAILED;
                 }
             }
 
             if (!batchType.isEmpty()) {
                 removeDressDetail(DRESS_MAP.get(positionType));
                 Log.forest("装扮保护🔐皮肤过期,芝麻粒已为你恢复默认!");
+                return takeOffFailed ? Log.Bucket.FAILED : Log.Bucket.SUCCESS;
             }
-            return isTakeOff;
+            // 没存这个部位：脱掉了别人换上的算成功，本来就空着算跳过
+            return takeOffFailed ? Log.Bucket.FAILED
+                    : isTakeOff ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED;
         } catch (Throwable th) {
             Log.err(TAG, "queryUserDressForBackpack err:", th);
         }
-        return false;
+        return Log.Bucket.FAILED;
     }
 
     private static Boolean wearDress(String dressType) {

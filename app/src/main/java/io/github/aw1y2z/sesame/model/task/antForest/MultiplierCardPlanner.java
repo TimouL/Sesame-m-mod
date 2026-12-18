@@ -310,6 +310,7 @@ final class MultiplierCardPlanner {
             int quota = config.dailyLimit - usedToday;
             if (quota <= 0) {
                 Log.record("倍卡规划🧮 今日已使用" + usedToday + "次，达到上限" + config.dailyLimit + "次");
+                Log.reportTask("翻倍卡::规划", Log.Bucket.SKIPPED);
                 return;
             }
 
@@ -317,6 +318,9 @@ final class MultiplierCardPlanner {
             Inventory inventory = queryInventory();
             if (inventory.isEmpty()) {
                 Log.record("倍卡规划🧮 背包无可用翻倍卡，跳过");
+                // 背包没查到是失败，查到了确实没卡才是跳过
+                Log.reportTask("翻倍卡::规划", AntForestProp.lastPropListQueryFailed
+                        ? Log.Bucket.FAILED : Log.Bucket.SKIPPED);
                 return;
             }
 
@@ -329,10 +333,12 @@ final class MultiplierCardPlanner {
             Plan plan = solve(current, inventory, config);
             if (!plan.found) {
                 Log.record("倍卡规划🧮 无可行路线(" + reasonText(plan.reason) + ")");
+                Log.reportTask("翻倍卡::规划", Log.Bucket.SKIPPED);
                 return;
             }
             if (plan.route.isEmpty()) {
                 Log.record("倍卡规划🧮 当前[" + currentText + "]已达到规则上限，保持现状");
+                Log.reportTask("翻倍卡::规划", Log.Bucket.SKIPPED);
                 return;
             }
 
@@ -349,6 +355,8 @@ final class MultiplierCardPlanner {
             Log.record("倍卡规划🧮 搜索状态" + plan.visited);
 
             int executed = 0;
+            // 中途为什么停的：一张没用成时它就是整项的定论，用成了几张又失败则另报一项失败
+            Log.Bucket stopBucket = null;
             String beforeState = currentText;
             for (Step step : plan.route) {
                 // 只执行第一天的份额，第二天开始由下一次运行重新计算
@@ -361,28 +369,35 @@ final class MultiplierCardPlanner {
                 CardStock fresh = queryInventory().find(step.cardMinutes, step.cardRate);
                 if (fresh == null || fresh.props.isEmpty()) {
                     Log.record("倍卡规划🧮 库存已无[" + cardLabel(step.cardMinutes, step.cardRate) + "]，停止");
+                    stopBucket = AntForestProp.lastPropListQueryFailed
+                            ? Log.Bucket.FAILED : Log.Bucket.SKIPPED;
                     break;
                 }
                 PropItem item = fresh.props.get(0);
                 if (item.propId == null || item.propId.isEmpty()) {
                     Log.record("倍卡规划🧮 卡片缺少propId，停止");
+                    stopBucket = Log.Bucket.FAILED;
                     break;
                 }
 
                 JSONObject result = consumeWithVerifyRetry(item, false);
                 if (result == null) {
+                    stopBucket = Log.Bucket.FAILED;
                     break;
                 }
                 if (handleDailyLimit(result, countTag, config)) {
+                    stopBucket = Log.Bucket.SKIPPED;
                     break;
                 }
                 if (MessageUtil.isSecurityVerify(result)) {
                     Log.record("倍卡规划🧮 使用[" + item.propName + "]安全验证未完成，今日停止使用");
+                    stopBucket = Log.Bucket.PENDING;
                     break;
                 }
                 if (!isSuccess(result)) {
                     Log.record("倍卡规划🧮 使用[" + item.propName + "]失败(" + failureText(result) + ")，停止今日规划");
                     Log.error("倍卡规划🧮 使用[" + item.propName + "]失败(" + failureText(result) + ")，停止今日规划");
+                    stopBucket = Log.Bucket.FAILED;
                     break;
                 }
 
@@ -396,13 +411,16 @@ final class MultiplierCardPlanner {
                             + "，自动确认");
                     result = consumeWithVerifyRetry(item, true);
                     if (result == null) {
+                        stopBucket = Log.Bucket.FAILED;
                         break;
                     }
                     if (handleDailyLimit(result, countTag, config)) {
+                        stopBucket = Log.Bucket.SKIPPED;
                         break;
                     }
                     if (MessageUtil.isSecurityVerify(result)) {
                         Log.record("倍卡规划🧮 确认使用[" + item.propName + "]安全验证未完成，今日停止使用");
+                        stopBucket = Log.Bucket.PENDING;
                         break;
                     }
                     if (!isSuccess(result)) {
@@ -410,6 +428,7 @@ final class MultiplierCardPlanner {
                                 + failureText(result) + ")，停止今日规划");
                         Log.error("倍卡规划🧮 确认使用[" + item.propName + "]失败("
                                 + failureText(result) + ")，停止今日规划");
+                        stopBucket = Log.Bucket.FAILED;
                         break;
                     }
                     status = result.optString("usePropStatus");
@@ -420,11 +439,14 @@ final class MultiplierCardPlanner {
                         && !USE_STATUS_PROLONG.equals(status)) {
                     Log.record("倍卡规划🧮 使用[" + item.propName
                             + "]返回未识别状态[" + status + "]，放弃本次使用");
+                    stopBucket = Log.Bucket.FAILED;
                     break;
                 }
 
                 Status.incrCountToday(countTag);
                 executed++;
+                Log.reportTask("翻倍卡::" + item.propId, true);
+                Log.addSpending(item.propName + "张", 1);
                 String afterState = resultStateText(result);
                 Log.forest("使用道具🎭[" + item.propName + "]"
                         + "#" + statusText(status)
@@ -437,13 +459,19 @@ final class MultiplierCardPlanner {
 
             if (executed == 0) {
                 Log.record("倍卡规划🧮 本次未使用卡片");
+                Log.reportTask("翻倍卡::规划",
+                        stopBucket == null ? Log.Bucket.SKIPPED : stopBucket);
             } else {
+                if (stopBucket == Log.Bucket.FAILED || stopBucket == Log.Bucket.PENDING) {
+                    Log.reportTask("翻倍卡::后续卡片", stopBucket);
+                }
                 Log.record("倍卡规划🧮 本次使用" + executed + "张，今日累计"
                         + Status.getCountToday(countTag) + "/" + config.dailyLimit);
             }
         } catch (Throwable th) {
             Log.error("planAndUse err:");
             Log.printStackTrace(TAG, th);
+            Log.reportTask("翻倍卡::异常", false);
         }
     }
 

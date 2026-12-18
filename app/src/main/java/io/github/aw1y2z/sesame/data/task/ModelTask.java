@@ -50,6 +50,8 @@ public abstract class ModelTask extends Model {
         volatile boolean started;
         /** 派发时登记的分组作用域：同分组多模型（保护）共享一个，汇总成一组 */
         volatile Log.Scope groupScope;
+        /** 派发时快照的触发方式：线程池晚起跑时全局值可能已被下一轮改掉，不能现读 */
+        volatile String trigger;
 
         TaskRun(long generation) {
             this.generation = generation;
@@ -106,6 +108,29 @@ public abstract class ModelTask extends Model {
     private static final java.util.Set<String> GROUP_MARKER_CHECKED =
             Collections.newSetFromMap(new ConcurrentHashMap<>());
     private static volatile String lastTriggerLabel = "定时";
+
+    /**
+     * 下一轮的触发方式，由真正发起这一轮的人写（界面手动、弹窗、闹钟、定时 tick），
+     * {@link #startAllTask} / {@link #startGroupTask} 开轮时取走并清空。
+     * <p>为什么不能只靠 {@code ExecContext.triggerLabel()}：它拿「有没有弹窗选择」
+     * 猜触发方式，而首页「执行一轮」不带选择、宿主收到时还把 ExecContext 清了，
+     * 走 initHandler → 主循环 → startAllTask，跟定时 tick 长得一模一样，
+     * 于是手动一轮在日志里写成定时（0.2205 实轮发现）。发起方知道自己是谁，就让它说。
+     */
+    private static final java.util.concurrent.atomic.AtomicReference<String> NEXT_ROUND_TRIGGER =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
+    /** 发起方标注下一轮怎么来的（「手动」/「强制执行」/「定时」）。 */
+    public static void markNextRoundTrigger(String label) {
+        NEXT_ROUND_TRIGGER.set(label);
+    }
+
+    /** 开轮时定触发方式：发起方标了就用它，没标（进程起来自己跑的首轮之类）才回落到 ExecContext 猜。 */
+    private static String takeRoundTrigger(String fallback) {
+        String marked = NEXT_ROUND_TRIGGER.getAndSet(null);
+        lastTriggerLabel = marked != null ? marked : fallback;
+        return lastTriggerLabel;
+    }
 
     private static java.io.File groupMarkerFile(String groupCode) {
         return new java.io.File(FileUtil.CONFIG_DIRECTORY_FILE,
@@ -169,7 +194,10 @@ public abstract class ModelTask extends Model {
             ModelGroup group = task.getGroup();
             String prevModule = Log.beginModule(group == null ? null : group.getCode());
             long execGeneration = ExecContext.generation();
-            String trigger = io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
+            // 派发时快照的那份为准：本线程晚起跑时 ExecContext/lastTriggerLabel
+            // 都可能已经是下一轮的了，现读会把上一轮标成下一轮的触发方式
+            String trigger = run.trigger != null ? run.trigger
+                    : io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
                     ? "强制执行" : lastTriggerLabel;
             Log.setTrigger(trigger);
             groupRoundBegin(group);
@@ -344,6 +372,7 @@ public abstract class ModelTask extends Model {
         // 「本轮是否已结束」会在这段空窗里误判为已结束（切号就会切在半路上）
         TaskRun run = new TaskRun(generation);
         run.roundId = currentRoundId;
+        run.trigger = lastTriggerLabel;
         startRun = run;
         MAIN_TASK_MAP.put(this, run);
         // 分组作用域在抢槽成功时登记（不是线程起来时）：先跑完的模型才不会在
@@ -420,8 +449,8 @@ public abstract class ModelTask extends Model {
     }
 
     public static void startAllTask(Boolean force) {
-        lastTriggerLabel = force ? "强制执行"
-                : io.github.aw1y2z.sesame.data.task.ExecContext.triggerLabel();
+        takeRoundTrigger(force ? "强制执行"
+                : io.github.aw1y2z.sesame.data.task.ExecContext.triggerLabel());
         // 整轮开始：清零本轮收取能量。单分组执行（startGroupTask）不算整轮，故不在此清零
         NotificationUtil.startRound();
         // 新一轮：轮次号递增，派发的模型都归到这一轮（分组轮次计数与风控归属用）
@@ -520,6 +549,9 @@ public abstract class ModelTask extends Model {
      * @return 实际触发的任务数
      */
     public static int startGroupTask(String groupCode) {
+        // 先把触发方式取走：下面没目标就直接返回，标注留着会串到下一轮头上
+        takeRoundTrigger(io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
+                ? "强制执行" : "手动");
         List<Model> targets = new ArrayList<>();
         for (Model model : getModelArray()) {
             if (model == null || ModelType.TASK != model.getType()) {
@@ -538,8 +570,6 @@ public abstract class ModelTask extends Model {
             ExecContext.clearIfCurrent(ExecContext.generation());
             return 0;
         }
-        lastTriggerLabel = io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
-                ? "强制执行" : "手动";
         // 手动执行分组也算新一轮：先清零本轮收取能量，再起跑
         NotificationUtil.startRound();
         // 新一轮：轮次号递增（与 startAllTask 同款语义）

@@ -213,23 +213,38 @@ public class ProtectEcology extends ModelTask {
             }
             String userId = UserIdMap.getCurrentUid();
             JSONArray cooperatePlants = jo.getJSONArray("cooperatePlants");
+            int selected = 0;
             for (int i = 0; i < cooperatePlants.length(); i++) {
                 jo = cooperatePlants.getJSONObject(i);
                 String cooperationId = jo.getString("cooperationId");
-                queryCooperatePlant(userId, cooperationId);
+                if (queryCooperatePlant(userId, cooperationId)) {
+                    selected++;
+                }
             }
             CooperationIdMap.save(userId);
+            if (selected == 0) {
+                // 没合种、或者合种一个都没在日浇水量列表里勾：本轮没得浇，不是没跑
+                Log.record("合种浇水🚿跳过：没有勾选了日浇水量的合种");
+                Log.reportTask("合种::无勾选", Log.Bucket.SKIPPED);
+            }
         }
         catch (Throwable t) {
             Log.err(TAG, "cooperateWater err:", t);
+            Log.reportTask("合种列表", false);
         }
     }
     
-    private static void queryCooperatePlant(String userId, String cooperationId) {
+    /** @return 这个合种勾选了没有；勾选了就一定已经报过它的定论 */
+    private static boolean queryCooperatePlant(String userId, String cooperationId) {
         try {
             JSONObject jo = new JSONObject(CooperateRpcCall.queryCooperatePlant(cooperationId));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
-                return;
+                // 查不到详情就不知道勾没勾、更不知道该浇多少；勾选列表里有的才算这一项失败
+                if (cooperateWaterList.getValue().containsKey(cooperationId)) {
+                    Log.reportTask("合种::" + cooperationId, false);
+                    return true;
+                }
+                return false;
             }
             int userCurrentEnergy = jo.getInt("userCurrentEnergy");
             jo = jo.getJSONObject("cooperatePlant");
@@ -237,27 +252,30 @@ public class ProtectEcology extends ModelTask {
             CooperationIdMap.add(cooperationId, name);
             Integer waterNum = cooperateWaterList.getValue().get(cooperationId);
             if (waterNum == null) {
-                // 未在「合种 | 日浇水量列表」里勾选该合种，静默跳过
-                return;
+                // 未在「合种 | 日浇水量列表」里勾选该合种，静默跳过（没勾的不进计数）
+                return false;
             }
             int waterDayLimit = jo.getInt("waterDayLimit");
             int energyCount = getEnergyCount(userId, cooperationId, waterDayLimit);
             if (energyCount <= 0) {
                 Log.record("合种浇水🚿跳过[" + name + "]#可浇量不足10g(日目标" + waterNum + "g,当日上限" + waterDayLimit + "g)");
                 Log.reportTask("合种::" + cooperationId, Log.Bucket.SKIPPED);
-                return;
+                return true;
             }
             if (energyCount > userCurrentEnergy) {
                 Log.record("合种浇水🚿跳过[" + name + "]#能量不足,需" + energyCount + "g,当前" + userCurrentEnergy + "g");
                 Log.reportTask("合种::" + cooperationId, Log.Bucket.SKIPPED);
-                return;
+                return true;
             }
             if (cooperateWater(userId, cooperationId, energyCount, name)) {
                 TimeUtil.sleep(300);
             }
+            return true;
         }
         catch (Throwable t) {
             Log.err(TAG, "queryCooperatePlant err:", t);
+            Log.reportTask("合种::" + cooperationId, false);
+            return true;
         }
     }
     
@@ -268,6 +286,7 @@ public class ProtectEcology extends ModelTask {
                 Log.forest("合种浇水🚿[" + name + "]#" + jo.getString("barrageText"));
                 Toast.show("合种浇水🚿[" + name + "]#" + jo.getString("barrageText"));
                 Log.reportTask("合种::" + cooperationId, true);
+                Log.addSpending("能量g", energyCount);
                 return true;
             }
         }
@@ -324,15 +343,21 @@ public class ProtectEcology extends ModelTask {
         for (Map.Entry<String, Integer> entry : map.entrySet()) {
             Integer count = entry.getValue();
             if (count == null || count < 0) {
+                Log.reportTask("项目::" + entry.getKey(), Log.Bucket.SKIPPED);
                 continue;
             }
             int projectId = Integer.parseInt(entry.getKey());
             ExchangeableTree exchangeableTree = queryTreeForExchange(projectId);
+            if (exchangeableTree.canExchange && exchangeableTree.certCount >= count) {
+                // 已达配置的总量：大多数轮次都停在这里，以前这一项就整个未上报
+                Log.record("生态保护🏕️[" + exchangeableTree.projectName + "]已达配置次数" + count);
+                Log.reportTask("项目::" + projectId, Log.Bucket.SKIPPED);
+            }
             while (exchangeableTree.canExchange && exchangeableTree.certCount < count) {
                 String projectName = exchangeableTree.projectName;
                 int exchangeCount = exchangeableTree.certCount + 1;
                 Log.forest("生态保护🏕️申请[" + projectName + "]#第" + exchangeCount + "次");
-                if (!exchangeTree(projectId, projectName)) {
+                if (!exchangeTree(projectId, projectName, exchangeableTree.energyCost)) {
                     break;
                 }
                 TimeUtil.sleep(300);
@@ -347,9 +372,14 @@ public class ProtectEcology extends ModelTask {
         for (Map.Entry<String, Integer> entry : map.entrySet()) {
             Integer count = entry.getValue();
             if (count == null || count < 0) {
+                Log.reportTask("项目::" + entry.getKey(), Log.Bucket.SKIPPED);
                 continue;
             }
             int projectId = Integer.parseInt(entry.getKey());
+            if (!Status.canExchangeReserveToday(projectId, count)) {
+                Log.record("生态保护🏕️保护地[" + projectId + "]今日已保护满" + count + "次");
+                Log.reportTask("项目::" + projectId, Log.Bucket.SKIPPED);
+            }
             while (Status.canExchangeReserveToday(projectId, count)) {
                 ExchangeableTree exchangeableTree = queryTreeForExchange(projectId);
                 if (!exchangeableTree.canExchange) {
@@ -358,7 +388,7 @@ public class ProtectEcology extends ModelTask {
                 String projectName = exchangeableTree.projectName;
                 int exchangeCount = Status.getExchangeReserveCountToday(projectId) + 1;
                 Log.forest("生态保护🏕️申请[" + projectName + "]#第" + exchangeCount + "次");
-                if (!exchangeTree(projectId, projectName)) {
+                if (!exchangeTree(projectId, projectName, exchangeableTree.energyCost)) {
                     break;
                 }
                 Status.exchangeReserveToday(projectId);
@@ -375,7 +405,7 @@ public class ProtectEcology extends ModelTask {
             ExchangeableTree exchangeableTree = queryTreeForExchange(projectId);
             while (exchangeableTree.canExchange) {
                 String projectName = exchangeableTree.projectName;
-                if (!exchangeTree(projectId, projectName)) {
+                if (!exchangeTree(projectId, projectName, exchangeableTree.energyCost)) {
                     break;
                 }
                 exchangeableTree = queryTreeForExchange(projectId);
@@ -402,6 +432,8 @@ public class ProtectEcology extends ModelTask {
         try {
             JSONObject jo = new JSONObject(ProtectTreeRpcCall.queryTreeForExchange(projectId));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                // 查询失败不是「不能保护」，更不能当跳过
+                Log.reportTask("项目::" + projectId, false);
                 return exchangeableTree;
             }
             String applyAction = jo.getString("applyAction");
@@ -410,6 +442,7 @@ public class ProtectEcology extends ModelTask {
             jo = jo.getJSONObject("exchangeableTree");
             exchangeableTree.certCount = jo.getInt("certCount");
             exchangeableTree.projectName = jo.getString("projectName");
+            exchangeableTree.energyCost = jo.optInt("energy", 0);
             if (!Objects.equals("AVAILABLE", applyAction)) {
                 Log.record("生态保护🏕️保护[" + exchangeableTree.projectName + "]停止:数量不足");
                 Log.reportTask("项目::" + projectId, Log.Bucket.SKIPPED);
@@ -434,6 +467,11 @@ public class ProtectEcology extends ModelTask {
                         applyGoldAnimalCert(projectId);
                     }
                 }
+                else {
+                    // 护林员已经点亮过了，本轮没得做
+                    Log.record("生态保护🏕️[" + exchangeableTree.projectName + "]已点亮");
+                    Log.reportTask("项目::" + projectId, Log.Bucket.SKIPPED);
+                }
             }
             else {
                 exchangeableTree.canExchange = true;
@@ -441,11 +479,12 @@ public class ProtectEcology extends ModelTask {
         }
         catch (Throwable t) {
             Log.err(TAG, "queryTreeForExchange err:", t);
+            Log.reportTask("项目::" + projectId, false);
         }
         return exchangeableTree;
     }
     
-    private static Boolean exchangeTree(int projectId, String projectName) {
+    private static Boolean exchangeTree(int projectId, String projectName, int energyCost) {
         try {
             JSONObject jo = new JSONObject(ProtectTreeRpcCall.exchangeTree(projectId));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
@@ -465,10 +504,13 @@ public class ProtectEcology extends ModelTask {
             // 同项目一轮能换多次，每次兑换单独算，不按键合并
             Log.reportTask(null, true);
             Log.addReward("活力值", vitalityAmount);
+            // 保护是花能量的：花费单列，不和活力值收益混加
+            Log.addSpending("能量g", energyCost);
             return true;
         }
         catch (Throwable t) {
             Log.err(TAG, "exchangeTree err:", t);
+            Log.reportTask(null, false);
         }
         return false;
     }
@@ -477,6 +519,7 @@ public class ProtectEcology extends ModelTask {
         try {
             JSONObject jo = new JSONObject(ProtectTreeRpcCall.applyGoldAnimalCert(projectId));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("点亮::" + projectId, false);
                 return;
             }
             jo = jo.getJSONObject("goldAnimalCertVO");
@@ -485,6 +528,7 @@ public class ProtectEcology extends ModelTask {
         }
         catch (Throwable t) {
             Log.err(TAG, "applyGoldAnimalCert err:", t);
+            Log.reportTask("点亮::" + projectId, false);
         }
     }
     
@@ -495,6 +539,7 @@ public class ProtectEcology extends ModelTask {
                 Log.reportTask("碳汇活动列表", false);
                 return;
             }
+            int activities = 0;
             for (int i = 0; i < treeItems.length(); i++) {
                 JSONObject jo = treeItems.getJSONObject(i);
                 jo = jo.getJSONObject("extendInfo");
@@ -503,6 +548,7 @@ public class ProtectEcology extends ModelTask {
                     String activityId = StringUtil.getSubString(jo.getString("actionUrl"), "activityId%3D", "%26");
                     MarathonIdMap.add(activityId, activityName);
                     if (protectMarathonType.getValue() != ProtectType.NONE) {
+                        activities++;
                         marathonQueryActivity(activityId);
                     }
                 }
@@ -510,15 +556,21 @@ public class ProtectEcology extends ModelTask {
                     String activityId = StringUtil.getSubString(jo.getString("actionUrl"), "activityId%3D", "%26");
                     NewAncientTreeIdMap.add(activityId, activityName);
                     if (protectNewAncientTreeType.getValue() != ProtectType.NONE) {
+                        activities++;
                         carbonQueryActivity(activityId);
                     }
                 }
             }
             MarathonIdMap.save();
             NewAncientTreeIdMap.save();
+            if (activities == 0) {
+                Log.record("生态保护🏕️跳过碳汇：服务端当前没下发马拉松或古树医生活动");
+                Log.reportTask("碳汇::无活动", Log.Bucket.SKIPPED);
+            }
         }
         catch (Throwable t) {
             Log.err(TAG, "protectCarbon err:", t);
+            Log.reportTask("碳汇活动列表", false);
         }
     }
     
@@ -528,8 +580,10 @@ public class ProtectEcology extends ModelTask {
             paramMap.put("donateQueryActionParam", "marathonWater");
             JSONObject jo = new JSONObject(ProtectTreeRpcCall.doRubickActivity("marathonHome", activityId, paramMap));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("碳汇::" + activityId, false);
                 return;
             }
+            boolean attempted = false;
             jo = jo.getJSONObject("resultData");
             int currentEnergy = jo.getInt("currentEnergy");
             // 如果未曾助力:助力一次
@@ -538,15 +592,23 @@ public class ProtectEcology extends ModelTask {
                 int donateNum = jo.getJSONObject("donateConfigVO").getInt("donateNum");
                 if (protectMarathonType.getValue() == ProtectType.SELECT) {
                     if (donateNumber == null || donateNumber < donateNum) {
+                        // 列表模式下没勾这个活动，或者勾的克数不够首捐
+                        Log.reportTask("碳汇::" + activityId, Log.Bucket.SKIPPED);
                         return;
                     }
                 }
-                if (currentEnergy >= donateNum && carbonCharityActivity("marathonWater", activityId, donateNum)) {
-                    currentEnergy -= donateNum;
+                if (currentEnergy >= donateNum) {
+                    attempted = true;
+                    if (carbonCharityActivity("marathonWater", activityId, donateNum)) {
+                        currentEnergy -= donateNum;
+                    }
                 }
             }
             if (protectMarathonType.getValue() == ProtectType.COLLECT) {
-                // 集邮模式:不再助力
+                // 集邮模式:不再助力。已经助力过或者能量不够首捐的，这轮就是跳过
+                if (!attempted) {
+                    Log.reportTask("碳汇::" + activityId, Log.Bucket.SKIPPED);
+                }
                 return;
             }
             int energy = jo.getJSONObject("activityCertVO").getInt("energy");
@@ -555,9 +617,16 @@ public class ProtectEcology extends ModelTask {
             if (donateNumber >= secondDonateMinNum && currentEnergy >= donateNumber) {
                 carbonCharityActivity("marathonWater", activityId, donateNumber);
             }
+            else if (!attempted) {
+                // 已达配置的总量、差额不够最低续捐，或者能量不够
+                Log.record("生态保护🏕️跳过碳汇活动[" + activityId + "]#累计" + energy + "g,本轮没有可续捐的量");
+                Log.reportTask("碳汇::" + activityId, Log.Bucket.SKIPPED);
+            }
         }
         catch (Throwable t) {
             Log.err(TAG, "marathonQueryActivity err:", t);
+            // 单独一个键：首捐可能已经成功了，解析异常不该把成功覆盖成失败
+            Log.reportTask("碳汇查询::" + activityId, false);
         }
     }
     
@@ -567,8 +636,10 @@ public class ProtectEcology extends ModelTask {
             paramMap.put("donateQueryActionParam", "carbonWater");
             JSONObject jo = new JSONObject(ProtectTreeRpcCall.doRubickActivity("carbonHome", activityId, paramMap));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("碳汇::" + activityId, false);
                 return;
             }
+            boolean attempted = false;
             jo = jo.getJSONObject("resultData");
             int currentEnergy = jo.getInt("currentEnergy");
             // 如果未曾助力:助力一次
@@ -577,15 +648,23 @@ public class ProtectEcology extends ModelTask {
                 int donateNum = jo.getJSONObject("donateConfigVO").getInt("donateNum");
                 if (protectNewAncientTreeType.getValue() == ProtectType.SELECT) {
                     if (donateNumber == null || donateNumber < donateNum) {
+                        // 列表模式下没勾这个活动，或者勾的克数不够首捐
+                        Log.reportTask("碳汇::" + activityId, Log.Bucket.SKIPPED);
                         return;
                     }
                 }
-                if (currentEnergy >= donateNum && carbonCharityActivity("carbonWater", activityId, donateNum)) {
-                    currentEnergy -= donateNum;
+                if (currentEnergy >= donateNum) {
+                    attempted = true;
+                    if (carbonCharityActivity("carbonWater", activityId, donateNum)) {
+                        currentEnergy -= donateNum;
+                    }
                 }
             }
             if (protectNewAncientTreeType.getValue() == ProtectType.COLLECT) {
-                // 集邮模式:不再助力
+                // 集邮模式:不再助力。已经助力过或者能量不够首捐的，这轮就是跳过
+                if (!attempted) {
+                    Log.reportTask("碳汇::" + activityId, Log.Bucket.SKIPPED);
+                }
                 return;
             }
             int energy = jo.getJSONObject("activityCertVO").getInt("energy");
@@ -594,9 +673,16 @@ public class ProtectEcology extends ModelTask {
             if (donateNumber >= secondDonateMinNum && currentEnergy >= donateNumber) {
                 carbonCharityActivity("carbonWater", activityId, donateNumber);
             }
+            else if (!attempted) {
+                // 已达配置的总量、差额不够最低续捐，或者能量不够
+                Log.record("生态保护🏕️跳过碳汇活动[" + activityId + "]#累计" + energy + "g,本轮没有可续捐的量");
+                Log.reportTask("碳汇::" + activityId, Log.Bucket.SKIPPED);
+            }
         }
         catch (Throwable t) {
             Log.err(TAG, "carbonQueryActivity err:", t);
+            // 单独一个键：首捐可能已经成功了，解析异常不该把成功覆盖成失败
+            Log.reportTask("碳汇查询::" + activityId, false);
         }
     }
     
@@ -615,10 +701,13 @@ public class ProtectEcology extends ModelTask {
             int energy = jo.getInt("energy");
             Log.forest("生态保护🏕️助力[" + name + "]#累计[" + energy + "g能量]");
             Log.reportTask("碳汇::" + activityId, true);
+            // 花费记这次捐的量，不是回包里的累计量
+            Log.addSpending("能量g", donateNum);
             return true;
         }
         catch (Throwable t) {
             Log.err(TAG, "carbonCharityActivity err:", t);
+            Log.reportTask("碳汇::" + activityId, false);
         }
         return false;
     }
@@ -636,7 +725,13 @@ public class ProtectEcology extends ModelTask {
         return null;
     }
     private static void protectReserveMinNum(int protectReserveNum) {
-        if (protectReserveNum > 0) {
+        if (protectReserveNum <= 0) {
+            Log.record("生态保护🏕️跳过保护地保底：最少保护下限设的是" + protectReserveNum);
+            Log.reportTask("保护地保底::下限", Log.Bucket.SKIPPED);
+            return;
+        }
+        int reserves = 0;
+        {
             try {
                 JSONArray treeItems = queryTreeItemsForExchange("AVAILABLE", "project");
                 if (treeItems == null) {
@@ -650,6 +745,7 @@ public class ProtectEcology extends ModelTask {
                     int certCountForAlias=jo.optInt("certCountForAlias");
                     int projectId=jo.optInt("projectId");
                     if (Objects.equals("RESERVE", jo.getString("projectType"))) {
+                        reserves++;
 
                         if(certCountForAlias>=protectReserveNum)
                         {Log.reportTask("项目::" + projectId, Log.Bucket.SKIPPED); continue;}
@@ -661,7 +757,7 @@ public class ProtectEcology extends ModelTask {
                             String projectName = exchangeableTree.projectName;
                             certCountForAlias = certCountForAlias + 1;
                             Log.forest("生态保护🏕️申请[" + projectName + "]#第" + certCountForAlias + "次");
-                            if (!exchangeTree(projectId, projectName)) {
+                            if (!exchangeTree(projectId, projectName, exchangeableTree.energyCost)) {
                                 break;
                             }
                             Status.exchangeReserveToday(projectId);
@@ -669,9 +765,14 @@ public class ProtectEcology extends ModelTask {
                         }
                     }
                 }
+                if (reserves == 0) {
+                    Log.record("生态保护🏕️跳过保护地保底：服务端当前没下发保护地");
+                    Log.reportTask("保护地保底::无项目", Log.Bucket.SKIPPED);
+                }
             }
             catch (Throwable t) {
                 Log.err(TAG, "protectReserveMinNum err:", t);
+                Log.reportTask("保护地列表", false);
             }
         }
     }
@@ -679,7 +780,13 @@ public class ProtectEcology extends ModelTask {
 
 
     private static void protectBeachMinNum(int protectBeachNum) {
-        if (protectBeachNum > 0) {
+        if (protectBeachNum <= 0) {
+            Log.record("保护海洋🏖️跳过海滩保底：海滩保护下限设的是" + protectBeachNum);
+            Log.reportTask("海滩保底::下限", Log.Bucket.SKIPPED);
+            return;
+        }
+        int beaches = 0;
+        {
             try {
                 JSONArray cultivationList = queryCultivationList();
                 if (cultivationList == null) {
@@ -698,6 +805,7 @@ public class ProtectEcology extends ModelTask {
                     if (energy > 1000) {
                         continue;
                     }
+                    beaches++;
                     if (protectBeachNum <= certNum) {
                         Log.reportTask("海滩::" + cultivationCode, Log.Bucket.SKIPPED);
                     }
@@ -706,12 +814,17 @@ public class ProtectEcology extends ModelTask {
                         TimeUtil.sleep(300);
                     }
                 }
+                if (beaches == 0) {
+                    // 没有可申请的海滩，或者全都超过 1000g 被上限拦下了
+                    Log.record("保护海洋🏖️跳过海滩保底：没有 1000g 以内可申请的海滩");
+                    Log.reportTask("海滩保底::无项目", Log.Bucket.SKIPPED);
+                }
             }
             catch (Throwable t) {
                 Log.err(TAG, "protectBeachMinNum err:", t);
+                Log.reportTask("海滩列表", false);
             }
         }
-        ;
     }
     
     private static void protectBeach() {
@@ -720,8 +833,12 @@ public class ProtectEcology extends ModelTask {
         try {
             JSONArray cultivationList = queryCultivationList();
             if (cultivationList == null) {
+                if (!map.isEmpty()) {
+                    Log.reportTask("海滩列表", false);
+                }
                 return;
             }
+            java.util.Set<String> seen = new HashSet<>();
             for (int i = 0; i < cultivationList.length(); i++) {
                 JSONObject jo = cultivationList.getJSONObject(i);
                 if (!Objects.equals("AVAILABLE", jo.getString("applyAction"))) {
@@ -734,7 +851,9 @@ public class ProtectEcology extends ModelTask {
                 if (count == null) {
                     continue;
                 }
+                seen.add(cultivationCode);
                 if (count <= certNum) {
+                    Log.record("保护海洋🏖️海滩[" + cultivationCode + "]已达配置次数" + count);
                     Log.reportTask("海滩::" + cultivationCode, Log.Bucket.SKIPPED);
                 }
                 while (count > certNum && queryCultivationDetail(cultivationCode, projectCode)) {
@@ -742,9 +861,18 @@ public class ProtectEcology extends ModelTask {
                     TimeUtil.sleep(300);
                 }
             }
+            // 配置了却不在可申请列表里的海滩（下架了或者这期不可申请）也要有着落，
+            // 不然全都下架时这一项整个未上报
+            for (String code : map.keySet()) {
+                if (!seen.contains(code)) {
+                    Log.record("保护海洋🏖️跳过海滩[" + code + "]#不在服务端可申请列表里");
+                    Log.reportTask("海滩::" + code, Log.Bucket.SKIPPED);
+                }
+            }
         }
         catch (Throwable t) {
             Log.err(TAG, "protectBeach err:", t);
+            Log.reportTask("海滩列表", false);
         }
     }
     
@@ -752,6 +880,7 @@ public class ProtectEcology extends ModelTask {
         try {
             JSONObject jo = new JSONObject(ProtectOceanRpcCall.queryCultivationDetail(cultivationCode, projectCode));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("海滩::" + cultivationCode, false);
                 return false;
             }
             int currentEnergy = jo.getJSONObject("userInfoVO").getInt("currentEnergy");
@@ -769,15 +898,16 @@ public class ProtectEcology extends ModelTask {
             }
             int count = jo.getInt("certNum") + 1;
             Log.forest("保护海洋🏖️申请[" + cultivationName + "]#第" + count + "次");
-            return oceanExchangeTree(cultivationCode, projectCode, cultivationName);
+            return oceanExchangeTree(cultivationCode, projectCode, cultivationName, jo.optInt("energy", 0));
         }
         catch (Throwable t) {
             Log.err(TAG, "queryCultivationDetail err:", t);
+            Log.reportTask("海滩::" + cultivationCode, false);
         }
         return false;
     }
     
-    private static Boolean oceanExchangeTree(String cultivationCode, String projectCode, String cultivationName) {
+    private static Boolean oceanExchangeTree(String cultivationCode, String projectCode, String cultivationName, int energyCost) {
         try {
             JSONObject jo = new JSONObject(ProtectOceanRpcCall.oceanExchangeTree(cultivationCode, projectCode));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
@@ -794,11 +924,14 @@ public class ProtectEcology extends ModelTask {
                 award.append(jo.getString("name")).append("*").append(jo.getInt("num"));
             }
             Log.forest("保护海洋🏖️保护[" + cultivationName + "]#获得[" + award + "]");
+            // 奖励是证书之类的名称加件数，不硬塞进能量币种；原日志行已写清
             Log.reportTask(null, true);
+            Log.addSpending("能量g", energyCost);
             return true;
         }
         catch (Throwable t) {
             Log.err(TAG, "oceanExchangeTree err:", t);
+            Log.reportTask(null, false);
         }
         return false;
     }
@@ -808,6 +941,7 @@ public class ProtectEcology extends ModelTask {
         int projectId;
         String projectName;
         int certCount;
+        int energyCost;
         
         ExchangeableTree(int projectId) {
             canExchange = false;

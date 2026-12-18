@@ -267,21 +267,25 @@ final class AntForestTask {
     /** 森林签到（复活能量） */
     static void vantiepSign() {
         if (Status.hasFlagToday("forest::vantiepSign")) {
+            Log.record("森林签到📆今日已签到");
+            Log.reportTask("森林签到", Log.Bucket.SKIPPED);
             return;
         }
+        boolean reported = false;
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.queryTaskList());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("森林签到", false);
                 return;
             }
             JSONArray forestSignVOList = jo.optJSONArray("forestSignVOList");
-            if (forestSignVOList == null || forestSignVOList.length() == 0) {
+            if (forestSignVOList == null || forestSignVOList.length() == 0
+                    || forestSignVOList.optJSONObject(0) == null) {
+                Log.record("森林签到📆跳过：服务端没下发签到数据");
+                Log.reportTask("森林签到", Log.Bucket.SKIPPED);
                 return;
             }
             JSONObject forestSignVO = forestSignVOList.optJSONObject(0);
-            if (forestSignVO == null) {
-                return;
-            }
             String currentSignKey = forestSignVO.getString("currentSignKey"); // 当前签到的 key
             String signId = forestSignVO.getString("signId"); // 签到ID
             String sceneCode = forestSignVO.getString("sceneCode"); // 场景代码
@@ -293,12 +297,21 @@ final class AntForestTask {
                 if (signKey.equals(currentSignKey) && signRecord.getBoolean("signed")) {
                     // 服务端回读：本期 currentSignKey 已签 → 落当日标记
                     Status.flagToday("forest::vantiepSign");
+                    Log.record("森林签到📆今日已签到");
+                    Log.reportTask("森林签到", Log.Bucket.SKIPPED);
+                    reported = true;
                     break;
                 }
                 if (signKey.equals(currentSignKey) && !signRecord.getBoolean("signed")) {
                     JSONObject joSign = new JSONObject(AntForestRpcCall.antiepSign(signId, UserIdMap.getCurrentUid(), sceneCode));
                     TimeUtil.sleep(300); // 等待300毫秒
-                    if (MessageUtil.checkSuccess(TAG + "森林签到失败:", joSign)) {
+                    reported = true;
+                    if (!MessageUtil.checkSuccess(TAG + "森林签到失败:", joSign)) {
+                        Log.reportTask("森林签到", false);
+                    } else {
+                        Log.reportTask("森林签到", true);
+                        // awardCount 是服务端下发的本期奖励、签到回包已确认成功，收益按它记
+                        Log.addReward("能量g", awardCount);
                         int continuousCount = joSign.getInt("continuousCount");
                         Log.forest("森林签到📆拯救第" + continuousCount + "天#复活[" + awardCount + "g能量]");
                         Statistics.addData(Statistics.DataType.COLLECTED, awardCount);
@@ -320,16 +333,25 @@ final class AntForestTask {
                     break;
                 }
             }
+            if (!reported) {
+                Log.record("森林签到📆跳过：签到记录里没匹配到本期");
+                Log.reportTask("森林签到", Log.Bucket.SKIPPED);
+            }
         } catch (Throwable t) {
             Log.err(TAG, "vitalitySign err:", t);
+            if (!reported) {
+                Log.reportTask("森林签到", false);
+            }
         }
     }
 
     /** 森林7日签到 */
     static void queryCommonSign() {
+        boolean reported = false;
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.queryCommonSign("ANTFOREST_GIFT7TH_SIGN_202506"));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("森林7日签到", false);
                 return;
             }
             if (!jo.has("forestSignVO")) {
@@ -337,6 +359,7 @@ final class AntForestTask {
                     Status.flagToday("forest::CommonSign");
                     Log.i("森林签到📆尚未检测到[森林7日签到数据]若出现数据立马为大人领取");
                 }
+                Log.reportTask("森林7日签到", Log.Bucket.SKIPPED);
                 return;
             }
             JSONObject forestSignVO = jo.getJSONObject("forestSignVO");
@@ -354,23 +377,39 @@ final class AntForestTask {
                 if (signKey.equals(currentSignKey) && signRecord.getBoolean("signed")) {
                     // 服务端回读：本期 currentSignKey 已签 → 落当日标记
                     Status.flagToday("forest::vantiepSign");
+                    Log.record("森林7日签到📆今日已签到");
+                    Log.reportTask("森林7日签到", Log.Bucket.SKIPPED);
+                    reported = true;
                     break;
                 }
                 if (signKey.equals(currentSignKey) && !signRecord.getBoolean("signed")) {
                     JSONObject joSign = new JSONObject(AntForestRpcCall.antiepSign(signId, UserIdMap.getCurrentUid(), sceneCode));
                     TimeUtil.sleep(300); // 等待300毫秒
-                    if (MessageUtil.checkSuccess(TAG + "森林7日签到:", joSign)) {
+                    reported = true;
+                    if (!MessageUtil.checkSuccess(TAG + "森林7日签到:", joSign)) {
+                        Log.reportTask("森林7日签到", false);
+                    } else {
+                        Log.reportTask("森林7日签到", true);
                         int continuousCount = joSign.getInt("continuousCount");
                         Log.forest("森林签到📆第" + continuousCount + "天#7日签到[" + awardName + "*" + awardCount + "]");
                         if (awardType.equals("ENERGY")) {
                             Statistics.addData(Statistics.DataType.COLLECTED, awardCount);
+                            Log.addReward("能量g", awardCount);
                         }
+                        // 道具类奖励只有名称和件数，不硬塞进能量币种；原日志行已写清是什么
                     }
                     break;
                 }
             }
+            if (!reported) {
+                Log.record("森林7日签到📆跳过：签到记录里没匹配到本期");
+                Log.reportTask("森林7日签到", Log.Bucket.SKIPPED);
+            }
         } catch (Throwable t) {
             Log.err(TAG, "vitalitySign err:", t);
+            if (!reported) {
+                Log.reportTask("森林7日签到", false);
+            }
         }
     }
 
@@ -437,6 +476,7 @@ final class AntForestTask {
             while (doubleCheck && listPass++ < 5) {
                 JSONObject jo = new JSONObject(AntForestRpcCall.queryTaskList());
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
+                    Log.reportTask("森林任务::任务列表查询", false);
                     doubleCheck = false;
                     continue;
                 }
@@ -469,6 +509,7 @@ final class AntForestTask {
             while (doubleCheck && pass++ < 5) {
                 JSONObject jo = new JSONObject(AntForestRpcCall.listTaskopengreen());
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
+                    Log.reportTask("森林任务::绿色行动列表查询", false);
                     return;
                 }
                 // 添加安全的空值判断
@@ -532,11 +573,13 @@ final class AntForestTask {
                 } else if (TaskStatus.TODO.name().equals(taskStatus)) {
                     //黑名单任务跳过
                     if (getVitalityTaskBlackList().contains(taskTitle)) {
+                        Log.reportTask("forest::" + sceneCode + "/" + taskType, Log.Bucket.SKIPPED);
                         continue;
                     }
                     // 周期/持续型任务：由真实行为推进、常驻列表且无 RPC 可完成，跳过（不尝试、不拉黑）
                     if (TaskAttemptPolicy.isCyclicTask(taskBaseInfo)) {
-                        // 周期任务常驻列表、由真实行为推进，每轮结果相同；静默跳过
+                        // 周期任务常驻列表、由真实行为推进，每轮结果相同；只计数不记行
+                        Log.reportTask("forest::" + sceneCode + "/" + taskType, Log.Bucket.SKIPPED);
                         continue;
                     }
 
@@ -657,31 +700,42 @@ final class AntForestTask {
     }
 
     private static void queryYouthForestTask(YouthForestRoute route) {
+        String key = "青春特权::" + route.firstTaskType;
         if (Status.hasFlagToday("vitalityTask::" + route.firstTaskType)) {
+            Log.record("青春特权道具[" + route.displayName + "]今日已领取");
+            Log.reportTask(key, Log.Bucket.SKIPPED);
             return;
         }
         try {
             String status = queryYouthForestTaskStatus(route);
             if (status.isEmpty()) {
                 Log.forest("青春特权道具[跳过]" + route.displayName + " 未匹配到对应任务类型");
+                Log.reportTask(key, Log.Bucket.SKIPPED);
                 return;
             }
             boolean isReceived = TaskStatus.RECEIVED.name().equals(status);
+            boolean claimedNow = false;
             if (!isReceived && TaskStatus.FINISHED.name().equals(status)) {
                 // 领奖 RPC 照常执行,但不再把响应 JSON dump 进 forest 日志(成败以随后查到的 已领取/未领取 状态为准)
                 AntForestRpcCall.receiveYouthPrivilegeTaskAward(route.source, route.awardTaskType);
                 TimeUtil.sleep(1000);
                 status = queryYouthForestTaskStatus(route);
                 isReceived = TaskStatus.RECEIVED.name().equals(status);
+                claimedNow = true;
             }
             if (isReceived) {
                 Status.flagToday("vitalityTask::" + route.firstTaskType);
                 Log.forest("青春特权道具[" + route.displayName + "]已领取");
+                // 本轮领到才算成功；进门就已是 RECEIVED 的是之前领的，记跳过
+                Log.reportTask(key, claimedNow ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
             } else {
                 Log.forest("青春特权道具[" + route.displayName + "]未领取 状态=" + status);
+                // 领了但回读没确认是失败；任务本身还没做完（TODO 等）是待处理，下轮再看
+                Log.reportTask(key, claimedNow ? Log.Bucket.FAILED : Log.Bucket.PENDING);
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryYouthForestTask err:", t);
+            Log.reportTask(key, false);
         }
     }
 
@@ -745,6 +799,16 @@ final class AntForestTask {
     }
 
     private static Boolean receiveTaskAward(String sceneCode, String taskType, String taskTitle) {
+        return receiveTaskAward(sceneCode, taskType, taskTitle, "forest::" + sceneCode + "/" + taskType);
+    }
+
+    /**
+     * 领奖并按任务键上报。键必须和 {@code TaskAttemptPolicy.handle} 用的是同一个
+     * （顶层 {@code forest::}、子任务 {@code forest::child::}），这样「本轮做完、
+     * 下一遍复核领奖」还是一个任务，不会被数成两个。
+     */
+    private static Boolean receiveTaskAward(String sceneCode, String taskType, String taskTitle,
+                                            String reportKey) {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.receiveTaskAward(sceneCode, taskType));
             TimeUtil.sleep(500);
@@ -760,9 +824,13 @@ final class AntForestTask {
                 } else if (returnData.toUpperCase().contains("ENERGY")) {
                     Log.forest("森林任务🎖️领取[" + taskTitle + "]奖励#获得[" + incAwardCount + "g能量]");
                     Statistics.addData(Statistics.DataType.COLLECTED, incAwardCount);
+                    Log.addReward("能量g", incAwardCount);
                 } else {
                     Log.forest("森林任务🎖️领取[" + taskTitle + "]奖励#获得[" + incAwardCount + "活力值]");
+                    Log.addReward("活力值", incAwardCount);
                 }
+                // 权益型（无单位）只报任务成功，收益不猜币种
+                Log.reportTask(reportKey, true);
                 return true;
             }
             // 领奖收口：先按任务列表复核"已领到"（该调用点不拉黑）
@@ -770,11 +838,14 @@ final class AntForestTask {
             if (TaskAward.confirmReceivedOrBlackList("森林任务🎖️领取",
                     k -> probeForestVitalityStatus(sceneCode, taskType), taskTitle, taskTitle, null,
                     msg -> Log.forest(msg))) {
+                // 列表确认已领到，但奖励量没拿到：任务算成功，收益不编
+                Log.reportTask(reportKey, true);
                 return true;
             }
         } catch (Throwable t) {
             Log.err(TAG, "receiveTaskAward err:", t);
         }
+        Log.reportTask(reportKey, false);
         return false;
     }
 
@@ -843,7 +914,8 @@ final class AntForestTask {
                 String taskType = taskBaseInfo.optString("taskType");
                 String taskTitle = bizInfo.optString("taskTitle", taskType);
                 String sceneCode = taskBaseInfo.optString("sceneCode");
-                if (receiveTaskAward(sceneCode, taskType, taskTitle)) {
+                if (receiveTaskAward(sceneCode, taskType, taskTitle,
+                        "forest::child::" + sceneCode + "/" + taskType)) {
                     awarded = true;
                 }
             }

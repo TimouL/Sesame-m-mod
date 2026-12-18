@@ -37,16 +37,22 @@ public class ExpressFuLiJia {
                 Log.reportTask("推荐任务查询", false);
                 return;
             }
+            int reported = 0;
             // 遍历 taskDetailList
             for (int i = 0; i < taskDetailList.length(); i++) {
                 JSONObject taskDetail = taskDetailList.optJSONObject(i);
                 if (taskDetail == null) {
                     continue;
                 }
+                reported++;
                 // 检查 "canAccess" 的值是否为 true
                 boolean canAccess = taskDetail.optBoolean("canAccess", false);
                 if (!canAccess) {
-                    // 如果 "canAccess" 不为 true，跳过
+                    // 如果 "canAccess" 不为 true，跳过；计数里记一笔，整表都不可达时
+                    // 这一段才不是空的（标识取不到就用序号，别把几个任务并成一个键）
+                    JSONObject mat = taskDetail.optJSONObject("taskMaterial");
+                    String code = mat == null ? "" : mat.optString("taskCode", "");
+                    Log.reportTask("推荐::" + (code.isEmpty() ? "不可达" + i : code), Log.Bucket.SKIPPED);
                     continue;
                 }
                 // 获取 taskMaterial 对象
@@ -85,7 +91,12 @@ public class ExpressFuLiJia {
                     }
                 }
                 if (taskMaterial == null || !taskMaterial.has("taskId")) {
-                    // 如果 taskMaterial 为 null 或者不包含 taskId，跳过
+                    // 如果 taskMaterial 为 null 或者不包含 taskId，跳过。
+                    // 森林/海洋那两条上面已经定论过，这里只给没定论的补跳过，
+                    // 同键会把上面的待处理覆盖掉，所以键要分开
+                    if (!"WELFARE_PLUS_ANT_FOREST".equals(taskCode) && !"WELFARE_PLUS_ANT_OCEAN".equals(taskCode)) {
+                        Log.reportTask("推荐::" + (taskCode.isEmpty() ? "缺taskId" + i : taskCode), Log.Bucket.SKIPPED);
+                    }
                     continue;
                 }
                 // 获取 taskId
@@ -113,9 +124,13 @@ public class ExpressFuLiJia {
                     Log.reportTask("推荐::" + taskId, false);
                 }
             }
+            if (reported == 0) {
+                Log.reportTask("推荐任务（本轮列表为空）", Log.Bucket.SKIPPED);
+            }
         }
         catch (Throwable th) {
             Log.err(TAG, "RecommendTask err:", th);
+            MagicBox.reportCatch("福利加推荐任务", th);
         }
     }
 
@@ -125,7 +140,13 @@ public class ExpressFuLiJia {
             String response = AntMemberRpcCall.queryOrdinaryTask();
             JSONObject jsonResponse = new JSONObject(response);
             // 检查是否请求成功
-            if (jsonResponse.getBoolean("success")) {
+            if (!jsonResponse.getBoolean("success")) {
+                // 查询被拒是失败：以前整段静默，推荐任务也空着时配置项直接未上报
+                Log.reportTask("普通任务查询", false);
+                return;
+            }
+            {
+                int reported = 0;
                 // 获取任务详细列表
                 JSONArray taskDetailList = jsonResponse.getJSONArray("taskDetailList");
                 // 遍历任务详细列表
@@ -136,6 +157,12 @@ public class ExpressFuLiJia {
                     String taskId = task.optString("taskId");
                     String taskProcessStatus = task.optString("taskProcessStatus");
                     String sendCampTriggerType = task.optString("sendCampTriggerType");
+                    reported++;
+                    if ("RECEIVE_SUCCESS".equals(taskProcessStatus) || "EVENT_TRIGGER".equals(sendCampTriggerType)) {
+                        // 已领完/事件规则任务不做：记跳过，整表这类时这一段不再是空的
+                        Log.reportTask("普通::" + taskId, Log.Bucket.SKIPPED);
+                        continue;
+                    }
                     // 检查任务状态和触发类型，执行触发操作
                     if (!"RECEIVE_SUCCESS".equals(taskProcessStatus) && !"EVENT_TRIGGER".equals(sendCampTriggerType)) {
                         // 调用 signuptrigger 方法
@@ -160,10 +187,14 @@ public class ExpressFuLiJia {
                         TimeUtil.sleep(1000);
                     }
                 }
+                if (reported == 0) {
+                    Log.reportTask("普通任务（本轮列表为空）", Log.Bucket.SKIPPED);
+                }
             }
         }
         catch (Throwable th) {
             Log.err(TAG, "OrdinaryTask err:", th);
+            MagicBox.reportCatch("福利加普通任务", th);
         }
     }
 }

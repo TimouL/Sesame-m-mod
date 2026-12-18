@@ -100,6 +100,28 @@ public class AntSports extends ModelTask {
     //private SelectModelField neverLandOptions;
     private ChoiceModelField energyStrategy;
 
+    // 本轮计数定论状态：行走路线/文体行走/能量泵都是循环或递归，成败攒到收尾一次定论，
+    // 免得后一跳的跳过覆盖前几跳的成功（同键 reportTask 是状态转移，不是累加）。
+    private int walkOkSteps;
+    private boolean walkGoFailed;
+    private boolean walkQueryFailed;
+    private boolean tiyuWalkDone;
+    private boolean tiyuWalkFailed;
+    private boolean tiyuWalkQueryFailed;
+    private boolean clubReported;
+    private static boolean neverlandPumpSeen;
+    private static int neverlandPumpOk;
+    private static boolean neverlandPumpFailed;
+
+    /** 服务端金额字段多为数字字符串（偶有小数），解析不了按 0 处理，不猜收益。 */
+    private static long parseAmount(String v) {
+        try {
+            return Math.round(Double.parseDouble(v.trim()));
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
     @Override
     public String getName() {
         return "运动";
@@ -255,10 +277,7 @@ public class AntSports extends ModelTask {
             }
 
             if (tiyubiz.getValue()) {
-                userTaskGroupQuery("SPORTS_DAILY_SIGN_GROUP");
-                userTaskGroupQuery("SPORTS_DAILY_GROUP");
-                userTaskRightsReceive();
-                pathFeatureQuery();
+                Log.configItem("文体中心", "tiyubiz", this::tiyubizRun);
                 //{"error":3000,"errorMessage":"系统出错，正在排查","errorNo":3,"errorTip":"3000"}
             }
 
@@ -271,8 +290,10 @@ public class AntSports extends ModelTask {
             }
 
             if (receiveCoinAsset.getValue()) {
-                receiveCoinAsset();
-                AntSportsRpcCall.pickAllEnergyBall();
+                Log.configItem("收运动币", "receiveCoinAsset", () -> {
+                    receiveCoinAsset();
+                    pickAllEnergyBall();
+                });
             }
 
             //执行悦动健康岛
@@ -432,6 +453,8 @@ public class AntSports extends ModelTask {
     // 运动
     private void sportsTasks() {
         if (Status.hasFlagToday(FLAG_RISK_TODAY)) {
+            // 今日已命中风控：主动停手算跳过，不是失败
+            Log.reportTask("运动任务", Log.Bucket.SKIPPED);
             return;
         }
         try {
@@ -439,10 +462,12 @@ public class AntSports extends ModelTask {
             JSONObject jo = new JSONObject(AntSportsRpcCall.queryCoinTaskPanel());
             if (!MessageUtil.checkSuccess(TAG, jo)) {
                 markIfRisk(jo);
+                Log.reportTask("运动任务查询", false);
                 return;
             }
             jo = jo.getJSONObject("data");
-            if (!jo.has("taskList")) {
+            if (!jo.has("taskList") || jo.getJSONArray("taskList").length() == 0) {
+                Log.reportTask("运动任务", Log.Bucket.SKIPPED);
                 return;
             }
             JSONArray taskList = jo.getJSONArray("taskList");
@@ -451,6 +476,8 @@ public class AntSports extends ModelTask {
                 String taskName = jo.getString("taskName");
                 String taskStatus = jo.getString("taskStatus");
                 if (TaskStatus.HAS_RECEIVED.name().equals(taskStatus)) {
+                    // 今日已领完算跳过（此处原样 return 结束整轮列表处理，只加计数不动逻辑）
+                    Log.reportTask("sports::" + jo.optString("taskId", taskName), Log.Bucket.SKIPPED);
                     return;
                 }
 
@@ -459,17 +486,23 @@ public class AntSports extends ModelTask {
                     int prizeAmount = jo.getInt("prizeAmount");
                     String taskId = jo.optString("taskId", "");
                     // 领奖是否成功以任务列表"奖励是否已领到"为准：响应不可信（102 等也可能已发放）
-                    // 复核已在 receiveCoinAsset 内部（拉黑之前）完成，这里无需重复
-                    if (receiveCoinAsset(assetId, prizeAmount, taskName, taskId)) {
+                    // 复核已在 receiveCoinAsset 内部（拉黑之前）完成，这里无需重复。
+                    // 键与 TaskAttemptPolicy 的完成键一致，本轮做完又领奖还是一个任务
+                    boolean claimed = receiveCoinAsset(assetId, prizeAmount, taskName, taskId);
+                    Log.reportTask("sports::" + (taskId.isEmpty() ? taskName : taskId), claimed);
+                    if (claimed) {
                         sleepTaskInterval();
                     }
                     continue;
                 }
                 //黑名单任务跳过
                 if (AntSportsTaskList.getValue().contains(taskName)) {
+                    Log.reportTask("sports::" + jo.optString("taskId", taskName), Log.Bucket.SKIPPED);
                     continue;
                 }
                 if (!jo.has("taskAction")) {
+                    // 服务端没给动作入口：做不了，记跳过不假报
+                    Log.reportTask("sports::" + jo.optString("taskId", taskName), Log.Bucket.SKIPPED);
                     continue;
                 }
                 if (TaskStatus.WAIT_COMPLETE.name().equals(taskStatus)) {
@@ -481,6 +514,7 @@ public class AntSports extends ModelTask {
                         taskName = taskName.replaceAll("（.*/.*）", "(" + currentNum + "/" + limitConfigNum + ")");
                     }
                     if (jo.optBoolean("needSignUp") && !signUpTask(taskId, taskName)) {
+                        Log.reportTask("sports::" + taskId, false);
                         continue;
                     }
                     if (completeTask(taskAction, taskId, taskName, jo.optString("sceneCode", ""))) {
@@ -600,16 +634,20 @@ public class AntSports extends ModelTask {
 
     private void signInCoinTask() {
         if (Status.hasFlagToday(FLAG_SIGN_IN_COIN_TASK)) {
+            Log.reportTask("运动签到", Log.Bucket.SKIPPED);
             return;
         }
         try {
             JSONObject jo = new JSONObject(AntSportsRpcCall.signInCoinTask());
 
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                Log.reportTask("运动签到", false);
                 return;
             }
             JSONObject data = jo.getJSONObject("data");
             if (!data.getBoolean("signed")) {
+                // 本次调用即签到动作，服务端已受理；toast 里的运动币数没有结构化字段，不猜收益
+                Log.reportTask("运动签到", true);
                 JSONObject subscribeConfig;
                 if (data.has("subscribeConfig")) {
                     subscribeConfig = data.getJSONObject("subscribeConfig");
@@ -620,6 +658,7 @@ public class AntSports extends ModelTask {
                 // 服务端回读确认「今日已签到」：落当日标记，后续运行不再调签到接口
                 Status.flagToday(FLAG_SIGN_IN_COIN_TASK);
                 Log.record("运动签到今日已签到");
+                Log.reportTask("运动签到", Log.Bucket.SKIPPED);
             }
         } catch (Throwable t) {
             Log.err(TAG, "signInCoinTask err:", t);
@@ -630,13 +669,16 @@ public class AntSports extends ModelTask {
         try {
             JSONObject jo = new JSONObject(AntSportsRpcCall.queryCoinBubbleModule());
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                Log.reportTask("运动气泡查询", false);
                 return;
             }
             JSONObject data = jo.getJSONObject("data");
-            if (!data.has("recBubbleList")) {
+            JSONArray ja = data.optJSONArray("recBubbleList");
+            if (ja == null || ja.length() == 0) {
+                Log.reportTask("运动气泡", Log.Bucket.SKIPPED);
                 return;
             }
-            JSONArray ja = data.getJSONArray("recBubbleList");
+            boolean any = false;
             for (int i = 0; i < ja.length(); i++) {
                 jo = ja.optJSONObject(i);
                 if (jo == null) {
@@ -650,12 +692,40 @@ public class AntSports extends ModelTask {
                 }
                 int coinAmount = jo.optInt("coinAmount", 0);
                 String simpleSourceName = jo.optString("simpleSourceName");
-                if (receiveCoinAsset(assetId, coinAmount, simpleSourceName, jo.optString("taskId"))) {
+                any = true;
+                boolean claimed = receiveCoinAsset(assetId, coinAmount, simpleSourceName, jo.optString("taskId"));
+                Log.reportTask("运动气泡::" + assetId, claimed);
+                if (claimed) {
                     TimeUtil.sleep(500);
                 }
             }
+            if (!any) {
+                Log.reportTask("运动气泡", Log.Bucket.SKIPPED);
+            }
         } catch (Throwable t) {
             Log.err(TAG, "receiveCoinAsset err:", t);
+        }
+    }
+
+    /** 一键收全部能量球：与单球领取同一接口，data.changeAmount 是服务端确认的到账量。 */
+    private void pickAllEnergyBall() {
+        try {
+            JSONObject jo = new JSONObject(AntSportsRpcCall.pickAllEnergyBall());
+            if (!MessageUtil.checkSuccess(TAG, jo)) {
+                Log.reportTask("一键收能量球", false);
+                return;
+            }
+            JSONObject data = jo.optJSONObject("data");
+            long amount = data == null ? 0 : parseAmount(data.optString("changeAmount", "0"));
+            if (amount > 0) {
+                Log.reportTask("一键收能量球", true);
+                Log.addReward("运动能量", amount);
+            } else {
+                // 逐个气泡刚收完，这里通常没球可收，算跳过不算失败
+                Log.reportTask("一键收能量球", Log.Bucket.SKIPPED);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "pickAllEnergyBall err:", t);
         }
     }
 
@@ -664,6 +734,7 @@ public class AntSports extends ModelTask {
             JSONObject jo = new JSONObject(AntSportsRpcCall.receiveCoinAsset(assetId));
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 Log.other("运动中心🧊领取[" + title + "]奖励[" + coinAmount + "运动能量]");
+                Log.addReward("运动能量", coinAmount);
                 return true;
             }
             // 领奖收口：先按任务列表复核"已领到"，未确认才交自动拉黑（顺序由 TaskAward 固定）
@@ -672,6 +743,8 @@ public class AntSports extends ModelTask {
             if (TaskAward.confirmReceivedOrBlackList("运动中心🧊领取", probe, taskId, title,
                     () -> MessageUtil.checkResultCodeAndMarkTaskBlackList("AntSportsTaskList", title, jo),
                     msg -> Log.other(msg))) {
+                // 任务列表已确认领到：面额就是本轮到账，计收益
+                Log.addReward("运动能量", coinAmount);
                 return true;
             }
         } catch (Throwable t) {
@@ -776,27 +849,48 @@ public class AntSports extends ModelTask {
     }
 
     private void walk(int syncStepCount) {
-        String goingPathId = queryGoingPathId();
-        do {
-            String tempPathId = (String) ExtensionsHandle.handleAlphaRequest("antSports", "walk", null);
-            if (tempPathId != null) {
-                goingPathId = tempPathId;
-            }
-            TimeUtil.sleep(1000);
-            if (isNeedJoinNewPath(goingPathId)) {
-                if (walkMinimumCompleteCount.getValue()) {
-                    goingPathId = getWalkPathMinCompleteCount();
-                } else {
-                    String joinPathId = queryJoinPathId();
-                    if (checkJoinPathId(joinPathId)) {
-                        if (!joinPath(joinPathId)) {
-                            return;
+        walkOkSteps = 0;
+        walkGoFailed = false;
+        walkQueryFailed = false;
+        try {
+            String goingPathId = queryGoingPathId();
+            do {
+                String tempPathId = (String) ExtensionsHandle.handleAlphaRequest("antSports", "walk", null);
+                if (tempPathId != null) {
+                    goingPathId = tempPathId;
+                }
+                TimeUtil.sleep(1000);
+                if (isNeedJoinNewPath(goingPathId)) {
+                    if (walkMinimumCompleteCount.getValue()) {
+                        goingPathId = getWalkPathMinCompleteCount();
+                    } else {
+                        String joinPathId = queryJoinPathId();
+                        if (checkJoinPathId(joinPathId)) {
+                            if (!joinPath(joinPathId)) {
+                                Log.reportTask("加入行走路线", false);
+                                return;
+                            }
+                            goingPathId = joinPathId;
                         }
-                        goingPathId = joinPathId;
                     }
                 }
+            } while (walkGo(queryPath(goingPathId), syncStepCount));
+        } finally {
+            // 循环整体定论：走了算成功（步数在逐跳日志里，步数本身不是收益币种）；
+            // 一步没走时分清是上报被拒、查询失败，还是今日已达上限/步数不够的正常跳过
+            if (walkOkSteps > 0) {
+                Log.reportTask("行走路线", true);
+                if (walkGoFailed) {
+                    Log.reportTask("行走路线上报", false);
+                }
+            } else if (walkGoFailed) {
+                Log.reportTask("行走路线", false);
+            } else if (walkQueryFailed) {
+                Log.reportTask("行走路线查询", false);
+            } else {
+                Log.reportTask("行走路线", Log.Bucket.SKIPPED);
             }
-        } while (walkGo(queryPath(goingPathId), syncStepCount));
+        }
     }
 
     private Boolean isNeedJoinNewPath(String goingPathId) {
@@ -862,6 +956,7 @@ public class AntSports extends ModelTask {
         }
         try {
             if (pathData == null || !pathData.has("path")) {
+                walkQueryFailed = true;
                 return false;
             }
             JSONObject path = pathData.getJSONObject("path");
@@ -894,6 +989,7 @@ public class AntSports extends ModelTask {
             JSONObject jo = new JSONObject(AntSportsRpcCall.walkGo(date, pathId, useStepCount));
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 result = true;
+                walkOkSteps += useStepCount;
                 Log.i("行走路线🚶🏻‍♂️行走[" + pathName + "]#前进了" + useStepCount + "步");
                 // 按上报步数限速：不限速时上层 walk() 循环只 sleep(1000)，该步频会被风控 1009 拦截
                 paceWalk(useStepCount);
@@ -901,7 +997,11 @@ public class AntSports extends ModelTask {
                 if (jo.has("completeInfo")) {
                     Log.other("行走路线🚶🏻‍♂️完成[" + pathName + "]");
                 }
-                parseRewardsByJSONObjectData(jo);
+                // 本跳回包里的中奖/终点奖励是服务端刚确认的，可以计收益；
+                // 查询回包里同样的字段可能每轮都在，计了会重复（见 queryPath）
+                parseRewardsByJSONObjectData(jo, true);
+            } else {
+                walkGoFailed = true;
             }
         } catch (Throwable t) {
             Log.err(TAG, "walkGo err:", t);
@@ -942,7 +1042,7 @@ public class AntSports extends ModelTask {
             JSONObject jo = new JSONObject(AntSportsRpcCall.queryPath(date, pathId));
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 path = jo.getJSONObject("data");
-                parseRewardsByJSONObjectData(path);
+                parseRewardsByJSONObjectData(path, false);
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryPath err:", t);
@@ -974,14 +1074,15 @@ public class AntSports extends ModelTask {
                 if (rewards == null) {
                     return;
                 }
-                parseRewardsByJSONArrayRewards(rewards, 0);
+                // 宝箱是本轮现开的，回包奖励计收益
+                parseRewardsByJSONArrayRewards(rewards, 0, true);
             }
         } catch (Throwable t) {
             Log.err(TAG, "receiveEvent err:", t);
         }
     }
 
-    private static void parseRewardsByJSONArrayRewards(JSONArray rewards, int rewardsType) {
+    private static void parseRewardsByJSONArrayRewards(JSONArray rewards, int rewardsType, boolean countReward) {
         String rewardsTypeName;
         switch (rewardsType) {
             case 0:
@@ -1005,24 +1106,28 @@ public class AntSports extends ModelTask {
                     continue;
                 }
                 Log.other("行走路线🚶🏻‍♂️[收获]" + rewardsTypeName + "[" + jo.getString("rewardName") + "*" + jo.getInt("count") + "]");
+                if (countReward) {
+                    // 奖励五花八门（能量/卡券等），按服务端给的名字分币种，不混加
+                    Log.addReward(jo.getString("rewardName"), jo.getInt("count"));
+                }
             }
         } catch (Throwable t) {
             Log.err(TAG, "parseRewardsByJSONArrayRewards err:", t);
         }
     }
 
-    private static void parseRewardsByJSONObjectData(JSONObject data) {
+    private static void parseRewardsByJSONObjectData(JSONObject data, boolean countInlineRewards) {
         try {
             JSONArray treasureBoxList = data.getJSONArray("treasureBoxList");
             openTreasureBox(treasureBoxList);
             if (data.has("brandRewardVOs")) {
                 JSONArray brandRewardVOs = data.getJSONArray("brandRewardVOs");
-                parseRewardsByJSONArrayRewards(brandRewardVOs, 1);
+                parseRewardsByJSONArrayRewards(brandRewardVOs, 1, countInlineRewards);
             }
             if (data.has("completeInfo")) {
                 data = data.getJSONObject("completeInfo");
                 JSONArray completeRewards = data.getJSONArray("completeRewards");
-                parseRewardsByJSONArrayRewards(completeRewards, 2);
+                parseRewardsByJSONArrayRewards(completeRewards, 2, countInlineRewards);
             }
         } catch (Throwable t) {
             Log.err(TAG, "parseRewardsByJSONObjectData err:", t);
@@ -1202,15 +1307,18 @@ public class AntSports extends ModelTask {
 
     private Boolean canDonateWalkExchangeToday() {
         if (Status.hasFlagToday("sport::donateWalk")) {
+            Log.reportTask("捐步做公益", Log.Bucket.SKIPPED);
             return false;
         }
         try {
             JSONObject jo = new JSONObject(AntSportsRpcCall.donateExchangeRecord());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("捐步记录查询", false);
                 return false;
             }
             JSONArray userExchangeRecords = jo.optJSONArray("userExchangeRecords");
             if (userExchangeRecords == null) {
+                Log.reportTask("捐步记录查询", false);
                 return false;
             }
             if (userExchangeRecords.length() == 0) {
@@ -1222,6 +1330,7 @@ public class AntSports extends ModelTask {
                 return true;
             }
             Status.flagToday("sport::donateWalk");
+            Log.reportTask("捐步做公益", Log.Bucket.SKIPPED);
         } catch (Throwable t) {
             Log.err(TAG, "canDonateWalkExchangeToday err:", t);
         }
@@ -1233,11 +1342,13 @@ public class AntSports extends ModelTask {
             return;
         }
         if (Status.hasFlagToday("sport::donateWalk")) {
+            Log.reportTask("捐步做公益", Log.Bucket.SKIPPED);
             return;
         }
         try {
             JSONObject jo = new JSONObject(AntSportsRpcCall.queryWalkStep());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("步数查询", false);
                 return;
             }
             //jo = jo.getJSONObject("dailyStepModel");
@@ -1246,16 +1357,21 @@ public class AntSports extends ModelTask {
 
             int stepCount = jo.optInt("stepCount");
             if (stepCount < minExchangeCount.getValue() && hour < latestExchangeTime.getValue()) {
+                // 步数还没攒够、也没到最晚捐步时间：本轮跳过，晚些轮次再捐
+                Log.reportTask("捐步做公益", Log.Bucket.SKIPPED);
                 return;
             }
             AntSportsRpcCall.walkDonateSignInfo(stepCount);
             jo = new JSONObject(AntSportsRpcCall.donateWalkHome(stepCount));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("捐步首页查询", false);
                 return;
             }
             JSONObject walkDonateHomeModel = jo.getJSONObject("walkDonateHomeModel");
             JSONObject walkUserInfoModel = walkDonateHomeModel.getJSONObject("walkUserInfoModel");
             if (!walkUserInfoModel.has("exchangeFlag")) {
+                // 首页查到了但没给可兑换标记：本轮没得捐，算跳过（不是查询失败）
+                Log.reportTask("捐步做公益", Log.Bucket.SKIPPED);
                 return;
             }
 
@@ -1265,6 +1381,7 @@ public class AntSports extends ModelTask {
 
             jo = new JSONObject(AntSportsRpcCall.donateWalkExchange(activityId, stepCount, donateToken));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("捐步做公益", false);
                 return;
             }
             JSONObject donateExchangeResultModel = jo.getJSONObject("donateExchangeResultModel");
@@ -1272,6 +1389,8 @@ public class AntSports extends ModelTask {
             double amount = donateExchangeResultModel.getJSONObject("userAmount").getDouble("amount");
             String donateTitle = donateExchangeResultModel.getString("donateTitle");
             Log.other("公益捐赠❤️[捐步做公益:" + donateTitle + "]捐赠" + userCount + "步,兑换" + amount + "元公益金");
+            Log.reportTask("捐步做公益", true);
+            Log.addReward("公益金分", Math.round(amount * 100));
             Status.flagToday("sport::donateWalk");
 
         } catch (Throwable t) {
@@ -1280,6 +1399,30 @@ public class AntSports extends ModelTask {
     }
 
     /* 文体中心 */
+    private void tiyubizRun() {
+        tiyuWalkDone = false;
+        tiyuWalkFailed = false;
+        tiyuWalkQueryFailed = false;
+        userTaskGroupQuery("SPORTS_DAILY_SIGN_GROUP");
+        userTaskGroupQuery("SPORTS_DAILY_GROUP");
+        userTaskRightsReceive();
+        pathFeatureQuery();
+        // 行走是递归的（加入/走完都会重进 pathFeatureQuery），收尾一次定论：
+        // 走过算成功；没走时分清上报被拒、查询失败、还是可走步数不够的正常跳过
+        if (tiyuWalkDone) {
+            Log.reportTask("文体行走", true);
+            if (tiyuWalkFailed) {
+                Log.reportTask("文体行走上报", false);
+            }
+        } else if (tiyuWalkFailed) {
+            Log.reportTask("文体行走", false);
+        } else if (tiyuWalkQueryFailed) {
+            Log.reportTask("文体行走查询", false);
+        } else {
+            Log.reportTask("文体行走", Log.Bucket.SKIPPED);
+        }
+    }
+
     // SPORTS_DAILY_SIGN_GROUP SPORTS_DAILY_GROUP
     private void userTaskGroupQuery(String groupId) {
         try {
@@ -1287,13 +1430,12 @@ public class AntSports extends ModelTask {
             JSONObject jo = new JSONObject(s);
             if (jo.optBoolean("success")) {
                 JSONObject group = jo.optJSONObject("group");
-                if (group == null) {
+                JSONArray userTaskList = group == null ? null : group.optJSONArray("userTaskList");
+                if (userTaskList == null || userTaskList.length() == 0) {
+                    Log.reportTask("文体任务组::" + groupId, Log.Bucket.SKIPPED);
                     return;
                 }
-                JSONArray userTaskList = group.optJSONArray("userTaskList");
-                if (userTaskList == null) {
-                    return;
-                }
+                boolean any = false;
                 for (int i = 0; i < userTaskList.length(); i++) {
                     jo = userTaskList.optJSONObject(i);
                     if (jo == null) {
@@ -1311,16 +1453,24 @@ public class AntSports extends ModelTask {
                     if (bizType.isEmpty() || taskId.isEmpty()) {
                         continue;
                     }
+                    any = true;
                     jo = new JSONObject(AntSportsRpcCall.userTaskComplete(bizType, taskId));
                     if (jo.optBoolean("success")) {
                         String taskName = taskInfo.optString("taskName", taskId);
                         Log.other("文体中心🧾完成任务[" + taskName + "]");
+                        Log.reportTask("文体任务::" + taskId, true);
                     } else {
                         Log.record("文体每日任务" + " " + jo);
+                        Log.reportTask("文体任务::" + taskId, false);
                     }
+                }
+                if (!any) {
+                    // 列表里没有待做的：今日已做完，算跳过
+                    Log.reportTask("文体任务组::" + groupId, Log.Bucket.SKIPPED);
                 }
             } else {
                 Log.record("文体每日任务" + " " + s);
+                Log.reportTask("文体任务查询::" + groupId, false);
             }
         } catch (Throwable t) {
             Log.err(TAG, "userTaskGroupQuery err:", t);
@@ -1392,13 +1542,12 @@ public class AntSports extends ModelTask {
             JSONObject jo = new JSONObject(s);
             if (jo.optBoolean("success")) {
                 JSONObject group = jo.optJSONObject("group");
-                if (group == null) {
+                JSONArray userTaskList = group == null ? null : group.optJSONArray("userTaskList");
+                if (userTaskList == null || userTaskList.length() == 0) {
+                    Log.reportTask("文体任务领奖", Log.Bucket.SKIPPED);
                     return;
                 }
-                JSONArray userTaskList = group.optJSONArray("userTaskList");
-                if (userTaskList == null) {
-                    return;
-                }
+                boolean any = false;
                 for (int i = 0; i < userTaskList.length(); i++) {
                     jo = userTaskList.optJSONObject(i);
                     if (jo == null) {
@@ -1419,7 +1568,9 @@ public class AntSports extends ModelTask {
                     if (taskId.isEmpty()) {
                         continue;
                     }
+                    any = true;
                     jo = new JSONObject(AntSportsRpcCall.userTaskRightsReceive(taskId, userTaskId));
+                    // 与完成同键：本轮做完又领奖还是一个任务，领奖失败搬到失败桶
                     if (jo.optBoolean("success")) {
                         String taskName = taskInfo.optString("taskName", taskId);
                         JSONArray rightsRuleList = taskInfo.optJSONArray("rightsRuleList");
@@ -1431,17 +1582,25 @@ public class AntSports extends ModelTask {
                                     continue;
                                 }
                                 award.append(rule.optString("rightsName", "")).append("*").append(rule.optInt("baseAwardCount", 0));
+                                // 领奖已被服务端受理，权益规则里的面额就是到账量，按权益名分币种
+                                Log.addReward(rule.optString("rightsName", ""), rule.optInt("baseAwardCount", 0));
                             }
                         }
                         Log.other("领取奖励🎖️[" + taskName + "]#" + award);
+                        Log.reportTask("文体任务::" + taskId, true);
                     } else {
                         Log.other("文体中心⚠️[领取奖励]#失败");
                         Log.i(jo.toString());
+                        Log.reportTask("文体任务::" + taskId, false);
                     }
+                }
+                if (!any) {
+                    Log.reportTask("文体任务领奖", Log.Bucket.SKIPPED);
                 }
             } else {
                 Log.other("文体中心⚠️[领取奖励]#失败");
                 Log.i(s);
+                Log.reportTask("文体任务领奖查询", false);
             }
         } catch (Throwable t) {
             Log.err(TAG, "userTaskRightsReceive err:", t);
@@ -1455,6 +1614,7 @@ public class AntSports extends ModelTask {
             if (jo.optBoolean("success")) {
                 JSONObject path = jo.optJSONObject("path");
                 if (path == null) {
+                    // 查到了但没给线路：本轮没得走，收尾按跳过定论
                     return;
                 }
                 String pathId = path.optString("pathId", "");
@@ -1476,13 +1636,17 @@ public class AntSports extends ModelTask {
                                 String userPathRecordId = userPath.getString("userPathRecordId");
                                 tiyubizGo(countDate, title, canGoStepCount, pathId, userPathRecordId);
                             }
+                            // 可走步数不够一跳：收尾按跳过定论
+                        } else {
+                            tiyuWalkQueryFailed = true;
                         }
                     }
                 } else {
                     pathMapJoin(title, pathId);
                 }
             } else {
-                Log.i(TAG, jo.getString("resultDesc"));
+                tiyuWalkQueryFailed = true;
+                Log.i(TAG, jo.optString("resultDesc"));
             }
         } catch (Throwable t) {
             Log.err(TAG, "pathFeatureQuery err:", t);
@@ -1512,16 +1676,20 @@ public class AntSports extends ModelTask {
                         for (int j = 0; j < rightsRuleList.length(); j++) {
                             jo = rightsRuleList.getJSONObject(j).getJSONObject("rightsContent");
                             award.append(jo.getString("name")).append("*").append(jo.getInt("count"));
+                            Log.addReward(jo.getString("name"), jo.getInt("count"));
                         }
                         Log.other("文体宝箱🎁[" + award + "]");
+                        Log.reportTask("文体宝箱::" + userPathRewardId, true);
                     } else {
                         Log.other("文体中心⚠️[开宝箱]#失败");
                         Log.i(jo.toString());
+                        Log.reportTask("文体宝箱::" + userPathRewardId, false);
                     }
                 }
             } else {
                 Log.other("文体中心⚠️[开宝箱]#失败");
                 Log.i(s);
+                Log.reportTask("文体宝箱查询", false);
             }
         } catch (Throwable t) {
             Log.err(TAG, "pathMapHomepage err:", t);
@@ -1533,9 +1701,11 @@ public class AntSports extends ModelTask {
             JSONObject jo = new JSONObject(AntSportsRpcCall.pathMapJoin(pathId));
             if (jo.optBoolean("success")) {
                 Log.other("加入线路🚶🏻‍♂️[" + title + "]");
+                Log.reportTask("文体加入线路::" + pathId, true);
                 pathFeatureQuery();
             } else {
                 Log.i(TAG, jo.toString());
+                Log.reportTask("文体加入线路::" + pathId, false);
             }
         } catch (Throwable t) {
             Log.err(TAG, "pathMapJoin err:", t);
@@ -1547,6 +1717,7 @@ public class AntSports extends ModelTask {
             String s = AntSportsRpcCall.tiyubizGo(countDate, goStepCount, pathId, userPathRecordId);
             JSONObject jo = new JSONObject(s);
             if (jo.optBoolean("success")) {
+                tiyuWalkDone = true;
                 jo = jo.getJSONObject("userPath");
                 Log.i("行走线路🚶🏻‍♂️[" + title + "]#前进了" + jo.getInt("userPathRecordForwardStepCount") + "步");
                 pathMapHomepage(pathId);
@@ -1556,6 +1727,7 @@ public class AntSports extends ModelTask {
                     pathFeatureQuery();
                 }
             } else {
+                tiyuWalkFailed = true;
                 Log.i(TAG, s);
             }
         } catch (Throwable t) {
@@ -1566,10 +1738,12 @@ public class AntSports extends ModelTask {
     // 抢好友大战
     // 俱乐部首页，执行抢好友、训练动作、抢购等操作（具体逻辑依赖配置的 clubTrainItemType、clubTradeMemberType 等）
     private void queryClubHome() {
+        clubReported = false;
         try {
             // 收运动能量
             JSONObject joBubble = new JSONObject(AntSportsRpcCall.queryClubHome());
             if (!MessageUtil.checkResultCode(TAG, joBubble)) {
+                Log.reportTask("俱乐部查询", false);
                 return;
             }
             JSONObject mainRoom = joBubble.getJSONObject("mainRoom");
@@ -1584,6 +1758,7 @@ public class AntSports extends ModelTask {
 
             JSONObject jo = new JSONObject(AntSportsRpcCall.queryClubHome());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("俱乐部查询", false);
                 return;
             }
             JSONArray roomList = jo.getJSONArray("roomList");
@@ -1618,6 +1793,7 @@ public class AntSports extends ModelTask {
             // 训练好友
             JSONObject joTrain = new JSONObject(AntSportsRpcCall.queryClubHome());
             if (!MessageUtil.checkResultCode(TAG, joTrain)) {
+                Log.reportTask("俱乐部查询", false);
                 return;
             }
             JSONArray roomListTrain = joTrain.getJSONArray("roomList");
@@ -1633,6 +1809,7 @@ public class AntSports extends ModelTask {
             //蹲点训练好友
             JSONObject autoTrain = new JSONObject(AntSportsRpcCall.queryClubHome());
             if (!MessageUtil.checkResultCode(TAG, autoTrain)) {
+                Log.reportTask("俱乐部查询", false);
                 return;
             }
             roomListTrain = autoTrain.getJSONArray("roomList");
@@ -1652,6 +1829,10 @@ public class AntSports extends ModelTask {
                     TimeUtil.sleep(200);
                 }
             }
+            if (!clubReported) {
+                // 没气泡、没空房可抢、也没人可训（蹲点子任务只是排期查询，不算本轮动作）
+                Log.reportTask("运动俱乐部", Log.Bucket.SKIPPED);
+            }
         } catch (Throwable t) {
             Log.err(TAG, "queryClubHome err:", t);
         }
@@ -1660,11 +1841,16 @@ public class AntSports extends ModelTask {
     // 抢好友大战-收集运动能量
     private void collectBubble(String bubbleId, String bubbleType) {
         try {
+            clubReported = true;
             JSONObject jo = new JSONObject(AntSportsRpcCall.collectBubble(bubbleId));
             if (jo.optBoolean("success")) {
                 JSONObject ja = jo.getJSONObject("data");
                 String collectCoin = ja.getString("changeAmount");
                 Log.other("好友大战🧊收取" + bubbleType + "获得[" + collectCoin + "运动能量]" + "");
+                Log.reportTask("俱乐部气泡::" + bubbleId, true);
+                Log.addReward("运动能量", parseAmount(collectCoin));
+            } else {
+                Log.reportTask("俱乐部气泡::" + bubbleId, false);
             }
         } catch (Throwable t) {
             Log.err(TAG, "collectBubble err:", t);
@@ -1679,15 +1865,24 @@ public class AntSports extends ModelTask {
             JSONObject trainInfo = member.getJSONObject("trainInfo");
 
             String userName = UserIdMap.getShowName(originBossId);
-            if (!trainInfo.getBoolean("training")) {
+            clubReported = true;
+            if (trainInfo.getBoolean("training")) {
+                // 还在训练中，本轮没得训
+                Log.reportTask("训练好友::" + memberId, Log.Bucket.SKIPPED);
+                return;
+            }
+            {
                 String itemType = TrainItemType.itemTypes[clubTrainItemType.getValue()];
                 if (StringUtil.isEmpty(itemType)) {
+                    // 训练动作选了「不训练」：整项记一个跳过，不按人头刷
+                    Log.reportTask("训练好友", Log.Bucket.SKIPPED);
                     return;
                 }
 
                 String name = TrainItemType.nickNames[clubTrainItemType.getValue()];
                 JSONObject queryTrainItemjo = new JSONObject(AntSportsRpcCall.queryTrainItem());
                 if (!MessageUtil.checkResultCode(TAG, queryTrainItemjo)) {
+                    Log.reportTask("训练好友::" + memberId, false);
                     return;
                 }
 
@@ -1700,20 +1895,27 @@ public class AntSports extends ModelTask {
                     JSONObject jo = new JSONObject(AntSportsRpcCall.DoubletrainMember(itemType, bizId, memberId, originBossId));
                     Log.other("好友大战💪训练[" + userName + "]" + name + "");
                     if (!MessageUtil.checkResultCode(TAG, jo)) {
+                        Log.reportTask("训练好友::" + memberId, false);
                         return;
                     }
+                    Log.reportTask("训练好友::" + memberId, true);
                     TimeUtil.sleep(7000);
                     jo = new JSONObject(AntSportsRpcCall.duublecompleteTask(bizId, taskAction, taskId));
                     if (!MessageUtil.checkSuccess(TAG, jo)) {
+                        // 训练本身已成，翻倍广告任务单独记失败
+                        Log.reportTask("翻倍训练::" + memberId, false);
                         return;
                     }
                     Log.other("好友大战💪翻倍训练[" + userName + "]" + name + "");
+                    Log.reportTask("翻倍训练::" + memberId, true);
                 } else {
                     JSONObject jo = new JSONObject(AntSportsRpcCall.trainMember(itemType, memberId, originBossId));
                     if (!MessageUtil.checkResultCode(TAG, jo)) {
+                        Log.reportTask("训练好友::" + memberId, false);
                         return;
                     }
                     Log.other("好友大战💪训练[" + userName + "]" + name + "");
+                    Log.reportTask("训练好友::" + memberId, true);
                 }
             }
 
@@ -1739,9 +1941,11 @@ public class AntSports extends ModelTask {
     // 抢好友大战-抢购好友
     private void queryMemberPriceRanking(String roomId) {
         int energyBalance;
+        clubReported = true;
         try {
             JSONObject jo1 = new JSONObject(AntSportsRpcCall.queryClubHome());
             if (!MessageUtil.checkResultCode(TAG, jo1)) {
+                Log.reportTask("抢购好友::" + roomId, false);
                 return;
             }
             JSONObject assetsInfo = jo1.getJSONObject("assetsInfo");
@@ -1749,6 +1953,7 @@ public class AntSports extends ModelTask {
             TimeUtil.sleep(200);
             JSONObject jo = new JSONObject(AntSportsRpcCall.queryMemberPriceRankingEnergy(energyBalance));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("抢购好友::" + roomId, false);
                 return;
             }
             energyBalance = jo.getInt("energyBalance");
@@ -1782,6 +1987,7 @@ public class AntSports extends ModelTask {
                 boolean canbuyMember = true;
                 JSONObject joTrain = new JSONObject(AntSportsRpcCall.queryClubHome());
                 if (!MessageUtil.checkResultCode(TAG, joTrain)) {
+                    Log.reportTask("抢购好友::" + roomId, false);
                     return;
                 }
                 JSONArray roomListTrain = joTrain.getJSONArray("roomList");
@@ -1796,14 +2002,15 @@ public class AntSports extends ModelTask {
                 }
                 // 不管是否购买好友成功，都返回继续检测下一个房间
                 if (canbuyMember) {
-                    buyMember(roomId, queryClubMember(jo));
+                    Log.reportTask("抢购好友::" + roomId, buyMember(roomId, queryClubMember(jo)));
                     return;
                 }
             }
+            // 榜单看完没有可抢的（太贵/已是自己人/不在名单）：本轮跳过
+            Log.reportTask("抢购好友::" + roomId, Log.Bucket.SKIPPED);
         } catch (Throwable t) {
             Log.err(TAG, "queryMemberPriceRanking err:", t);
         }
-        return;
     }
 
     private JSONObject queryClubMember(JSONObject member) {
@@ -1838,6 +2045,7 @@ public class AntSports extends ModelTask {
                 String userName = UserIdMap.getShowName(originBossId);
                 int price = member.getInt("price");
                 Log.other("好友大战🉐抢购[" + userName + "]来自[" + currentBossShowName + "]花费[" + price + "健康能量]" + "");
+                Log.addSpending("运动能量", price);
                 Toast.show("好友大战🉐抢购[" + userName + "]来自[" + currentBossShowName + "]花费[" + price + "健康能量]");
                 return true;
             } else {
@@ -1881,7 +2089,7 @@ public class AntSports extends ModelTask {
      * @param sceneType  场景类型
      * @param rewardName 奖励名称
      */
-    public static void receiveSpecialPrize(String sceneType, String rewardName) {
+    public static boolean receiveSpecialPrize(String sceneType, String rewardName) {
         try {
             JSONObject jsonResult = new JSONObject(AntSportsRpcCall.receiveSpecialPrize(sceneType));
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
@@ -1889,11 +2097,14 @@ public class AntSports extends ModelTask {
                 int energy = data.getInt("modifyCount");
                 if (energy > 0) {
                     Log.other("悦动健康🧾领取奖励[" + rewardName + "]#获得[" + energy + "g健康能量]");
+                    Log.addReward("健康能量g", energy);
                 }
+                return true;
             }
         } catch (Exception e) {
             Log.err(TAG, "receiveSpecialPrize err:", e);
         }
+        return false;
     }
 
     /**
@@ -1909,6 +2120,7 @@ public class AntSports extends ModelTask {
                 int continuousDay = data.getJSONObject("continuousSignInfo").getInt("continuitySignedDayCount");
                 int reward = data.getJSONObject("continuousDoSignInVO").getInt("rewardAmount");
                 Log.other("悦动健康🧾连续签到[第" + continuousDay + "天]#获得[" + reward + "g健康能量]");
+                Log.addReward("健康能量g", reward);
                 return true;
             }
         } catch (Exception e) {
@@ -1981,6 +2193,7 @@ public class AntSports extends ModelTask {
         try {
             JSONObject jsonResult = new JSONObject(AntSportsRpcCall.neverlandwalkGrid(branchId, mapId));
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
+                neverlandPumpOk++;
                 JSONObject data = jsonResult.getJSONObject("data");
                 JSONArray mapAwards = data.optJSONArray("mapAwards");
                 int step = mapAwards == null || mapAwards.length() == 0
@@ -1999,7 +2212,9 @@ public class AntSports extends ModelTask {
                 int totalStar = starData == null ? 0 : starData.optInt("count", 0);
                 return leftCount >= 5 && currentStar < totalStar;
             }
+            neverlandPumpFailed = true;
         } catch (Exception e) {
+            neverlandPumpFailed = true;
             Log.err(TAG, "walkGrid err:", e);
         }
         return false;
@@ -2009,6 +2224,9 @@ public class AntSports extends ModelTask {
         try {
             JSONObject jsonResult = new JSONObject(AntSportsRpcCall.build(branchId, mapId, multiNum));
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
+                neverlandPumpOk++;
+                // 建造消耗健康能量（日志口径 multiNum*5g），记花费不混收益
+                Log.addSpending("健康能量g", multiNum * 5L);
                 JSONObject data = jsonResult.getJSONObject("data");
                 JSONObject endStageInfo = data.getJSONObject("endStageInfo");
                 int buildingEnergyFinal = endStageInfo.optInt("buildingEnergyFinal");
@@ -2022,7 +2240,9 @@ public class AntSports extends ModelTask {
                 }
                 return buildingEnergyFinal - endbuildingEnergyProcess;
             }
+            neverlandPumpFailed = true;
         } catch (Exception e) {
+            neverlandPumpFailed = true;
             Log.err(TAG, "build err:", e);
         }
         return 0;
@@ -2054,6 +2274,7 @@ public class AntSports extends ModelTask {
 
                 String taskName = task.optString("title", "浏览商品15s得健康能量");
                 Log.other("悦动健康🧾完成任务[" + taskName + "]#获得[" + totalEnergy + "g健康能量]");
+                Log.addReward("健康能量g", totalEnergy);
                 return true;
             }
         } catch (Exception e) {
@@ -2068,16 +2289,18 @@ public class AntSports extends ModelTask {
     public static void receiveOfflineReward() {
         try {
             JSONObject jsonResult = new JSONObject(AntSportsRpcCall.offlineAward());
-            if (MessageUtil.checkSuccess(TAG, jsonResult)) {
-                JSONObject data = jsonResult.getJSONObject("data");
-                JSONArray rewards = data.optJSONArray("userItems");
-                if (rewards != null) {
-                    ArrayList<String> rewardList = parseRewards(rewards);
-
-                    if (!rewardList.isEmpty()) {
-                        Log.other("悦动健康🧾领取奖励[离线奖励]#获得" + rewardList);
-                    }
-                }
+            if (!MessageUtil.checkSuccess(TAG, jsonResult)) {
+                Log.reportTask("健康岛离线奖励", false);
+                return;
+            }
+            JSONObject data = jsonResult.getJSONObject("data");
+            JSONArray rewards = data.optJSONArray("userItems");
+            ArrayList<String> rewardList = rewards == null ? new ArrayList<>() : parseRewards(rewards);
+            if (!rewardList.isEmpty()) {
+                Log.other("悦动健康🧾领取奖励[离线奖励]#获得" + rewardList);
+                Log.reportTask("健康岛离线奖励", true);
+            } else {
+                Log.reportTask("健康岛离线奖励", Log.Bucket.SKIPPED);
             }
         } catch (Exception e) {
             Log.err(TAG, "offlineAward err:", e);
@@ -2104,6 +2327,9 @@ public class AntSports extends ModelTask {
                 String name = reward.optString("name", "");
                 if (name.isEmpty()) continue;
                 rewardList.add(count + unit + name);
+                // 本方法的调用方都在服务端成功回包之后（领奖/能量泵/建造/离线），
+                // modifyCount 就是确认到账量；按奖励名带单位分币种（健康能量g 与别处同名）
+                Log.addReward(name + unit, count);
             }
         } catch (Exception e) {
             Log.err(TAG, "parseRewards err:", e);
@@ -2117,17 +2343,20 @@ public class AntSports extends ModelTask {
      * @param recordId   记录ID
      * @param rewardName 奖励名称
      */
-    public static void receiveBubbleReward(String recordId, String rewardName) {
+    public static boolean receiveBubbleReward(String recordId, String rewardName) {
         try {
             JSONObject jsonResult = new JSONObject(AntSportsRpcCall.neverlandpickBubbleTaskEnergy(recordId));
             if (MessageUtil.checkSuccess(TAG, jsonResult)) {
                 JSONObject data = jsonResult.getJSONObject("data");
                 String energy = data.getString("changeAmount");
                 Log.other("悦动健康🧾领取奖励[" + rewardName + "]#获得[" + energy + "g健康能量]");
+                Log.addReward("健康能量g", parseAmount(energy));
+                return true;
             }
         } catch (Exception e) {
             Log.err(TAG, "pickBubbleTaskEnergy err:", e);
         }
+        return false;
     }
 
     /**
@@ -2137,12 +2366,17 @@ public class AntSports extends ModelTask {
         try {
             JSONObject jsonResult = new JSONObject(AntSportsRpcCall.queryBaseinfo());
             if (!MessageUtil.checkSuccess(TAG, jsonResult)) {
+                Log.reportTask("健康岛首页查询", false);
                 return;
             }
             JSONObject data = jsonResult.getJSONObject("data");
             // 处理离线奖励
             if (data.getJSONArray("offlineAwards").length() > 0) {
                 receiveOfflineReward();
+            }
+            if (WALK_GRID.getValue()) {
+                // 能量泵本轮进过判断：走没走、成没成都由 neverlandrun 收尾定论
+                neverlandPumpSeen = true;
             }
 
             // 处理普通岛能量泵任务
@@ -2199,19 +2433,25 @@ public class AntSports extends ModelTask {
             }
             if (awardspecialActivityReceive.getValue()) {
                 //领取活动岛奖励
-                if (data.optBoolean("newGame")) {
+                if (!data.optBoolean("newGame")) {
+                    Log.reportTask("活动岛奖励", Log.Bucket.SKIPPED);
+                } else {
                     String branchId = data.getString("branchId");
                     String mapId = data.getString("mapId");
                     String mapName = data.getString("mapName");
                     jsonResult = new JSONObject(AntSportsRpcCall.queryMapDetail(mapId));
-                    if (MessageUtil.checkSuccess(TAG, jsonResult)) {
+                    if (!MessageUtil.checkSuccess(TAG, jsonResult)) {
+                        Log.reportTask("活动岛奖励查询", false);
+                    } else {
                         JSONObject dataMapDetail = jsonResult.getJSONObject("data");
                         JSONObject baseMapInfo = dataMapDetail.getJSONObject("baseMapInfo");
+                        boolean any = false;
                         if (baseMapInfo.getInt("currentPercent") == 100 && baseMapInfo.optString("status").equals("FINISH_NOT_REWARD")) {
                             JSONArray rewards = baseMapInfo.getJSONArray("rewards");
                             for (int i = 0; i < rewards.length(); i++) {
                                 JSONObject reward = rewards.getJSONObject(i);
                                 if (reward.optString("prizeStatus").equals("待领取")) {
+                                    any = true;
                                     String itemId = reward.optString("itemId");
                                     JSONObject mapChooseRewardjo = new JSONObject(AntSportsRpcCall.mapChooseReward(branchId, mapId, itemId));
                                     if (MessageUtil.checkSuccess(TAG, mapChooseRewardjo)) {
@@ -2221,10 +2461,18 @@ public class AntSports extends ModelTask {
                                         JSONObject prize = prizes.getJSONObject(0);
                                         String subTitle = prize.optString("subTitle");
                                         String title = prize.optString("title");
+                                        // 奖品只有标题文案、没有结构化数量，只记任务不猜收益
                                         Log.other("悦动健康🧾领取奖励[" + subTitle + "]#获得[" + title + "]");
+                                        Log.reportTask("活动岛奖励::" + itemId, true);
+                                    } else {
+                                        Log.reportTask("活动岛奖励::" + itemId, false);
                                     }
                                 }
                             }
+                        }
+                        if (!any) {
+                            // 岛还没建满，或满了但没有待领取的
+                            Log.reportTask("活动岛奖励", Log.Bucket.SKIPPED);
                         }
                     }
                 }
@@ -2248,11 +2496,13 @@ public class AntSports extends ModelTask {
         try {
             JSONObject jsonResult = new JSONObject(AntSportsRpcCall.queryBubbleTask());
             if (!MessageUtil.checkSuccess(TAG, jsonResult)) {
+                Log.reportTask("健康岛气泡查询", false);
                 return;
             }
             JSONObject data = jsonResult.getJSONObject("data");
             JSONArray tasks = data.getJSONArray("bubbleTaskVOS");
             boolean needRetry = false;
+            boolean any = false;
 
             for (int i = 0; i < tasks.length(); i++) {
                 JSONObject task = tasks.getJSONObject(i);
@@ -2263,24 +2513,36 @@ public class AntSports extends ModelTask {
                 String bubbleTaskStatus = task.getString("bubbleTaskStatus");
 
                 if (bubbleTaskStatus.equals("INIT")) {
+                    // 原逻辑每轮只处理第一个可做的气泡就 break，只加计数不动这个节奏
                     if ("AD_BALL".equals(task.getString("taskId"))) {
+                        any = true;
                         task.put("lightTaskId", "adBubble");
-                        if (receiveBrowseReward(task)) {
+                        boolean ok = receiveBrowseReward(task);
+                        Log.reportTask("健康岛气泡::AD_BALL", ok);
+                        if (ok) {
                             TimeUtil.sleep(1000);
                             needRetry = true;
                         }
                     } else if ("STRATEGY_BALL".equals(task.getString("taskId"))) {
-                        receiveSpecialPrize(task.getString("taskId") + "_ACTIVITY", title);
+                        any = true;
+                        Log.reportTask("健康岛气泡::STRATEGY_BALL",
+                                receiveSpecialPrize(task.getString("taskId") + "_ACTIVITY", title));
                     } else if ("SIGN_BALL".equals(task.getString("taskId"))) {
-                        signIn();
+                        any = true;
+                        Log.reportTask("健康岛签到", signIn());
                     }
                     break;
                 }
                 if (bubbleTaskStatus.equals("TO_RECEIVE")) {
+                    any = true;
                     // 已完成任务，领取奖励
-                    receiveBubbleReward(task.getString("medEnergyBallInfoRecordId"), title);
+                    String recordId = task.getString("medEnergyBallInfoRecordId");
+                    Log.reportTask("健康岛气泡::" + recordId, receiveBubbleReward(recordId, title));
                     break;
                 }
+            }
+            if (!any && attempt == 0) {
+                Log.reportTask("健康岛气泡", Log.Bucket.SKIPPED);
             }
             // 如果有任务触发了状态变更，重试一次
             if (needRetry) {
@@ -2335,38 +2597,54 @@ public class AntSports extends ModelTask {
      */
     public static void processSignIn() {
         if (Status.hasFlagToday("NeverLand::SIGN")) {
+            Log.reportTask("健康岛签到", Log.Bucket.SKIPPED);
             return;
         }
 
         try {
             JSONObject jsonResult = new JSONObject(AntSportsRpcCall.querySign());
             if (!MessageUtil.checkSuccess(TAG, jsonResult)) {
+                Log.reportTask("健康岛签到查询", false);
                 return;
             }
 
             JSONObject data = jsonResult.getJSONObject("data");
             if (!data.has("days")) {
+                Log.reportTask("健康岛签到查询", false);
                 return;
             }
 
+            boolean tried = false;
             JSONArray days = data.getJSONArray("days");
             for (int i = 0; i < days.length(); i++) {
                 JSONObject day = days.getJSONObject(i);
                 if (day.optBoolean("current") && !day.optBoolean("signIn")) {
+                    tried = true;
                     if (signIn()) {
                         Status.flagToday("NeverLand::SIGN");
+                        Log.reportTask("健康岛签到", true);
                         return;
                     }
                 }
             }
 
-            // 检查连续签到状态
+            // 检查连续签到状态（请求顺序与原来一致：服务端说今日已签就不再调签到）
             if (data.has("continuousSignInfo")) {
                 JSONObject continuousInfo = data.getJSONObject("continuousSignInfo");
-                if (continuousInfo.optBoolean("signedToday") || signIn()) {
+                if (continuousInfo.optBoolean("signedToday")) {
                     Status.flagToday("NeverLand::SIGN");
+                    Log.reportTask("健康岛签到", Log.Bucket.SKIPPED);
+                    return;
+                }
+                tried = true;
+                if (signIn()) {
+                    Status.flagToday("NeverLand::SIGN");
+                    Log.reportTask("健康岛签到", true);
+                    return;
                 }
             }
+            // 试过没成是失败；列表里今天本就签着、没得签是跳过
+            Log.reportTask("健康岛签到", tried ? Log.Bucket.FAILED : Log.Bucket.SKIPPED);
         } catch (Exception e) {
             Log.err(TAG, "processSignIn err:", e);
         }
@@ -2384,16 +2662,20 @@ public class AntSports extends ModelTask {
         try {
             JSONObject jsonResult = new JSONObject(AntSportsRpcCall.queryTaskCenter());
             if (!MessageUtil.checkSuccess(TAG, jsonResult)) {
+                Log.reportTask("健康岛任务中心查询", false);
                 return;
             }
 
             JSONObject data = jsonResult.getJSONObject("data");
             JSONArray tasks = data.getJSONArray("taskCenterTaskVOS");
             boolean needRetry = false;
+            boolean any = false;
 
             for (int i = 0; i < tasks.length(); i++) {
                 JSONObject task = tasks.getJSONObject(i);
                 String status = task.getString("taskStatus");
+                // 完成与领奖同键：本轮做完又领奖还是一个任务
+                String taskKey = "健康岛任务::" + task.optString("taskId", task.optString("title", String.valueOf(i)));
 
                 if ("SIGNUP_COMPLETE".equals(status)) {
                     String taskType = task.getString("taskType");
@@ -2405,19 +2687,31 @@ public class AntSports extends ModelTask {
                             //    needRetry = true;
                             //}
                         }
+                        // 轻任务的完成逻辑一直是注释状态：做不了，记跳过不假报
+                        any = true;
+                        Log.reportTask(taskKey, Log.Bucket.SKIPPED);
                     } else if ("PROMOKERNEL_TASK".equals(taskType)) {
-                        if (completeTask(task)) {
+                        any = true;
+                        boolean ok = completeTask(task);
+                        Log.reportTask(taskKey, ok);
+                        if (ok) {
                             task.put("taskStatus", "TO_RECEIVE");
                             TimeUtil.sleep(2000);
                             needRetry = true;
                         }
                     }
                 } else if ("TO_RECEIVE".equals(status)) {
-                    if (receiveTaskReward(task)) {
+                    any = true;
+                    boolean ok = receiveTaskReward(task);
+                    Log.reportTask(taskKey, ok);
+                    if (ok) {
                         TimeUtil.sleep(1000);
                         needRetry = true;
                     }
                 }
+            }
+            if (!any && attempt == 0) {
+                Log.reportTask("健康岛任务中心", Log.Bucket.SKIPPED);
             }
 
             if (needRetry) {
@@ -2444,15 +2738,18 @@ public class AntSports extends ModelTask {
         try {
             JSONObject jsonResult = new JSONObject(AntSportsRpcCall.queryTaskInfo());
             if (!MessageUtil.checkSuccess(TAG, jsonResult)) {
+                Log.reportTask("健康岛浏览任务查询", false);
                 return;
             }
 
             JSONObject data = jsonResult.getJSONObject("data");
-            if (!data.has("taskInfos")) {
+            JSONArray tasks = data.optJSONArray("taskInfos");
+            if (tasks == null || tasks.length() == 0) {
+                if (attempt == 0) {
+                    Log.reportTask("健康岛浏览任务", Log.Bucket.SKIPPED);
+                }
                 return;
             }
-
-            JSONArray tasks = data.getJSONArray("taskInfos");
             boolean hasNewTask = false;
 
             for (int i = 0; i < tasks.length(); i++) {
@@ -2504,6 +2801,9 @@ public class AntSports extends ModelTask {
     }
 
     public void neverlandrun() {
+        neverlandPumpSeen = false;
+        neverlandPumpOk = 0;
+        neverlandPumpFailed = false;
         try {
             // 处理签到
             if (QUERY_SIGN.getValue()) {
@@ -2531,6 +2831,21 @@ public class AntSports extends ModelTask {
             }
         } catch (Exception e) {
             Log.err(TAG, "run err:", e);
+        } finally {
+            // 能量泵/建造是循环（切岛后还会再跑一遍首页），收尾一次定论：
+            // 动过算成功；一次没动分清是接口被拒，还是能量不够/岛已满的正常跳过
+            if (neverlandPumpSeen) {
+                if (neverlandPumpOk > 0) {
+                    Log.reportTask("健康岛能量泵", true);
+                    if (neverlandPumpFailed) {
+                        Log.reportTask("健康岛能量泵上报", false);
+                    }
+                } else if (neverlandPumpFailed) {
+                    Log.reportTask("健康岛能量泵", false);
+                } else {
+                    Log.reportTask("健康岛能量泵", Log.Bucket.SKIPPED);
+                }
+            }
         }
     }
 
@@ -2548,6 +2863,7 @@ public class AntSports extends ModelTask {
             int nowMinutes = (int) (System.currentTimeMillis() / 60000L);
             int lastMinutes = Status.getIntFlagToday("neverlandExchangeLastQueryMinutes");
             if (lastMinutes > 0 && nowMinutes - lastMinutes < neverlandExchangeIntervalHours.getValue() * 60) {
+                Log.reportTask("红包碎片兑换", Log.Bucket.SKIPPED);
                 return;
             }
             Status.setIntFlagToday("neverlandExchangeLastQueryMinutes", nowMinutes);
@@ -2556,29 +2872,35 @@ public class AntSports extends ModelTask {
             JSONObject exchangePrizeModule = data == null ? null : data.optJSONObject("exchangePrizeModule");
             if (mediumModule == null || exchangePrizeModule == null) {
                 Log.record("健康岛红包碎片兑换：未返回完整兑换信息");
+                Log.reportTask("红包碎片兑换查询", false);
                 return;
             }
             String expiringAmount = mediumModule.optString("expiringAmount", "");
             if (!expiringAmount.matches("[0-9]{1,9}")) {
                 Log.record("健康岛红包碎片兑换：到期碎片数量格式不明确");
+                Log.reportTask("红包碎片兑换查询", false);
                 return;
             }
             long expiring = Long.parseLong(expiringAmount);
             JSONArray exchangePrizes = exchangePrizeModule.optJSONArray("exchangePrizes");
             if (exchangePrizes == null || exchangePrizes.length() > 100) {
                 Log.record("健康岛红包碎片兑换：兑换目录格式不明确");
+                Log.reportTask("红包碎片兑换查询", false);
                 return;
             }
             if (expiring == 0) {
                 Log.record("健康岛红包碎片兑换：没有即将到期的红包碎片");
+                Log.reportTask("红包碎片兑换", Log.Bucket.SKIPPED);
                 return;
             }
             String prizeId = neverlandExchangePrizeId.getValue();
             if (!neverlandExchangePieces.getValue() || prizeId == null || prizeId.isEmpty()) {
                 Log.record("健康岛红包碎片兑换：有到期碎片，兑换未开启或尚未选择礼品；目录条目=" + exchangePrizes.length());
+                Log.reportTask("红包碎片兑换", Log.Bucket.SKIPPED);
                 return;
             }
             if (prizeId.length() > 128) {
+                Log.reportTask("红包碎片兑换", Log.Bucket.SKIPPED);
                 return;
             }
             JSONObject target = null;
@@ -2587,6 +2909,7 @@ public class AntSports extends ModelTask {
                 if (item != null && prizeId.equals(item.optString("prizeId"))) {
                     if (target != null) {
                         Log.record("健康岛红包碎片兑换：礼品ID重复，停止本轮");
+                        Log.reportTask("红包碎片兑换", false);
                         return;
                     }
                     target = item;
@@ -2594,34 +2917,43 @@ public class AntSports extends ModelTask {
             }
             if (target == null) {
                 Log.record("健康岛红包碎片兑换：指定礼品不在当前目录");
+                Log.reportTask("红包碎片兑换", Log.Bucket.SKIPPED);
                 return;
             }
             String statusCode = target.optString("statusCode", "");
             String consumeAmount = target.optString("consumeMediumAmount", "");
             if (statusCode.isEmpty() || "POINT_NOT_ENOUGH".equals(statusCode) || !consumeAmount.matches("[0-9]{1,9}")) {
                 Log.record("健康岛红包碎片兑换：礼品数量或状态不满足兑换条件");
+                Log.reportTask("红包碎片兑换", Log.Bucket.SKIPPED);
                 return;
             }
             long consume = Long.parseLong(consumeAmount);
             if (consume <= 0 || consume > expiring || consume > neverlandExchangeMaxPieces.getValue()) {
                 Log.record("健康岛红包碎片兑换：兑换消耗超出到期碎片或配置上限");
+                Log.reportTask("红包碎片兑换", Log.Bucket.SKIPPED);
                 return;
             }
             String campId = exchangePrizeModule.optString("campId", "");
             if (campId.isEmpty() || campId.length() > 128) {
+                Log.reportTask("红包碎片兑换查询", false);
                 return;
             }
             if (Status.hasFlagToday("neverlandExchangePieces")) {
                 Log.record("健康岛红包碎片兑换：今日已兑换过，跳过");
+                Log.reportTask("红包碎片兑换", Log.Bucket.SKIPPED);
                 return;
             }
             JSONObject result = new JSONObject(AntSportsRpcCall.neverlandDoMediumExchangePrize(prizeId, campId));
             if (!result.optBoolean("success")) {
                 Log.record("健康岛红包碎片兑换：兑换接口未成功");
+                Log.reportTask("红包碎片兑换", false);
                 return;
             }
             Status.flagToday("neverlandExchangePieces");
             Log.record("健康岛红包碎片兑换：兑换接口返回成功，请核对官方奖励记录");
+            Log.reportTask("红包碎片兑换", true);
+            // 碎片是花出去的，记花费；礼品本身没有结构化面额，不猜收益
+            Log.addSpending("红包碎片", consume);
         } catch (Exception e) {
             Log.err(TAG, "exchangeExpiringPieces err:", e);
         }
@@ -2632,6 +2964,7 @@ public class AntSports extends ModelTask {
             //获取当前岛名字
             JSONObject jsonResult = new JSONObject(AntSportsRpcCall.queryBaseinfo());
             if (!MessageUtil.checkSuccess(TAG, jsonResult)) {
+                Log.reportTask("自动切岛查询", false);
                 return;
             }
             JSONObject thisdata = jsonResult.getJSONObject("data");
@@ -2639,7 +2972,9 @@ public class AntSports extends ModelTask {
 
             //获取岛地图
             JSONObject jsonLandMap = new JSONObject(AntSportsRpcCall.queryMapList());
-            if (MessageUtil.checkSuccess(TAG, jsonLandMap)) {
+            if (!MessageUtil.checkSuccess(TAG, jsonLandMap)) {
+                Log.reportTask("自动切岛查询", false);
+            } else {
                 JSONObject data = jsonLandMap.getJSONObject("data");
 
                 JSONArray mapList = data.getJSONArray("mapList");
@@ -2654,7 +2989,10 @@ public class AntSports extends ModelTask {
                         needSwitch = true;
                     }
                 }
-                if (needSwitch) {
+                if (!needSwitch) {
+                    Log.reportTask("自动切岛", Log.Bucket.SKIPPED);
+                } else {
+                    boolean switched = false;
                     for (int i = 0; i < mapList.length(); i++) {
                         JSONObject map = mapList.getJSONObject(i);
                         String mapName = map.getString("mapName");
@@ -2669,11 +3007,14 @@ public class AntSports extends ModelTask {
                                 JSONObject jo = new JSONObject(AntSportsRpcCall.mapChooseFree(branchId, mapId));
                                 if (MessageUtil.checkSuccess(TAG, jo)) {
                                     Log.i("悦动健康🧾切换到[" + mapName + "](" + mapId + ")");
+                                    switched = true;
                                     break;
                                 }
                             }
                         }
                     }
+                    // 当前岛已满却没切成（没可选岛或切换被拒）是失败，不是跳过
+                    Log.reportTask("自动切岛", switched);
                     queryBaseInfoAndProcess();
                 }
 

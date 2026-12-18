@@ -34,19 +34,23 @@ public final class GoldenBeansMiner {
             JSONObject indexJo = GoldenBeansSupport.parse(goldenbeansRpcCall.minerHome());
             if (!GoldenBeansSupport.ok(indexJo)) {
                 Log.goldenBeans("金猫矿工⚠️首页查询失败[" + GoldenBeansSupport.describe(indexJo) + "]");
+                Log.reportTask("金猫矿工查询", false);
                 return null;
             }
             if (!indexJo.has("enabled")) {
                 Log.goldenBeans("金猫矿工⚠️响应缺少enabled");
+                Log.reportTask("金猫矿工查询", false);
                 return null;
             }
             if (!indexJo.optBoolean("enabled", false)) {
                 Log.goldenBeans("金猫矿工⏸️服务端未启用");
+                Log.reportTask("金猫矿工", Log.Bucket.SKIPPED);
                 return null;
             }
             JSONObject minerInfo = indexJo.optJSONObject("minerInfo");
             if (minerInfo == null) {
                 Log.goldenBeans("金猫矿工⚠️响应缺少矿工信息");
+                Log.reportTask("金猫矿工查询", false);
                 return null;
             }
             // 0.1921 P0-14：末次 grab 响应（无 grab 时为 minerInfo）的 chanceExtraTasks。
@@ -56,10 +60,12 @@ public final class GoldenBeansMiner {
             JSONObject taskProgress = minerInfo.optJSONObject("taskProgress");
             if (taskProgress == null || !taskProgress.has("canGrab") || !taskProgress.has("remainingTimes")) {
                 Log.goldenBeans("金猫矿工⚠️响应缺少可抓取状态");
+                Log.reportTask("金猫矿工查询", false);
                 return lastExtra;
             }
             if (!taskProgress.optBoolean("canGrab", false)) {
                 Log.i("金猫矿工⏸️今日无可抓取次数");
+                Log.reportTask("金猫矿工", Log.Bucket.SKIPPED);
                 return lastExtra;
             }
 
@@ -80,6 +86,7 @@ public final class GoldenBeansMiner {
             JSONArray items = currentLevel != null ? currentLevel.optJSONArray("items") : null;
             if (items == null) {
                 Log.goldenBeans("金猫矿工⚠️首页缺少items");
+                Log.reportTask("金猫矿工查询", false);
                 return lastExtra;
             }
             List<String> beanItemIds = new ArrayList<>();
@@ -99,6 +106,7 @@ public final class GoldenBeansMiner {
             int remainingTimes = taskProgress.optInt("remainingTimes", 0);
             boolean canGrab = taskProgress.optBoolean("canGrab", false);
             int grabbedTimes = 0;
+            Log.Bucket stopBucket = null;
             while (canGrab && remainingTimes > 0) {
                 String itemId = candidateIndex < beanItemIds.size() ? beanItemIds.get(candidateIndex) : "";
                 String expectedResult = itemId.isEmpty() ? "EMPTY" : "BEAN";
@@ -107,12 +115,14 @@ public final class GoldenBeansMiner {
                         goldenbeansRpcCall.grabBean(expectedResult, itemId));
                 if (!GoldenBeansSupport.ok(grabResponse)) {
                     Log.goldenBeans("金猫矿工⚠️抓取失败[" + GoldenBeansSupport.describe(grabResponse) + "]");
-                    return lastExtra;
+                    stopBucket = Log.Bucket.FAILED;
+                    break;
                 }
                 goldenbeansRpcCall.pullBySource(goldenbeansRpcCall.MINER_PAGE_SOURCE, "JAR_INFO");
                 if (grabResponse.optBoolean("needAd", false)) {
                     Log.i("金猫矿工⚠️需观看广告#待人工处理");
-                    return lastExtra;
+                    stopBucket = Log.Bucket.PENDING;
+                    break;
                 }
                 // 0.1921 P0-14：XR pb 里 c = 末次 grab 响应，sb 读它的 chanceExtraTasks。
                 JSONArray grabExtra = grabResponse.optJSONArray("chanceExtraTasks");
@@ -123,18 +133,33 @@ public final class GoldenBeansMiner {
                 JSONObject updated = grabResponse.optJSONObject("taskProgress");
                 if (updated == null || !updated.has("canGrab") || !updated.has("remainingTimes")) {
                     Log.goldenBeans("金猫矿工⚠️响应缺少可抓取状态");
-                    return lastExtra;
+                    stopBucket = Log.Bucket.FAILED;
+                    break;
                 }
                 int updatedRemaining = updated.optInt("remainingTimes", remainingTimes);
                 if (updatedRemaining >= remainingTimes) {
                     Log.goldenBeans("金猫矿工⚠️次数未推进[" + remainingTimes + "→" + updatedRemaining + "]");
-                    return lastExtra;
+                    stopBucket = Log.Bucket.FAILED;
+                    break;
                 }
                 remainingTimes = updatedRemaining;
                 canGrab = updated.optBoolean("canGrab", false);
                 grabbedTimes++;
                 Log.goldenBeans("金猫矿工⛏️抓取[第" + grabbedTimes + "次]"
                         + GoldenBeansSupport.awardText(grabResponse));
+                // 次数已推进的抓取才算到账，未推进/需广告的那次不计豆
+                Log.addReward("金豆", GoldenBeansSupport.awardCount(grabResponse));
+            }
+            // 抓取整体定论：抓过算成功，半截停下的原因另记一条；一次没抓成按停因定性
+            if (grabbedTimes > 0) {
+                Log.reportTask("金猫矿工", true);
+                if (stopBucket != null) {
+                    Log.reportTask("金猫矿工剩余次数", stopBucket);
+                }
+            } else if (stopBucket != null) {
+                Log.reportTask("金猫矿工", stopBucket);
+            } else {
+                Log.reportTask("金猫矿工", Log.Bucket.SKIPPED);
             }
             Log.goldenBeans("金猫矿工⛏️完成#共抓取[" + grabbedTimes + "]次");
             return lastExtra;

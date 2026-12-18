@@ -40,11 +40,13 @@ try {
 signInAndTasks();
 } catch (Throwable t) {
 Log.err("YebExpGold", "signInAndTasks err:", t);
+MagicBox.reportCatch("体验金主页", t);
 }
 try {
 activateTrials();
 } catch (Throwable t) {
 Log.err("YebExpGold", "activateTrials err:", t);
+MagicBox.reportCatch("体验金激活", t);
 }
 }
 
@@ -74,6 +76,8 @@ try {
 JSONObject signInData = a.optJSONObject("signInData");
 JSONArray list = signInData == null? null: signInData.optJSONArray("list");
 if (list == null) {
+// 主页有数据却没签到日历：结构异常，记失败不记跳过
+Log.reportTask("体验金签到", false);
 return;
 }
 boolean needSign = false;
@@ -93,6 +97,8 @@ needSign = true;
 break;
 }
 if (!needSign) {
+// 日历里没有「今天」这一项，判不了签没签
+Log.reportTask("体验金签到", false);
 return;
 }
 JSONObject jo = parse(requestString(
@@ -117,6 +123,7 @@ Log.magicBox("余额宝体验金💰" + line);
 Log.reportTask("体验金签到", customMemo != null ? Log.Bucket.SUCCESS : Log.Bucket.PENDING);
 } catch (Throwable t) {
 Log.err("YebExpGold", "signIn err:", t);
+MagicBox.reportCatch("体验金签到", t);
 }
 }
 
@@ -126,14 +133,17 @@ JSONObject taskListRes = taskData == null? null: taskData.optJSONObject("taskLis
 JSONObject resultData = taskListRes == null? null: taskListRes.optJSONObject("resultData");
 JSONArray taskList = resultData == null? null: resultData.optJSONArray("taskList");
 if (taskList == null) {
+Log.reportTask("体验金任务查询", false);
 return;
 }
 Log.magicBox("余额宝体验金💰任务列表[" + taskList.length() + "个]");
+int reported = 0;
 for (int i = 0; i < taskList.length(); i++) {
 JSONObject task = taskList.optJSONObject(i);
 if (task == null) {
 continue;
 }
+reported++;
 try {
 String title = task.optString("title", "");
 String params = "\"params\":{\"appletId\":\"" + task.optString("appletId", "")
@@ -171,7 +181,11 @@ Log.reportTask(task.optString("taskId", title), Log.Bucket.PENDING);
 }
 } catch (Throwable t) {
 Log.err("YebExpGold", "doTask err:", t);
+MagicBox.reportCatch(task.optString("taskId", "体验金任务"), t);
 }
+}
+if (reported == 0) {
+Log.reportTask("体验金任务（本轮列表为空）", Log.Bucket.SKIPPED);
 }
 }
 
@@ -180,15 +194,20 @@ JSONObject jo = parse(ApplicationHook.requestString(
 "alipay.yebprod.promo.yebTrialAsset", "[null]"));
 JSONArray trialInfoList = jo == null? null: jo.optJSONArray("trialInfoList");
 if (trialInfoList == null) {
+Log.reportTask("体验金激活查询", false);
 return;
 }
+int reported = 0;
 for (int i = 0; i < trialInfoList.length(); i++) {
 JSONObject item = trialInfoList.optJSONObject(i);
 if (item == null || "A".equals(item.optString("status", ""))) {
 continue;
 }
 String trialId = item.optString("trialId", "");
+reported++;
 if (trialId.isEmpty()) {
+// 未激活却没 trialId，激活不了：数据异常记失败
+Log.reportTask("激活::缺trialId", false);
 continue;
 }
 try {
@@ -207,7 +226,12 @@ Log.reportTask("激活::" + trialId, false);
 }
 } catch (Throwable t) {
 Log.err("YebExpGold", "activate err:", t);
+MagicBox.reportCatch("激活::" + trialId, t);
 }
+}
+if (reported == 0) {
+// 列表空或全部已激活（status=A）
+Log.reportTask("体验金激活（没有待激活的）", Log.Bucket.SKIPPED);
 }
 }
 }

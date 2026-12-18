@@ -61,6 +61,8 @@ public final class ChongYaTask {
         try {
             ChongYaHttp.Session session = ChongYaHttp.newSession("魔盒🦆冲鸭任务");
             if (session == null) {
+                // 登录会话没建起来是失败（签到那边一直这么记，任务这边以前静默返回）
+                Log.reportTask("冲鸭任务列表", false);
                 return;
             }
             currentSession = session;
@@ -70,19 +72,23 @@ public final class ChongYaTask {
             lastBalance = queryBalance(session);
             String listResp = ChongYaHttp.queryTaskList(session);
             if (listResp == null || listResp.isEmpty()) {
+                Log.reportTask("冲鸭任务列表", false);
                 return;
             }
             JSONObject jo = new JSONObject(listResp);
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                Log.reportTask("冲鸭任务列表", false);
                 return;
             }
             dumpTaskListSample(listResp);
             syncChongyaTaskListMap(listResp, autoBlackList);
             JSONArray tasks = jo.optJSONArray("data");
             if (tasks == null) {
+                Log.reportTask("冲鸭任务列表", false);
                 return;
             }
             int skippedTransformer = 0;
+            int reported = 0;
             for (int i = 0; i < tasks.length(); i++) {
                 JSONObject task = tasks.optJSONObject(i);
                 if (task == null) {
@@ -92,6 +98,7 @@ public final class ChongYaTask {
                 if (taskId.isEmpty()) {
                     continue;
                 }
+                reported++;
                 String type = task.optString("taskType", "").trim();
                 String title = task.optString("taskName", taskId);
                 if ("TRANSFORMER".equals(type)) {
@@ -127,6 +134,9 @@ public final class ChongYaTask {
                         TaskAttemptPolicy.site("ChongyaTaskList", "冲鸭任务",
                                 type, null, ChongYaTask::probeChongyaTask));
             }
+            if (reported == 0) {
+                Log.reportTask("冲鸭任务（本轮列表为空）", Log.Bucket.SKIPPED);
+            }
             if (skippedTransformer > 0 && !Status.hasFlagToday("chongyaSkipSummary")) {
                 Status.flagToday("chongyaSkipSummary");
                 Log.magicBox("魔盒🦆冲鸭任务🧾本日" + skippedTransformer + "个转化任务（下载/开卡/保险等）已跳过");
@@ -139,6 +149,7 @@ public final class ChongYaTask {
         }
         catch (Throwable t) {
             Log.err(TAG, "doTasks err:", t);
+            MagicBox.reportCatch("冲鸭任务", t);
         }
     }
 

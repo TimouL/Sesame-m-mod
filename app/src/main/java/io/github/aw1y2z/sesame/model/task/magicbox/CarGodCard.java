@@ -29,6 +29,7 @@ public void run() {
 int claimed = 0;
 boolean failed = false;
 boolean noBenefit = false;
+boolean triggerUnconfirmed = false;
 try {
 while (true) {
 String resp = requestString(
@@ -39,7 +40,14 @@ JSONObject data = jo == null? null: jo.optJSONObject("data");
 JSONObject result = data == null? null: data.optJSONObject("result");
 JSONArray infos = result == null? null: result.optJSONArray("aggregationOfferInfos");
 if (infos == null || infos.length() == 0) {
+// 查询没回来/结构不对是失败，只有 result 在、权益列表空才是真没可领的。
+// 以前两种都记跳过，服务端拒了也看起来像「今天没权益」
+if (result == null) {
+failed = true;
+Log.reportTask("车神卡权益查询", false);
+} else {
 noBenefit = claimed == 0;
+}
 break;
 }
 String triggerResp = requestString(
@@ -68,13 +76,18 @@ line += "]" + item.optString("price", "") + item.optString("unit", "");
 claimed++;
 Log.taskResult("车神卡" + line, true, "");
 }
+if (claimed == 0) {
+// 触发回了空结果/全是空条目：下一轮查不到权益时不能记成跳过
+triggerUnconfirmed = true;
+}
 }
 } catch (Throwable t) {
 failed = true;
 Log.err("CarGodCard", "run err:", t);
+MagicBox.reportCatch("车神卡权益", t);
 }
 if (noBenefit) {
-Log.reportTask("车神卡权益", Log.Bucket.SKIPPED);
+Log.reportTask("车神卡权益", triggerUnconfirmed ? Log.Bucket.FAILED : Log.Bucket.SKIPPED);
 }
 }
 }

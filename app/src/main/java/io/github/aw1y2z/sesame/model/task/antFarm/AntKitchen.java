@@ -62,6 +62,8 @@ public class AntKitchen {
         try {
             JSONObject state = loadState();
             if (state == null) {
+                // 查询失败记失败，别让整项留「未上报」
+                Log.reportTask("小鸡大厨主页查询", false);
                 return;
             }
             Log.i(TAG, "小鸡大厨 厨神分" + state.optInt("chefScore")
@@ -85,6 +87,10 @@ public class AntKitchen {
                     state = latest;
                 }
                 cookLoop(state);
+            }
+            if (Log.currentScopeEmpty()) {
+                // 任务都领完了、做美食也没开：这一项确实没活，明说跳过
+                Log.reportTask("小鸡大厨", Log.Bucket.SKIPPED);
             }
         } catch (Throwable t) {
             Log.err(TAG, "execute err:", t);
@@ -114,14 +120,17 @@ public class AntKitchen {
         try {
             JSONObject jo = new JSONObject(AntKitchenRpcCall.listTask());
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                Log.reportTask("小鸡大厨任务列表查询", false);
                 return;
             }
             JSONArray taskList = jo.optJSONArray("farmTaskList");
             if (taskList == null) {
+                Log.reportTask("小鸡大厨任务列表查询", false);
                 return;
             }
             if (StringUtil.isEmpty(ApplicationHook.getUserId())) {
                 Log.i(TAG, "小鸡大厨未取到 userId，跳过任务申报");
+                Log.reportTask("小鸡大厨任务申报", false);
                 return;
             }
             for (int i = 0; i < taskList.length(); i++) {
@@ -132,6 +141,9 @@ public class AntKitchen {
                 String taskId = task.optString("taskId", "");
                 String title = task.optString("title", taskId);
                 if (StringUtil.isEmpty(taskId) || (blackList != null && blackList.contains(title))) {
+                    // 黑名单/没任务 id：键跟领奖侧一致，同任务不双计
+                    Log.reportTask("aikitchen::" + (StringUtil.isEmpty(taskId) ? title : taskId),
+                            Log.Bucket.SKIPPED);
                     continue;
                 }
                 // 自动黑名单归属交给统一策略：关掉开关时 listField 传 null，策略只记账不落盘
@@ -181,10 +193,12 @@ public class AntKitchen {
         try {
             JSONObject jo = new JSONObject(AntKitchenRpcCall.listTask());
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                Log.reportTask("小鸡大厨任务列表查询", false);
                 return;
             }
             JSONArray taskList = jo.optJSONArray("farmTaskList");
             if (taskList == null) {
+                Log.reportTask("小鸡大厨任务列表查询", false);
                 return;
             }
             boolean changed = false;
@@ -213,9 +227,13 @@ public class AntKitchen {
                 }
                 if (blackList != null && blackList.contains(title)) {
                     Log.record("小鸡大厨任务[" + title + "]在黑名单中，跳过");
+                    Log.reportTask("aikitchen::" + (StringUtil.isEmpty(taskId) ? title : taskId),
+                            Log.Bucket.SKIPPED);
                     continue;
                 }
                 int awardCount = task.optInt("canReceiveAwardCount", 0);
+                // TODO 交申报侧定论、RECEIVED 是已领完（申报后重拉列表时不能拿它覆盖刚领到的成功），
+                // 这里只处理可领的那档；FINISHED 却没可领数也别报，免得盖掉申报结论
                 if (!"FINISHED".equals(status) || awardCount <= 0 || StringUtil.isEmpty(taskId)) {
                     continue;
                 }
@@ -239,16 +257,22 @@ public class AntKitchen {
                     AntFarmRpcCall.receiveTaskAwardantfarm(awardCount, TASK_SCENE, taskId));
             if (MessageUtil.checkSuccess(TAG, jo)) {
                 Log.farm("小鸡大厨🎖️领取[" + title + "]#获得[" + rewardText(jo.optString("returnData", "")) + "]");
+                // 键跟 TaskAttemptPolicy 的申报键一致：本轮做完又领奖还是一个任务
+                Log.reportTask("aikitchen::" + taskId, true);
+                addIngredientRewards(findIngredientList(jo.optString("returnData", "")));
                 return;
             }
             // 领奖响应不可信：先按任务列表复核"已领到"，未确认才交自动拉黑（顺序由 TaskAward 固定）
-            TaskAward.confirmReceivedOrBlackList("小鸡大厨🎖️任务",
+            boolean received = TaskAward.confirmReceivedOrBlackList("小鸡大厨🎖️任务",
                     AntKitchen::probeTaskStatus, taskId, title,
                     autoBlackList
                             ? () -> MessageUtil.checkResultCodeAndMarkTaskBlackList(BLACKLIST_FIELD, title, jo)
                             : null,
                     msg -> Log.farm(msg));
+            // 列表确认已领到算成功，但失败回包没给可信食材数：只记任务，不猜收益
+            Log.reportTask("aikitchen::" + taskId, received);
         } catch (Throwable t) {
+            Log.reportTask("aikitchen::" + taskId, false);
             Log.err(TAG, "receiveTaskAward err: " + taskId, t);
         }
     }
@@ -284,6 +308,23 @@ public class AntKitchen {
                     .append("×").append(item.optInt("count", 1));
         }
         return sb.toString();
+    }
+
+    /** 服务端回包里写明了名字的食材才计收益，按食材名分币种；「随机风味食材」那种没数的不计。 */
+    private static void addIngredientRewards(JSONArray list) {
+        if (list == null) {
+            return;
+        }
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject item = list.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            String name = item.optString("ingredientName", "");
+            if (!StringUtil.isEmpty(name)) {
+                Log.addReward(name, item.optInt("count", 0));
+            }
+        }
     }
 
     private static JSONArray findIngredientList(Object node) {
@@ -326,11 +367,13 @@ public class AntKitchen {
     private static void cookLoop(JSONObject state) {
         if (!state.optBoolean("canCook", true)) {
             Log.i(TAG, "小鸡大厨当前不可做美食（canCook=false）");
+            Log.reportTask("小鸡大厨做美食", Log.Bucket.SKIPPED);
             return;
         }
         String seasonId = state.optString("seasonId", "");
         if (StringUtil.isEmpty(seasonId)) {
             Log.i(TAG, "小鸡大厨未取到赛季 id，跳过做菜");
+            Log.reportTask("小鸡大厨做美食", false);
             return;
         }
         int feedStock = state.optInt("feedStock", 0);
@@ -342,19 +385,34 @@ public class AntKitchen {
         while (cooked < MAX_COOK_TIMES) {
             if (feedCost > 0 && feedStock < feedCost) {
                 Log.i(TAG, "小鸡大厨饲料不足[" + feedStock + "g<" + feedCost + "g]，停止做菜");
+                if (cooked == 0) {
+                    Log.reportTask("小鸡大厨做美食", Log.Bucket.SKIPPED);
+                }
                 break;
             }
             List<String> ids = pickIngredients(stock, tried);
             if (ids == null) {
                 Log.i(TAG, "小鸡大厨可做食材不足 3 种，停止做菜");
+                if (cooked == 0) {
+                    Log.reportTask("小鸡大厨做美食", Log.Bucket.SKIPPED);
+                }
                 break;
             }
             int before = totalCount(stock);
             JSONObject result = cook(seasonId, ids);
             if (result == null) {
+                // 服务端拒了这一锅：按锅记失败，前面做成的几锅不被覆盖
+                Log.reportTask("小鸡大厨做美食#" + (cooked + 1), false);
                 break;
             }
             cooked++;
+            // 炸锅（非 NORMAL）食材照扣但没出菜，算这一锅失败，不冒充成功
+            boolean normal = "NORMAL".equals(result.optString("cookResultType", ""));
+            Log.reportTask("小鸡大厨做美食#" + cooked, normal);
+            if (normal) {
+                Log.addReward("厨神分", result.optInt("chefScoreDelta", 0));
+                addIngredientRewards(result.optJSONArray("unlockRewardIngredientList"));
+            }
             tried.add(comboKey(ids));
             // 库存与饲料以响应为准：本地扣减容易和服务端对不上
             feedStock = result.optInt("feedStock", feedStock);
@@ -487,31 +545,44 @@ public class AntKitchen {
         if (reserveFood >= 1710) return false;
         try {
             JSONObject jo = new JSONObject(AntFarmRpcCall.enterKitchen(userId));
-            if (!MessageUtil.checkMemo(TAG, jo)) return false;
+            if (!MessageUtil.checkMemo(TAG, jo)) {
+                Log.reportTask("做面包", false);
+                return false;
+            }
             JSONObject snackMachineInfo = jo.optJSONObject("snackMachineInfo");
             if (snackMachineInfo == null || !snackMachineInfo.optBoolean("enabled", false)) {
                 Log.i(TAG, "零食机未解锁，跳过做面包");
+                Log.reportTask("做面包", Log.Bucket.SKIPPED);
                 return false;
             }
             int foodStock = jo.optInt("foodStock", 0);
             int costFood = snackMachineInfo.optInt("costFood", 90);
-            if (costFood <= 0) return false;
+            if (costFood <= 0) {
+                Log.reportTask("做面包", false);
+                return false;
+            }
             int excess = foodStock - reserveFood;
             if (excess < costFood) {
                 Log.i(TAG, "饲料[" + foodStock + "g]未超过保留值[" + reserveFood + "g]+单片消耗[" + costFood + "g]，跳过做面包");
+                Log.reportTask("做面包", Log.Bucket.SKIPPED);
                 return false;
             }
             int breadCount = excess / costFood;
             JSONObject res = new JSONObject(AntFarmRpcCall.makeSnack(breadCount));
             if (!MessageUtil.checkMemo(TAG, res)) {
                 Log.i(TAG, "制作面包未成功：" + res);
+                Log.reportTask("做面包", false);
                 return false;
             }
             int made = res.optInt("snackCount", breadCount);
             Log.farm("小鸡厨房👨🏻‍🍳制作面包[" + made + "]片#消耗饲料[" + (made * costFood) + "g]#剩余[" + Math.max(0, foodStock - made * costFood) + "g]");
+            Log.reportTask("做面包", true);
+            Log.addReward("面包片", made);
+            Log.addSpending("饲料g", (long) made * costFood);
             TimeUtil.sleep(1200);
             return true;
         } catch (Throwable t) {
+            Log.reportTask("做面包", false);
             Log.err(TAG, "makeSnackByFeed err:", t);
             return false;
         }

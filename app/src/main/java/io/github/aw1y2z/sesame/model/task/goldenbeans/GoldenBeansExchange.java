@@ -31,11 +31,13 @@ public final class GoldenBeansExchange {
             JSONObject indexJo = GoldenBeansSupport.parse(goldenbeansRpcCall.home());
             if (!GoldenBeansSupport.ok(indexJo)) {
                 Log.goldenBeans("金豆换豆⚠️资格查询失败[" + GoldenBeansSupport.describe(indexJo) + "]");
+                Log.reportTask("肥料换豆查询", false);
                 return;
             }
             JSONObject info = indexJo.optJSONObject("manureExchangeInfo");
             if (info == null) {
                 Log.goldenBeans("金豆换豆⚠️响应缺少兑换信息");
+                Log.reportTask("肥料换豆查询", false);
                 return;
             }
             boolean farmOpened = info.optBoolean("farmOpened", false);
@@ -50,10 +52,12 @@ public final class GoldenBeansExchange {
 
             if (!farmOpened || !pageOpened || !taobaoBinding) {
                 Log.i(GoldenBeansSupport.TAG, "金豆换豆⚠️资格未满足#跳过");
+                Log.reportTask("肥料换豆", Log.Bucket.SKIPPED);
                 return;
             }
             if (minExchangeAmount <= 0) {
                 Log.i(GoldenBeansSupport.TAG, "金豆换豆⚠️最低兑换量无效#跳过");
+                Log.reportTask("肥料换豆查询", false);
                 return;
             }
 
@@ -68,11 +72,13 @@ public final class GoldenBeansExchange {
             int reserved = (int) Math.min(availableLong, Integer.MAX_VALUE);
             if (reserved <= 0) {
                 Log.i(GoldenBeansSupport.TAG, "金豆换豆⏸️可兑换额度不足#跳过");
+                Log.reportTask("肥料换豆", Log.Bucket.SKIPPED);
                 return;
             }
             if (reserved < minExchangeAmount) {
                 Log.i(GoldenBeansSupport.TAG, "金豆换豆⏸️可兑换[" + reserved + "]低于服务端最低["
                         + minExchangeAmount + "]#本轮不换");
+                Log.reportTask("肥料换豆", Log.Bucket.SKIPPED);
                 return;
             }
 
@@ -80,15 +86,20 @@ public final class GoldenBeansExchange {
             JSONObject exchangeResponse = GoldenBeansSupport.parse(goldenbeansRpcCall.exchangeBean(reserved));
             if (!GoldenBeansSupport.ok(exchangeResponse)) {
                 Log.goldenBeans("金豆换豆⚠️失败[" + GoldenBeansSupport.describe(exchangeResponse) + "]");
+                Log.reportTask("肥料换豆", false);
                 return;
             }
             int beanDelta = exchangeResponse.optInt("beanDelta", 0);
             if (beanDelta <= 0) {
                 Log.goldenBeans("金豆换豆⚠️响应缺少有效到账信息#不记录额度");
+                Log.reportTask("肥料换豆", false);
                 return;
             }
             Log.goldenBeans("金豆换豆🌱请求[" + reserved + "豆]消耗["
                     + exchangeResponse.optInt("manureCost", -1) + "肥料]#获得[" + beanDelta + "豆]");
+            Log.reportTask("肥料换豆", true);
+            Log.addReward("金豆", beanDelta);
+            Log.addSpending("肥料g", Math.max(exchangeResponse.optInt("manureCost", 0), 0));
             Status.setIntFlagToday(FLAG_MANURE_AMOUNT, exchangedToday + beanDelta);
             GoldenBeansSupport.pause(interval);
             goldenbeansRpcCall.pull("JAR_INFO", "EXCHANGE_MANURE", "TASK_LIST");
@@ -111,11 +122,13 @@ public final class GoldenBeansExchange {
                     GoldenBeansEntry.ALCHEMY.bizType, GoldenBeansEntry.ALCHEMY.source));
             if (!GoldenBeansSupport.ok(indexJo)) {
                 Log.goldenBeans("金豆芝麻粒换豆⚠️资格查询失败[" + GoldenBeansSupport.describe(indexJo) + "]");
+                Log.reportTask("芝麻粒换豆查询", false);
                 return;
             }
             JSONObject info = indexJo.optJSONObject("manureExchangeInfo");
             if (info == null) {
                 Log.goldenBeans("金豆芝麻粒换豆⚠️响应缺少兑换信息");
+                Log.reportTask("芝麻粒换豆查询", false);
                 return;
             }
             boolean pageOpened = info.optBoolean("pageOpened", false);
@@ -135,6 +148,7 @@ public final class GoldenBeansExchange {
                 int maxGrain = currentManure - reserveZml;
                 if (maxGrain <= 0) {
                     Log.i(GoldenBeansSupport.TAG, "金豆芝麻粒换豆⏸️剩余芝麻粒[" + currentManure + "]未超下限[" + reserveZml + "]#本轮不换");
+                    Log.reportTask("芝麻粒换豆", Log.Bucket.SKIPPED);
                     return;
                 }
                 reserveLimit = (long) maxGrain * beanReward;
@@ -152,11 +166,13 @@ public final class GoldenBeansExchange {
             // 真正兑换成功时才由下方「金豆芝麻粒换豆🎖️…」报告结果
             if (!pageOpened || beanReward <= 0 || minExchangeAmount <= 0) {
                 Log.i(GoldenBeansSupport.TAG, "金豆芝麻粒换豆⏸️服务端资格未满足#跳过");
+                Log.reportTask("芝麻粒换豆", Log.Bucket.SKIPPED);
                 return;
             }
             if (available < minExchangeAmount) {
                 Log.i(GoldenBeansSupport.TAG, "金豆芝麻粒换豆⏸️可兑换[" + available + "]低于服务端最低["
                         + minExchangeAmount + "]#本轮不换");
+                Log.reportTask("芝麻粒换豆", Log.Bucket.SKIPPED);
                 return;
             }
 
@@ -166,15 +182,21 @@ public final class GoldenBeansExchange {
                     GoldenBeansEntry.ALCHEMY.bizType, GoldenBeansEntry.ALCHEMY.source, exchangeBeanAmount));
             if (!GoldenBeansSupport.ok(exchangeResponse)) {
                 Log.goldenBeans("金豆芝麻粒换豆⚠️失败[" + GoldenBeansSupport.describe(exchangeResponse) + "]");
+                Log.reportTask("芝麻粒换豆", false);
                 return;
             }
             int beanDelta = exchangeResponse.optInt("beanDelta", 0);
             if (beanDelta <= 0) {
                 Log.goldenBeans("金豆芝麻粒换豆⚠️响应缺少有效到账信息#不记录额度");
+                Log.reportTask("芝麻粒换豆", false);
                 return;
             }
             // 豆已换出：先记当日额度再回查。原先放在回查之后，回查失败即不记额度 → 会重复换豆/超单日上限
             Status.setIntFlagToday(FLAG_SESAME_BEAN_AMOUNT, exchangedToday + beanDelta);
+            // 到账以 beanDelta 为准，回查失败也不影响这笔已成
+            Log.reportTask("芝麻粒换豆", true);
+            Log.addReward("金豆", beanDelta);
+            Log.addSpending("芝麻粒", Math.max(exchangeResponse.optInt("manureCost", 0), 0));
 
             GoldenBeansSupport.pause(interval);
             JSONObject syncResponse = GoldenBeansSupport.parse(goldenbeansRpcCall.pullOf(
@@ -182,6 +204,7 @@ public final class GoldenBeansExchange {
                     "JAR_INFO", "EXCHANGE_MANURE", "TASK_LIST"));
             if (!GoldenBeansSupport.ok(syncResponse)) {
                 Log.goldenBeans("金豆芝麻粒换豆⚠️回查失败[" + GoldenBeansSupport.describe(syncResponse) + "]");
+                Log.reportTask("芝麻粒换豆回查", false);
                 return;
             }
             JSONObject afterInfo = syncResponse.optJSONObject("manureExchangeInfo");

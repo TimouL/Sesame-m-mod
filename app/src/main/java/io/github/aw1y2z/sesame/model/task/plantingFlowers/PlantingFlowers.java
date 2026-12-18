@@ -21,6 +21,7 @@ import java.util.Locale;
 import io.github.aw1y2z.sesame.data.RuntimeInfo;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.util.Log;
+import io.github.aw1y2z.sesame.util.TaskCancelledException;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 
 /** 种花大作战执行器（魔盒入口）：配置值由 MagicBox 构造时传入。 */
@@ -60,6 +61,17 @@ public class PlantingFlowers {
     private int roundTasksDone;
     private int roundDrawsDone;
     private int roundHelpsDone;
+    /** 本轮收过花豆：collectBeans 一轮调三次，后面的「没得收」不能把成功覆盖成跳过 */
+    private boolean roundBeansCollected;
+
+    /** catch 定论：代际作废单列中断，其余记失败（与 MagicBox.reportCatch 同口径，本类不在 magicbox 包里）。 */
+    private static void reportCatch(String key, Throwable t) {
+        if (t instanceof TaskCancelledException) {
+            Log.markScopeInterrupted();
+        } else {
+            Log.reportTask(key, false);
+        }
+    }
 
     public void run() {
         // 4 小时间隔门控（原 check()）：未到间隔静默跳过，不记日志；仅收能量时间由 MagicBox.check() 拦。
@@ -76,6 +88,7 @@ public class PlantingFlowers {
             roundTasksDone = 0;
             roundDrawsDone = 0;
             roundHelpsDone = 0;
+            roundBeansCollected = false;
 
             PlantingFlowersRpcCall.LoginSession session = PlantingFlowersRpcCall.login(manualToken);
             if (session == null) {
@@ -105,10 +118,24 @@ public class PlantingFlowers {
 
             // 分组结束行：带本轮收益汇总（2026-12-11 新约定），收益为零也照常打印
             JSONObject devAfter = queryDevelop(session);
+            if (devBefore != null && devAfter != null) {
+                // 收益只认跑前跑后两次查的差值（服务端确认），分币种；水滴浇掉的是花费，
+                // 差值为负时不记负收益，任务预计数更不进收益
+                if (beansOf(devAfter) > beansOf(devBefore)) {
+                    Log.addReward("花豆", beansOf(devAfter) - beansOf(devBefore));
+                }
+                if (waterOf(devAfter) > waterOf(devBefore)) {
+                    Log.addReward("水滴ml", waterOf(devAfter) - waterOf(devBefore));
+                }
+                if (cardsOf(devAfter) > cardsOf(devBefore)) {
+                    Log.addReward("加速卡", cardsOf(devAfter) - cardsOf(devBefore));
+                }
+            }
             Log.magicBox("【魔盒】种花大作战🌸 本轮完成：" + buildSummary(devBefore, devAfter)
                     + " | 耗时 " + elapsedSec(startMs));
         } catch (Throwable t) {
             Log.err(TAG, DISPLAY_NAME + " start.run err:", t);
+            reportCatch("种花自动任务", t);
             Log.magicBox("【魔盒】种花大作战🌸 本轮结束：失败：" + readableReason(t)
                     + " | 耗时 " + elapsedSec(startMs));
         }
@@ -187,9 +214,12 @@ public class PlantingFlowers {
                 if (!msg.isEmpty() && !"null".equals(msg)) {
                     Log.magicBox(DISPLAY_NAME + " 新人奖励: " + msg);
                 }
+                // 没回来是失败；服务端回了话（不是新人/已领）是跳过
+                Log.reportTask("新人奖励", res == null ? Log.Bucket.FAILED : Log.Bucket.SKIPPED);
             }
         } catch (Throwable t) {
             Log.err(TAG, "newUserReward err:", t);
+            reportCatch("新人奖励", t);
         }
     }
 
@@ -350,13 +380,16 @@ public class PlantingFlowers {
                     break;
                 } else if ("inviter_to_upper_limit".equals(state)) {
                     Log.magicBox(DISPLAY_NAME + " 好友 [" + targetUser + "] 今日被助力次数已达上限");
+                    Log.reportTask("助力::" + targetUser, Log.Bucket.SKIPPED);
                 } else if ("inviter_eq_helper".equals(state)) {
                     // 自己无需助力
+                    Log.reportTask("助力::" + targetUser, Log.Bucket.SKIPPED);
                 } else {
                     remainHelpCount--;
                     if (!state.isEmpty()) {
                         Log.magicBox(DISPLAY_NAME + " 为 [" + targetUser + "] 助力反馈: " + state);
                     }
+                    Log.reportTask("助力::" + targetUser, false);
                 }
                 taskRecords.put(tr);
                 TimeUtil.sleep(1000);
@@ -371,9 +404,14 @@ public class PlantingFlowers {
                 } catch (Throwable ignored) {
                 }
             }
+            if (taskRecords.length() == 0) {
+                // 列表里全是自己的口令/空口令，一条都没真帮
+                Log.reportTask("口令助力（没有可帮的好友）", Log.Bucket.SKIPPED);
+            }
             return helped;
         } catch (Throwable t) {
             Log.err(TAG, "shareAssist err:", t);
+            reportCatch("口令助力", t);
             return 0;
         }
     }
@@ -401,9 +439,14 @@ public class PlantingFlowers {
             if (PlantingFlowersRpcCall.isOk(res)) {
                 Log.magicBox(DISPLAY_NAME + " 收取花豆成功");
                 Log.reportTask("收取花豆", true);
+                roundBeansCollected = true;
+            } else if (!roundBeansCollected) {
+                // 没回来是失败；服务端回了但没花豆可收是跳过。本轮收过就不再改判
+                Log.reportTask("收取花豆", res == null ? Log.Bucket.FAILED : Log.Bucket.SKIPPED);
             }
         } catch (Throwable t) {
             Log.err(TAG, "collectBeans err:", t);
+            reportCatch("收取花豆", t);
         }
     }
 
@@ -415,9 +458,12 @@ public class PlantingFlowers {
                     null, session.token, session.uid);
             JSONObject obj = PlantingFlowersRpcCall.extractObj(res);
             if (obj == null) {
+                Log.reportTask("昨日施肥奖励查询", false);
                 return;
             }
-            if (obj.optInt("yesterdayFertilizationReward") > 0 && !obj.optBoolean("todayIsReceived")) {
+            if (obj.optInt("yesterdayFertilizationReward") <= 0 || obj.optBoolean("todayIsReceived")) {
+                Log.reportTask("昨日施肥奖励（没有或已领）", Log.Bucket.SKIPPED);
+            } else {
                 JSONObject body = new JSONObject();
                 body.put("rewardSource", 3);
                 JSONObject rewardRes = PlantingFlowersRpcCall.requestApi("/plantingFlowers/api/waterTomorrowReward/receivedFeed", "POST",
@@ -432,6 +478,7 @@ public class PlantingFlowers {
             }
         } catch (Throwable t) {
             Log.err(TAG, "tomorrowReward err:", t);
+            reportCatch("昨日施肥奖励", t);
         }
     }
 
@@ -443,6 +490,7 @@ public class PlantingFlowers {
                     null, session.token, session.uid);
             JSONObject obj = PlantingFlowersRpcCall.extractObj(res);
             if (obj == null) {
+                Log.reportTask("种花签到", false);
                 return;
             }
             if (obj.optBoolean("todayAlreadySign")) {
@@ -463,6 +511,7 @@ public class PlantingFlowers {
             }
         } catch (Throwable t) {
             Log.err(TAG, "signIn err:", t);
+            reportCatch("种花签到", t);
         }
     }
 
@@ -477,9 +526,12 @@ public class PlantingFlowers {
             if (PlantingFlowersRpcCall.isOk(res)) {
                 Log.magicBox(DISPLAY_NAME + " 除草奖励已领取");
                 Log.reportTask("除草奖励", true);
+            } else {
+                Log.reportTask("除草奖励", res == null ? Log.Bucket.FAILED : Log.Bucket.SKIPPED);
             }
         } catch (Throwable t) {
             Log.err(TAG, "weeding err:", t);
+            reportCatch("除草奖励", t);
         }
     }
 
@@ -490,14 +542,18 @@ public class PlantingFlowers {
             JSONObject res = PlantingFlowersRpcCall.requestApi("/plantingFlowers/api/cloudRewardConfig", "GET",
                     null, session.token, session.uid);
             JSONArray cloudList = toArrayOrContainerArray(res);
-            if (cloudList == null || cloudList.length() == 0) {
+            if (cloudList == null) {
+                Log.reportTask("云朵水滴查询", false);
                 return;
             }
+            int cloudAttempted = 0;
+            int cloudGot = 0;
             for (int i = 0; i < cloudList.length(); i++) {
                 JSONObject item = cloudList.optJSONObject(i);
                 if (item == null || !item.optBoolean("currently") || item.optBoolean("isFinish")) {
                     continue;
                 }
+                cloudAttempted++;
                 JSONObject body = new JSONObject();
                 body.put("rewardType", 4);
                 body.put("type", 2);
@@ -509,13 +565,19 @@ public class PlantingFlowers {
                     feeds = ((JSONObject) rewObj).optInt("feeds", 0);
                 }
                 if (feeds > 0) {
+                    cloudGot++;
                     Log.magicBox(DISPLAY_NAME + " 收获云朵水滴: +" + feeds + "ml");
                     Log.reportTask("云朵水滴", true);
                 }
                 TimeUtil.sleep(600);
             }
+            if (cloudGot == 0) {
+                // 试了没领到是没做成；压根没有当前云朵才是跳过
+                Log.reportTask("云朵水滴", cloudAttempted > 0 ? Log.Bucket.PENDING : Log.Bucket.SKIPPED);
+            }
         } catch (Throwable t) {
             Log.err(TAG, "cloudReward err:", t);
+            reportCatch("云朵水滴", t);
         }
     }
 
@@ -526,9 +588,12 @@ public class PlantingFlowers {
             JSONObject res = PlantingFlowersRpcCall.requestApi("/plantingFlowers/api/bugRewardConfig", "GET",
                     null, session.token, session.uid);
             JSONArray bugList = toArrayOrContainerArray(res);
-            if (bugList == null || bugList.length() == 0) {
+            if (bugList == null) {
+                Log.reportTask("捉虫查询", false);
                 return;
             }
+            int bugAttempted = 0;
+            int bugGot = 0;
             for (int i = 0; i < bugList.length(); i++) {
                 JSONObject item = bugList.optJSONObject(i);
                 if (item == null || !item.optBoolean("currently")) {
@@ -537,6 +602,7 @@ public class PlantingFlowers {
                 if (item.optInt("rewardNum") <= 0 || item.optBoolean("alreadyFinish")) {
                     continue;
                 }
+                bugAttempted++;
                 JSONObject body = new JSONObject();
                 body.put("rewardType", 1);
                 JSONObject rewardRes = PlantingFlowersRpcCall.requestApi("/plantingFlowers/api/bugReward", "POST",
@@ -547,13 +613,18 @@ public class PlantingFlowers {
                     feeds = ((JSONObject) rewObj).optInt("feeds", 0);
                 }
                 if (feeds > 0) {
+                    bugGot++;
                     Log.magicBox(DISPLAY_NAME + " 驱赶小蜜蜂/捉虫: +" + feeds + "ml水滴");
                     Log.reportTask("捉虫", true);
                 }
                 TimeUtil.sleep(600);
             }
+            if (bugGot == 0) {
+                Log.reportTask("捉虫", bugAttempted > 0 ? Log.Bucket.PENDING : Log.Bucket.SKIPPED);
+            }
         } catch (Throwable t) {
             Log.err(TAG, "bugWormReward err:", t);
+            reportCatch("捉虫", t);
         }
     }
 
@@ -577,6 +648,7 @@ public class PlantingFlowers {
                     null, session.token, session.uid);
             JSONObject obj = PlantingFlowersRpcCall.extractObj(res);
             if (obj == null) {
+                Log.reportTask("水滴加工厂查询", false);
                 return;
             }
             int todayCount = obj.optInt("todayCount");
@@ -590,7 +662,14 @@ public class PlantingFlowers {
                     Object rewObj = PlantingFlowersRpcCall.extractObjOrArray(rewardRes);
                     if (rewObj instanceof JSONObject) {
                         Log.magicBox(DISPLAY_NAME + " 水滴加工厂生产完成: +" + ((JSONObject) rewObj).optInt("feeds", 0) + "ml水滴");
+                        // 以前生产完成只打日志不报计数，成功反而是这一段唯一没定论的路
+                        Log.reportTask("水滴加工厂", ((JSONObject) rewObj).optInt("feeds", 0) > 0
+                                ? Log.Bucket.SUCCESS : Log.Bucket.PENDING);
+                    } else {
+                        Log.reportTask("水滴加工厂", false);
                     }
+                } else {
+                    Log.reportTask("水滴加工厂（还没生产完）", Log.Bucket.SKIPPED);
                 }
             } else if (todayCount >= 5) {
                 Log.magicBox(DISPLAY_NAME + " 饲料厂今日已达上限");
@@ -598,6 +677,7 @@ public class PlantingFlowers {
             }
         } catch (Throwable t) {
             Log.err(TAG, "feedFactory err:", t);
+            reportCatch("水滴加工厂", t);
         }
     }
 
@@ -624,6 +704,7 @@ public class PlantingFlowers {
                     null, session.token, session.uid);
             JSONObject obj = PlantingFlowersRpcCall.extractObj(res);
             if (obj == null) {
+                Log.reportTask("每日抽奖查询", false);
                 return 0;
             }
             int used = obj.optInt("activityUseNumber");
@@ -650,6 +731,8 @@ public class PlantingFlowers {
                     ok++;
                     remain--;
                 } else {
+                    // 还剩次数却抽不动：抽到的匿名成功另计，这一笔记失败
+                    Log.reportTask("每日抽奖", false);
                     break;
                 }
                 TimeUtil.sleep(1000);
@@ -660,6 +743,7 @@ public class PlantingFlowers {
             return ok;
         } catch (Throwable t) {
             Log.err(TAG, "dailyDraw err:", t);
+            reportCatch("每日抽奖", t);
             return 0;
         }
     }
@@ -697,6 +781,7 @@ public class PlantingFlowers {
                 return 0;
             }
             int done = 0;
+            int seen = 0;
             for (int i = 0; i < taskList.length(); i++) {
                 JSONObject task = taskList.optJSONObject(i);
                 if (task == null) {
@@ -710,6 +795,7 @@ public class PlantingFlowers {
                 if (taskId.isEmpty() || taskType == 0) {
                     continue;
                 }
+                seen++;
                 if (taskType >= TASK_TYPE_BLACK_MIN && taskType <= TASK_TYPE_BLACK_MAX) {
                     Log.reportTask("日常::" + taskId, Log.Bucket.SKIPPED);
                     continue;
@@ -751,10 +837,14 @@ public class PlantingFlowers {
                 Log.reportTask("日常::" + taskId, Log.Bucket.PENDING);
                 done++;
             }
+            if (seen == 0) {
+                Log.reportTask("日常任务（列表里没有可用任务）", Log.Bucket.SKIPPED);
+            }
             Log.magicBox(DISPLAY_NAME + " 日常任务完成 " + done + " 个");
             return done;
         } catch (Throwable t) {
             Log.err(TAG, "doTasks err:", t);
+            reportCatch("日常任务", t);
             return 0;
         }
     }
@@ -772,6 +862,7 @@ public class PlantingFlowers {
                         body, session.token, session.uid);
                 JSONObject obj = PlantingFlowersRpcCall.extractObj(res);
                 if (obj == null) {
+                    Log.reportTask("加速卡任务::" + cfg[0], false);
                     continue;
                 }
                 if (obj.optBoolean("state") && !obj.optBoolean("alreadyFinish")) {
@@ -782,11 +873,18 @@ public class PlantingFlowers {
                             finishBody, session.token, session.uid);
                     if (PlantingFlowersRpcCall.isOk(finishRes)) {
                         Log.magicBox(DISPLAY_NAME + " 加速卡任务(type=" + cfg[0] + ")完成");
+                        Log.reportTask("加速卡任务::" + cfg[0], true);
+                    } else {
+                        Log.reportTask("加速卡任务::" + cfg[0], false);
                     }
+                } else {
+                    // 已完成或还没达成：整段以前一个计数都没有
+                    Log.reportTask("加速卡任务::" + cfg[0], Log.Bucket.SKIPPED);
                 }
             }
         } catch (Throwable t) {
             Log.err(TAG, "acceleratorCardTasks err:", t);
+            reportCatch("加速卡任务", t);
         }
     }
 
@@ -807,10 +905,14 @@ public class PlantingFlowers {
                         new JSONObject(), session.token, session.uid);
                 if (PlantingFlowersRpcCall.isOk(useRes)) {
                     Log.magicBox(DISPLAY_NAME + " 已使用加速卡");
+                    Log.reportTask("使用加速卡", true);
+                } else {
+                    Log.reportTask("使用加速卡", false);
                 }
                 TimeUtil.sleep(1500);
                 dev = queryDevelop(session);
                 if (dev == null) {
+                    Log.reportTask("浇水", false);
                     return;
                 }
             }
@@ -847,6 +949,7 @@ public class PlantingFlowers {
             }
         } catch (Throwable t) {
             Log.err(TAG, "watering err:", t);
+            reportCatch("浇水", t);
         }
     }
 
@@ -915,9 +1018,11 @@ public class PlantingFlowers {
                             } else {
                                 String msg = PlantingFlowersRpcCall.extractMessage(waterRes);
                                 Log.magicBox("【魔盒】种花大作战🌸 预约浇水结束：失败：" + (msg.isEmpty() ? "浇水被拒" : msg));
+                                Log.reportTask("种花预约浇水", false);
                             }
                         } else {
                             Log.magicBox("【魔盒】种花大作战🌸 预约浇水结束：水滴不足：" + dev.optInt("numberWater") + "/100");
+                            Log.reportTask("种花预约浇水", Log.Bucket.SKIPPED);
                         }
                     } catch (Throwable t) {
                         Log.err(TAG, "预约浇水异常:", t);

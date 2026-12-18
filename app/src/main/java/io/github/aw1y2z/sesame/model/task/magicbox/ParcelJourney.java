@@ -79,6 +79,8 @@ public class ParcelJourney {
     private int infoDone;
     private int infoBeans;
     private boolean listQueryOk;
+    /** 棋盘段有没有真失败（查棋盘/报名/掷骰没回来）：没掷成时分清是失败还是真没棋盘 */
+    private boolean boardFailed;
 
     /** 魔盒「我的快递」入口调用。 */
     public void run() {
@@ -150,6 +152,9 @@ public class ParcelJourney {
             Log.magicBox(info);
         } catch (Throwable t) {
             Log.magicBox(TAG + " 包裹游历执行异常:" + t);
+            // 这处 catch 只打魔盒日志、框架的错误都没记：异常发生在第一笔上报之前
+            // （如等待时本轮作废）配置项会整个未上报
+            MagicBox.reportCatch("包裹游历", t);
         }
     }
 
@@ -188,6 +193,7 @@ public class ParcelJourney {
     private boolean doReceiveAll(int round) {
         JSONObject response = rpc(RPC_RECEIVE_ALL, json());
         if (response == null) {
+            Log.reportTask("一键领包裹奖励", false);
             return false;
         }
         boolean success = response.optBoolean("success");
@@ -252,8 +258,13 @@ public class ParcelJourney {
         Set<String> handledTaskIds = new HashSet<>();
         int signed = 0;
         int rolls = 0;
+        int rollsOk = 0;
+        boardFailed = false;
         for (int round = 0; round < 20; round++) {
             JSONObject latest = rpc(RPC_BOARD_QUERY_LATEST, json());
+            if (latest == null) {
+                boardFailed = true;
+            }
             JSONObject data = latest == null ? null : latest.optJSONObject("data");
             if (data == null) {
                 // 当前没有棋盘在跑：挑金额最大的红包报名
@@ -267,6 +278,7 @@ public class ParcelJourney {
             String orderId = data.optString("orderId", "");
             String taskId = data.optString("taskId", "");
             if (orderId.isEmpty()) {
+                boardFailed = true;
                 break;
             }
             handledTaskIds.add(taskId);
@@ -296,16 +308,21 @@ public class ParcelJourney {
             JSONObject rollResp = rpc(RPC_BOARD_ROLL, json("orderId", orderId, "rollTimes", rollTimes));
             rolls++;
             if (rollResp == null) {
+                boardFailed = true;
                 break;
             }
+            rollsOk++;
             TimeUtil.sleep(800L);
         }
         if (signed > 0 || rolls > 0) {
             Log.magicBox("包裹游历📦[连续向前冲]报名" + signed + "组/掷骰" + rolls + "轮");
-            Log.reportTask("连续向前冲", true);
+            // rolls 在掷骰返回前就加了：一次掷骰都没回来时不能跟着报成功
+            Log.reportTask("连续向前冲", signed > 0 || rollsOk > 0
+                    ? Log.Bucket.SUCCESS : Log.Bucket.FAILED);
             return true;
         }
-        Log.reportTask("连续向前冲", Log.Bucket.SKIPPED);
+        // 查询/报名失败和「真没有可掷棋盘」分开：以前两种都记跳过
+        Log.reportTask("连续向前冲", boardFailed ? Log.Bucket.FAILED : Log.Bucket.SKIPPED);
         Log.magicBox("包裹游历📦[连续向前冲]无可掷棋盘");
         return false;
     }
@@ -321,6 +338,7 @@ public class ParcelJourney {
     private boolean signupBestRedPacket(Set<String> handledTaskIds) {
         JSONObject response = rpc(RPC_BOARD_LIST, json());
         if (response == null || !response.optBoolean("success")) {
+            boardFailed = true;
             return false;
         }
         JSONArray groups = response.optJSONArray("data");
@@ -362,6 +380,7 @@ public class ParcelJourney {
         JSONObject signup = rpc(RPC_BOARD_SIGNUP, json("taskId", bestTaskId));
         if (signup == null || !(signup.optBoolean("success") || "S200".equals(signup.optString("errorCode")))) {
             Log.magicBox("包裹游历📦[连续向前冲]报名棋盘组#" + bestTaskId + "未成功");
+            boardFailed = true;
             return false;
         }
         handledTaskIds.add(bestTaskId);
@@ -392,6 +411,7 @@ public class ParcelJourney {
     private boolean grantBoardReward(String orderId) {
         JSONObject response = rpc(RPC_BOARD_GRANT, json("orderId", orderId));
         if (response == null) {
+            Log.reportTask("棋盘主奖励::" + orderId, false);
             return false;
         }
         boolean ok = response.optBoolean("success") || "S200".equals(response.optString("errorCode"));
@@ -459,6 +479,7 @@ public class ParcelJourney {
                 continue;
             }
             if (appletId.isEmpty()) {
+                Log.reportTask("芝麻粒::缺taskId" + i, false);
                 continue;
             }
             // 只做「直塞」任务：immediateClaim=true 且 sendCampTriggerType=USER_TRIGGER。
@@ -496,6 +517,9 @@ public class ParcelJourney {
             }
             Log.magicBox("包裹游历📦[攒芝麻粒][" + title + "]#未成功");
             Log.reportTask("芝麻粒::" + appletId, false);
+        }
+        if (scanned == 0) {
+            Log.reportTask("攒芝麻粒任务", Log.Bucket.SKIPPED);
         }
         infoScanned = scanned;
         infoAttempted = attempted;

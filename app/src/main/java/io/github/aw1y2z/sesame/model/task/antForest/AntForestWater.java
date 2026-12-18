@@ -39,13 +39,22 @@ final class AntForestWater {
         return friendMap != null && !friendMap.isEmpty();
     }
 
+    /**
+     * 按配置给好友浇水。计数按好友报：真浇上算成功（服务端回 SUCCESS 才算），
+     * 今日已浇满/服务端说达上限算跳过，查询失败和浇水被拒算失败。
+     * 本方法有三个调用方（先浇好友、主流程浇水、活力值浇水任务的行为），
+     * 上报落到调用方当前的作用域里，三个入口各记各的。
+     */
     void waterFriendEnergy() {
         String taskUid = UserIdMap.getCurrentUid();
         int waterEnergy = AntForestV2.WaterFriendType.waterEnergy[host.waterFriendType.getValue()];
         if (waterEnergy == 0) {
+            Log.record("好友浇水🚿跳过：浇水动作设为不浇水");
+            Log.reportTask("浇水::动作", Log.Bucket.SKIPPED);
             return;
         }
         Map<String, Integer> friendMap = host.waterFriendList.getValue();
+        int eligible = 0;
         for (Map.Entry<String, Integer> friendEntry : friendMap.entrySet()) {
             String uid = friendEntry.getKey();
             if (host.selfId.equals(uid)) {
@@ -58,36 +67,71 @@ final class AntForestWater {
             if (waterCount > 3) {
                 waterCount = 3;
             }
+            eligible++;
             // 只补浇「配置次数 - 当日已浇」的差额，避免部分失败后被重复浇满而超出配置
             int remainCount = waterCount - Status.getWaterFriendToday(uid);
-            if (remainCount > 0) {
-                try {
-                    JSONObject jo = new JSONObject(AntForestRpcCall.queryFriendHomePage(uid));
-                    TimeUtil.sleep(100);
-                    if (MessageUtil.checkResultCode(TAG, jo)) {
-                        String bizNo = jo.getString("bizNo");
-                        KVNode<Integer, Boolean> waterCountKVNode = returnFriendWater(uid, bizNo, remainCount, waterEnergy);
-                        int wateredCount = waterCountKVNode.getKey();
-                        if (wateredCount > 0) {
-                            Status.waterFriendToday(uid, wateredCount, taskUid);
-                        }
-                        if (!waterCountKVNode.getValue()) {
-                            break;
-                        }
-                    }
-                } catch (Throwable t) {
-                    Log.err(TAG, "waterFriendEnergy err:", t);
-                }
+            if (remainCount <= 0) {
+                // 今日已按配置浇满：跳过不算成功，先浇好友那段的成功不会被这里覆盖
+                // （两个入口是两个作用域）
+                Log.reportTask("浇水::" + uid, Log.Bucket.SKIPPED);
+                continue;
             }
+            try {
+                JSONObject jo = new JSONObject(AntForestRpcCall.queryFriendHomePage(uid));
+                TimeUtil.sleep(100);
+                if (!MessageUtil.checkResultCode(TAG, jo)) {
+                    Log.reportTask("浇水::" + uid, false);
+                    continue;
+                }
+                String bizNo = jo.getString("bizNo");
+                WaterResult result = waterFriend(uid, bizNo, remainCount, waterEnergy);
+                if (result.wateredTimes > 0) {
+                    Status.waterFriendToday(uid, result.wateredTimes, taskUid);
+                }
+                Log.reportTask("浇水::" + uid, result.bucket());
+                if (!result.isContinue) {
+                    break;
+                }
+            } catch (Throwable t) {
+                Log.err(TAG, "waterFriendEnergy err:", t);
+                Log.reportTask("浇水::" + uid, false);
+            }
+        }
+        if (eligible == 0) {
+            Log.record("好友浇水🚿跳过：浇水好友列表里没有可浇的好友");
+            Log.reportTask("浇水::好友列表", Log.Bucket.SKIPPED);
+        }
+    }
+
+    /**
+     * 一次浇水动作的定论。{@code wateredTimes} 是记账口径（达上限时写 3，防止今天再试），
+     * {@code actualTimes} 才是服务端真回 SUCCESS 的次数——计数和花费只认后者，
+     * 不然「达上限」会被记成浇了 3 次、还凭空多出一笔能量花费。
+     */
+    private static final class WaterResult {
+        int wateredTimes;
+        int actualTimes;
+        boolean isContinue = true;
+        boolean limited;
+
+        Log.Bucket bucket() {
+            if (actualTimes > 0) {
+                return Log.Bucket.SUCCESS;
+            }
+            return limited ? Log.Bucket.SKIPPED : Log.Bucket.FAILED;
         }
     }
 
     KVNode<Integer, Boolean> returnFriendWater(String userId, String bizNo, int count, int waterEnergy) {
+        WaterResult result = waterFriend(userId, bizNo, count, waterEnergy);
+        return new KVNode<>(result.wateredTimes, result.isContinue);
+    }
+
+    private WaterResult waterFriend(String userId, String bizNo, int count, int waterEnergy) {
+        WaterResult result = new WaterResult();
         if (bizNo == null || bizNo.isEmpty()) {
-            return new KVNode<>(0, true);
+            return result;
         }
-        int wateredTimes = 0;
-        boolean isContinue = true;
         try {
             String s;
             JSONObject jo;
@@ -107,16 +151,22 @@ final class AntForestWater {
                         int currentEnergy = jo.getJSONObject("userBaseInfo").getInt("currentEnergy");
                         Log.forest("好友浇水🚿给[" + UserIdMap.getShowName(userId) + "]浇" + waterEnergy + "g#剩余能量[" + currentEnergy + "g]");
                         Toast.show("好友浇水🚿给[" + UserIdMap.getShowName(userId) + "]浇" + waterEnergy + "g");
-                        wateredTimes++;
+                        result.wateredTimes++;
+                        result.actualTimes++;
                         Statistics.addData(Statistics.DataType.WATERED, waterEnergy);
+                        // 花费只在服务端回 SUCCESS 时记；主动浇水和收能量后的返水都走这里，
+                        // 任务成败由调用方报（返水不单独算任务，它是收取的附带动作）
+                        Log.addSpending("能量g", waterEnergy);
                         break;
                     case "WATERING_TIMES_LIMIT":
                         Log.forest("好友浇水🚿今日给[" + UserIdMap.getMaskName(userId) + "]浇水已达上限");
-                        wateredTimes = 3;
+                        result.wateredTimes = 3;
+                        result.limited = true;
                         break label;
                     case "WATERING_USER_LIMIT":
                         Log.forest("好友浇水🚿给[" + UserIdMap.getMaskName(userId) + "]浇水，" + jo.getString("resultDesc"));
-                        wateredTimes = 3;
+                        result.wateredTimes = 3;
+                        result.limited = true;
                         break label;
                     default:
                         // 未知失败不再重发：响应丢失但已生效时，用同一 bizNo 重发会重复扣能量
@@ -128,7 +178,7 @@ final class AntForestWater {
         } catch (Throwable t) {
             Log.err(TAG, "returnFriendWater err:", t);
         }
-        return new KVNode<>(wateredTimes, isContinue);
+        return result;
     }
 
     /** 浇水能量档位对应的能量类型 ID */
@@ -185,6 +235,8 @@ final class AntForestWater {
             }
             Log.record("好友浇水🚿今日给好友浇水状态已重置！");
             Status.flagToday("Forest::doubleWaterFriendEnergy");
+            // 只在真重置了才报；没浇满时这里什么都没做，定论由紧接着的浇水给
+            Log.reportTask("浇水::强制检查重复", true);
         }
     }
 }

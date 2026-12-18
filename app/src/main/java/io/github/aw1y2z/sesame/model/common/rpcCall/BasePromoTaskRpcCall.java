@@ -5,6 +5,7 @@ import org.json.JSONObject;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.JsonUtil;
 import io.github.aw1y2z.sesame.util.Log;
+import io.github.aw1y2z.sesame.util.TaskCancelledException;
 
 /**
  * **推广类**任务的公共基类：以 {@code appletId} 定位任务，查询任务、触发动作（报名/完成/领奖）、签到。
@@ -55,6 +56,11 @@ public class BasePromoTaskRpcCall {
      * @param appletId appletId
      * @param tag 类名
      * @param name 中文说明
+     * <p>计数在这里一次收口，调用方只管先包好配置项（网商银行在 wsyhTaskPlay 里、
+     * 绿色经营单独一项），上报落进当前作用域：查询失败记失败、空列表记跳过、
+     * 逐任务按 {@code name::taskId} 个体键定论——做成/触发失败/不处理（跳过）三选一，
+     * 整表都已领完或都是事件任务时这一段不再是空的。name 进键，同配置项里连着跑
+     * 福利日和福利金两个活动也不会串键。
      */
     public static void doTask(String appletId, String tag, String name) {
         try {
@@ -67,18 +73,30 @@ public class BasePromoTaskRpcCall {
             }
             JSONObject result = jo.getJSONObject("result");
             JSONArray taskDetailList = result.getJSONArray("taskDetailList");
+            if (taskDetailList.length() == 0) {
+                Log.reportTask(name + "（本轮列表为空）", Log.Bucket.SKIPPED);
+                return;
+            }
             for (int i = 0; i < taskDetailList.length(); i++) {
                 JSONObject taskDetail = taskDetailList.getJSONObject(i);
+                // 不处理的任务也要有个体键；缺 taskId 的按位置，免得几条挤成一个键
+                String listedId = taskDetail.optString("taskId", "");
+                String listedKey = name + "::" + (listedId.isEmpty() ? "第" + (i + 1) + "条" : listedId);
                 //EVENT_TRIGGER、USER_TRIGGER
                 String type = taskDetail.getString("sendCampTriggerType");
                 if (!"USER_TRIGGER".equals(type) && !"EVENT_TRIGGER".equals(type)) {
+                    // 认不得的触发类型不碰它，记跳过（和福利加那边同口径）
+                    Log.reportTask(listedKey, Log.Bucket.SKIPPED);
                     continue;
                 }
 
                 String status = taskDetail.getString("taskProcessStatus");
                 // 事件规则任务服务端不允许手动完成（send 回 [10000005]参数错误），
-                // XR 的 doTask 只处理 USER_TRIGGER 的报名/完成；EVENT_TRIGGER 只在待领奖时领奖
+                // XR 的 doTask 只处理 USER_TRIGGER 的报名/完成；EVENT_TRIGGER 只在待领奖时领奖。
+                // 还没到待领奖的记跳过不记待处理：事件做没做服务端说了算，
+                // 记待处理会让每一轮都挂着「仍有待完成」，把真待领的淹了
                 if ("EVENT_TRIGGER".equals(type) && !"TO_RECEIVE".equals(status)) {
+                    Log.reportTask(listedKey, Log.Bucket.SKIPPED);
                     continue;
                 }
                 String taskId = taskDetail.getString("taskId");
@@ -111,15 +129,24 @@ public class BasePromoTaskRpcCall {
                         continue;
                     }
                 } else if (!"TO_RECEIVE".equals(status)) {
+                    // RECEIVE_SUCCESS（已领完）和没见过的状态都落这里：本轮不处理，记跳过。
+                    // 已领完不冒充本轮成功；没见过的状态也不猜它是不是待做
+                    Log.reportTask(name + "::" + taskId, Log.Bucket.SKIPPED);
                     continue;
                 }
-                //RECEIVE_SUCCESS一次性已完成的
                 Log.other(name + "[" + JsonUtil.getValueByPath(taskDetail, "taskExtProps.TASK_MORPHO_DETAIL.title") + "]任务完成");
                 Log.reportTask(name + "::" + taskId, true);
             }
         } catch (Throwable th) {
             Log.i(tag, "doTask err:");
             Log.printStackTrace(tag, th);
+            // 查询回包结构对不上、或中途某条解析抛了把后面的都断了：
+            // 异常键和任务键分开，已经定论的任务不被覆盖
+            if (th instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            } else {
+                Log.reportTask(name + "任务异常", Log.Bucket.FAILED);
+            }
         }
     }
 

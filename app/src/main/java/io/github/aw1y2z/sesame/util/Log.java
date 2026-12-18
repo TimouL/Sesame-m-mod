@@ -1168,7 +1168,7 @@ public class Log {
                 case "完成": head = " ✅本轮完成"; break;
                 case "待处理": head = " ⏳仍有待完成或待领取任务"; break;
                 case "中断": head = " ⏹本轮中断"; break;
-                case "跳过": head = " ✅本轮跳过"; break;
+                case "跳过": head = " ⏭️本轮跳过"; break; // 跳过不是成功，不挂对勾
                 case "失败": head = " ⚠️本轮失败"; break;
                 case "未上报": head = " ⚠️本轮未上报（跑了但没报计数）"; break;
                 default: head = " ⚠️本轮部分完成"; break;
@@ -1238,6 +1238,34 @@ public class Log {
         synchronized (scope.lock) {
             scope.segments++;
             if (scope.tasks.isEmpty() && scope.children.isEmpty()) scope.skipReason = reason;
+        }
+        moduleSummary(scope.path() + " 跳过：" + reason);
+    }
+
+    /**
+     * 当前作用域是否还没有任何上报（任务、收益、错误、子作用域都没有）。
+     * 给「跑完了但可能一条都没报」的模块收尾兜底用：空着才补一条带原因的跳过，
+     * 已经报过东西的不许再塞一条假跳过把计数弄脏。
+     */
+    public static boolean currentScopeEmpty() {
+        Scope scope = targetScope();
+        synchronized (scope.lock) {
+            return scope.isEmpty() && scope.skipReason == null && !scope.interrupted;
+        }
+    }
+
+    /**
+     * 多段配置项的收尾兜底：几段都跑完之后作用域还空着，才把整项记成跳过并写明原因；
+     * 任一段报过东西（哪怕只是一个待处理）就什么都不做。跟 {@link #configItemSkipped}
+     * 的区别是它不假定这一项没跑过——跑过、但服务端没下发任何可做的东西，也得有个说法，
+     * 不能留「未上报」让人猜是代码没接计数还是真没活。
+     */
+    public static void configItemSkippedIfEmpty(String name, String code, String reason) {
+        Scope scope = targetScope().child(ScopeKind.CONFIG, name, code);
+        synchronized (scope.lock) {
+            if (!scope.isEmpty() || scope.skipReason != null || scope.interrupted) return;
+            if (scope.segments == 0) scope.segments = 1;
+            scope.skipReason = reason;
         }
         moduleSummary(scope.path() + " 跳过：" + reason);
     }

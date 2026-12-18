@@ -179,8 +179,11 @@ public class goldenbeans extends ModelTask {
         try {
             GoldenBeansSupport.pause(interval);
             JSONObject jo = GoldenBeansSupport.parse(goldenbeansRpcCall.pull("JAR_INFO", "TASK_LIST"));
-            if (!GoldenBeansSupport.ok(jo)) {
+            if (GoldenBeansSupport.ok(jo)) {
+                Log.reportTask("金豆数据同步", true);
+            } else {
                 Log.i("金豆同步⚠️数据同步失败[" + GoldenBeansSupport.describe(jo) + "]");
+                Log.reportTask("金豆数据同步", false);
             }
         } catch (Throwable th) {
             Log.i(GoldenBeansSupport.TAG, "resync err:");

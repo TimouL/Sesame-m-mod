@@ -54,12 +54,15 @@ public final class AntForestTeam {
      */
     public static void run(boolean teamPriority) {
         if (partnerWaterEnabled != null && Boolean.TRUE.equals(partnerWaterEnabled.getValue())) {
-            teamCooperateWater(teamPriority);
+            Log.configItem("组队合种浇水", "partnerteamWater", () -> teamCooperateWater(teamPriority));
         }
         if (loveWaterEnabled != null && Boolean.TRUE.equals(loveWaterEnabled.getValue())) {
             int waterNum = loveWaterNum == null ? 0 : loveWaterNum.getValue();
             if (waterNum >= 20 && waterNum <= 10000) {
-                loveteam(waterNum);
+                Log.configItem("真爱合种浇水", "loveteamWater", () -> loveteam(waterNum));
+            } else {
+                Log.configItemSkipped("真爱合种浇水", "loveteamWater",
+                        "浇水量" + waterNum + "g不在20到10000g之间");
             }
         }
     }
@@ -125,11 +128,13 @@ public final class AntForestTeam {
 
             if (userRemainingQuota < 10) {
                 Log.record("组队合种今日已达标 (已浇" + todayUsed + "g / 目标" + userDailyTarget + "g)，跳过");
+                Log.reportTask("组队合种浇水", Log.Bucket.SKIPPED);
                 return;
             }
 
             JSONObject homeJo = queryTeamHomePage();
             if (homeJo == null) {
+                Log.reportTask("组队合种浇水", false);
                 return;
             }
 
@@ -141,21 +146,26 @@ public final class AntForestTeam {
                 // 响应连基础字段都没有说明是异常返回，此时不要贸然修改账户设置
                 if (!homeJo.has("userBaseInfo") && !homeJo.has("nextAction") && !homeJo.has("now")) {
                     Log.record("首页响应异常(无主页字段)，跳过组队合种浇水");
+                    Log.reportTask("组队合种浇水", false);
                     return;
                 }
                 Log.record("当前为个人版，切换至组队版进行组队合种浇水");
                 if (!updateUserConfiginTeam(true)) {
                     Log.record("切换到组队模式失败，跳过组队合种浇水");
+                    // 切换失败也可能是根本不在队伍里，接口分不出来，按失败报并在报告里注明
+                    Log.reportTask("组队合种浇水", false);
                     return;
                 }
                 switchedToTeam = true;
                 Status.flagToday(FLAG_TEAM_MODE_SWITCHED);
                 homeJo = queryTeamHomePage();
                 if (homeJo == null) {
+                    Log.reportTask("组队合种浇水", false);
                     return;
                 }
                 if (!isTeam(homeJo)) {
                     Log.record("切换后仍未进入组队版(可能未加入队伍)，跳过组队合种浇水");
+                    Log.reportTask("组队合种浇水", Log.Bucket.SKIPPED);
                     return;
                 }
             }
@@ -163,6 +173,7 @@ public final class AntForestTeam {
             String teamId = getTeamId(homeJo);
             if (teamId.isEmpty()) {
                 Log.record("未获取到组队合种 TeamID");
+                Log.reportTask("组队合种浇水", false);
                 return;
             }
 
@@ -170,6 +181,7 @@ public final class AntForestTeam {
             int currentEnergy = userBaseInfo == null ? 0 : userBaseInfo.optInt("currentEnergy", 0);
             if (currentEnergy < 10) {
                 Log.record("当前能量不足10g(" + currentEnergy + "g)，无法浇水");
+                Log.reportTask("组队合种浇水", Log.Bucket.SKIPPED);
                 return;
             }
 
@@ -177,6 +189,7 @@ public final class AntForestTeam {
             JSONObject miscJo = new JSONObject(AntForestRpcCall.queryMiscInfo("teamCanWaterCount", teamId));
             if (!MessageUtil.checkResultCode(TAG, miscJo)) {
                 Log.record("queryMiscInfo 查询失败");
+                Log.reportTask("组队合种浇水", false);
                 return;
             }
 
@@ -185,6 +198,7 @@ public final class AntForestTeam {
 
             if (serverRemaining < 10) {
                 Log.record("官方限制今日无可浇水额度，跳过");
+                Log.reportTask("组队合种浇水", Log.Bucket.SKIPPED);
                 return;
             }
 
@@ -192,6 +206,7 @@ public final class AntForestTeam {
             int finalWaterAmount = Math.min(userRemainingQuota, Math.min(serverRemaining, currentEnergy));
             if (finalWaterAmount < 10) {
                 Log.record("计算后浇水量(" + finalWaterAmount + "g)低于最小限制10g，不执行");
+                Log.reportTask("组队合种浇水", Log.Bucket.SKIPPED);
                 return;
             }
 
@@ -211,23 +226,30 @@ public final class AntForestTeam {
                     // 确定没发出去（离线 / 本轮代际已作废）：不记账，下一轮再试
                     accountWater = false;
                     Log.record("组队合种浇水未发出(离线/本轮作废)，下次运行重试");
+                    Log.reportTask("组队合种浇水", Log.Bucket.PENDING);
                 } else {
                     // 超时 / 响应解析异常：请求可能已经到服务端，按已浇记账避免重复
                     Log.err(TAG, "teamWater err:", waterErr);
                     Log.record("组队合种浇水结果不明(超时/解析异常)，按已浇记账避免重复");
+                    // 结果不明不冒充成功，也不记花费：本地按已浇记账只是防重复
+                    Log.reportTask("组队合种浇水", Log.Bucket.PENDING);
                 }
             } else if (MessageUtil.checkResultCode(TAG, waterJo) || MessageUtil.checkSuccess(TAG, waterJo)) {
                 Log.forest("组队合种🚿[合种浇水]#" + finalWaterAmount + "g");
                 Toast.show("组队合种🚿给合种浇水" + finalWaterAmount + "g");
+                Log.reportTask("组队合种浇水", true);
+                Log.addSpending("能量g", finalWaterAmount);
             } else if ("USER_HAS_BEEN_PUNISHED".equals(waterJo.optString("resultCode"))) {
                 Status.flagToday(AntForestV2.FLAG_FOREST_PUNISHED, UserIdMap.getCurrentUid());
                 accountWater = false;
                 Log.forest("蚂蚁森林被封控，今日静默跳过能量任务");
+                Log.reportTask("组队合种浇水", false);
             } else {
                 // 服务端明确未返回成功（今日已浇过 / 额度用尽 / 结构不符）：不记账，
                 // 避免没浇上却占掉当日额度；保留响应原文便于排查
                 accountWater = false;
                 Log.record("组队合种浇水未确认成功，本次不记账，下次运行重试：" + waterJo);
+                Log.reportTask("组队合种浇水", false);
             }
             if (accountWater) {
                 Status.forestHuntHelpToday(FLAG_TEAM_WATER_DAILY_COUNT, todayUsed + finalWaterAmount, UserIdMap.getCurrentUid());
@@ -235,6 +257,8 @@ public final class AntForestTeam {
             }
         } catch (Throwable t) {
             Log.err(TAG, "teamCooperateWater err:", t);
+            // 浇水可能已经成功才抛的，异常单独一项，不把成功搬走
+            Log.reportTask("组队合种浇水::异常", false);
         } finally {
             // 任何分支（含异常和提前 return）都要切回个人模式，否则会一直停在组队模式影响其它功能。
             // 组队优先时由 run() 收尾统一切回，这里不切（否则会把本轮后续活动打回个人版）
@@ -286,22 +310,26 @@ public final class AntForestTeam {
 
     private static void loveteam(int waterNum) {
         if (Status.hasFlagToday(FLAG_LOVETEAM_WATER)) {
+            Log.reportTask("真爱合种浇水", Log.Bucket.SKIPPED);
             return;
         }
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.loveteamHome());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("真爱合种浇水", false);
                 return;
             }
             JSONObject userInfo = jo.optJSONObject("userInfo");
             String teamId = userInfo == null ? "" : userInfo.optString("teamId", "");
             if (teamId.isEmpty()) {
                 Log.record("真爱合种:未加入真爱合种或未取到队伍，跳过");
+                Log.reportTask("真爱合种浇水", Log.Bucket.SKIPPED);
                 return;
             }
             loveteamWater(teamId, getLoveteamName(jo, teamId), waterNum);
         } catch (Throwable th) {
             Log.err(TAG, "loveteam err:", th);
+            Log.reportTask("真爱合种浇水", false);
         }
     }
 
@@ -338,19 +366,24 @@ public final class AntForestTeam {
             if (MessageUtil.checkSuccess(TAG, jo) || MessageUtil.checkResultCode(TAG, jo)) {
                 Log.forest("真爱浇水🚿给[" + teamName + "]合种浇水" + waterNum + "g");
                 Toast.show("真爱浇水🚿给[" + teamName + "]合种浇水" + waterNum + "g");
+                Log.reportTask("真爱合种浇水", true);
+                Log.addSpending("能量g", waterNum);
                 return;
             }
             // 服务端明确未成功（今日已浇过 / 额度用尽 / 结构不符）：撤销当日标记，下次运行重试
             Status.clearFlag(FLAG_LOVETEAM_WATER);
             Log.record("真爱合种浇水未确认成功，本次不记账，下次运行重试：" + jo);
+            Log.reportTask("真爱合种浇水", false);
         } catch (Throwable th) {
             if (ApplicationHook.isOffline() || th instanceof TaskCancelledException) {
                 // 确定没发出去：撤销标记，下一轮再试
                 Status.clearFlag(FLAG_LOVETEAM_WATER);
                 Log.record("真爱合种浇水未发出(离线/本轮作废)，下次运行重试");
+                Log.reportTask("真爱合种浇水", Log.Bucket.PENDING);
             } else {
                 // 可能已经发出去（超时 / 响应解析异常）：保留标记，避免每轮重浇
                 Log.err(TAG, "loveteamWater err:", th);
+                Log.reportTask("真爱合种浇水", Log.Bucket.PENDING);
             }
         }
     }

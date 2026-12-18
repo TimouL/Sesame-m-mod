@@ -47,11 +47,13 @@ public final class GoldenBeansGameCenter {
             JSONObject snapshot = GoldenBeansSupport.parse(goldenbeansRpcCall.fetchGameList());
             if (!GoldenBeansSupport.ok(snapshot)) {
                 Log.goldenBeans("金豆乐园⚠️列表查询失败[" + GoldenBeansSupport.describe(snapshot) + "]");
+                Log.reportTask("金豆乐园查询", false);
                 return false;
             }
             JSONObject rights = snapshot.optJSONObject("gameCenterDrawRights");
             if (rights == null) {
                 Log.goldenBeans("金豆乐园⚠️列表无 gameCenterDrawRights#本轮不抽");
+                Log.reportTask("金豆乐园查询", false);
                 return false;
             }
             int quotaPerTime = Math.max(rights.optInt("quotaPerTime", 0), 0);
@@ -65,6 +67,7 @@ public final class GoldenBeansGameCenter {
                 // XR：quotaPerTime 缺失时 floor 除法得 NaN，全部比较为假、本轮静默不抽不玩不落旗；
                 // Java 整除 0 会抛异常，改记行返回（等价的不做）。
                 Log.goldenBeans("金豆乐园⚠️quotaPerTime 缺失/为0#按 XR 本轮不抽不玩");
+                Log.reportTask("金豆乐园查询", false);
                 return false;
             }
             int canDraw = quotaCanUse / quotaPerTime;
@@ -76,9 +79,14 @@ public final class GoldenBeansGameCenter {
                 }
             }
             int draws = 0;
+            int openedRounds = 0;
             while (canDraw > 0) {
                 if (draws >= MAX_DRAW_ROUNDS) {
                     Log.record("金豆乐园⚠️达到抽奖轮次上限[" + MAX_DRAW_ROUNDS + "]#剩[" + canDraw + "]次未抽");
+                    Log.reportTask("金豆乐园开宝箱", openedRounds > 0 ? Log.Bucket.SUCCESS : Log.Bucket.PENDING);
+                    if (openedRounds > 0) {
+                        Log.reportTask("金豆乐园剩余宝箱", Log.Bucket.PENDING);
+                    }
                     return false;
                 }
                 draws++;
@@ -87,11 +95,20 @@ public final class GoldenBeansGameCenter {
                 if (!GoldenBeansSupport.ok(drawResponse)) {
                     // XR：!f 时直接 return（不落旗）；mod 多记一行失败原因
                     Log.goldenBeans("金豆乐园⚠️抽奖失败[" + GoldenBeansSupport.describe(drawResponse) + "]");
+                    if (openedRounds > 0) {
+                        Log.reportTask("金豆乐园开宝箱", true);
+                        Log.reportTask("金豆乐园剩余宝箱", false);
+                    } else {
+                        Log.reportTask("金豆乐园开宝箱", false);
+                    }
                     return false;
                 }
+                openedRounds++;
                 canDraw = Math.max(drawResponse.optInt("drawRightsTimes", 0), 0);
                 Log.goldenBeans("金豆乐园🎰开宝箱[" + aggregateAwards(drawResponse.optJSONArray("gameCenterDrawAwardList")) + "]");
             }
+            // 一箱没开是今日额度已用完（游戏那边成败已逐个记），算跳过
+            Log.reportTask("金豆乐园开宝箱", openedRounds > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
             if (remainingBoxes <= 0 && Calendar.getInstance().get(Calendar.HOUR_OF_DAY) >= 4) {
                 Status.flagToday("drawGameCenterAward_GOLDENBEAN");
                 return true;
@@ -141,12 +158,14 @@ public final class GoldenBeansGameCenter {
         GameTask tailTask = GameTask.matchAppId(WB_TAIL_APP_ID);
         if (tailTask == null) {
             Log.goldenBeans("金豆乐园⚠️尾调游戏未收录[" + WB_TAIL_APP_ID + "]#不加预算");
+            Log.reportTask("金豆乐园游戏::农场泡泡龙", Log.Bucket.SKIPPED);
             return false;
         }
         Log.goldenBeans("金豆乐园🎮尾调[农场泡泡龙]#剩余预算[" + budget + "]");
         GoldenBeansSupport.pause(interval);
         int successes = tailTask.reportSync("金豆乐园:农场泡泡龙", budget, goldenbeansRpcCall.GAME_CHANNEL);
         Log.goldenBeans("金豆乐园🎮尾调[农场泡泡龙]#上报[" + successes + "]次");
+        Log.reportTask("金豆乐园游戏::农场泡泡龙", successes > 0);
         return successes > 0;
     }
 
@@ -181,6 +200,10 @@ public final class GoldenBeansGameCenter {
             int remaining = Math.min(budget,
                     benefit.optInt("rightTimesLimit", 0) - benefit.optInt("rightTimes", 0));
             if (remaining <= 0) {
+                // 这个游戏今日权益次数已满
+                String appId0 = game.optString("appId", "").trim();
+                Log.reportTask("金豆乐园游戏::" + (appId0.isEmpty() ? game.optString("awardDesc", "未知游戏") : appId0),
+                        Log.Bucket.SKIPPED);
                 return budget;
             }
             if (remaining > maxRemaining) {
@@ -196,16 +219,20 @@ public final class GoldenBeansGameCenter {
         String title = gameTask != null ? gameTask.getTitle() : game.optString("awardDesc", appId);
         if (gameTask == null) {
             Log.goldenBeans("金豆乐园🎮[" + title + "]未收录#不玩#预算[" + budget + "]");
+            Log.reportTask("金豆乐园游戏::" + (appId.isEmpty() ? title : appId), Log.Bucket.SKIPPED);
             return budget;
         }
         Log.goldenBeans("金豆乐园🎮游玩[" + title + "]#预算[" + budget + "]#可玩[" + plays + "]");
         GoldenBeansSupport.pause(interval);
         int successes = gameTask.reportSync("金豆乐园:" + title, plays, goldenbeansRpcCall.GAME_CHANNEL);
+        // 按游戏分键：原来全部游戏共用一个键，玩成三个也只数一个，失败还会被后面的成功盖掉
         if (successes > 0) {
-            Log.taskResult("金豆乐园游戏", true, successes + "次"); Log.goldenBeans("金豆乐园🎮[" + title + "]上报成功[" + successes + "]次#预算[" + budget + "→" + (budget - plays) + "]");
+            Log.reportTask("金豆乐园游戏::" + appId, true);
+            Log.goldenBeans("金豆乐园🎮[" + title + "]上报成功[" + successes + "]次#预算[" + budget + "→" + (budget - plays) + "]");
             return budget - plays;
         }
         Log.record("金豆乐园⚠️[" + title + "]上报失败#预算不变[" + budget + "]");
+        Log.reportTask("金豆乐园游戏::" + appId, false);
         return budget;
     }
 
@@ -234,6 +261,10 @@ public final class GoldenBeansGameCenter {
                 sb.append("、");
             }
             sb.append(e.getKey()).append(e.getValue());
+            // 开箱回包确认的奖励，按 awardType 分币种（GOLDEN_BEAN 已归一为金豆）
+            if (!e.getKey().isEmpty()) {
+                Log.addReward(e.getKey(), e.getValue());
+            }
         }
         return sb.toString();
     }

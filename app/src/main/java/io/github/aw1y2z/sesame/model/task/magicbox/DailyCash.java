@@ -76,6 +76,8 @@ try {
 execute();
 } catch (Throwable t) {
 Log.printStackTrace(t);
+// 查询本身有兜底，走到这里多半是解析/日期出了意外：补一笔失败，别让入口空着
+MagicBox.reportCatch("天天赚现金", t);
 }
 }
 

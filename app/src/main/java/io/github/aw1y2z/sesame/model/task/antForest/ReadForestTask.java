@@ -77,15 +77,38 @@ public final class ReadForestTask {
     private ReadForestTask() {
     }
 
+    /**
+     * 本轮阅读的定论。整轮只算一个内部任务，能量按服务端进度差值累计；
+     * 中途赚到能量又撞上超时/上限的报待处理（下轮还会继续），不把赚到的抹掉也不冒充满额。
+     */
+    private static Log.Bucket readOutcome;
+
+    private static Log.Bucket incomplete(Log.Bucket ifNothing) {
+        return totalEnergy > 0 ? Log.Bucket.PENDING : ifNothing;
+    }
+
     public static void execute() {
+        totalEnergy = 0;
+        readOutcome = null;
+        try {
+            executeRound();
+        } finally {
+            Log.reportTask("无纸阅读", readOutcome == null ? incomplete(Log.Bucket.FAILED) : readOutcome);
+            Log.addReward("能量g", totalEnergy);
+        }
+    }
+
+    private static void executeRound() {
         try {
             Context context = ApplicationHook.getContext();
             if (context == null) {
                 Log.record(TAG + "未获取到应用上下文，自动阅读任务失败");
+                readOutcome = Log.Bucket.FAILED;
                 return;
             }
             if (Status.hasFlagToday(DONE_FLAG)) {
                 Log.i(TAG, "自动阅读任务今日已执行，跳过");
+                readOutcome = Log.Bucket.SKIPPED;
                 return;
             }
             Log.record(TAG + "开始执行自动阅读任务(多本连读模式)");
@@ -100,26 +123,31 @@ public final class ReadForestTask {
                 String authCode = AuthCodeHelper.getAuthCode(APP_ID);
                 if (isEmpty(authCode)) {
                     Log.record(TAG + "authCode为空，自动阅读任务失败");
+                    readOutcome = Log.Bucket.FAILED;
                     return;
                 }
                 String loginResponse = ReadForestRpcCall.login(authCode, VERSION);
                 if (isEmpty(loginResponse)) {
                     Log.record(TAG + "登录失败: 返回为空");
+                    readOutcome = Log.Bucket.FAILED;
                     return;
                 }
                 JSONObject loginJo = new JSONObject(loginResponse);
                 if (loginJo.optInt("code") != 2000) {
                     Log.record(TAG + "登录失败: " + loginJo.optString("msg"));
+                    readOutcome = Log.Bucket.FAILED;
                     return;
                 }
                 JSONObject loginData = loginJo.optJSONObject("data");
                 if (loginData == null) {
                     Log.record(TAG + "登录失败: 缺少token");
+                    readOutcome = Log.Bucket.FAILED;
                     return;
                 }
                 token = loginData.optString("token");
                 if (isEmpty(token)) {
                     Log.record(TAG + "登录失败: token为空");
+                    readOutcome = Log.Bucket.FAILED;
                     return;
                 }
                 saveCachedToken(context, token);
@@ -141,6 +169,7 @@ public final class ReadForestTask {
                     } catch (java.net.SocketTimeoutException e) {
                         Log.record(TAG + "书城请求超时，本轮阅读结束");
                         logSummary("书城请求超时");
+                        readOutcome = incomplete(Log.Bucket.FAILED);
                         return;
                     }
                     if (isIndexUsable(indexResponse)) {
@@ -159,6 +188,7 @@ public final class ReadForestTask {
                         continue;
                     }
                     logSummary("首页暂无更多未读免费书籍");
+                    readOutcome = incomplete(Log.Bucket.SKIPPED);
                     return;
                 }
                 String bookId = freeBook.optString("book_id");
@@ -167,13 +197,17 @@ public final class ReadForestTask {
                     triedBooks.add("");
                     TimeUtil.sleep(2000);
                 } else {
-                    Boolean bookResult = autoReadBook(bookId, bookName, token, context, finishedBooks, roundStart);
-                    if (Boolean.TRUE.equals(bookResult)) {
+                    BookResult bookResult = autoReadBook(bookId, bookName, token, context, finishedBooks, roundStart);
+                    if (bookResult == BookResult.FULL) {
                         Status.flagToday(DONE_FLAG, UserIdMap.getCurrentUid());
                         Log.forest(TAG + "今日能量已满，本次共获得能量" + totalEnergy + "g");
+                        // 进门就满额、这轮一克没赚的，算今日已完成而不是本轮成功
+                        readOutcome = totalEnergy > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED;
                         return;
-                    } else if (Boolean.FALSE.equals(bookResult)) {
+                    } else if (bookResult == BookResult.FAILED || bookResult == BookResult.NO_GAIN) {
                         logSummary("检测到当前无法获得阅读能量，终止任务流程");
+                        readOutcome = incomplete(bookResult == BookResult.NO_GAIN
+                                ? Log.Bucket.SKIPPED : Log.Bucket.FAILED);
                         return;
                     } else {
                         triedBooks.add(bookId);
@@ -184,6 +218,7 @@ public final class ReadForestTask {
         } catch (ReadRoundSlowException e) {
             // 服务端过慢时主动让出本轮：不写今日完成标记，下一轮调度会重新进入阅读
             logSummary(e.getMessage() + "，本轮阅读提前结束，等下轮重试");
+            readOutcome = Log.Bucket.PENDING;
             return;
         } catch (Throwable t) {
             // 外网抖动很常见，超时/OOM 之外的异常才需要堆栈：
@@ -195,6 +230,7 @@ public final class ReadForestTask {
             }
             // 异常中断也向 forest 输出本轮累计能量汇总,避免异常轮次 forest 日志无记录
             logSummary("执行异常中断");
+            readOutcome = incomplete(Log.Bucket.FAILED);
         }
     }
 
@@ -230,18 +266,21 @@ public final class ReadForestTask {
         return null;
     }
 
-    /* 逐章阅读一本书: 返回TRUE=今日能量已满, FALSE=此书无法再获得能量(或无法继续), null=全书读完自动换下一本 */
-    private static Boolean autoReadBook(String bookId, String bookName, String token, Context context, JSONObject finishedBooks, long roundStart) throws Exception {
+    /** 一本书的结果：无增益到顶和接口/网络失败分开，前者是跳过、后者是失败 */
+    private enum BookResult { FULL, NO_GAIN, FAILED, NEXT_BOOK }
+
+    /* 逐章阅读一本书: FULL=今日能量已满, NO_GAIN/FAILED=终止整轮, NEXT_BOOK=读完或超时换下一本 */
+    private static BookResult autoReadBook(String bookId, String bookName, String token, Context context, JSONObject finishedBooks, long roundStart) throws Exception {
         JSONObject chapterData;
         try {
             chapterData = parseData(fetchChapter(bookId, null, token));
         } catch (java.net.SocketTimeoutException e) {
             // 取章节超时：偶发一次换下一本，连续两次说明服务端整体在拖，结束本轮
             markSlow("[" + bookName + "]取章节超时，换下一本");
-            return null;
+            return BookResult.NEXT_BOOK;
         }
         if (chapterData == null) {
-            return Boolean.FALSE;
+            return BookResult.FAILED;
         }
         int lastEnergy = -1;
         int noGainChapters = 0;
@@ -258,7 +297,7 @@ public final class ReadForestTask {
             String nextId = chapterData.optString("next_id");
             String chapterName = chapterData.optString("name", "未知");
             if (isEmpty(chapterId)) {
-                return Boolean.FALSE;
+                return BookResult.FAILED;
             }
             // 本章一开始就把下一章内容取回来：与上报、进度查询、章节间隔全部重叠，翻页耗时基本被吃掉
             Future<String> nextChapter = submitChapter(bookId, nextId, token);
@@ -270,11 +309,11 @@ public final class ReadForestTask {
                 if (!progress.hasData) {
                     cancelQuietly(nextChapter);
                     Log.record(TAG + "[" + bookName + "]初始进度查询失败,跳过此书");
-                    return Boolean.FALSE;
+                    return BookResult.FAILED;
                 }
                 if (progress.current >= progress.total) {
                     cancelQuietly(nextChapter);
-                    return Boolean.TRUE;
+                    return BookResult.FULL;
                 }
                 lastEnergy = progress.current;
                 nearFull = isNearFull(progress.current, progress.total);
@@ -310,13 +349,13 @@ public final class ReadForestTask {
                     }
                     if (progress.current >= progress.total) {
                         cancelQuietly(nextChapter);
-                        return Boolean.TRUE;
+                        return BookResult.FULL;
                     }
                     if (noGainChapters >= NO_GAIN_CHAPTER_LIMIT) {
                         cancelQuietly(nextChapter);
                         Log.record(TAG + "[" + bookName + "]连续" + noGainChapters
                                 + "章无能量增加，可能达到此书上限，跳过");
-                        return Boolean.FALSE;
+                        return BookResult.NO_GAIN;
                     }
                 } else {
                     // 查询进度失败(网络超时兜底):保持 lastEnergy 不变，下次成功查询时按差值自然补记
@@ -325,14 +364,14 @@ public final class ReadForestTask {
                     if (noDataChapters >= NO_DATA_CHAPTER_LIMIT) {
                         cancelQuietly(nextChapter);
                         Log.record(TAG + "[" + bookName + "]连续" + noDataChapters + "章进度查询失败,网络异常,跳过");
-                        return Boolean.FALSE;
+                        return BookResult.FAILED;
                     }
                 }
             }
             if (isEmpty(nextId) || "null".equals(nextId) || "0".equals(nextId)) {
                 cancelQuietly(nextChapter);
                 markFinished(context, finishedBooks, bookId, bookName);
-                return null;
+                return BookResult.NEXT_BOOK;
             }
             // 模拟阅读间隔，同时把本章上报的网络耗时藏进去
             TimeUtil.sleep(RANDOM.nextInt(801) + 400);
@@ -341,10 +380,10 @@ public final class ReadForestTask {
                 chapterData = parseData(awaitChapter(nextChapter));
             } catch (java.net.SocketTimeoutException e) {
                 markSlow("[" + bookName + "]翻页超时，换下一本");
-                return null;
+                return BookResult.NEXT_BOOK;
             }
             if (chapterData == null) {
-                return Boolean.FALSE;
+                return BookResult.FAILED;
             }
             // 单章耗时正常 1~3s；服务端高延迟时会涨到十几秒，连续偏慢就主动让出本轮
             long chapterCost = System.currentTimeMillis() - chapterStart;
@@ -354,7 +393,7 @@ public final class ReadForestTask {
                 consecutiveSlow = 0;
             }
         }
-        return Boolean.FALSE;
+        return BookResult.FAILED;
     }
 
     /**

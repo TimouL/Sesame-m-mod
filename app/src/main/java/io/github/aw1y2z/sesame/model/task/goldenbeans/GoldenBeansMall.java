@@ -32,20 +32,35 @@ public final class GoldenBeansMall {
 
     /** 同步候选并兑换已勾选的商品；列表无条件同步，兑换受开关控制 */
     public static boolean run(int interval, Map<String, Integer> selected, boolean exchangeEnabled) {
+        if (!exchangeEnabled) {
+            // 目录同步只是给配置页备候选，不算配置项任务
+            return runInternal(interval, selected, false);
+        }
+        boolean[] result = {false};
+        Log.configItem("金豆商城兑换", "goldenBeansMallExchange",
+                () -> result[0] = runInternal(interval, selected, true));
+        return result[0];
+    }
+
+    private static boolean runInternal(int interval, Map<String, Integer> selected, boolean exchangeEnabled) {
         try {
             JSONArray items = fetchItems(interval);
             if (items == null) {
+                if (exchangeEnabled) {
+                    Log.reportTask("金豆商城查询", false);
+                }
                 return false;
             }
             int added = syncCatalogue(items);
-            // 兑换关闭 / 未勾选权益都是用户配置的稳定状态，每轮相同；静默（列表已同步，供配置页勾选）
             if (!exchangeEnabled) {
                 return true;
             }
             if (selected == null || selected.isEmpty()) {
+                Log.reportTask("金豆商城兑换", Log.Bucket.SKIPPED);
                 return true;
             }
             int exchanged = 0;
+            java.util.Set<String> seen = new java.util.HashSet<>();
             for (int i = 0; i < items.length() && exchanged < MAX_EXCHANGE_PER_RUN; i++) {
                 JSONObject item = items.optJSONObject(i);
                 if (item == null) {
@@ -55,8 +70,15 @@ public final class GoldenBeansMall {
                 if (name.isEmpty() || !selected.containsKey(name)) {
                     continue;
                 }
+                seen.add(name);
                 if (exchange(interval, item, selected.get(name))) {
                     exchanged++;
+                }
+            }
+            for (String name : selected.keySet()) {
+                if (!seen.contains(name)) {
+                    // 勾了但本轮目录里没有（或单轮封顶没轮到）
+                    Log.reportTask("金豆商城::" + name, Log.Bucket.SKIPPED);
                 }
             }
             Log.goldenBeans("金豆商城🛒本轮兑换[" + exchanged + "]项");
@@ -145,21 +167,26 @@ public final class GoldenBeansMall {
         String skuId = item.optString("skuId", "");
         int cost = item.optInt("cost", -1);
         int dayLeft = item.optInt("dayLeft", -1);
+        String taskKey = "金豆商城::" + name;
         if (spuId.isEmpty() || skuId.isEmpty()) {
+            Log.reportTask(taskKey, false);
             return false;
         }
         if (item.optBoolean("needMoney", false)) {
             Log.goldenBeans("金豆商城⏭️跳过需附加人民币商品[" + name + "]");
+            Log.reportTask(taskKey, Log.Bucket.SKIPPED);
             return false;
         }
         if (dayLeft == 0) {
             Log.goldenBeans("金豆商城⏭️今日已兑完[" + name + "]");
+            Log.reportTask(taskKey, Log.Bucket.SKIPPED);
             return false;
         }
         if (dailyLimit > 0) {
             int done = Status.getIntFlagToday(FLAG_EXCHANGE_PREFIX + name);
             if (done >= dailyLimit) {
                 Log.goldenBeans("金豆商城⏭️已达每日兑换次数[" + name + "#" + done + "/" + dailyLimit + "]");
+                Log.reportTask(taskKey, Log.Bucket.SKIPPED);
                 return false;
             }
         }
@@ -167,6 +194,7 @@ public final class GoldenBeansMall {
             int jars = jarCount(interval);
             if (jars >= 0 && jars < cost) {
                 Log.goldenBeans("金豆商城⏭️金豆罐不足[" + name + "]#需[" + cost + "罐]余[" + jars + "罐]");
+                Log.reportTask(taskKey, Log.Bucket.SKIPPED);
                 return false;
             }
         }
@@ -176,6 +204,7 @@ public final class GoldenBeansMall {
             JSONObject jo = GoldenBeansSupport.parse(goldenbeansRpcCall.mallExchange(spuId, skuId));
             if (!GoldenBeansSupport.ok(jo)) {
                 Log.goldenBeans("金豆商城🎁兑换失败[" + name + "]#" + GoldenBeansSupport.describe(jo));
+                Log.reportTask(taskKey, false);
                 return false;
             }
             // 成功体可能整体包在 data 下（本项目其它接口多为该形态），canBuy / orderNo 同层取值
@@ -188,6 +217,9 @@ public final class GoldenBeansMall {
                 // 区分「服务端明确拒绝」与「响应里没有 canBuy 字段」，后者说明字段层级还有别的可能
                 Log.goldenBeans("金豆商城⏭️服务端判定不可兑[" + name + "]#"
                         + (hasCanBuyAtRoot || hasCanBuyInData ? "canBuy=false" : "响应未返回canBuy字段"));
+                // 明确 canBuy=false 是条件不满足；连字段都没给是响应结构问题
+                Log.reportTask(taskKey, hasCanBuyAtRoot || hasCanBuyInData
+                        ? Log.Bucket.SKIPPED : Log.Bucket.FAILED);
                 return false;
             }
             // 订单列表只取首页 20 条：满页之后新订单不会让条数增加，原判定会把成功当失败，
@@ -200,15 +232,20 @@ public final class GoldenBeansMall {
                 int after = orderCount(interval);
                 if (after <= before) {
                     Log.record("金豆商城⚠️兑换未落单[" + name + "]#订单数未增加");
+                    Log.reportTask(taskKey, false);
                     return false;
                 }
             }
             Log.goldenBeans("金豆商城🎁兑换[" + name + "]#花费[" + cost + "罐]#订单[" + orderNo + "]");
+            Log.reportTask(taskKey, true);
+            // 罐数记花费；权益本身没有结构化面额，不猜收益
+            Log.addSpending("金豆罐", Math.max(cost, 0));
             Status.setIntFlagToday(FLAG_EXCHANGE_PREFIX + name, Status.getIntFlagToday(FLAG_EXCHANGE_PREFIX + name) + 1);
             return true;
         } catch (Throwable th) {
             Log.i(GoldenBeansSupport.TAG, "mall exchange err:");
             Log.printStackTrace(GoldenBeansSupport.TAG, th);
+            Log.reportTask(taskKey, false);
             return false;
         }
     }

@@ -77,15 +77,22 @@ public class AncientTree extends ModelTask {
     }
 
     private static void ancientTree(Collection<String> ancientTreeCityCodeList) {
+        if (ancientTreeCityCodeList == null || ancientTreeCityCodeList.isEmpty()) {
+            Log.record("保护古树🎐跳过：古树区划代码列表是空的");
+            Log.reportTask("古树::未选城市", Log.Bucket.SKIPPED);
+            return;
+        }
         try {
             for (String cityCode : ancientTreeCityCodeList) {
                 if (!Status.canAncientTreeToday(cityCode)) {
+                    Log.record("保护古树🎐城市[" + cityCode + "]今日已跑过");
                     Log.reportTask("古树城市::" + cityCode, Log.Bucket.SKIPPED);
                     continue;
                 } ancientTreeProtect(cityCode); Thread.sleep(1000L);
             }
         } catch (Throwable th) {
             Log.i(TAG, "ancientTree err:"); Log.printStackTrace(TAG, th);
+            Log.reportTask("古树::城市列表", false);
         }
     }
 
@@ -93,10 +100,14 @@ public class AncientTree extends ModelTask {
         try {
             JSONObject jo = new JSONObject(AncientTreeRpcCall.homePage(cityCode));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("古树城市::" + cityCode, false);
                 return;
             } JSONObject data = jo.optJSONObject("data"); JSONArray districtBriefInfoList = data == null ? null : data.optJSONArray("districtBriefInfoList"); if (districtBriefInfoList == null) {
+                // 回包成功却没有区县数据：结构对不上，不当成「这座城市没古树」
+                Log.reportTask("古树城市::" + cityCode, false);
                 return;
             }
+            int districts = 0;
             for (int i = 0; i < districtBriefInfoList.length(); i++) {
                 JSONObject districtBriefInfo = districtBriefInfoList.optJSONObject(i);
                 if (districtBriefInfo == null)
@@ -108,23 +119,33 @@ public class AncientTree extends ModelTask {
                     continue;
                 String districtCode = districtInfo.optString("districtCode", ""); if (districtCode.isEmpty())
                     continue;
+                districts++;
                 districtDetail(districtCode);
                 TimeUtil.sleep(1000L);
             } Status.ancientTreeToday(cityCode);
+            if (districts == 0) {
+                Log.record("保护古树🎐城市[" + cityCode + "]今日没有可保护的区县");
+                Log.reportTask("古树城市::" + cityCode, Log.Bucket.SKIPPED);
+            }
         } catch (Throwable th) {
             Log.i(TAG, "ancientTreeProtect err:"); Log.printStackTrace(TAG, th);
+            Log.reportTask("古树城市::" + cityCode, false);
         }
     }
 
     private static void districtDetail(String districtCode) {
+        boolean reported = false;
         try {
             JSONObject jo = new JSONObject(AncientTreeRpcCall.districtDetail(districtCode));
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("古树区县::" + districtCode, false);
                 return;
             } JSONObject data = jo.optJSONObject("data"); JSONArray ancientTreeList = data == null ? null : data.optJSONArray("ancientTreeList"); if (ancientTreeList == null) {
+                Log.reportTask("古树区县::" + districtCode, false);
                 return;
             } JSONObject districtInfo = data.optJSONObject("districtInfo");
             if (districtInfo == null) {
+                Log.reportTask("古树区县::" + districtCode, false);
                 return;
             }
             String cityCode = districtInfo.optString("cityCode", ""); String cityName = districtInfo.optString("cityName", "");
@@ -144,6 +165,8 @@ public class AncientTree extends ModelTask {
                     continue;
                 JSONObject ancientTreeDetail = new JSONObject(AncientTreeRpcCall.projectDetail(itemId, cityCode));
                 if (!MessageUtil.checkResultCode(TAG, ancientTreeDetail)) {
+                    reported = true;
+                    Log.reportTask("古树::" + itemId, false);
                     continue;
                 } data = ancientTreeDetail.optJSONObject("data"); if (data != null && data.optBoolean("canProtect", false)) {
                     int currentEnergy = data.optInt("currentEnergy", 0);
@@ -157,19 +180,33 @@ public class AncientTree extends ModelTask {
                         continue;
                     String name = ancientTreeInfo.optString("name", ""); int age = ancientTreeInfo.optInt("age", 0);
                     int protectExpense = ancientTreeInfo.optInt("protectExpense", 0);
-                    cityCode = ancientTreeInfo.optString("cityCode", cityCode); if (currentEnergy < protectExpense)
-                        break; TimeUtil.sleep(200);
+                    cityCode = ancientTreeInfo.optString("cityCode", cityCode); if (currentEnergy < protectExpense) {
+                        Log.record("保护古树🎐[" + districtName + "]能量不足,需" + protectExpense + "g,当前" + currentEnergy + "g");
+                        if (!reported) {
+                            reported = true;
+                            Log.reportTask("古树区县::" + districtCode, Log.Bucket.SKIPPED);
+                        }
+                        break;
+                    } TimeUtil.sleep(200);
                     jo = new JSONObject(AncientTreeRpcCall.protect(activityId, projectId, cityCode));
+                    reported = true;
                     if (MessageUtil.checkResultCode(TAG, jo)) {
                         Log.forest("保护古树🎐[" + cityName + "-" + districtName + "]#" + age + "年" + name + ",消耗能量" + protectExpense + "g");
                         Log.reportTask("古树::" + projectId, true);
+                        Log.addSpending("能量g", protectExpense);
                     } else {
                         Log.reportTask("古树::" + projectId, false);
                     }
                 } TimeUtil.sleep(500L);
             }
+            if (!reported) {
+                // 区县说有可保护数，进来却一棵都轮不上：都保护过了、名额满了，或者详情说不能保护
+                Log.record("保护古树🎐[" + districtName + "]本轮没有可保护的古树");
+                Log.reportTask("古树区县::" + districtCode, Log.Bucket.SKIPPED);
+            }
         } catch (Throwable th) {
             Log.i(TAG, "districtDetail err:"); Log.printStackTrace(TAG, th);
+            Log.reportTask("古树区县::" + districtCode, false);
         }
     }
 }

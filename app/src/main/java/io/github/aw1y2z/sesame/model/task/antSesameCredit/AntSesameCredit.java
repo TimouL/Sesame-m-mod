@@ -51,6 +51,17 @@ public class AntSesameCredit extends ModelTask {
 
     private static final String TAG = AntSesameCredit.class.getSimpleName();
 
+    // 本轮计数定论状态：循环/递归/多遍的成败攒到收尾一次定论，
+    // 免得后一跳的跳过覆盖前几跳的成功（同键 reportTask 是状态转移，不是累加）。
+    private int treeTaskOutcome; // 0=失败 1=成功 2=跳过 3=待领取，processSesameTreeTask 每圈写
+    private double treePurificationGot;
+    private boolean treeTasksQueryFailed;
+    private final java.util.Set<String> treeTasksOk = new java.util.HashSet<>();
+    private int travelogueForwardOk;
+    private boolean travelogueForwardFailed;
+    private boolean travelogueNeedsManual;
+    private Log.Bucket sesameReportBucket;
+
     @Override
     public String getName() {
         return "芝麻信用";
@@ -290,16 +301,19 @@ public class AntSesameCredit extends ModelTask {
     // 兑换不走任务列表：树满 8 级时直接调 ZHIMA_TREE_PLAY_PRIZE_RECEIVE（XR 芝麻树.js 备份）。
 
     private void runSesameTree() {
+        treePurificationGot = 0;
         try {
             SesameTreePrizeMap.load();
             String homeResp = AntSesameCreditRpcCall.getSesameTreeHomePage();
             if (homeResp == null || homeResp.isEmpty()) {
+                Log.reportTask("芝麻树首页查询", false);
                 return;
             }
             JSONObject home = new JSONObject(homeResp);
             // 0.1851⑥：触发器响应是 {"success":true,...}，无 desc 也无 resultCode，
             // checkResultCode 永远判 false，改认触发器自己的 success:true。
             if (!home.optBoolean("success", false)) {
+                Log.reportTask("芝麻树首页查询", false);
                 return;
             }
             // 首页快照：等级/进度写文件供设置页摘要读；奖品列表刷新库存映射
@@ -309,6 +323,10 @@ public class AntSesameCredit extends ModelTask {
                 SesameTreeStats.record(info.treeLevel, info.topLevel, info.progress);
                 treeComplete = info.treeLevel > 0 && info.treeLevel >= info.topLevel;
                 refreshSesameTreePrizeMap(info.prizeList);
+            }
+            if (info == null) {
+                // 首页受理了却解不出树：限时活动/浏览/净化都无从下手，记查询失败，任务列表照跑
+                Log.reportTask("芝麻树首页查询", false);
             }
             // D-11 按 XR x() [8]：限时活动 → 浏览任务 → 任务列表（最多 2 遍）→ 兑换 → 净化
             if (info != null) {
@@ -320,6 +338,9 @@ public class AntSesameCredit extends ModelTask {
             tryCleanSesameTree(info);
         } catch (Throwable t) {
             Log.err(TAG, "sesameTree err:", t);
+        } finally {
+            // 净化值可能带小数：整轮攒完再取整入账，逐圈取整会把零头全丢了
+            Log.addReward("净化值", Math.round(treePurificationGot));
         }
     }
 
@@ -538,10 +559,15 @@ public class AntSesameCredit extends ModelTask {
                     Log.other("芝麻树🌳净化完成，快来领取奖品吧~");
                     Status.flagToday("SesameTree::prizeReceiveNotified");
                 }
+                if (treeComplete) {
+                    // 自动兑换关着、树已满级：奖品等用户手动领，记待处理
+                    Log.reportTask("芝麻树兑换", Log.Bucket.PENDING);
+                }
                 return new int[]{0, 0, 0};
             }
             if (!treeComplete) {
                 Log.i(TAG, "芝麻树自动兑换：树未满级（" + treeLevelText() + "），本轮不兑换，只做任务和净化");
+                Log.reportTask("芝麻树兑换", Log.Bucket.SKIPPED);
                 return new int[]{0, 0, 0};
             }
             String selected = selectedSesameTreePrize();
@@ -552,10 +578,13 @@ public class AntSesameCredit extends ModelTask {
                     Log.other("芝麻树🌳净化完成，快来领取奖品吧~");
                     Status.flagToday("SesameTree::prizeReceiveNotified");
                 }
+                // 满级待领但没选商品：要用户动手，记待处理
+                Log.reportTask("芝麻树兑换", Log.Bucket.PENDING);
                 return new int[]{0, 0, 0};
             }
             if (Status.hasFlagToday("SesameTree::exchangedToday")) {
                 Log.i(TAG, "芝麻树自动兑换：今日已兑换 1 份（每棵树限 1 份），本轮不再兑换");
+                Log.reportTask("芝麻树兑换", Log.Bucket.SKIPPED);
                 return new int[]{0, 0, 0};
             }
             String strategy = strategyValue();
@@ -570,6 +599,7 @@ public class AntSesameCredit extends ModelTask {
             if (!inList) {
                 NotificationUtil.notifyReward("芝麻树🌳所选商品已不在兑换列表，请重新选择", "2021002135657012");
                 Log.i(TAG, "芝麻树自动兑换：所选商品[" + selected + "]已不在兑换列表，请重新选择");
+                Log.reportTask("芝麻树兑换", Log.Bucket.PENDING);
                 return new int[]{0, 0, 0};
             }
             String targetPrizeId = selected;
@@ -583,26 +613,31 @@ public class AntSesameCredit extends ModelTask {
                         targetPrizeId = next;
                     } else {
                         handleSesameTreeOutOfStock(selected, strategy);
+                        Log.reportTask("芝麻树兑换", Log.Bucket.PENDING);
                         return new int[]{0, 0, 0};
                     }
                 } else {
                     handleSesameTreeOutOfStock(selected, strategy);
+                    Log.reportTask("芝麻树兑换", Log.Bucket.PENDING);
                     return new int[]{0, 0, 0};
                 }
             }
             String campId = SesameTreePrizeMap.campId(targetPrizeId);
             if (campId.isEmpty()) {
                 Log.i(TAG, "芝麻树自动兑换：[" + SesameTreePrizeMap.displayName(targetPrizeId) + "]无 campId，本轮不兑换");
+                Log.reportTask("芝麻树兑换", false);
                 return new int[]{0, 0, 0};
             }
             String resp = AntSesameCreditRpcCall.receiveSesameTreePrize(campId, targetPrizeId);
             if (resp == null || resp.isEmpty()) {
                 Log.i(TAG, "芝麻树自动兑换：兑换请求无响应，本轮不兑换（下轮再试）");
+                Log.reportTask("芝麻树兑换", false);
                 return new int[]{0, 0, 0};
             }
             JSONObject jo = new JSONObject(resp);
             if (!jo.optBoolean("success", false)) {
                 Log.i(TAG, "芝麻树自动兑换：兑换请求未成功（success=false），本轮不兑换（下轮再试）");
+                Log.reportTask("芝麻树兑换", false);
                 return new int[]{0, 0, 0};
             }
             JSONObject ext = jo.optJSONObject("extInfo");
@@ -611,6 +646,7 @@ public class AntSesameCredit extends ModelTask {
             JSONObject first = (dto == null || dto.length() == 0) ? null : dto.optJSONObject(0);
             if (first == null) {
                 Log.i(TAG, "芝麻树自动兑换：兑换响应无 prizeSendResultDTO，本轮不兑换（下轮再试）");
+                Log.reportTask("芝麻树兑换", false);
                 return new int[]{0, 0, 0};
             }
             String status = first.optString("status", "");
@@ -621,6 +657,7 @@ public class AntSesameCredit extends ModelTask {
                 notifySesameTreeExchanged(prizeTitle);
             } else {
                 Log.i(TAG, "芝麻树自动兑换：兑换未成功（status=" + status + "），本轮不兑换（下轮再试）");
+                Log.reportTask("芝麻树兑换", false);
             }
             return new int[]{finished, received, skipped};
         } catch (Throwable t) {
@@ -640,10 +677,19 @@ public class AntSesameCredit extends ModelTask {
      */
     private void doSesameTreeTasks(boolean treeComplete) {
         try {
+            treeTasksOk.clear();
             int passes = 0;
             for (int pass = 0; pass < 2; pass++) {
                 JSONArray tasks = fetchSesameTreeTasks();
                 if (tasks == null) {
+                    if (pass == 0) {
+                        // 查询被拒是失败；受理了但没任务数组（空列表也解不出数组）是跳过
+                        if (treeTasksQueryFailed) {
+                            Log.reportTask("芝麻树任务查询", false);
+                        } else {
+                            Log.reportTask("芝麻树任务", Log.Bucket.SKIPPED);
+                        }
+                    }
                     break;
                 }
                 passes++;
@@ -683,20 +729,26 @@ public class AntSesameCredit extends ModelTask {
                 String activityId = activity.optString("activityId", "");
                 JSONObject status = activity.optJSONObject("status");
                 String statusName = status == null ? "" : status.optString("name", "");
+                String taskKey = "芝麻树限时活动::" + activityId;
                 if ("ENABLE".equals(statusName)) {
                     String resp = AntSesameCreditRpcCall.consultSesameTreeActivity(activityId, "signup");
                     if (!sesameTreeTriggerSuccess(resp)) {
+                        Log.reportTask(taskKey, false);
                         continue;
                     }
                 } else if (!"PROCESSING".equals(statusName)) {
                     continue;
                 }
                 if ("feedsPurificationExpand".equals(activityId)) {
+                    Log.reportTask(taskKey, Log.Bucket.SKIPPED);
                     continue;
                 }
                 String resp = AntSesameCreditRpcCall.consultSesameTreeActivity(activityId, "send");
                 if (sesameTreeTriggerSuccess(resp)) {
                     Log.other("芝麻树🌳完成浏览任务");
+                    Log.reportTask(taskKey, true);
+                } else {
+                    Log.reportTask(taskKey, false);
                 }
             }
         } catch (Throwable t) {
@@ -732,12 +784,48 @@ public class AntSesameCredit extends ModelTask {
             try {
                 int remain = task.optInt("periodTotalCompleteNum", 1)
                         - task.optInt("periodCurrentCompleteNum", 0);
+                String title = sesameTreeTaskTitle(task);
+                String taskKey = "芝麻树::" + (title.isEmpty() ? task.optString("taskId", "") : title);
+                if (remain <= 0) {
+                    // 任务列表最多跑两遍：第一遍做成的，第二遍次数为 0 不能覆盖成跳过
+                    if (!treeTasksOk.contains(taskKey)) {
+                        Log.reportTask(taskKey, Log.Bucket.SKIPPED);
+                    }
+                    continue;
+                }
                 boolean taskSuccess = true;
+                int okRounds = 0;
+                int lastOutcome = 2;
                 for (int n = 0; n < remain; n++) {
-                    if (!processSesameTreeTask(task)) {
+                    boolean cont = processSesameTreeTask(task);
+                    lastOutcome = treeTaskOutcome;
+                    if (lastOutcome == 1) {
+                        okRounds++;
+                    }
+                    if (!cont) {
                         taskSuccess = false;
                         break;
                     }
+                }
+                // 一个任务多圈：成过算成功，半截被拒另记一条剩余轮次，整项没成才按最后一圈定性
+                if (okRounds > 0) {
+                    treeTasksOk.add(taskKey);
+                    Log.reportTask(taskKey, true);
+                    if (lastOutcome == 0) {
+                        Log.reportTask(taskKey + "::剩余轮次", false);
+                    } else if (lastOutcome == 3) {
+                        Log.reportTask(taskKey + "::剩余轮次", Log.Bucket.PENDING);
+                    }
+                } else if (treeTasksOk.contains(taskKey)) {
+                    // 上一遍成过、这一遍没推进：失败/待领取记在剩余轮次上，跳过就不重复报了
+                    if (lastOutcome == 0) {
+                        Log.reportTask(taskKey + "::剩余轮次", false);
+                    } else if (lastOutcome == 3) {
+                        Log.reportTask(taskKey + "::剩余轮次", Log.Bucket.PENDING);
+                    }
+                } else {
+                    Log.reportTask(taskKey, lastOutcome == 0 ? Log.Bucket.FAILED
+                            : lastOutcome == 3 ? Log.Bucket.PENDING : Log.Bucket.SKIPPED);
                 }
                 if (taskSuccess && remain > 0) {
                     anySuccess = true;
@@ -756,12 +844,14 @@ public class AntSesameCredit extends ModelTask {
      * send → 不在 5 个排除名单才 receive。返回值语义照 XR（false=本任务停轮次）。
      */
     private boolean processSesameTreeTask(JSONObject task) {
+        treeTaskOutcome = 0;
         String taskId = task.optString("taskId", "");
         String taskType = task.optString("taskType", "");
         JSONObject material = task.optJSONObject("taskMaterial");
         String title = material == null ? sesameTreeTaskTitle(task) : material.optString("title", "");
-        String purification = material == null ? ""
-                : formatJsNumber(material.optDouble("finishOneTaskGetPurificationValue", 0));
+        double purificationValue = material == null ? 0
+                : material.optDouble("finishOneTaskGetPurificationValue", 0);
+        String purification = material == null ? "" : formatJsNumber(purificationValue);
         String status = task.optString("taskProcessStatus", "");
         JSONObject signupResp = null;
         if ("NONE_SIGNUP".equals(status)) {
@@ -775,12 +865,15 @@ public class AntSesameCredit extends ModelTask {
         } else if ("TO_RECEIVE".equals(status)) {
             String resp = AntSesameCreditRpcCall.receiveSesameTreeTaskReward(taskId);
             if (!sesameTreeTriggerSuccess(resp)) {
+                treeTaskOutcome = 3; // 任务已成、奖没领到
                 return false;
             }
             Log.other("芝麻树🌳完成[" + title + "]+" + purification);
-            Log.reportTask("芝麻树::" + title, true);
+            treePurificationGot += purificationValue;
+            treeTaskOutcome = 1;
             return true;
         } else if (!"NOT_DONE".equals(status) && !"SIGNUP_COMPLETE".equals(status)) {
+            treeTaskOutcome = 2; // 已领完等状态，本轮没得做
             return false;
         }
         if ("AP10325843".equals(taskId)) {
@@ -803,19 +896,26 @@ public class AntSesameCredit extends ModelTask {
                 }
             }
             Log.other("芝麻树🌳完成[" + sb + "]");
+            // signup 回包真给了奖品才算成功，空回包只是报了名
+            treeTaskOutcome = sb.length() > 0 ? 1 : 2;
             return true;
         }
         if ("AP12311374".equals(taskId)) {
+            treeTaskOutcome = 2; // XR 就不做这条
             return true;
         }
         if ("AP12314235".equals(taskId)) {
             uploadSesameTreeAssistCode();
+            treeTaskOutcome = 2; // 助力类，mod 无助力服务端
             return false;
         }
         if (trySesameTreeGame(task, title, purification)) {
+            // 游戏引擎报完进度没走领奖接口，净化值未确认不入账
+            treeTaskOutcome = 1;
             return true;
         }
         if ("TRANSFORMER".equals(taskType)) {
+            treeTaskOutcome = 2;
             return false;
         }
         String sendResp = AntSesameCreditRpcCall.finishSesameTreeTask(taskId);
@@ -824,14 +924,20 @@ public class AntSesameCredit extends ModelTask {
         }
         java.util.Set<String> receiveExclude = new java.util.HashSet<>(java.util.Arrays.asList(
                 "AP13307461", "AP16321465", "AP16324483", "AP15307399", "AP11321496"));
+        boolean claimed = false;
         if (!receiveExclude.contains(taskId)) {
             String receiveResp = AntSesameCreditRpcCall.receiveSesameTreeTaskReward(taskId);
             if (!sesameTreeTriggerSuccess(receiveResp)) {
+                treeTaskOutcome = 3; // send 成了、奖没领到
                 return false;
             }
+            claimed = true;
         }
         Log.other("芝麻树🌳完成[" + title + "]+" + purification);
-        Log.reportTask("芝麻树::" + title, true);
+        if (claimed) {
+            treePurificationGot += purificationValue;
+        }
+        treeTaskOutcome = 1;
         return true;
     }
 
@@ -855,7 +961,6 @@ public class AntSesameCredit extends ModelTask {
                 return false;
             }
             Log.other("芝麻树🌳完成[" + title + "]+" + purification);
-            Log.reportTask("芝麻树::" + title, true);
             return true;
         } catch (Throwable t) {
             Log.err(TAG, "sesameTreeGame err:", t);
@@ -881,14 +986,17 @@ public class AntSesameCredit extends ModelTask {
 
     /** 从任务列表响应里找任务数组（结构未实证，常见键逐个试）。 */
     private JSONArray fetchSesameTreeTasks() {
+        treeTasksQueryFailed = false;
         try {
             String resp = AntSesameCreditRpcCall.getSesameTreeTaskList();
             if (resp == null || resp.isEmpty()) {
+                treeTasksQueryFailed = true;
                 return null;
             }
             JSONObject jo = new JSONObject(resp);
             // 0.1851⑥：任务列表同样走 trigger，认 success:true，不用 checkResultCode
             if (!jo.optBoolean("success", false)) {
+                treeTasksQueryFailed = true;
                 return null;
             }
             JSONArray tasks = findSesameTreeTaskArray(jo);
@@ -922,10 +1030,11 @@ public class AntSesameCredit extends ModelTask {
     private void tryCleanSesameTree(SesameTreeHomeInfo info) {
         try {
             if (info == null) {
-                return;
+                return; // 首页查询失败已记过，净化不再重复报
             }
             int remain = info.remainPurificationClickNum;
-            if (remain <= 0) {
+            if (remain <= 0 || info.treeLevel == info.topLevel) {
+                Log.reportTask("芝麻树净化", Log.Bucket.SKIPPED);
                 return;
             }
             // trashList 没有时当空列表（XR 的 || []）；pop 从尾部取，取完就不再带 trash 字段
@@ -944,6 +1053,8 @@ public class AntSesameCredit extends ModelTask {
             // XR [8] 偏移 718：while(remain>0 && level!=top) 无轮数上限，remain 每轮以回包为准。
             // mod 旧上限用首页快照的初始 remain，任务完成后净化次数会增加（2026-12-11 实证：
             // 首页 5 次、做完任务剩 17 次），上限误停。删上限照 XR。
+            int clicks = 0;
+            boolean cleanFailed = false;
             while (remain > 0 && treeLevel != topLevel) {
                 String trashCampId = null;
                 String trashCode = null;
@@ -958,7 +1069,8 @@ public class AntSesameCredit extends ModelTask {
                 }
                 String resp = AntSesameCreditRpcCall.cleanSesameTreeByClick(treeCode, trashCampId, trashCode);
                 if (resp == null || resp.isEmpty()) {
-                    return;
+                    cleanFailed = true;
+                    break;
                 }
                 JSONObject current = null;
                 try {
@@ -971,14 +1083,25 @@ public class AntSesameCredit extends ModelTask {
                 }
                 if (current == null) {
                     // XR：拿不到 currentTreeInfo 就整个函数退出
-                    return;
+                    cleanFailed = true;
+                    break;
                 }
+                clicks++;
                 remain = current.optInt("remainPurificationClickNum", 0);
                 treeLevel = current.optInt("treeLevel", treeLevel);
                 topLevel = current.optInt("topLevel", topLevel);
                 double process = current.optDouble("currentLevelProcessState", 0);
                 Log.other("芝麻树🌳净化[" + treeLevel + "/" + topLevel + "-"
                         + formatJsNumber(process) + "%]剩" + remain + "次");
+            }
+            // 净化整体定论：点过算成功（逐次进度在日志里），一次没点成是失败
+            if (clicks > 0) {
+                Log.reportTask("芝麻树净化", true);
+                if (cleanFailed) {
+                    Log.reportTask("芝麻树净化上报", false);
+                }
+            } else {
+                Log.reportTask("芝麻树净化", false);
             }
         } catch (Throwable t) {
             Log.err(TAG, "sesameTreeClean err:", t);
@@ -1089,6 +1212,10 @@ public class AntSesameCredit extends ModelTask {
     private final Set<String> travelogueVisitedThisRun = new HashSet<>();
 
     private void runTravelogue() {
+        travelogueForwardOk = 0;
+        travelogueForwardFailed = false;
+        travelogueNeedsManual = false;
+        boolean loggedIn = false;
         try {
             travelogueAwardSelected = false;
             travelogueVisitedThisRun.clear();
@@ -1098,8 +1225,10 @@ public class AntSesameCredit extends ModelTask {
             String ssoToken = parseSsoToken(authResp);
             if (ssoToken == null || ssoToken.isEmpty()) {
                 Log.other("芝麻粒乐游记⏭️登录未返回ssoToken");
+                Log.reportTask("乐游记登录", false);
                 return;
             }
+            loggedIn = true;
             travelogueSsoToken = ssoToken;
             // 2. 待领奖励提醒（每日一次，只提醒、不自动兑换）
             checkTravelogueExchangeAward();
@@ -1113,6 +1242,7 @@ public class AntSesameCredit extends ModelTask {
                 String forwardResp = SesameTravelogueRpcCall.forward(ssoToken, state.playingId, backwardTaskId);
                 if (forwardResp == null || forwardResp.isEmpty()) {
                     Log.other("芝麻粒乐游记⏭️前进请求失败");
+                    travelogueForwardFailed = true;
                     break;
                 }
                 if (forwardResp.contains("SESAME_DOG_DAILY_LIMIT")) {
@@ -1129,6 +1259,7 @@ public class AntSesameCredit extends ModelTask {
                     forwardJo = new JSONObject(forwardResp);
                 } catch (Throwable t) {
                     Log.other("芝麻粒乐游记⏭️前进返回异常");
+                    travelogueForwardFailed = true;
                     break;
                 }
                 // P0-1：MtopCaller 返回的是 mtop 信封原文，playingId 等业务字段在 data 里；
@@ -1152,8 +1283,12 @@ public class AntSesameCredit extends ModelTask {
                 }
                 if (!forwardJo.has("playingId")) {
                     Log.other("芝麻粒乐游记⏭️前进未返回playingId");
+                    travelogueForwardFailed = true;
                     break;
                 }
+                travelogueForwardOk++;
+                // 前进已被服务端受理，这一步的芝麻粒是花出去的
+                Log.addSpending("芝麻粒", state.consumePoints);
                 logTravelogueProgress(state, forwardJo);
                 TravelogueTaskResult result = doTravelogueBrowseTask(forwardJo, taskDedup);
                 if (result == null || !result.ok) {
@@ -1163,6 +1298,23 @@ public class AntSesameCredit extends ModelTask {
             }
         } catch (Throwable t) {
             Log.err(TAG, "travelogue err:", t);
+        } finally {
+            // 前进整体定论：走过算成功（次数与进度在逐跳日志里），芝麻粒花完/城市全满
+            // 不会再覆盖已走的成功；一步没走分清失败、要手动选奖、还是没得走
+            if (loggedIn) {
+                if (travelogueForwardOk > 0) {
+                    Log.reportTask("乐游记前进", true);
+                    if (travelogueForwardFailed) {
+                        Log.reportTask("乐游记前进上报", false);
+                    }
+                } else if (travelogueForwardFailed) {
+                    Log.reportTask("乐游记前进", false);
+                } else if (travelogueNeedsManual) {
+                    Log.reportTask("乐游记前进", Log.Bucket.PENDING);
+                } else {
+                    Log.reportTask("乐游记前进", Log.Bucket.SKIPPED);
+                }
+            }
         }
     }
 
@@ -1279,6 +1431,7 @@ public class AntSesameCredit extends ModelTask {
                         ? new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(new java.util.Date(deadline))
                         : "";
                 Log.other("芝麻粒乐游记🎁待领奖励[" + name + "][" + deadlineStr + "]过期，快来兑换吧~（需手动兑换）");
+                Log.reportTask("乐游记待领奖励::" + name, Log.Bucket.PENDING);
             }
             Status.flagToday("SesameTravelogue::queryExchangeAward");
         } catch (Throwable t) {
@@ -1293,6 +1446,7 @@ public class AntSesameCredit extends ModelTask {
             JSONObject idx = parseTravelogueResp(indexResp);
             if (idx == null) {
                 Log.other("芝麻粒乐游记⏭️首页拉取失败");
+                travelogueForwardFailed = true;
                 return null;
             }
             String nodeState = optTravelogueStr(idx, "nodeState");
@@ -1300,16 +1454,19 @@ public class AntSesameCredit extends ModelTask {
                 if (!autoSelectTravelogueAward()) {
                     String msg = "TO_OPEN".equals(nodeState) ? "请手动选择城市奖品" : "未知游戏状态" + nodeState;
                     Log.other("芝麻粒乐游记⏭️" + msg);
+                    travelogueNeedsManual = true;
                     return null;
                 }
                 indexResp = SesameTravelogueRpcCall.index(travelogueSsoToken);
                 idx = parseTravelogueResp(indexResp);
                 if (idx == null) {
+                    travelogueForwardFailed = true;
                     return null;
                 }
                 nodeState = optTravelogueStr(idx, "nodeState");
                 if (!"PLAYING".equals(nodeState)) {
                     Log.other("芝麻粒乐游记⏭️选奖后仍非进行中：" + nodeState);
+                    travelogueNeedsManual = true;
                     return null;
                 }
             }
@@ -1321,6 +1478,7 @@ public class AntSesameCredit extends ModelTask {
             JSONObject userPoints = optTravelogueObj(idx, "userPointsInfo");
             if (playingId.isEmpty() || userPoints == null) {
                 Log.other("芝麻粒乐游记⏭️未知用户信息");
+                travelogueForwardFailed = true;
                 return null;
             }
             int points = userPoints.optInt("points", 0);
@@ -1330,7 +1488,6 @@ public class AntSesameCredit extends ModelTask {
             }
             if (points < consume) {
                 Log.other("芝麻粒乐游记⏭️芝麻粒不足");
-                Log.reportTask("乐游记前进", Log.Bucket.SKIPPED);
                 return null;
             }
             String currentSiteId = playing.optString("currentSiteId", "");
@@ -1434,12 +1591,12 @@ public class AntSesameCredit extends ModelTask {
             String listResp = SesameTravelogueRpcCall.listParticipatePlayingRecord(travelogueSsoToken);
             JSONObject listJo = parseTravelogueResp(listResp);
             if (listJo == null) {
+                travelogueForwardFailed = true;
                 return false;
             }
             JSONArray records = optTravelogueArr(listJo, "result");
             if (records == null || records.length() == 0) {
                 Log.other("芝麻粒乐游记⏭️今日所有城市次数均已满");
-                Log.reportTask("乐游记前进", Log.Bucket.SKIPPED);
                 return false;
             }
             JSONObject best = null;
@@ -1487,12 +1644,12 @@ public class AntSesameCredit extends ModelTask {
             }
             if (best == null) {
                 Log.other("芝麻粒乐游记⏭️今日所有城市次数均已满");
-                Log.reportTask("乐游记前进", Log.Bucket.SKIPPED);
                 return false;
             }
             String newPid = best.optString("playingId", "");
             String changeResp = SesameTravelogueRpcCall.changeCurPlayingRecord(travelogueSsoToken, newPid);
             if (changeResp == null || changeResp.isEmpty()) {
+                travelogueForwardFailed = true;
                 return false;
             }
             String newCityName = best.optString("cityName", "");
@@ -1581,6 +1738,7 @@ public class AntSesameCredit extends ModelTask {
                 title = "未知任务";
             }
             if (taskId <= 0) {
+                Log.reportTask("乐游记::" + title, false);
                 return new TravelogueTaskResult(false, null);
             }
             if (taskType == null || !taskType.contains("BROWSE_")) {
@@ -1595,11 +1753,13 @@ public class AntSesameCredit extends ModelTask {
             dedup.put(dedupKey, count);
             if (count > 3) {
                 Log.other("芝麻粒乐游记⏭️任务[" + title + "]重复达上限");
+                Log.reportTask("乐游记::" + title, Log.Bucket.PENDING);
                 return new TravelogueTaskResult(false, null);
             }
             String taskDesc = task.optString("taskDescription", "");
             String predoneResp = SesameTravelogueRpcCall.predone(taskId);
             if (predoneResp == null || predoneResp.isEmpty()) {
+                Log.reportTask("乐游记::" + title, false);
                 return new TravelogueTaskResult(false, null);
             }
             int waitSecs = parseBrowseSeconds(null, title + taskDesc);
@@ -1607,6 +1767,7 @@ public class AntSesameCredit extends ModelTask {
                 String detailResp = SesameTravelogueRpcCall.queryUserTaskDetail(taskId);
                 JSONObject detailJo = parseTravelogueResp(detailResp);
                 if (detailJo == null) {
+                    Log.reportTask("乐游记::" + title, false);
                     return new TravelogueTaskResult(false, null);
                 }
                 waitSecs = parseBrowseSeconds(detailJo, title);
@@ -1615,10 +1776,13 @@ public class AntSesameCredit extends ModelTask {
                 TimeUtil.sleep(waitSecs * 1000L);
             }
             if ("BROWSE_EXTERNAL_PAGE".equals(taskType)) {
+                // 外部页只等够秒数、不调 done：完成与否没回执，记待处理
+                Log.reportTask("乐游记::" + title, Log.Bucket.PENDING);
                 return new TravelogueTaskResult(true, String.valueOf(taskId));
             }
             String doneResp = SesameTravelogueRpcCall.done(taskId);
             if (doneResp == null || doneResp.isEmpty()) {
+                Log.reportTask("乐游记::" + title, false);
                 return new TravelogueTaskResult(false, null);
             }
             Log.other("芝麻粒乐游记🎖️完成[" + title + "]");
@@ -1714,10 +1878,12 @@ public class AntSesameCredit extends ModelTask {
         try {
             JSONObject jo = new JSONObject(AntSesameCreditRpcCall.queryHome());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("攒芝麻分任务查询", false);
                 return;
             }
             JSONObject root = new JSONObject(AntSesameCreditRpcCall.queryGrowthBehaviorToDoList());
             if (!MessageUtil.checkResultCode(TAG, root)) {
+                Log.reportTask("攒芝麻分任务查询", false);
                 return;
             }
             
@@ -1727,9 +1893,11 @@ public class AntSesameCredit extends ModelTask {
             JSONArray toDoList = root.optJSONArray("fulfillmentBehaviorToDoList");
             int toDoCount = toDoList == null ? 0 : toDoList.length();
             if (toDoList == null || toDoCount == 0) {
+                Log.reportTask("攒芝麻分任务", Log.Bucket.SKIPPED);
                 return;
             }
-            
+
+            boolean anyGrowth = false;
             for (int i = 0; i < toDoList.length(); i++) {
                 JSONObject task = toDoList.optJSONObject(i);
                 if (task == null) {
@@ -1743,38 +1911,33 @@ public class AntSesameCredit extends ModelTask {
                 
                 // 公益类任务（待领取）
                 if ("wait_receive".equals(status)) {
+                    anyGrowth = true;
                     String openResp = AntSesameCreditRpcCall.openBehaviorCollect(behaviorId);
                     JSONObject openJo = new JSONObject(openResp);
-                    if (MessageUtil.checkResultCode(TAG, openJo)) {
+                    boolean ok = MessageUtil.checkResultCode(TAG, openJo);
+                    if (ok) {
                         Log.other("攒芝麻分🧾[任务领取]#" + title);
                     }
+                    Log.reportTask("攒芝麻分::" + (behaviorId.isEmpty() ? title : behaviorId), ok);
                     continue;
                 }
                 
                 // 每日问答
                 if ("meiriwenda".equals(behaviorId) && "wait_doing".equals(status)) {
+                    anyGrowth = true;
                     if (subTitle.contains("今日已参与")) {
                         Log.i("攒芝麻分🧾[每日问答] " + subTitle + "（跳过答题）");
+                        Log.reportTask("芝麻分每日答题", Log.Bucket.SKIPPED);
                         continue;
                     }
-                    
+
                     // 查询题目
                     JSONObject quizJo = new JSONObject(AntSesameCreditRpcCall.queryDailyQuiz(behaviorId));
-                    if (!MessageUtil.checkSuccess(TAG, quizJo)) {
-                        continue;
-                    }
-                    JSONObject data = quizJo.optJSONObject("data");
-                    if (data == null) {
-                        continue;
-                    }
-                    
-                    JSONObject qVo = data.optJSONObject("questionVo");
-                    if (qVo == null) {
-                        continue;
-                    }
-                    
-                    JSONObject rightAnswer = qVo.optJSONObject("rightAnswer");
+                    JSONObject data = MessageUtil.checkSuccess(TAG, quizJo) ? quizJo.optJSONObject("data") : null;
+                    JSONObject qVo = data == null ? null : data.optJSONObject("questionVo");
+                    JSONObject rightAnswer = qVo == null ? null : qVo.optJSONObject("rightAnswer");
                     if (rightAnswer == null) {
+                        Log.reportTask("芝麻分每日答题", false);
                         continue;
                     }
                     
@@ -1785,6 +1948,7 @@ public class AntSesameCredit extends ModelTask {
                     String answerContent = rightAnswer.optString("answerContent", "");
                     
                     if (bizDate <= 0 || questionId.isEmpty() || answerId.isEmpty()) {
+                        Log.reportTask("芝麻分每日答题", false);
                         continue;
                     }
 
@@ -1798,24 +1962,21 @@ public class AntSesameCredit extends ModelTask {
                         Log.taskResult("芝麻分每日答题", true, "已提交"); Log.other("攒芝麻分🎖️[每日答题成功] " + StringUtil.truncate(questionContent, 200)
                                 + " | 答案=" + StringUtil.truncate(answerContent, 200) + "(" + answerId + ")"
                                 + (subTitle.isEmpty() ? "" : " | " + subTitle));
+                    } else {
+                        Log.reportTask("芝麻分每日答题", false);
                     }
                 }
-                
+
                 // 视频问答：按 XR（GrowthTask.js）先查题再提交——queryDailyQuiz 从支付宝服务端取真题与正确答案，
                 // 不再写死 question3/A/本地毫秒；与每日问答（meiriwenda）同一套路
                 if ("shipingwenda".equals(behaviorId) && "wait_doing".equals(status)) {
+                    anyGrowth = true;
                     // 查询题目
                     JSONObject quizJo = new JSONObject(AntSesameCreditRpcCall.queryDailyQuiz(behaviorId));
-                    if (!MessageUtil.checkSuccess(TAG, quizJo)) {
-                        continue;
-                    }
-                    JSONObject data = quizJo.optJSONObject("data");
-                    if (data == null) {
-                        continue;
-                    }
-
-                    JSONObject qVo = data.optJSONObject("questionVo");
+                    JSONObject data = MessageUtil.checkSuccess(TAG, quizJo) ? quizJo.optJSONObject("data") : null;
+                    JSONObject qVo = data == null ? null : data.optJSONObject("questionVo");
                     if (qVo == null) {
+                        Log.reportTask("芝麻分视频问答", false);
                         continue;
                     }
 
@@ -1831,6 +1992,7 @@ public class AntSesameCredit extends ModelTask {
                     String questionContent = qVo.optString("questionContent", "");
 
                     if (bizDate <= 0 || questionId.isEmpty() || answerId.isEmpty()) {
+                        Log.reportTask("芝麻分视频问答", false);
                         continue;
                     }
 
@@ -1850,11 +2012,14 @@ public class AntSesameCredit extends ModelTask {
                         Log.taskResult("芝麻分视频问答", true, "已提交"); Log.other("攒芝麻分🎖️[视频问答成功] " + StringUtil.truncate(questionContent, 200)
                                 + " | 答案=" + StringUtil.truncate(answerContent, 200) + "(" + answerId + ")"
                                 + (subTitle.isEmpty() ? "" : " | " + subTitle));
+                    } else {
+                        Log.reportTask("芝麻分视频问答", false);
                     }
                 }
-                
+
                 // 芭芭农场施肥
                 if ("babanongchang_7d".equals(behaviorId) && "wait_doing".equals(status)) {
+                    anyGrowth = true;
                     
                     // 获取WUA
                     String wua = new AntOrchard().getWua();
@@ -1863,11 +2028,13 @@ public class AntSesameCredit extends ModelTask {
                     JSONObject spreadManureData = new JSONObject(AntOrchardRpcCall.orchardSpreadManure("main", false, wua));
                     
                     if (!"100".equals(spreadManureData.optString("resultCode"))) {
+                        Log.reportTask("攒芝麻分::babanongchang_7d", false);
                         continue;
                     }
-                    
+
                     String taobaoDataStr = spreadManureData.optString("taobaoData", "");
                     if (taobaoDataStr.isEmpty()) {
+                        Log.reportTask("攒芝麻分::babanongchang_7d", false);
                         continue;
                     }
                     
@@ -1876,6 +2043,7 @@ public class AntSesameCredit extends ModelTask {
                     JSONObject currentStage = spreadTaobaoData.optJSONObject("currentStage");
                     if (currentStage == null) {
                         Log.error(TAG + "GrowthGuideTasks" + "芭芭农场[缺少currentStage]");
+                        Log.reportTask("攒芝麻分::babanongchang_7d", false);
                         continue;
                     }
                     
@@ -1885,8 +2053,12 @@ public class AntSesameCredit extends ModelTask {
                     
                     Log.farm("芭芭农场🌳施肥" + dailyAppWateringCount + "次[" + stageText + "]");
                     Log.other("攒芝麻分🎖️芭芭农场施肥[" + title + "]已施肥" + dailyAppWateringCount + "次");
-                    
+                    Log.reportTask("攒芝麻分::babanongchang_7d", true);
                 }
+            }
+            if (!anyGrowth) {
+                // 列表里没有本模块会做的（待领/问答/施肥之外都是真人行为任务）
+                Log.reportTask("攒芝麻分任务", Log.Bucket.SKIPPED);
             }
         }
         catch (Throwable e) {
@@ -1905,6 +2077,7 @@ public class AntSesameCredit extends ModelTask {
             // 1. 查询进度球状态
             String queryResp = AntSesameCreditRpcCall.queryScoreProgress();
             if (queryResp == null || queryResp.isEmpty()) {
+                Log.reportTask("芝麻分进度球查询", false);
                 return;
             }
 
@@ -1912,17 +2085,20 @@ public class AntSesameCredit extends ModelTask {
 
             // 检查 success
             if (!MessageUtil.checkSuccess(TAG, json)) {
+                Log.reportTask("芝麻分进度球查询", false);
                 return;
             }
 
             // XR 读顶层 newProgressBallIds（字符串 ID 数组）；没有就是本轮无球可收
             JSONArray idList = json.optJSONArray("newProgressBallIds");
             if (idList == null || idList.length() == 0) {
+                Log.reportTask("芝麻分进度球", Log.Bucket.SKIPPED);
                 return;
             }
 
             String collectResp = AntSesameCreditRpcCall.collectProgressBall(idList);
             if (collectResp == null) {
+                Log.reportTask("芝麻分进度球", false);
                 return;
             }
 
@@ -1944,6 +2120,14 @@ public class AntSesameCredit extends ModelTask {
             }
             log.append(']');
             Log.other(log.toString());
+            if (collectedSocial > 0 || collectedEconomic > 0) {
+                Log.reportTask("芝麻分进度球", true);
+                Log.addReward("社会进度", collectedSocial);
+                Log.addReward("经济进度", collectedEconomic);
+            } else {
+                // 查到有球却一颗没收成，是失败不是跳过
+                Log.reportTask("芝麻分进度球", false);
+            }
         }
         catch (JSONException e) {
             Log.printStackTrace(TAG + "queryAndCollect JSON err", e);
@@ -1986,37 +2170,43 @@ public class AntSesameCredit extends ModelTask {
             JSONObject jo;
             jo = new JSONObject(AntSesameCreditRpcCall.CreditAccumulateStrategyRpcManager());
             TimeUtil.sleep(300);
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                return false;
-            }
-            if (!jo.has("data")) {
+            if (!MessageUtil.checkResultCode(TAG, jo) || !jo.has("data")) {
+                Log.reportTask("芝麻粒任务查询", false);
                 return false;
             }
             JSONObject data = jo.getJSONObject("data");
             if (!data.has("toCompleteVOS")) {
+                Log.reportTask("芝麻粒任务查询", false);
                 return false;
             }
             JSONArray toCompleteVOS = data.getJSONArray("toCompleteVOS");
+            if (toCompleteVOS.length() == 0 && reported.isEmpty()) {
+                Log.reportTask("芝麻粒任务", Log.Bucket.SKIPPED);
+            }
             boolean passProgress = false;
             for (int i = 0; i < toCompleteVOS.length(); i++) {
                 JSONObject toCompleteVO = toCompleteVOS.getJSONObject(i);
                 String taskTitle = toCompleteVO.has("title") ? toCompleteVO.getString("title") : "未知任务";
                 //黑名单任务跳过
                 if (MemberCreditSesameTaskList.getValue().contains(taskTitle)) {
+                    Log.reportTask("芝麻粒::" + taskTitle, Log.Bucket.SKIPPED);
                     continue;
                 }
-                
+
                 boolean finishFlag = toCompleteVO.optBoolean("finishFlag", false);
                 String actionText = toCompleteVO.optString("actionText", "");
-                
-                // 检查任务是否已完成
+
+                // 检查任务是否已完成（本轮刚上报过的会在回读里重新定论，这里不覆盖）
                 if (finishFlag || "已完成".equals(actionText)) {
+                    if (!reported.containsValue(taskTitle)) {
+                        Log.reportTask("芝麻粒::" + taskTitle, Log.Bucket.SKIPPED);
+                    }
                     continue;
                 }
-                
+
                 if (!toCompleteVO.has("templateId") || toCompleteVO.optString("templateId", "").isEmpty()) {
                     // P2-2（XR SesameSeeds.js O [14]）：无模板广告任务走 adtask finish，恒计进展
-                    if (reportNoTemplateAdTask(toCompleteVO, taskTitle)) {
+                    if (reportNoTemplateAdTask(toCompleteVO, taskTitle, "芝麻粒::")) {
                         passProgress = true;
                     }
                     continue;
@@ -2027,12 +2217,22 @@ public class AntSesameCredit extends ModelTask {
                 int completedNum = toCompleteVO.optInt("completedNum", 0);
                 // 今日已上报且回读确认状态没推进：不再重复上报（次日再试），避免每轮刷同一批
                 if (Status.hasFlagToday("AntSesameCredit::sesame::" + taskTitle)) {
+                    if (!reported.containsKey(taskTemplateId)) {
+                        Log.reportTask("芝麻粒::" + taskTitle, Log.Bucket.PENDING);
+                    }
                     continue;
                 }
-                
+
                 // 上报被受理 ≠ 任务完成：无论走到哪一步都登记回读，真实状态一律以回读为准
                 String recordId = activeSesameRecordId(data, taskTemplateId);
-                if (recordId == null || !reportSesameTask(toCompleteVO, taskTitle, taskTemplateId, recordId, false)) {
+                if (recordId == null) {
+                    Log.reportTask("芝麻粒::" + taskTitle, Log.Bucket.PENDING);
+                    continue;
+                }
+                if (!reportSesameTask(toCompleteVO, taskTitle, taskTemplateId, recordId, false)) {
+                    if (sesameReportBucket != null) {
+                        Log.reportTask("芝麻粒::" + taskTitle, sesameReportBucket);
+                    }
                     continue;
                 }
                 reported.put(taskTemplateId, taskTitle);
@@ -2042,6 +2242,7 @@ public class AntSesameCredit extends ModelTask {
                 jo = new JSONObject(AntSesameCreditRpcCall.queryCreditFeedback());
                 TimeUtil.sleep(300);
                 if (!MessageUtil.checkResultCode(TAG, jo)) {
+                    Log.reportTask("芝麻粒反馈查询", false);
                     return false;
                 }
                 JSONArray ja = jo.getJSONArray("creditFeedbackVOS");
@@ -2058,6 +2259,9 @@ public class AntSesameCredit extends ModelTask {
                     if (MessageUtil.checkResultCode(TAG, jo)) {
                         Log.other("收芝麻粒🙇🏻‍♂️领取[" + taskTitle + "]奖励[芝麻粒*" + potentialSize + "]");
                         Log.reportTask("芝麻粒::" + taskTitle, true);
+                        try { Log.addReward("芝麻粒", Long.parseLong(potentialSize.trim())); } catch (Throwable ignored) { }
+                    } else {
+                        Log.reportTask("芝麻粒领取::" + creditFeedbackId, false);
                     }
                 }
             }
@@ -2072,11 +2276,13 @@ public class AntSesameCredit extends ModelTask {
         try {
             JSONObject jo = new JSONObject(AntSesameCreditRpcCall.queryHome());
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("芝麻信用首页查询", false);
                 return;
             }
             JSONObject entrance = jo.getJSONObject("entrance");
             if (!entrance.optBoolean("openApp")) {
                 Log.other("芝麻信用💌未开通");
+                Log.reportTask("芝麻粒任务", Log.Bucket.SKIPPED);
                 return;
             }
             
@@ -2121,6 +2327,8 @@ public class AntSesameCredit extends ModelTask {
                     int beforeNum = before == null ? 0 : before;
                     if (!freshOk) {
                         Log.other("芝麻信用💳[" + title + "]已上报，回读校验未执行");
+                        // 上报被受理但没校验成：待处理，不沿用上报时的乐观结论
+                        Log.reportTask("芝麻粒::" + title, Log.Bucket.PENDING);
                         continue;
                     }
                     String progress = freshProgress.get(tid);
@@ -2166,14 +2374,21 @@ public class AntSesameCredit extends ModelTask {
             jo = new JSONObject(AntSesameCreditRpcCall.queryCreditFeedback());
             TimeUtil.sleep(300);
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("芝麻粒反馈查询", false);
                 return;
             }
             JSONArray creditFeedbackVOS = jo.getJSONArray("creditFeedbackVOS");
-            if (creditFeedbackVOS.length() != 0) {
+            if (creditFeedbackVOS.length() == 0) {
+                Log.reportTask("芝麻粒一键收取", Log.Bucket.SKIPPED);
+            } else {
                 jo = new JSONObject(AntSesameCreditRpcCall.collectAllCreditFeedback());
                 if (MessageUtil.checkResultCode(TAG, jo)) {
                     String resultCode = jo.optString("resultCode");
+                    // 一键收取回包只有 resultCode、没有粒数：只记任务，粒数以逐条领取的为准
                     Log.other("收芝麻粒🙇🏻‍♂️[一键收取]" + resultCode);
+                    Log.reportTask("芝麻粒一键收取", true);
+                } else {
+                    Log.reportTask("芝麻粒一键收取", false);
                 }
             }
             
@@ -2199,41 +2414,60 @@ public class AntSesameCredit extends ModelTask {
             JSONObject jo = new JSONObject(AntMemberRpcCall.alchemyQueryTasks());
             TimeUtil.sleep(300);
             if (!MessageUtil.checkResultCode(TAG, jo) || !jo.has("data")) {
+                Log.reportTask("炼金页任务查询", false);
                 return false;
             }
             JSONObject data = jo.getJSONObject("data");
             if (!data.has("toCompleteVOS")) {
+                Log.reportTask("炼金页任务查询", false);
                 return false;
             }
             JSONArray toCompleteVOS = data.getJSONArray("toCompleteVOS");
+            if (toCompleteVOS.length() == 0 && reportedTitles.isEmpty()) {
+                Log.reportTask("炼金页任务", Log.Bucket.SKIPPED);
+            }
             int attempted = 0;
             int reported = 0;
             for (int i = 0; i < toCompleteVOS.length(); i++) {
                 JSONObject toCompleteVO = toCompleteVOS.getJSONObject(i);
                 String taskTitle = toCompleteVO.has("title") ? toCompleteVO.getString("title") : "未知任务";
                 if (MemberCreditSesameTaskList.getValue().contains(taskTitle)) {
+                    Log.reportTask("炼金任务::" + taskTitle, Log.Bucket.SKIPPED);
                     continue;
                 }
                 boolean finishFlag = toCompleteVO.optBoolean("finishFlag", false);
                 String actionText = toCompleteVO.optString("actionText", "");
                 if (finishFlag || "已完成".equals(actionText)) {
+                    if (!reportedTitles.contains(taskTitle)) {
+                        Log.reportTask("炼金任务::" + taskTitle, Log.Bucket.SKIPPED);
+                    }
                     continue;
                 }
                 if (!toCompleteVO.has("templateId") || toCompleteVO.optString("templateId", "").isEmpty()) {
                     // P2-2（XR SesameSeeds.js O [14]）：无模板广告任务走 adtask finish，恒计进展
                     attempted++;
-                    if (reportNoTemplateAdTask(toCompleteVO, taskTitle)) {
+                    if (reportNoTemplateAdTask(toCompleteVO, taskTitle, "炼金任务::")) {
                         reported++;
                     }
                     continue;
                 }
                 String taskTemplateId = toCompleteVO.getString("templateId");
                 if (Status.hasFlagToday("AntSesameCredit::alchemy::" + taskTitle)) {
+                    if (!reportedTitles.contains(taskTitle)) {
+                        Log.reportTask("炼金任务::" + taskTitle, Log.Bucket.PENDING);
+                    }
                     continue;
                 }
                 attempted++;
                 String recordId = activeSesameRecordId(data, taskTemplateId);
-                if (recordId == null || !reportSesameTask(toCompleteVO, taskTitle, taskTemplateId, recordId, true)) {
+                if (recordId == null) {
+                    Log.reportTask("炼金任务::" + taskTitle, Log.Bucket.PENDING);
+                    continue;
+                }
+                if (!reportSesameTask(toCompleteVO, taskTitle, taskTemplateId, recordId, true)) {
+                    if (sesameReportBucket != null) {
+                        Log.reportTask("炼金任务::" + taskTitle, sesameReportBucket);
+                    }
                     continue;
                 }
                 reported++;
@@ -2288,6 +2522,11 @@ public class AntSesameCredit extends ModelTask {
                             Log.reportTask("炼金任务::" + title, true);
                         }
                     }
+                } else {
+                    // 核对没跑成：已上报的都记待处理，不沿用上报时的乐观结论
+                    for (String title : reportedTitles) {
+                        Log.reportTask("炼金任务::" + title, Log.Bucket.PENDING);
+                    }
                 }
             }
         } catch (Throwable t) {
@@ -2300,7 +2539,7 @@ public class AntSesameCredit extends ModelTask {
      * bizId 取 logExtMap.bizId 或 adTaskBizId，有 bizId 调 adtask finish；
      * XR 无论成败恒返 true 计本遍进展，mod 照此。
      */
-    private boolean reportNoTemplateAdTask(JSONObject task, String taskTitle) {
+    private boolean reportNoTemplateAdTask(JSONObject task, String taskTitle, String keyPrefix) {
         try {
             String bizId = "";
             JSONObject logExtMap = task == null ? null : task.optJSONObject("logExtMap");
@@ -2310,11 +2549,15 @@ public class AntSesameCredit extends ModelTask {
             if (bizId.isEmpty() && task != null) {
                 bizId = task.optString("adTaskBizId", "");
             }
-            if (!bizId.isEmpty()) {
+            if (bizId.isEmpty()) {
+                Log.reportTask(keyPrefix + taskTitle, Log.Bucket.SKIPPED);
+            } else {
                 JSONObject jo = new JSONObject(AntSesameCreditRpcCall.adTaskFinish(bizId));
                 if (MessageUtil.checkResultCode(TAG, jo)) {
                     Log.other("芝麻信用💳完成任务[" + taskTitle + "]#无模板广告");
-                    Log.reportTask("芝麻粒::" + taskTitle, true);
+                    Log.reportTask(keyPrefix + taskTitle, true);
+                } else {
+                    Log.reportTask(keyPrefix + taskTitle, false);
                 }
             }
         } catch (Throwable t) {
@@ -2336,6 +2579,9 @@ public class AntSesameCredit extends ModelTask {
      * @param alchemy 炼金页任务为 true（join 追加 sceneCode alchemy），主列表任务为 false（join 不写 sceneCode）；D-5 按 XR
      */
     private boolean reportSesameTask(JSONObject task, String taskTitle, String taskTemplateId, String recordId, boolean alchemy) {
+        sesameReportBucket = Log.Bucket.FAILED;
+        // 与回读校验同键：炼金页任务别再报到主列表的键上，回读才覆盖得掉
+        String taskKey = (alchemy ? "炼金任务::" : "芝麻粒::") + taskTitle;
         try {
             if (StringUtil.isEmpty(recordId)) {
                 JSONObject joinJo = new JSONObject(AntSesameCreditRpcCall.joinSesameTask(taskTemplateId, alchemy));
@@ -2374,12 +2620,12 @@ public class AntSesameCredit extends ModelTask {
                 JSONObject clickJo = new JSONObject(AntSesameCreditRpcCall.msgBrokerZhimaliClick());
                 if (MessageUtil.checkResultCode(TAG, clickJo)) {
                     Log.other("芝麻信用💳完成任务[" + taskTitle + "]#跳转回告");
-                    Log.reportTask("芝麻粒::" + taskTitle, true);
+                    Log.reportTask(taskKey, true);
                     return true;
                 }
             } else if (HandleTaskCall.handleTaskUrl(actionUrl)) {
                 Log.other("芝麻信用💳完成任务[" + taskTitle + "]#跳转回告");
-                Log.reportTask("芝麻粒::" + taskTitle, true);
+                Log.reportTask(taskKey, true);
                 return true;
             }
             // P1-2（XR SesameSeeds.js N [12] → Q [17]）：剩余次数 > 0 时先走游戏引擎；
@@ -2391,12 +2637,13 @@ public class AntSesameCredit extends ModelTask {
             if (remaining > 0) {
                 if (MiniGameReporter.handleSesameGameTask(actionUrl, label, gameAppId, remaining)) {
                     Log.other("芝麻信用💳完成任务[" + taskTitle + "]#游戏引擎");
-                    Log.reportTask("芝麻粒::" + taskTitle, true);
+                    Log.reportTask(taskKey, true);
                     return true;
                 }
             }
             if (StringUtil.isEmpty(recordId)) {
                 Log.other("芝麻信用💳上报[" + taskTitle + "]无可用记录#未发送push，不计失败");
+                sesameReportBucket = Log.Bucket.PENDING;
                 return false;
             }
 
@@ -2424,6 +2671,8 @@ public class AntSesameCredit extends ModelTask {
                 } else {
                     Log.other("芝麻信用💳[" + taskTitle + "]#真实跳转类，无法自动完成");
                 }
+                // 真实跳转类做不了（已拉黑或下轮重试），计数里是跳过/待处理不是失败
+                sesameReportBucket = gameDuration ? Log.Bucket.PENDING : Log.Bucket.SKIPPED;
                 return false;
             }
             if (!MessageUtil.checkResultCode(TAG, pushJo)) {
@@ -2509,17 +2758,23 @@ public class AntSesameCredit extends ModelTask {
     private void runSesameAlchemy() {
         try {
             // 每日签到（场景码 alchemy，独立去重防重复请求）
-            if (ExecContext.switchOn(sesameAlchemySign.getValue(), "sesameAlchemySign") && !Status.hasFlagToday("SesameAlchemy::alchemySign")) {
-                if (alchemySign()) {
-                    Status.flagToday("SesameAlchemy::alchemySign");
+            if (ExecContext.switchOn(sesameAlchemySign.getValue(), "sesameAlchemySign")) {
+                if (Status.hasFlagToday("SesameAlchemy::alchemySign")) {
+                    Log.reportTask("炼金签到", Log.Bucket.SKIPPED);
+                } else {
+                    if (alchemySign()) {
+                        Status.flagToday("SesameAlchemy::alchemySign");
+                    }
+                    TimeUtil.sleep(500);
                 }
-                TimeUtil.sleep(500);
             }
 
             // 自动炼金（每轮检查，无当日标记）
             if (ExecContext.switchOn(sesameAlchemy.getValue(), "sesameAlchemy")) {
                 // 限时补贴任务（早/中/晚饭，时段内完成，跟随自动炼金执行）
-                if (!Status.hasFlagToday("SesameAlchemy::timeLimited")) {
+                if (Status.hasFlagToday("SesameAlchemy::timeLimited")) {
+                    Log.reportTask("限时补贴", Log.Bucket.SKIPPED);
+                } else {
                     if (timeLimitedTask()) {
                         Status.flagToday("SesameAlchemy::timeLimited");
                     }
@@ -2529,8 +2784,10 @@ public class AntSesameCredit extends ModelTask {
             }
 
             // 阶段奖励（炼金次数达标后的次日礼包）
-            if (ExecContext.switchOn(sesameAlchemy.getValue(), "sesameAlchemy") && !Status.hasFlagToday("SesameAlchemy::stageAward")) {
-                if (claimStageAward()) {
+            if (ExecContext.switchOn(sesameAlchemy.getValue(), "sesameAlchemy")) {
+                if (Status.hasFlagToday("SesameAlchemy::stageAward")) {
+                    Log.reportTask("炼金阶段奖励", Log.Bucket.SKIPPED);
+                } else if (claimStageAward()) {
                     Status.flagToday("SesameAlchemy::stageAward");
                 }
             }
@@ -2549,19 +2806,23 @@ public class AntSesameCredit extends ModelTask {
             JSONObject checkInJo = new JSONObject(AntSesameCreditRpcCall.alchemyQueryCheckIn("alchemy"));
             TimeUtil.sleep(500);
             if (!MessageUtil.checkResultCode(TAG, checkInJo)) {
+                Log.reportTask("炼金签到查询", false);
                 return false;
             }
             JSONObject data = checkInJo.optJSONObject("data");
             JSONObject currentDay = data == null ? null : data.optJSONObject("currentDateCheckInTaskVO");
             if (currentDay == null) {
+                Log.reportTask("炼金签到", Log.Bucket.SKIPPED);
                 return true;
             }
             String status = currentDay.optString("status");
             if (!"CAN_COMPLETE".equals(status)) {
+                Log.reportTask("炼金签到", Log.Bucket.SKIPPED);
                 return true;
             }
             String checkInDate = currentDay.optString("checkInDate");
             if (checkInDate.isEmpty()) {
+                Log.reportTask("炼金签到", false);
                 return true;
             }
             JSONObject completeJo = new JSONObject(AntSesameCreditRpcCall.zmCheckInCompleteTask(checkInDate, "alchemy"));
@@ -2577,8 +2838,10 @@ public class AntSesameCredit extends ModelTask {
                 }
                 Log.other("芝麻炼金📅签到#获得[" + num + "]");
                 Log.reportTask("炼金签到", true);
+                Log.addReward("芝麻粒", num);
                 return true;
             }
+            Log.reportTask("炼金签到", false);
             return false;
         } catch (Throwable t) {
             Log.err(TAG, "alchemySign err:", t);
@@ -2596,11 +2859,13 @@ public class AntSesameCredit extends ModelTask {
             JSONObject jo = new JSONObject(AntMemberRpcCall.alchemyQueryTimeLimitedTask());
             TimeUtil.sleep(500);
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("限时补贴查询", false);
                 return false;
             }
             JSONObject data = jo.optJSONObject("data");
             JSONObject taskVO = data == null ? null : data.optJSONObject("timeLimitedTaskVO");
             if (taskVO == null || taskVO.optBoolean("tomorrow", false)) {
+                Log.reportTask("限时补贴", Log.Bucket.SKIPPED);
                 return true;
             }
             int startHour = taskVO.optInt("startHour", -1);
@@ -2608,11 +2873,13 @@ public class AntSesameCredit extends ModelTask {
             int state = taskVO.optInt("state", 0);
             String templateId = taskVO.optString("templateId");
             if (templateId.isEmpty() || state != 1) {
+                Log.reportTask("限时补贴", Log.Bucket.SKIPPED);
                 return true;
             }
             // 仅在任务时段内提交（如晚饭补贴 19~21 时）
             int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
             if (startHour >= 0 && endHour > startHour && (hour < startHour || hour >= endHour)) {
+                Log.reportTask("限时补贴", Log.Bucket.SKIPPED);
                 return true;
             }
             String title = taskVO.optString("longTitle", taskVO.optString("shortTitle", "限时补贴"));
@@ -2624,6 +2891,8 @@ public class AntSesameCredit extends ModelTask {
                 int award = completeData != null ? completeData.optInt("zmlNum", taskVO.optInt("rewardAmount", 0)) : taskVO.optInt("rewardAmount", 0);
                 Log.other("芝麻炼金⏰限时补贴[" + title + "]#获得[" + award + "芝麻粒]");
                 Log.reportTask("限时补贴::" + title, true); Log.addReward("芝麻粒", award);
+            } else {
+                Log.reportTask("限时补贴::" + title, false);
             }
             return true;
         } catch (Throwable t) {
@@ -2643,11 +2912,13 @@ public class AntSesameCredit extends ModelTask {
             TimeUtil.sleep(500);
             if (!MessageUtil.checkResultCode(TAG, home)) {
                 Log.i(TAG, "芝麻炼金⚗️本轮未炼[查询主页失败]");
+                Log.reportTask("芝麻炼金查询", false);
                 return;
             }
             JSONObject data = home.optJSONObject("data");
             if (data == null) {
                 Log.i(TAG, "芝麻炼金⚗️本轮未炼[主页无数据]");
+                Log.reportTask("芝麻炼金查询", false);
                 return;
             }
             int remaining = data.optInt("alchemyNum", 0);
@@ -2667,6 +2938,7 @@ public class AntSesameCredit extends ModelTask {
             if (remaining <= 0) {
                 // 今日次数已用完：不炼，但上面已出起始状态，本轮不再静默
                 Log.i(TAG, "芝麻炼金⚗️本轮未炼[今日次数已用完]");
+                Log.reportTask("芝麻炼金", Log.Bucket.SKIPPED);
                 return;
             }
             // 炼金前使用可用道具（如 BOTTLE 瓶子）
@@ -2732,6 +3004,7 @@ public class AntSesameCredit extends ModelTask {
             JSONObject jo = new JSONObject(AntMemberRpcCall.alchemyQueryAvailableItems());
             TimeUtil.sleep(500);
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("炼金道具查询", false);
                 return;
             }
             JSONObject data = jo.optJSONObject("data");
@@ -2751,9 +3024,11 @@ public class AntSesameCredit extends ModelTask {
                 }
                 JSONObject useJo = new JSONObject(AntMemberRpcCall.alchemyUseItem(itemId, itemType));
                 TimeUtil.sleep(500);
-                if (MessageUtil.checkResultCode(TAG, useJo)) {
+                boolean ok = MessageUtil.checkResultCode(TAG, useJo);
+                if (ok) {
                     Log.other("芝麻炼金🧪使用道具[" + itemType + "]");
                 }
+                Log.reportTask("炼金道具::" + itemId, ok);
             }
         } catch (Throwable t) {
             Log.err(TAG, "useAlchemyItems err:", t);
@@ -2776,7 +3051,15 @@ public class AntSesameCredit extends ModelTask {
                     + (levelUpCount > 0 ? "#升级[" + levelUpCount + "级→lv" + level + "]" : "")
                     + "#金币余额[" + goldBalance + "]#芝麻粒余额[" + zmlBalance + "]"
                     + (stopReason == null || stopReason.isEmpty() ? "" : "#停因[" + stopReason + "]"));
-            Log.reportTask("芝麻炼金", done > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
+            // 有次数却一次没炼成（服务端拒绝）是失败；次数用完的跳过在循环入口已报
+            if (done > 0) {
+                Log.reportTask("芝麻炼金", true);
+                if (stopReason != null && stopReason.startsWith("服务端")) {
+                    Log.reportTask("芝麻炼金上报", false);
+                }
+            } else {
+                Log.reportTask("芝麻炼金", false);
+            }
             Log.addReward("炼金金币", goldGot);
         } catch (Throwable t) {
             Log.err(TAG, "summaryAlchemy err:", t);
@@ -2793,11 +3076,13 @@ public class AntSesameCredit extends ModelTask {
             JSONObject jo = new JSONObject(AntMemberRpcCall.alchemyQueryEntryList());
             TimeUtil.sleep(500);
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("炼金阶段奖励查询", false);
                 return false;
             }
             JSONObject data = jo.optJSONObject("data");
             JSONArray entryList = data == null ? null : data.optJSONArray("entryList");
             if (entryList == null) {
+                Log.reportTask("炼金阶段奖励", Log.Bucket.SKIPPED);
                 return true;
             }
             for (int i = 0; i < entryList.length(); i++) {
@@ -2807,16 +3092,21 @@ public class AntSesameCredit extends ModelTask {
                 }
                 JSONObject nextDayAwardDTO = entry.optJSONObject("nextDayAwardDTO");
                 if (nextDayAwardDTO == null || !nextDayAwardDTO.optBoolean("awardAvailable", false)) {
+                    Log.reportTask("炼金阶段奖励", Log.Bucket.SKIPPED);
                     return true;
                 }
                 JSONObject claimJo = new JSONObject(AntMemberRpcCall.alchemyClaimAward());
                 TimeUtil.sleep(500);
                 if (MessageUtil.checkResultCode(TAG, claimJo)) {
+                    // pointValue 没证实是芝麻粒还是金币，只记任务不猜币种
                     Log.other("芝麻炼金🏆阶段奖励#获得[" + nextDayAwardDTO.optInt("pointValue", 0) + "]");
                     Log.reportTask("炼金阶段奖励", true);
+                } else {
+                    Log.reportTask("炼金阶段奖励", false);
                 }
                 return true;
             }
+            Log.reportTask("炼金阶段奖励", Log.Bucket.SKIPPED);
             return true;
         } catch (Throwable t) {
             Log.err(TAG, "claimStageAward err:", t);
@@ -2834,21 +3124,26 @@ public class AntSesameCredit extends ModelTask {
             JSONObject jo = new JSONObject(AntMemberRpcCall.queryPointTreasureBox());
             TimeUtil.sleep(500);
             if (!MessageUtil.checkResultCode(TAG, jo)) {
+                Log.reportTask("芝麻积分宝箱查询", false);
                 return;
             }
             JSONObject data = jo.optJSONObject("data");
-            if (data == null || !data.optBoolean("hasBox", false)) {
-                return;
-            }
-            if (!"WAIT_CLAIM".equals(data.optString("status"))) {
+            if (data == null || !data.optBoolean("hasBox", false)
+                    || !"WAIT_CLAIM".equals(data.optString("status"))) {
+                // 没宝箱，或还在倒计时（HANGING）：本轮跳过
+                Log.reportTask("芝麻积分宝箱", Log.Bucket.SKIPPED);
                 return;
             }
             JSONObject openJo = new JSONObject(AntMemberRpcCall.openPointTreasureBox());
             TimeUtil.sleep(500);
             if (MessageUtil.checkResultCode(TAG, openJo)) {
                 JSONObject openData = openJo.optJSONObject("data");
-                Log.other("芝麻积分🎁宝箱#获得[" + (openData != null ? openData.optInt("rewardAmount", data.optInt("rewardAmount", 0)) : data.optInt("rewardAmount", 0)) + "芝麻粒]");
+                int amount = openData != null ? openData.optInt("rewardAmount", data.optInt("rewardAmount", 0)) : data.optInt("rewardAmount", 0);
+                Log.other("芝麻积分🎁宝箱#获得[" + amount + "芝麻粒]");
                 Log.reportTask("芝麻积分宝箱", true);
+                Log.addReward("芝麻粒", amount);
+            } else {
+                Log.reportTask("芝麻积分宝箱", false);
             }
         } catch (Throwable t) {
             Log.err(TAG, "runPointTreasureBox err:", t);
@@ -2857,15 +3152,20 @@ public class AntSesameCredit extends ModelTask {
 
     private void CheckInTaskRpcManager() {
         if (Status.hasFlagToday("AntSesameCredit::zmlCheckIn")) {
+            Log.reportTask("芝麻粒签到", Log.Bucket.SKIPPED);
             return;
         }
         // 领取是否失败：失败时不置今日标记，留给下一轮重试（否则当天不再重试 → 漏领）
         boolean claimFailed = false;
+        boolean signReported = false;
         try {
-            
+
             String checkInRes = AntSesameCreditRpcCall.alchemyQueryCheckIn("zml");
             JSONObject checkInJo = new JSONObject(checkInRes);
-            if (MessageUtil.checkResultCode(TAG, checkInJo)) {
+            if (!MessageUtil.checkResultCode(TAG, checkInJo)) {
+                Log.reportTask("芝麻粒签到查询", false);
+                signReported = true;
+            } else {
                 JSONObject data = checkInJo.optJSONObject("data");
                 if (data != null) {
                     JSONObject currentDay = data.optJSONObject("currentDateCheckInTaskVO");
@@ -2884,6 +3184,8 @@ public class AntSesameCredit extends ModelTask {
                                     }
                                     Log.other("收芝麻粒🙇🏻‍♂️领取[每日签到成功]#获得" + num + "粒");
                                     Log.reportTask("芝麻粒签到", true);
+                                    Log.addReward("芝麻粒", num);
+                                    signReported = true;
                                 }
                                 else {
                                     claimFailed = true;
@@ -2903,6 +3205,10 @@ public class AntSesameCredit extends ModelTask {
                 Log.reportTask("芝麻粒签到", Log.Bucket.PENDING);
             }
             else {
+                if (!signReported) {
+                    // 查询通了但今日没得签（已签或无当日任务）
+                    Log.reportTask("芝麻粒签到", Log.Bucket.SKIPPED);
+                }
                 Status.flagToday("AntSesameCredit::zmlCheckIn");
             }
         }

@@ -59,17 +59,22 @@ public class GreenPlantBrowse {
         try {
             if (Status.hasFlagToday(FLAG_DONE)) {
                 Log.record("绿植浏览⏭️今日已做，跳过");
+                Log.reportTask("绿植浏览", Log.Bucket.SKIPPED);
                 return;
             }
-            JSONObject task = queryGuangTask();
+            boolean[] queryFailed = {false};
+            JSONObject task = queryGuangTask(queryFailed);
             if (task == null) {
-                Log.record("绿植浏览⏭️任务列表中无此任务，跳过");
+                // 列表没查到和列表里没这个任务分开：前者是失败，后者才是跳过
+                Log.record(queryFailed[0] ? "绿植浏览⚠️任务列表查询失败" : "绿植浏览⏭️任务列表中无此任务，跳过");
+                Log.reportTask("绿植浏览", queryFailed[0] ? Log.Bucket.FAILED : Log.Bucket.SKIPPED);
                 return;
             }
             if (task.optBoolean("completed", false)) {
                 // 已领过：只是没打本地标记，补上即可
                 Status.flagToday(FLAG_DONE);
                 Log.record("绿植浏览⏭️服务端已是已完成，跳过");
+                Log.reportTask("绿植浏览", Log.Bucket.SKIPPED);
                 return;
             }
             browseFeeds();
@@ -77,20 +82,25 @@ public class GreenPlantBrowse {
             TimeUtil.sleep(STAY_BEFORE_AWARD_MS);
             if (receiveAward()) {
                 Status.flagToday(FLAG_DONE);
+                Log.reportTask("绿植浏览", true);
             } else {
                 // 不落标记：服务端这次没收，下一轮还能再试
                 Log.forest("绿植浏览⚠️领奖失败#下次重试");
+                Log.reportTask("绿植浏览", false);
             }
         } catch (Throwable t) {
             Log.err(TAG, "run err:", t);
+            Log.reportTask("绿植浏览", false);
         }
     }
 
     /** 在任务列表里找 {@code GUANG_TASK}；找不到（今日已下线）返回 null */
-    private static JSONObject queryGuangTask() {
+    private static JSONObject queryGuangTask(boolean[] queryFailed) {
         JSONObject jo = parse(rpc("com.alipay.ugshopping.biz.service.rpc.plant.PlantFacade.queryPlantTaskList",
                 "[{\"bizType\":\"forestMemberCorp\",\"chInfo\":\"forestWater\"}]"));
         JSONArray list = jo == null ? null : jo.optJSONArray("taskList");
+        // 没回包、或回包里连任务列表都没有：查询失败，不是「今日没下发」
+        queryFailed[0] = list == null;
         for (int i = 0; list != null && i < list.length(); i++) {
             JSONObject task = list.optJSONObject(i);
             if (task != null && TASK_CODE.equals(task.optString("taskCode"))) {
@@ -125,6 +135,12 @@ public class GreenPlantBrowse {
                 "[{\"awardType\":\"" + TASK_CODE + "\",\"source\":\"forestWater\"}]"));
         if (jo != null && (jo.optBoolean("success") || "SUCCESS".equals(jo.optString("resultCode")))) {
             Log.forest("绿植浏览🛒完成#三项收益[能量15g|积分5|水滴" + jo.optString("awardResult", "?") + "]");
+            // 回包只给了 awardResult（水滴数）；15g 和 5 积分是写死的已知值、回包没确认，不进收益
+            try {
+                Log.addReward("水滴", Long.parseLong(jo.optString("awardResult", "").trim()));
+            } catch (Throwable ignored) {
+                // awardResult 不是纯数字时不猜
+            }
             return true;
         }
         return false;

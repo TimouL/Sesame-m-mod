@@ -39,6 +39,7 @@ import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.NotificationUtil;
 import io.github.aw1y2z.sesame.util.Status;
+import io.github.aw1y2z.sesame.util.TaskCancelledException;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 
 /**
@@ -288,6 +289,20 @@ public class MagicBox extends ModelTask {
         }
     }
 
+    /**
+     * catch 里的定论（魔盒各入口共用）：Log.err 会记错误、结果词不会假完成，
+     * 但没报任务计数时内部任务数还是空的，这里补上；代际作废单列中断，
+     * 不把「本轮提前结束」记成这个任务做失败了（Log.err 对它本来也静音，
+     * 不补这一笔，吞掉取消的入口会直接变成未上报）。
+     */
+    static void reportCatch(String key, Throwable t) {
+        if (t instanceof TaskCancelledException) {
+            Log.markScopeInterrupted();
+        } else {
+            Log.reportTask(key, false);
+        }
+    }
+
     @Override
     public void run() {
         // 游戏中心/冲鸭/玩赚：一个入口两个配置项（旧法签到和任务各算一个入口，
@@ -385,7 +400,11 @@ public class MagicBox extends ModelTask {
                 ExecContext.switchOn(wsyhPlay.getValue(), "wsyhPlay")
                         && (wsyhTaskPlay.getValue() || wsyhLotteryPlay.getValue()),
                 () -> new LoanPromoWeb(wsyhTaskPlay.getValue(), wsyhLotteryPlay.getValue()).run());
-        entry("天天赚现金", "dailyCashPlay", ExecContext.switchOn(dailyCashPlay.getValue(), "dailyCashPlay"),
+        // 签到和领取都关着就整段不登记（与余额宝/网商/快递一致）：以前只看入口开关，
+        // 内开关全关也会进 Log.entry，里面查完日历什么都不报，入口直接未上报
+        entry("天天赚现金", "dailyCashPlay",
+                ExecContext.switchOn(dailyCashPlay.getValue(), "dailyCashPlay")
+                        && (dailyCashCheckIn.getValue() || dailyCashReceiveCash.getValue()),
                 () -> new DailyCash(dailyCashCheckIn.getValue(), dailyCashReceiveCash.getValue()).run());
         // 消费金搁置（用户 2026-12-18 定）：解析/熔断/间隔/计数本批都不动，
         // 入口行只反映框架能看见的（它自己的错误），不给它接上报
@@ -479,6 +498,7 @@ public class MagicBox extends ModelTask {
         }
         catch (Throwable t) {
             Log.err(TAG, "p2eCheckAndSignIn err:", t);
+            reportCatch("赚现金签到", t);
         }
     }
 
@@ -521,8 +541,11 @@ public class MagicBox extends ModelTask {
             syncP2eTaskListMap(listResp, autoBlackList);
             JSONArray taskList = p2ePlatformTaskList(listResp);
             if (taskList == null) {
+                // 列表没拉回来/解析不了是查询失败，不是跳过（无模块时取法给的是空列表）
+                Log.reportTask("赚现金任务列表", false);
                 return;
             }
+            int reported = 0;
             for (int i = 0; i < taskList.length(); i++) {
                 JSONObject task = taskList.optJSONObject(i);
                 if (task == null) {
@@ -532,6 +555,7 @@ public class MagicBox extends ModelTask {
                 if (taskId.isEmpty()) {
                     continue;
                 }
+                reported++;
                 String title = task.optString("title", taskId);
                 String status = task.optString("taskStatus", "");
                 //listField 已在 MessageUtil 登记（MagicBoxP2eTaskList）：policy 的自动黑名单记账生效
@@ -576,16 +600,25 @@ public class MagicBox extends ModelTask {
                                 () -> p2eReceiveTask(task), null, Log::magicBox, site);
                     }
                 }
-                //其余状态（领奖后残留等）不处理
+                else {
+                    //其余状态（已领奖残留等）本轮不处理：计数里记跳过，不然整表都是
+                    //这类状态时配置项什么都没报，看起来像没跑过
+                    Log.reportTask(P2E_KEY_PREFIX + taskId, Log.Bucket.SKIPPED);
+                }
             }
             if (milestoneEnabled) {
-                p2eClaimMileStones(listResp);
+                reported += p2eClaimMileStones(listResp);
             }
-            p2eDoGameTasks(listResp, gameBrowseEnabled, miniGameEnabled);
+            reported += p2eDoGameTasks(listResp, gameBrowseEnabled, miniGameEnabled);
+            if (reported == 0) {
+                // 平台、游戏两份列表都空，里程碑也没可领的
+                Log.reportTask("赚现金任务（本轮列表为空）", Log.Bucket.SKIPPED);
+            }
             p2eSyncStatsFromServer();
         }
         catch (Throwable t) {
             Log.err(TAG, "p2eDoViewTasks err:", t);
+            reportCatch("赚现金任务", t);
         }
     }
 
@@ -681,12 +714,13 @@ public class MagicBox extends ModelTask {
      * （MiniGameReporter，0.1853 移植自 byff GameCenter）：按 appId + gameActionDesc 向厂商上报进度，
      * 上报完同样以探针重拉列表复核（翻 COMPLETED 才算成、下一轮领奖）；开关关时继续跳过。
      */
-    public static void p2eDoGameTasks(String listResp, boolean gameBrowseEnabled, boolean miniGameEnabled) {
+    public static int p2eDoGameTasks(String listResp, boolean gameBrowseEnabled, boolean miniGameEnabled) {
         try {
             JSONArray gameList = p2eGameTaskList(listResp);
             if (gameList == null) {
-                return;
+                return 0;
             }
+            int reported = 0;
             String gameModuleId = p2eGameModuleId(listResp);
             for (int i = 0; i < gameList.length(); i++) {
                 JSONObject task = gameList.optJSONObject(i);
@@ -697,6 +731,7 @@ public class MagicBox extends ModelTask {
                 if (taskId.isEmpty()) {
                     continue;
                 }
+                reported++;
                 String title = task.optString("title", taskId);
                 String status = task.optString("taskStatus", "");
                 TaskAttemptPolicy.Site site = TaskAttemptPolicy.site("MagicBoxP2eTaskList", "赚现金游戏任务",
@@ -729,11 +764,18 @@ public class MagicBox extends ModelTask {
                                 () -> p2eReceiveTask(task, "玩一玩"), null, Log::magicBox, site);
                     }
                 }
-                //其余游戏任务为真实进度型，不处理
+                else {
+                    //其余游戏任务本轮不做（子开关关着/黑名单/真实进度型/状态不对）：
+                    //与平台任务一样记跳过，整表这类时配置项不再是空壳
+                    Log.reportTask(P2E_GAME_KEY_PREFIX + taskId, Log.Bucket.SKIPPED);
+                }
             }
+            return reported;
         }
         catch (Throwable t) {
             Log.err(TAG, "p2eDoGameTasks err:", t);
+            reportCatch("赚现金游戏任务", t);
+            return 1;
         }
     }
 
@@ -1063,16 +1105,17 @@ public class MagicBox extends ModelTask {
      * 随后列表里该条目翻为 RECEIVED，下一轮不再重复领）。
      * 只认 COMPLETED：PROCESSING / UNFINISHED 未达标、RECEIVED 已领过，都跳过。
      */
-    private static void p2eClaimMileStones(String listResp) {
+    private static int p2eClaimMileStones(String listResp) {
         if (listResp == null || listResp.isEmpty()) {
-            return;
+            return 0;
         }
+        int reported = 0;
         try {
             JSONObject data = new JSONObject(listResp).optJSONObject("data");
             JSONObject vo = data == null ? null : data.optJSONObject("taskMileStoneRewardVO");
             JSONArray list = vo == null ? null : vo.optJSONArray("taskMileStoneList");
             if (list == null) {
-                return;
+                return 0;
             }
             for (int i = 0; i < list.length(); i++) {
                 JSONObject ms = list.optJSONObject(i);
@@ -1082,13 +1125,17 @@ public class MagicBox extends ModelTask {
                 String id = ms.optString("taskMileStoneId", "").trim();
                 String outBizNo = ms.optString("outBizNo", "").trim();
                 String sign = ms.optString("sign", "").trim();
+                reported++;
                 if (id.isEmpty() || outBizNo.isEmpty() || sign.isEmpty()) {
+                    // 可领却缺领取参数：是数据异常，不是没得领
+                    Log.reportTask("里程碑::" + (id.isEmpty() ? "缺参数" : id), false);
                     continue;
                 }
                 int num = ms.optInt("mileStoneNum", 0);
                 int coins = ms.optInt("goldCoinAmount", 0);
                 String resp = MagicBoxRpcCall.p2eReceiveTaskMileStoneReward(id, outBizNo, sign);
                 if (resp == null || resp.isEmpty()) {
+                    Log.reportTask("里程碑::" + id, false);
                     continue;
                 }
                 JSONObject jo = new JSONObject(resp);
@@ -1110,9 +1157,12 @@ public class MagicBox extends ModelTask {
                     Log.reportTask("里程碑::" + id, Log.Bucket.PENDING);
                 }
             }
+            return reported;
         }
         catch (Throwable t) {
             Log.err(TAG, "p2eClaimMileStones err:", t);
+            reportCatch("累计任务奖励", t);
+            return reported + 1;
         }
     }
 
@@ -1262,14 +1312,18 @@ public class MagicBox extends ModelTask {
         try {
             String resp = WanZhuanRpcCall.signStatusQuery();
             if (resp == null || resp.isEmpty()) {
+                Log.reportTask("玩赚签到", false);
                 return;
             }
             JSONObject jo = new JSONObject(resp);
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                // 查询被拒是失败：checkSuccess 只在有错误文案时才记错误，靠它兜底会漏
+                Log.reportTask("玩赚签到", false);
                 return;
             }
             JSONObject signInfo = jo.optJSONObject("signInfo");
             if (signInfo == null) {
+                Log.reportTask("玩赚签到", false);
                 return;
             }
             if (wanzhuanSignedToday(signInfo)) {
@@ -1284,6 +1338,7 @@ public class MagicBox extends ModelTask {
             }
             String signResp = WanZhuanRpcCall.doSign();
             if (signResp == null || signResp.isEmpty()) {
+                Log.reportTask("玩赚签到", false);
                 return;
             }
             JSONObject signJo = new JSONObject(signResp);
@@ -1313,6 +1368,7 @@ public class MagicBox extends ModelTask {
         }
         catch (Throwable t) {
             Log.err(TAG, "wanzhuanCheckAndSignIn err:", t);
+            reportCatch("玩赚签到", t);
         }
     }
 
@@ -1341,10 +1397,12 @@ public class MagicBox extends ModelTask {
         try {
             String resp = WanZhuanRpcCall.drawCard();
             if (resp == null || resp.isEmpty()) {
+                Log.reportTask("签到抽卡", false);
                 return;
             }
             JSONObject jo = new JSONObject(resp);
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                Log.reportTask("签到抽卡", false);
                 return;
             }
             Status.flagToday("wanzhuanDrawCard");
@@ -1355,6 +1413,7 @@ public class MagicBox extends ModelTask {
         }
         catch (Throwable t) {
             Log.err(TAG, "wanzhuanDrawCard err:", t);
+            reportCatch("签到抽卡", t);
         }
     }
 
@@ -1366,18 +1425,22 @@ public class MagicBox extends ModelTask {
         try {
             String listResp = WanZhuanRpcCall.queryTaskList();
             if (listResp == null || listResp.isEmpty()) {
+                Log.reportTask("玩赚任务列表", false);
                 return;
             }
             JSONObject jo = new JSONObject(listResp);
             if (!MessageUtil.checkSuccess(TAG, jo)) {
+                Log.reportTask("玩赚任务列表", false);
                 return;
             }
             syncWanzhuanTaskListMap(listResp, autoBlackList);
             JSONArray tasks = wanzhuanTaskArray(jo);
             if (tasks == null) {
+                Log.reportTask("玩赚任务列表", false);
                 return;
             }
             int skippedReal = 0;
+            int reported = 0;
             for (int i = 0; i < tasks.length(); i++) {
                 JSONObject task = tasks.optJSONObject(i);
                 if (task == null) {
@@ -1387,6 +1450,7 @@ public class MagicBox extends ModelTask {
                 if (taskCode.isEmpty()) {
                     continue;
                 }
+                reported++;
                 if (!"VIEW_TASK".equals(task.optString("taskType", ""))) {
                     skippedReal++;
                     Log.reportTask(WANZHUAN_KEY_PREFIX + taskCode, Log.Bucket.SKIPPED);
@@ -1403,6 +1467,9 @@ public class MagicBox extends ModelTask {
                         TaskAttemptPolicy.site("WanzhuanTaskList", "玩赚任务",
                                 task.optString("taskType", ""), null, MagicBox::probeWanzhuanTask));
             }
+            if (reported == 0) {
+                Log.reportTask("玩赚任务（本轮列表为空）", Log.Bucket.SKIPPED);
+            }
             if (skippedReal > 0 && !Status.hasFlagToday("wanzhuanSkipSummary")) {
                 Status.flagToday("wanzhuanSkipSummary");
                 Log.magicBox("玩赚🧾本日" + skippedReal + "个真实行为任务（充值/办卡/游戏进度等）已跳过");
@@ -1410,6 +1477,7 @@ public class MagicBox extends ModelTask {
         }
         catch (Throwable t) {
             Log.err(TAG, "wanzhuanDoTasks err:", t);
+            reportCatch("玩赚任务", t);
         }
     }
 

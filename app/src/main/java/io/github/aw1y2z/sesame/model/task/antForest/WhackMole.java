@@ -42,6 +42,9 @@ public class WhackMole {
             r -> new Thread(r, "WhackMole-Worker")
     );
     private static volatile boolean isRunning = false;
+    /** 本次结算确认的能量（兼容模式取结算与击打回执的较大者，激进模式是各局结算之和） */
+    private static volatile int lastGained = 0;
+
     
     /**
      * 运行模式
@@ -159,9 +162,11 @@ public class WhackMole {
         }
         // 今日已完成，或失败次数已达上限
         if (Status.hasFlagToday(EXEC_FLAG) || Status.getIntFlagToday(FAIL_FLAG) >= MAX_FAILURES) {
+            Log.reportTask("拼手速", Log.Bucket.SKIPPED);
             return;
         }
         isRunning = true;
+        lastGained = 0;
 
         boolean finished = false;
         try {
@@ -188,6 +193,11 @@ public class WhackMole {
                 Log.record("森林能量⏭️打地鼠今日已失败" + failures + "次，不再重试");
             }
         }
+        // 派发时先报了待处理，这里用同一个键换成定论。激进模式「今日次数用完」也算
+        // finished，但一克没拿到，那是跳过不是成功。轮已收口的迟到上报框架会转轮外汇总。
+        Log.reportTask("拼手速", !finished ? Log.Bucket.FAILED
+                : lastGained > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
+        Log.addReward("能量g", lastGained);
         Log.record("运行状态🎮打地鼠已重置");
     }
     
@@ -270,6 +280,7 @@ public class WhackMole {
             Log.forest("森林能量⚡️[兼容模式完成(打" + (remainingIds.size() + hitCount) + "个)总能量+" + total + "g]");
             // 结算的 totalEnergy 与逐次击打的 energyAmount 是同一笔能量，只记一次
             int gained = Math.max(total, hitEnergy);
+            lastGained = gained;
             if (gained > 0) {
                 Statistics.addData(Statistics.DataType.COLLECTED, gained);
                 Statistics.save();
@@ -319,6 +330,7 @@ public class WhackMole {
                 break;
             }
         }
+        lastGained = totalEnergy;
         if (playedRounds > 0) {
             Log.forest("森林能量⚡️[激进模式" + playedRounds + "局/打" + hitTotal + "个#总计" + totalEnergy + "g]");
             if (totalEnergy > 0) {
