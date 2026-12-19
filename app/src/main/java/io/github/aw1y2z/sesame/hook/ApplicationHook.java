@@ -2129,6 +2129,12 @@ public class ApplicationHook extends XposedModule {
                 }
                 hook.ensureRpcBridgeForManualRefresh();
                 new Thread(Log.wrap(() -> {
+                    // 线程起来时账号可能已经切了，再对一次，免得拿新号的会话写旧号的文件
+                    if (!Objects.equals(UserIdMap.getCurrentUid(), target)) {
+                        io.github.aw1y2z.sesame.model.task.magicbox.SportsStore.markRefreshFailed(
+                                target, op, "支付宝刚切了账号，这次没执行，切回去再刷新");
+                        return;
+                    }
                     switch (op) {
                         case "sportsAwardRefresh":
                             io.github.aw1y2z.sesame.model.task.magicbox.SportsHostActions

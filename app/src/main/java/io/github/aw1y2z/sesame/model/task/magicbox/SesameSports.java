@@ -122,6 +122,12 @@ public class SesameSports {
                     + (cfg.autoWithdraw ? "开着照常执行" : "关着没提现")
                     + "（强制执行不绕这两个开关；新手预开上海无开关，不算自动开城）");
         }
+        // 旧邀请码迁移不等帮遛开关开：开关关着时用户先进对象页加了人，
+        // 旧实现会因为列表非空把旧码整批丢掉还打上已迁移标记（第三批自审抓到）
+        int migratedCodes = SportsStore.migrateLegacyAssistCodes(cfg.userId, cfg.legacyAssistCodes);
+        if (migratedCodes > 0) {
+            Log.magicBox("体育乐游记: 旧邀请码已迁进帮遛对象（" + migratedCodes + " 个，默认启用第一个）");
+        }
         item("日常", "sportsDaily", this::probeAndClassify);
         if (fatal) {
             return;
@@ -186,6 +192,7 @@ public class SesameSports {
         playState = playStateOf(state);
         if (StringUtil.isEmpty(playState)) {
             fail("活动状态", state, "状态读不到就停，不猜");
+            authNotifyIfToken(state);
             fatal = true;
             return;
         }
@@ -222,7 +229,10 @@ public class SesameSports {
         }
         records = listRecords();
         Record current = currentRecord();
-        if (current != null && current.city.isNewcomer()) {
+        // 刚建档时城市列表可能还没回来/名字缺失，兜底名单认不出新人城市也不能跳过预开上海：
+        // INITIALIZE 建档后没有普通城，当前城就是新人城市
+        if (current != null && (current.city.isNewcomer()
+                || (initialize && normalRecords().isEmpty()))) {
             newcomerRound = true;
             if (normalRecords().isEmpty() && !preOpenShanghai(current)) {
                 fatal = true;
@@ -723,7 +733,7 @@ public class SesameSports {
         if (points < 0) {
             forwardFailed = true;
             Log.magicBox("体育乐游记⚠️ " + rec.label() + " 体力余额拿不到，校准过还是没有，停这座不盲前进");
-            Log.reportTask("体育前进余额", false);
+            Log.reportTask("体育前进", false);
             return "fail";
         }
         int done = 0;
@@ -1012,7 +1022,12 @@ public class SesameSports {
         }
         SesameSportsRpcCall.Result r = SesameSportsRpcCall.eventAnswer(keys.get(idx),
                 event.optString("eventRecordKey"));
-        JSONObject rb = r == null ? null : r.body();
+        if (r == null || !r.ok) {
+            // 接口失败和答错是两回事：失败进诊断，答错只记结果
+            fail("前进答题::" + event.optString("eventRecordKey"), r, "答题提交失败，前进照常");
+            return 0;
+        }
+        JSONObject rb = r.body();
         boolean correct = rb != null && rb.optBoolean("answerSuccess", false);
         int gain = rb == null ? 0 : toInt(rb.optString("awardPoints"), 0);
         AnswerAI.reportResult(question, options, picked, rb == null ? null : correct, "体育乐游记前进答题");
@@ -1109,7 +1124,8 @@ public class SesameSports {
                 Log.reportTask("体育任务::" + task.taskId, true);
                 TimeUtil.sleep(1500L);
             } else if (SesameSportsRpcCall.isAlreadyClaimed(claim)) {
-                Log.reportTask("体育任务::" + task.taskId, Log.Bucket.SKIPPED);
+                // 服务端说已领过就是这条成了，记跳过同样会洗掉刚做完的成功
+                Log.reportTask("体育任务::" + task.taskId, true);
             } else {
                 fail("体育任务::" + task.taskId, claim, "领奖失败，别的任务照常");
             }
@@ -1135,10 +1151,12 @@ public class SesameSports {
         int skipped = 0;
         for (SesameSportsRpcCall.TaskItem task : tasks) {
             if (!task.autoCompletable()) {
+                // 只报真做不了的。已完成/已领取的不报跳过——补体力第二遍扫到它们时，
+                // 同键覆盖会把第一遍的成功洗成跳过，计数就假了（第三批自审抓到）
                 if (task.online && !task.done() && !task.claimed()) {
                     skipped++;
+                    Log.reportTask("体育任务::" + task.taskId, Log.Bucket.SKIPPED);
                 }
-                Log.reportTask("体育任务::" + task.taskId, Log.Bucket.SKIPPED);
                 continue;
             }
             if (attempted >= MAX_TASK_ATTEMPTS) {
@@ -1210,7 +1228,9 @@ public class SesameSports {
             if (t == null) {
                 continue;
             }
-            if ("FINISHED".equals(t.optString("status")) || t.optBoolean("canScratch", false)) {
+            // SCRATCHED 是 12-17 实包里刮过的状态，也算达标，不然刮完资格数反而变少
+            if ("FINISHED".equals(t.optString("status")) || "SCRATCHED".equals(t.optString("status"))
+                    || t.optBoolean("canScratch", false)) {
                 finished++;
             }
             canScratch |= t.optBoolean("canScratch", false);
@@ -1236,18 +1256,28 @@ public class SesameSports {
     }
 
     private void assistItem() {
-        int migrated = SportsStore.migrateLegacyAssistCodes(cfg.userId, cfg.legacyAssistCodes);
-        if (migrated > 0) {
-            Log.magicBox("体育乐游记: 旧邀请码已迁进帮遛对象（" + migrated + " 个，默认启用第一个）");
-        }
         SportsStore.AssistTarget target = SportsStore.enabledAssistTarget(cfg.userId);
         if (target == null) {
             Log.configItemSkipped("自动帮遛好友", "sportsAutoAssist", "还没存帮遛对象");
             return;
         }
-        if (today().equals(SportsStore.assistRuntime(cfg.userId, target.id).lastAssistedDate)) {
+        SportsStore.AssistRuntime runtime = SportsStore.assistRuntime(cfg.userId, target.id);
+        if (today().equals(runtime.lastAssistedDate)) {
             Log.configItemSkipped("自动帮遛好友", "sportsAutoAssist", "今天已经帮过这位了");
             return;
+        }
+        // 撞过绑定错误就别每轮再撞：服务端给了天数就等到到期，没给至少今天停手
+        if (!StringUtil.isEmpty(runtime.bindingSeenDate)) {
+            long elapsed = daysBetween(runtime.bindingSeenDate, today());
+            if ((runtime.bindingDays >= 0 && elapsed < runtime.bindingDays)
+                    || (runtime.bindingDays < 0 && elapsed == 0)) {
+                Log.configItemSkipped("自动帮遛好友", "sportsAutoAssist",
+                        "正在帮「" + (StringUtil.isEmpty(runtime.bindingName) ? "好友" : runtime.bindingName)
+                                + "」，关系没到期切换对象服务端不认"
+                                + (runtime.bindingDays >= 0
+                                        ? "，还剩约 " + (runtime.bindingDays - elapsed) + " 天" : "，今天先停手"));
+                return;
+            }
         }
         item("自动帮遛好友", "sportsAutoAssist", () -> assist(target));
     }
@@ -1312,8 +1342,9 @@ public class SesameSports {
             Log.reportTask("帮遛::" + target.id, Log.Bucket.SKIPPED);
             return;
         }
+        // 原始返回不进日志：帮遛回包可能回显邀请码，脱敏名单里没有 shareCode 这个键
         Log.magicBox("体育乐游记⚠️ 帮遛失败：" + (r == null ? "无响应" : r.brief())
-                + "（原始返回 " + Log.truncateRaw(raw(r)) + "），本轮停手不试别的码");
+                    + "，本轮停手不试别的码");
         Log.reportTask("帮遛::" + target.id, false);
     }
 
@@ -1334,13 +1365,14 @@ public class SesameSports {
         SesameSportsRpcCall.Result r = SesameSportsRpcCall.withdrawBalance(fen);
         JSONObject rb = r == null ? null : r.body();
         if (r != null && r.ok && rb != null && rb.optBoolean("result", false)) {
-            Status.flagToday(FLAG_WITHDRAWN);
+            Status.flagToday(FLAG_WITHDRAWN, cfg.userId);
             Log.magicBox("体育乐游记: 已提现奖励余额 " + fen + " 分到支付宝余额");
             // 提现不是新收益（解锁时已按现金分计过），只记任务不记收益
             Log.reportTask("提现奖励余额", true);
         } else if (r != null && (r.retText.contains("每天只能够提现")
-                || r.failReason.contains("每天只能够提现") || r.retText.contains("41809"))) {
-            Status.flagToday(FLAG_WITHDRAWN);
+                || r.failReason.contains("每天只能够提现") || r.retText.contains("41809")
+                || r.retCode.contains("41809") || r.failReason.contains("41809"))) {
+            Status.flagToday(FLAG_WITHDRAWN, cfg.userId);
             Log.magicBox("体育乐游记: 今日已提现过（多半是手动提的），每天限 1 笔，余额留到明天");
             Log.reportTask("提现奖励余额", Log.Bucket.PENDING);
         } else {
@@ -1573,7 +1605,7 @@ public class SesameSports {
         if (Status.hasFlagToday(flag)) {
             return;
         }
-        Status.flagToday(flag);
+        Status.flagToday(flag, cfg.userId);
         NotificationUtil.notifyReward(text, SportsAuth.APP_ID);
     }
 
@@ -1699,6 +1731,15 @@ public class SesameSports {
 
     private static String orQ(String s) {
         return StringUtil.isEmpty(s) ? "?" : s;
+    }
+
+    private static long daysBetween(String from, String to) {
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA);
+            return (f.parse(to).getTime() - f.parse(from).getTime()) / 86_400_000L;
+        } catch (Throwable t) {
+            return 0;
+        }
     }
 
     private static String today() {

@@ -294,6 +294,13 @@ internal fun SportsSettingsContent(
     // 奖品/预选/邀请码都在文件里，不在 ConfigV2：从奖品页选完回来 configVersion
     // 不会变，所以两秒重读一次小文件，省得回来还是旧值
     var tick by remember { mutableIntStateOf(0) }
+    // 进设置页先迁旧邀请码：任务轮次也迁，但帮遛开关关着、又没跑过新版时，
+    // 用户直接进对象页应该看见旧码，而不是空列表
+    LaunchedEffect(userId) {
+        val uid = userId ?: return@LaunchedEffect
+        val legacy = fields["sportsAssistCodes"]?.value as? String ?: ""
+        if (SportsStore.migrateLegacyAssistCodes(uid, legacy) > 0) tick++
+    }
     LaunchedEffect(userId) {
         while (true) {
             delay(2000)

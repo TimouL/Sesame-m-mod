@@ -259,15 +259,20 @@ public class SesameSportsRpcCall {
      * 抓包：data 直接是字符串 {@code "PLAYING"}。
      */
     public static Result playState() {
-        try {
-            JSONObject data = new JSONObject();
-            String token = SportsAuth.peekToken();
-            return send(API_PLAY_STATE, VERSION, data.toString(), false,
-                    StringUtil.isEmpty(token) ? null : SportsAuth.ssoHeaders(token));
-        } catch (Throwable t) {
-            Log.err(TAG, "playState err:", t);
-            return null;
-        }
+        // 必须真取 token，不能只 peek 缓存：分档是每轮和设置页刷新第一步，
+        // token 过期/没缓存时不带头调它，状态读不到整轮就停了（第三批自审抓到）。
+        // 取 token 是授权接口，不建档；建档的只有 index。
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    return send(API_PLAY_STATE, VERSION, "{}", false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "playState err:", t);
+                    return null;
+                }
+            }
+        });
     }
 
     /** 活动首页：当前城市/记录/节点状态，体力余额（points）与单次消耗（singleConsumePoints）。 */

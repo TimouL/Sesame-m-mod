@@ -398,6 +398,13 @@ public final class SportsHostActions {
                 SportsStore.markRefreshFailed(userId, ACTION_PREVIEW, "邀请码是空的");
                 return;
             }
+            String playState = playStateOf(SesameSportsRpcCall.playState());
+            if ("INITIALIZE".equals(playState)) {
+                // assistpopinfo 在未开通下回什么、会不会顺手建档没实包，设置页动作一律不拿新手样本试
+                SportsStore.markRefreshFailed(userId, ACTION_PREVIEW,
+                        "这个账号还没开通体育乐游记，开通后再添加帮遛对象");
+                return;
+            }
             if (clean.equals(SportsStore.ownInviteCode(userId))) {
                 SportsStore.markRefreshFailed(userId, ACTION_PREVIEW,
                         "这是你自己的邀请码，不能帮遛自己");
@@ -408,7 +415,7 @@ public final class SportsHostActions {
             if (pop == null || !pop.ok || body == null) {
                 Log.diagnosis("体育帮遛预览", SesameSportsRpcCall.API_ASSIST_POP,
                         pop == null ? "无响应" : pop.retCode,
-                        "帮遛预览失败：" + brief(pop), raw(pop),
+                        "帮遛预览失败：" + brief(pop), "" /*回包可能回显邀请码，不进诊断*/,
                         "不添加这个对象，界面说清原因", false);
                 SportsStore.markRefreshFailed(userId, ACTION_PREVIEW,
                         "没认出这个邀请码（" + brief(pop) + "），核对一下再试");
@@ -418,7 +425,7 @@ public final class SportsHostActions {
             int points = (int) SportsStore.toLong(body.optString("points"), 0);
             if (StringUtil.isEmpty(nickname)) {
                 Log.diagnosis("体育帮遛预览", SesameSportsRpcCall.API_ASSIST_POP, pop.retCode,
-                        "预览回包里没读到昵称", raw(pop), "不添加，免得存一个认不出的人", false);
+                        "预览回包里没读到昵称", "" /*回包可能回显邀请码，不进诊断*/, "不添加，免得存一个认不出的人", false);
                 SportsStore.markRefreshFailed(userId, ACTION_PREVIEW,
                         "服务端回了，但没读到昵称，这个对象先没添加");
                 return;

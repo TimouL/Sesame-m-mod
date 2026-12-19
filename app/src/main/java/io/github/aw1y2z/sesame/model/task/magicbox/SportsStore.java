@@ -590,7 +590,8 @@ public final class SportsStore {
     /**
      * 旧多码字段 {@code sportsAssistCodes} 一次性迁移：全部保留、去重、默认启用第一个，
      * 打迁移标记，之后再也不读旧字段、更不回写。旧字段留注册只读，就是免得两个进程
-     * 谁先保存配置都把码丢了。迁移过、或已经有对象时直接返回，不重复领。
+     * 谁先保存配置都把码丢了。已经有对象也要合并（用户可能先在界面加了人），
+     * 列表非空就跳过会把旧码整批丢掉还打上标记；已有的单选不抢。
      *
      * @return 本次迁进来的个数
      */
@@ -601,7 +602,7 @@ public final class SportsStore {
         }
         List<AssistTarget> list = assistTargets(userId);
         int added = 0;
-        if (list.isEmpty() && !StringUtil.isEmpty(raw)) {
+        if (!StringUtil.isEmpty(raw)) {
             for (String part : raw.split("[\\s,;，；]+")) {
                 String code = part.trim();
                 boolean dup = false;
