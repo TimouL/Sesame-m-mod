@@ -572,6 +572,31 @@ public class FileUtil {
         return getFile(MAIN_DIRECTORY_FILE, "wish_pool.json");
     }
 
+    /** 体育乐游记奖品缓存（按账号：不同账号同一座城列表未必一样，2026-12-19 定） */
+    public static File getSportsAwardsFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "sports-awards.json");
+    }
+
+    /** 体育乐游记预选/本人邀请码/帮遛对象（按账号，界面写为主；邀请码只存这里） */
+    public static File getSportsChoiceFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "sports-choice.json");
+    }
+
+    /** 体育乐游记跨进程刷新状态（按账号，宿主写、设置页轮询读，照会员状态文件形态） */
+    public static File getSportsRefreshStateFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "sports-refresh.json");
+    }
+
+    /** 体育乐游记运行状态（按账号，宿主独写：今日已帮/绑定到期等，不与界面抢预选文件） */
+    public static File getSportsRuntimeFile(String userId) {
+        return getFile(getUserDataDirectoryFile(userId), "sports-runtime.json");
+    }
+
+    /** 体育乐游记奖品总进度本地学习值（公共不按账号：跨号才有用，显示时标参考值） */
+    public static File getSportsAwardProgressFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "sports-award-progress.json");
+    }
+
     /** 抓包生效心跳文件：role 只认 main（主进程）/ lite（小程序进程），其余一律按 main 处理防路径注入 */
     public static File getCaptureHeartbeatFile(String role) {
         String safe = "lite".equals(role) ? "lite" : "main";

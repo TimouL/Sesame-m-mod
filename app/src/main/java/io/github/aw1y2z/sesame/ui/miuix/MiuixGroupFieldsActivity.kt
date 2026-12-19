@@ -417,7 +417,8 @@ internal val MAGICBOX_SUBPAGES = listOf(
     ),
     MagicBoxSubpage(
         "sports", "体育游乐记", "前进 · 做任务领体力 · 换城市",
-        setOf("sportsAutoSupplyPoints", "sportsAutoClaimTaskReward", "sportsAutoDoTasks", "sportsMaxTaskPerRun", "sportsAutoSwitchRecord", "sportsMaxForwardPerRun", "sportsAutoForwardEvent", "sportsAutoOpenCity", "sportsOpenCityStrategy", "sportsOpenCityKeyword", "sportsAutoWithdraw", "sportsWithdrawMinFen", "sportsScratchRemind", "sportsAutoAssist", "sportsAssistCodes"),
+        // 2026-12-19 重构第一批凑合页：删掉的 9 个字段已拿掉，第二批换专用页面对确认稿
+        setOf("sportsMaxForwardPerRun", "sportsAutoOpenCity", "sportsAutoAssist", "sportsAutoWithdraw", "sportsWithdrawMinFen"),
         setOf("sportsPlay"),
         switchCode = "sportsPlay"
     ),
@@ -493,6 +494,10 @@ internal val MAGICBOX_ALL_FIELD_CODES: Set<String> = MAGICBOX_SUBPAGES.flatMap {
 
 /** 全部入口总开关：一级页渲染时同样排除（只在入口行上拨，不在页里另起一行） */
 internal val MAGICBOX_ENTRY_SWITCH_CODES: Set<String> = MAGICBOX_SUBPAGES.mapNotNull { it.switchCode }.toSet()
+
+/** 留注册但不许露面的旧字段：体育旧邀请码只作一次性迁移来源，不进二级页，一级页也要显式排除，
+ *  不然字段不在任何二级页集合里会漏到一级页上。 */
+internal val MAGICBOX_HIDDEN_FIELD_CODES: Set<String> = setOf("sportsAssistCodes")
 
 /**
  * 魔盒一级页的业务入口行（2026-12-11）：标题 + 摘要 + 跳转图标 + 入口开关。
@@ -634,7 +639,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 when {
                     isOrchardTeamSubpage -> f.code in ORCHARD_TEAM_FIELD_CODES
                     activeSubpage != null -> f.code in activeSubpage.fieldCodes
-                    group == ModelGroup.MAGIC_BOX -> f.code !in MAGICBOX_ALL_FIELD_CODES && f.code !in MAGICBOX_ENTRY_SWITCH_CODES
+                    group == ModelGroup.MAGIC_BOX -> f.code !in MAGICBOX_ALL_FIELD_CODES && f.code !in MAGICBOX_ENTRY_SWITCH_CODES && f.code !in MAGICBOX_HIDDEN_FIELD_CODES
                     group == ModelGroup.ORCHARD -> f.code !in ORCHARD_TEAM_FIELD_CODES
                     else -> true
                 }

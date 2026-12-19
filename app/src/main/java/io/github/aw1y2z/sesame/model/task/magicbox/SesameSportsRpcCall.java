@@ -148,15 +148,27 @@ public class SesameSportsRpcCall {
             return data;
         }
 
-        /** 今日前进次数已达上限（要切城市记录的信号）。 */
+        /**
+         * 当日上限。前端认的是 DAILY_FORWARD_LIMIT，体育抓包里一次没见过、无实包；
+         * 旧判断认通用 DAILY_LIMIT 子串（芝麻粒游乐记带过来的），能命中它但也会
+         * 误伤别的上限。两个都认，第一次撞到由调用方把原始返回进诊断显形真码。
+         * 处理口径在调用方：只停这座城，绝不标走完。
+         */
         public boolean isDailyLimit() {
-            return retText.contains("DAILY_LIMIT") || failReason.contains("DAILY_LIMIT");
+            String s = retText + " " + failReason;
+            return s.contains("DAILY_FORWARD_LIMIT") || s.contains("DAILY_LIMIT");
+        }
+
+        /** 这座城已经不能走了（前端码，无实包；NON_PLAYING_NODE_REJECT_FROWARD 的拼写就是这样）。 */
+        public boolean isPlayingClosed() {
+            String s = retText + " " + failReason;
+            return s.contains("PLAYING_CLOSED") || s.contains("NON_PLAYING_NODE_REJECT_FROWARD");
         }
 
         /** 活动积分/余额不足（前进被拒，再刷也无意义）。 */
         public boolean isPointsNotEnough() {
             String s = (retText + " " + retCode + " " + failReason).toUpperCase(Locale.ROOT);
-            return s.contains("INSUFFICIENT") || s.contains("NOT_ENOUGH") || s.contains("NOTENOUGH")
+            return s.contains("USER_POINT_INSUFFICIENT") || s.contains("INSUFFICIENT") || s.contains("NOT_ENOUGH") || s.contains("NOTENOUGH")
                     || s.contains("POINTS_LIMIT") || s.contains("BALANCE_LIMIT")
                     || s.contains("积分不足") || s.contains("余额不足");
         }
@@ -351,8 +363,21 @@ public class SesameSportsRpcCall {
         });
     }
 
-    /** 可领奖城市列表（切换城市前的选奖页）。 */
+    /** 可领奖城市列表（切换城市前的选奖页）：cityList 全部可选城 + currentCity 那座的奖品。 */
     public static Result queryAward() {
+        return queryAward(null);
+    }
+
+    /**
+     * 带 cityKey 查指定城市的奖品。
+     * <p>未证实：cityKey 只有前端代码（fetchAwardsList 传 {cityKey: cityId}），没实包——
+     * 12-15 手动开五城走的是开一座、列表自然变下一座，没跳着选过。缺的证据就是一次
+     * 带 cityKey 的只读回包，第二批设置页刷新先在正常号上验。调用方必须核对回包
+     * currentCity/奖品 cityId 是不是要的那座，对不上按失败处理并把原始返回进诊断，
+     * 不许拿错城的奖品开城，也不许静默空列表。
+     * <p>pageSize=20 却回来 24/25 件，服务端不按它截，前端也没翻页调用，原样保留。
+     */
+    public static Result queryAward(final String cityKey) {
         return withToken(new TokenCall() {
             @Override
             public Result run(String token) {
@@ -362,6 +387,9 @@ public class SesameSportsRpcCall {
                     JSONObject data = new JSONObject();
                     data.put("extendData", extend.toString());
                     data.put("pageSize", 20);
+                    if (!StringUtil.isEmpty(cityKey)) {
+                        data.put("cityKey", cityKey);
+                    }
                     return send(API_QUERY_AWARD, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
                 } catch (Throwable t) {
                     Log.err(TAG, "queryAward err:", t);

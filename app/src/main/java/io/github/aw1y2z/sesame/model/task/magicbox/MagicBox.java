@@ -70,23 +70,16 @@ public class MagicBox extends ModelTask {
     private BooleanModelField wanzhuanTask;
     private BooleanModelField AutoWanzhuanTaskList;
     private SelectModelField WanzhuanTaskList;
-    // 体育游乐记（2026-12-10 移植自 F + Lovesky 1.5.38 任务自动完成）
+    // 体育乐游记（2026-12-19 重构：日常流程内嵌无开关，字段只剩总闸/拉条/开城/帮遛/提现；
+    // 预选、帮遛对象、邀请码是结构化数据，进 SportsStore 按账号文件，不进 ConfigV2）
     private BooleanModelField sportsPlay;
-    private BooleanModelField sportsAutoSupplyPoints;
-    private BooleanModelField sportsAutoClaimTaskReward;
-    private BooleanModelField sportsAutoDoTasks;
-    private IntegerModelField sportsMaxTaskPerRun;
-    private BooleanModelField sportsAutoSwitchRecord;
     private IntegerModelField sportsMaxForwardPerRun;
-    // 体育完善（2026-12-15 抓包）：前进事件默认开；开新城/提现/帮遛涉及实物与真钱默认关
-    private BooleanModelField sportsAutoForwardEvent;
     private BooleanModelField sportsAutoOpenCity;
-    private ChoiceModelField sportsOpenCityStrategy;
-    private StringModelField sportsOpenCityKeyword;
     private BooleanModelField sportsAutoWithdraw;
     private IntegerModelField sportsWithdrawMinFen;
-    private BooleanModelField sportsScratchRemind;
     private BooleanModelField sportsAutoAssist;
+    // 旧多码字段留注册只读：首次读到非空迁进 SportsStore，之后再也不读、更不回写。
+    // 留着注册比删了再从原文抠稳，两个进程谁先保存都不会把码丢了；界面显式隐藏。
     private StringModelField sportsAssistCodes;
     // 种花大作战（2026-12-11 从 OTHER 分组搬进魔盒）：字段本体在种花大作战二级页渲染
     // plantingFlowersPlay 是新增的入口总开关（只管入口内全部是否跑），plantingFlowers 是 F 原有的
@@ -171,25 +164,18 @@ public class MagicBox extends ModelTask {
         modelFields.addField(AutoWanzhuanTaskList = new BooleanModelField("AutoWanzhuanTaskList", "玩赚 | 自动黑名单", true).setDependsOn("wanzhuanTask"));
         modelFields.addField(WanzhuanTaskList = new SelectModelField("WanzhuanTaskList", "玩赚 | 黑名单列表", new LinkedHashSet<>(), AlipayWanzhuanTaskList::getList).setDependsOn("AutoWanzhuanTaskList"));
         // 体育游乐记（2026-12-10 移植自 F + Lovesky 1.5.38 任务自动完成）：字段本体在体育游乐记二级页渲染
-        // 体育游乐记：总开关 sportsPlay 已搬到魔盒一级页的入口行上（见 MiuixGroupFieldsActivity），
-        // 二级页内只留 6 个配置项，显示不再与 sportsPlay 挂钩（不 dependsOn），全部常显；
-        // 每个配置项带小字简要说明（description）
-        modelFields.addField(sportsPlay = new BooleanModelField("sportsPlay", "体育游乐记", false).setDescription("体育游乐记入口总开关：关掉后前进、做任务、换城市都不跑"));
-        modelFields.addField(sportsAutoSupplyPoints = new BooleanModelField("sportsAutoSupplyPoints", "体育游乐记 | 跑前先领体力", true).setDescription("前进前先领每日签到、首页任务和任务中心体力，体力不够没法前进"));
-        modelFields.addField(sportsAutoClaimTaskReward = new BooleanModelField("sportsAutoClaimTaskReward", "体育游乐记 | 自动领取任务奖励", true).setDescription("做完的任务自动领体力，不用手动点"));
-        modelFields.addField(sportsAutoDoTasks = new BooleanModelField("sportsAutoDoTasks", "体育游乐记 | 自动完成浏览商品/点击类任务", true).setDescription("只认浏览页和点击类任务，下单、多日类不碰"));
-        modelFields.addField(sportsMaxTaskPerRun = new IntegerModelField("sportsMaxTaskPerRun", "体育游乐记 | 单轮最多完成任务数", 20, 1, 40).setDescription("一轮最多做 20 个任务"));
-        modelFields.addField(sportsAutoSwitchRecord = new BooleanModelField("sportsAutoSwitchRecord", "体育游乐记 | 体力富余时自动换城市", true).setDescription("当前城市走完且体力有余时，换下一个城市继续"));
-        modelFields.addField(sportsMaxForwardPerRun = new IntegerModelField("sportsMaxForwardPerRun", "体育游乐记 | 单轮前进次数上限", 200, 1, 2000).setDescription("一轮最多前进 200 次，每次耗 2000 体力"));
-        modelFields.addField(sportsAutoForwardEvent = new BooleanModelField("sportsAutoForwardEvent", "体育游乐记 | 自动处理前进事件", true).setDescription("前进触发的体力任务和答题自动处理，答题走 AI 答题库"));
-        modelFields.addField(sportsAutoOpenCity = new BooleanModelField("sportsAutoOpenCity", "体育游乐记 | 自动开启新城市", false).setDescription("已开城市全走完后按下面策略选目标奖励开新城；目标是实物，默认关"));
-        modelFields.addField(sportsOpenCityStrategy = new ChoiceModelField("sportsOpenCityStrategy", "体育游乐记 | 新城市目标选择", 0, new String[]{"现金奖励优先", "按城市/奖励关键词", "按列表顺序"}).setDescription("开新城时怎么选目标奖励"));
-        modelFields.addField(sportsOpenCityKeyword = new StringModelField("sportsOpenCityKeyword", "体育游乐记 | 开城关键词", "").setDescription("策略选关键词时填城市名或奖励名，如杭州或冰箱贴"));
-        modelFields.addField(sportsAutoWithdraw = new BooleanModelField("sportsAutoWithdraw", "体育游乐记 | 自动提现奖励余额", false).setDescription("奖励余额攒够或城市走完后提现到支付宝余额；每天只能提1笔，默认关"));
-        modelFields.addField(sportsWithdrawMinFen = new IntegerModelField("sportsWithdrawMinFen", "体育游乐记 | 最低提现金额(分)", 100, 1, 100000).setDescription("余额达到这个数才提现，避免浪费每天1笔名额"));
-        modelFields.addField(sportsScratchRemind = new BooleanModelField("sportsScratchRemind", "体育游乐记 | 刮刮乐状态提醒", true).setDescription("日志报刮刮乐资格数和离周四开奖多久；自动刮等抓到刮奖接口再加"));
-        modelFields.addField(sportsAutoAssist = new BooleanModelField("sportsAutoAssist", "体育游乐记 | 自动帮遛好友", false).setDescription("按下面填的好友邀请码帮遛，预览有体力才确认；默认关"));
-        modelFields.addField(sportsAssistCodes = new StringModelField("sportsAssistCodes", "体育游乐记 | 好友邀请码", "").setDescription("一行一个好友邀请码，不要外传；主号分身互帮两边各填对方的"));
+        // 体育乐游记（2026-12-19 重构第一批）：跑前领体力、自动领奖励、自动做任务、任务上限 20、
+        // 刮刮乐提醒、自动处理前进事件、体力富余自动换城市、开城策略三选一加关键词共 9 个字段
+        // 已批删（用户当面定，覆盖原开关保留准则的这几项）。删注册等于下次保存丢旧值，这正是要的；
+        // 回滚旧版本这几项会回到默认。字段名保留「体育游乐记 | 」前缀供搜索命中，第二批专用页面
+        // 自己按确认稿给标题，不读字段名。
+        modelFields.addField(sportsPlay = new BooleanModelField("sportsPlay", "体育游乐记", false).setDescription("体育乐游记入口总开关：关掉后前进、做任务、开城都不跑。没开通过的账号会自动开通"));
+        modelFields.addField(sportsMaxForwardPerRun = new IntegerModelField("sportsMaxForwardPerRun", "体育游乐记 | 单轮前进次数上限", 200, 0, 200).setDescription("跨城市总预算，拉到 0 不限制、跑到体力没有为止；每步最多 2000，临近站点和终点按剩余距离扣"));
+        modelFields.addField(sportsAutoOpenCity = new BooleanModelField("sportsAutoOpenCity", "体育游乐记 | 自动开启新城市", false).setDescription("只开选好奖品的城，没选的不开；默认关。下一轮检查，没开通按预选开通、开通过跳过"));
+        modelFields.addField(sportsAutoWithdraw = new BooleanModelField("sportsAutoWithdraw", "体育游乐记 | 自动提现奖励余额", false).setDescription("每天只能提 1 笔，真钱，默认关"));
+        modelFields.addField(sportsWithdrawMinFen = new IntegerModelField("sportsWithdrawMinFen", "体育游乐记 | 最低提现金额(分)", 100, 1, 100000).setDescription("余额达到这个数才提现"));
+        modelFields.addField(sportsAutoAssist = new BooleanModelField("sportsAutoAssist", "体育游乐记 | 自动帮遛好友", false).setDescription("只帮单选启用的那一位；关系没到期前只能绑一位，切换了服务端也不认，要等到期"));
+        modelFields.addField(sportsAssistCodes = new StringModelField("sportsAssistCodes", "体育游乐记 | 好友邀请码（旧，只读迁移）", "").setDescription("旧字段，已迁到帮遛对象里，这里只留作迁移来源，不用再填"));
         // 种花大作战（2026-12-11 从 OTHER 分组搬进魔盒）：总开关 plantingFlowersPlay 已搬到魔盒一级页的入口行上，
         // 二级页内留 7 个配置项（F 原有的自动任务开关 plantingFlowers 原样补回，排第一），显示不再与 plantingFlowersPlay
         // 挂钩（不 dependsOn），全部常显；每个配置项带小字简要说明（description）；入口开关与自动任务开关默认都关
@@ -356,15 +342,17 @@ public class MagicBox extends ModelTask {
                 }
             });
         }
-        entry("体育游乐记", "sportsPlay", ExecContext.switchOn(sportsPlay.getValue(), "sportsPlay"),
-                () -> new SesameSports(sportsAutoSupplyPoints.getValue(), sportsAutoClaimTaskReward.getValue(),
-                        sportsAutoDoTasks.getValue(), sportsMaxTaskPerRun.getValue(),
-                        sportsAutoSwitchRecord.getValue(), sportsMaxForwardPerRun.getValue(),
-                        sportsAutoForwardEvent.getValue(), sportsAutoOpenCity.getValue(),
-                        sportsOpenCityStrategy.getValue(), sportsOpenCityKeyword.getValue(),
+        // 强制执行口径（2026-12-19 晚用户定）：提现是真钱、开城选的是实物，这两个开关
+        // 传原始值、强制执行不绕；总闸和帮遛照绕。说明行由 SesameSports 写进运行日志。
+        entry("体育乐游记", "sportsPlay", ExecContext.switchOn(sportsPlay.getValue(), "sportsPlay"),
+                () -> new SesameSports(new SesameSports.Config(
+                        io.github.aw1y2z.sesame.util.idMap.UserIdMap.getCurrentUid(),
+                        ExecContext.isForce(),
+                        sportsMaxForwardPerRun.getValue(),
+                        sportsAutoOpenCity.getValue(),
+                        ExecContext.switchOn(sportsAutoAssist.getValue(), "sportsPlay"),
                         sportsAutoWithdraw.getValue(), sportsWithdrawMinFen.getValue(),
-                        sportsScratchRemind.getValue(), sportsAutoAssist.getValue(),
-                        sportsAssistCodes.getValue()).run());
+                        sportsAssistCodes.getValue())).run());
         // 入口总开关只管入口是否跑，F 原有的自动任务开关管具体做不做任务：两处都开才跑；
         // 自动任务关着时整段不登记，不再记一个分不清的跳过
         entry("种花大作战", "plantingFlowersPlay",

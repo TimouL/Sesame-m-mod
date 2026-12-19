@@ -36,9 +36,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 只标移植来的配置项，mod 原有配置项不标；新移植时把字段码加进对应集合。
  */
 internal val F_ORIGIN_FIELD_CODES: Set<String> = setOf(
-    // 体育游乐记（F + Lovesky 任务自动完成）
-    "sportsPlay", "sportsAutoSupplyPoints", "sportsAutoClaimTaskReward", "sportsAutoDoTasks",
-    "sportsMaxTaskPerRun", "sportsAutoSwitchRecord", "sportsMaxForwardPerRun",
+    // 体育乐游记：2026-12-19 重构后只剩前进拉条是 F 原版。总闸是我们加的本不该标，
+    // 两个 Lovesky 项（自动做任务/任务上限）原先误标 F 绿，这次随开关删除一并清掉
+    "sportsMaxForwardPerRun",
     // 种花大作战
     "plantingFlowersPlay", "plantingFlowers", "plantingFlowersShareEnable",
     "plantingFlowersManualToken", "plantingFlowersManualSecret", "plantingFlowersAssistListUrl",
