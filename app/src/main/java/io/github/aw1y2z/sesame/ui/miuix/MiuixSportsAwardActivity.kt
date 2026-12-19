@@ -335,7 +335,7 @@ private fun SportsOpenedCityCard(userId: String?, cityName: String, opened: Spor
                     color = MiuixTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "$cityName已开通，这是服务端实际的终点奖品 · ${sportsOpenedSummary(opened)}" +
+                    text = "${cityName}已开通，这是服务端实际的终点奖品 · ${sportsOpenedSummary(opened)}" +
                         (if (opened.currentSiteName.isNotEmpty()) " · 当前站点 ${opened.currentSiteName}" else ""),
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
