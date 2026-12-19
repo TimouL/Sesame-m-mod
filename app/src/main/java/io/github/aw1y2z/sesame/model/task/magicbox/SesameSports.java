@@ -53,7 +53,38 @@ public class SesameSports {
     /** 拉条拉到 0（不限制）时防死循环的内部硬上限，不显示、不进设置。 */
     private static final int FORWARD_HARD_CAP = 1000;
     private static final int MAX_SUPPLEMENTS = 2;
+    /** 本模块今天提现成功过。Status 按账号落 status.json、每日重置，所以多号各记各的。 */
     private static final String FLAG_WITHDRAWN = "sports::withdrawnToday";
+    /** 服务端以 41809「每天只能够提现」拒过（多半手动提过）。跟成功分开记，跳过原因才说得清。 */
+    private static final String FLAG_WITHDRAW_DAILY_LIMIT = "sports::withdrawDailyLimitToday";
+    /** 最低提现金额拉条上限：10 元。存储仍是分。 */
+    public static final int WITHDRAW_MIN_MAX_FEN = 1000;
+    /** 最低提现金额拉条步进：0.1 元。 */
+    public static final int WITHDRAW_MIN_STEP_FEN = 10;
+
+    /**
+     * 把最低提现金额收进拉条范围，界面和运行共用这一份，免得显示一套、判断另一套。
+     *
+     * <p>2026-12-19 晚用户定：0–10 元、步进 0.1，0 是不限制（有余额就提）。存量规则：
+     * 超过 10 元夹到 10 元；不是 0.1 整数倍的正数<b>向上</b>对齐（1.55 元按 1.6 元算），
+     * 因为向下对齐会比用户原先设的更早动真钱，更要紧的是 0.01–0.09 元不能被对齐成 0，
+     * 那等于悄悄把「设了小门槛」变成「不限制」。0 本身只来自拉条拉到 0（旧字段下限是
+     * 1 分，存量里没有 0）。本方法只算有效值、不回写配置；字段范围先把超过 10 元的夹住，
+     * 非整角的原值还留在文件里，用户真动了拉条、松手时才落新值。
+     */
+    public static int normalizeWithdrawMinFen(int fen) {
+        if (fen <= 0) {
+            return 0;
+        }
+        if (fen >= WITHDRAW_MIN_MAX_FEN) {
+            return WITHDRAW_MIN_MAX_FEN;
+        }
+        return ((fen + WITHDRAW_MIN_STEP_FEN - 1) / WITHDRAW_MIN_STEP_FEN) * WITHDRAW_MIN_STEP_FEN;
+    }
+
+    private static String yuanText(int fen) {
+        return String.format(Locale.CHINA, "%.2f 元", fen / 100.0);
+    }
 
     /** 一轮的配置。开城和提现传原始开关值，强制执行不绕；其余由 MagicBox 按强制口径算好传进来。 */
     public static final class Config {
@@ -77,7 +108,7 @@ public class SesameSports {
             this.autoOpenCity = autoOpenCity;
             this.autoAssist = autoAssist;
             this.autoWithdraw = autoWithdraw;
-            this.withdrawMinFen = withdrawMinFen;
+            this.withdrawMinFen = normalizeWithdrawMinFen(withdrawMinFen);
             this.legacyAssistCodes = legacyAssistCodes == null ? "" : legacyAssistCodes;
         }
     }
@@ -99,7 +130,6 @@ public class SesameSports {
     private boolean canPlay;
     private boolean fatal;
     private boolean forwardFailed;
-    private boolean cityFinishedThisRound;
     private boolean cardsComplete;
     private String cardsCompleteText = "";
     private int totalForward;
@@ -144,9 +174,14 @@ public class SesameSports {
             assistItem();
         }
         if (cfg.autoWithdraw) {
+            // 一天只提一次在查余额之前就挡：成功过不查接口，被 41809 拒过同样不查。
+            // 两样分开写原因——前者是我们提成的，后者是服务端说今天那一笔已经用掉了。
             if (Status.hasFlagToday(FLAG_WITHDRAWN)) {
                 Log.configItemSkipped("自动提现奖励余额", "sportsAutoWithdraw",
-                        "今天已经提现过，每天只能提 1 笔");
+                        "今天已经提现成功过，一天只能提现一次，今天不再提");
+            } else if (Status.hasFlagToday(FLAG_WITHDRAW_DAILY_LIMIT)) {
+                Log.configItemSkipped("自动提现奖励余额", "sportsAutoWithdraw",
+                        "服务端今天已按每日一笔拒过（41809，多半手动提过），今天不再试");
             } else {
                 item("自动提现奖励余额", "sportsAutoWithdraw", this::withdrawIfNeeded);
             }
@@ -805,7 +840,6 @@ public class SesameSports {
             String node = body == null ? "" : body.optString("forwardNode");
             if ("UNLOCK_AWARD".equals(node)) {
                 rec.finished = true;
-                cityFinishedThisRound = true;
                 Log.magicBox("体育乐游记: " + rec.label() + " 已走完全程，终点奖励已发");
                 stop = "finished";
                 break;
@@ -843,7 +877,6 @@ public class SesameSports {
         if (!currentPlayingId.equals(rec.city.playingId)) {
             if (!StringUtil.isEmpty(beforeId)) {
                 rec.finished = true;
-                cityFinishedThisRound = true;
                 Log.magicBox("体育乐游记: " + rec.label() + " 已走完，服务端自动切到了 "
                         + orQ(currentCityName));
                 return "finished";
@@ -853,7 +886,6 @@ public class SesameSports {
         Record cur = currentRecord();
         if (cur != null && cur.city.unlockPoints > 0 && rec.usedPoints >= cur.city.unlockPoints) {
             rec.finished = true;
-            cityFinishedThisRound = true;
             return "finished";
         }
         return null;
@@ -1348,7 +1380,17 @@ public class SesameSports {
         Log.reportTask("帮遛::" + target.id, false);
     }
 
-    /** 自动提现：攒够门槛或本轮走完城市才提，每天 1 笔。每日记忆在外面挡，手动提过被拒那次也记下来。 */
+    /**
+     * 自动提现：严格按用户设置的金额，余额大于等于设置值才提，一天只提一次。
+     *
+     * <p>2026-12-19 晚用户定，旧的「本轮走完城市、没到门槛也可以提」例外已删——
+     * 走完一座不是动真钱的理由，设置值就是唯一门槛。设置 0 是不限制：有余额就全额提，
+     * 余额是 0 时没什么可提、记跳过不调提现接口。一天一次有两道：成功当场按账号落盘
+     * {@link #FLAG_WITHDRAWN}，服务端 41809（多半用户手动提过）落
+     * {@link #FLAG_WITHDRAW_DAILY_LIMIT}，两个标记都在查余额之前挡，所以当天后面几轮
+     * 连余额接口都不查。网络抖、余额读不到这类临时失败不落当日标记，下一轮还能再试——
+     * 把一次超时算成「今天提过了」，等于白等一天。
+     */
     private void withdrawIfNeeded() {
         SesameSportsRpcCall.Result bal = SesameSportsRpcCall.userBalance();
         JSONObject body = bal == null ? null : bal.body();
@@ -1357,26 +1399,34 @@ public class SesameSports {
             fail("提现奖励余额", bal, "余额读不到，本轮不提现");
             return;
         }
-        if (fen == 0 || (fen < cfg.withdrawMinFen && !cityFinishedThisRound)) {
-            Log.magicBox("体育乐游记: 奖励余额 " + fen + " 分，没到门槛 " + cfg.withdrawMinFen + " 分，攒着");
-            Log.reportTask("提现奖励余额（没到门槛）", Log.Bucket.SKIPPED);
+        if (fen == 0) {
+            Log.magicBox("体育乐游记: 奖励余额是 0，没什么可提");
+            Log.reportTask("提现奖励余额（余额为零）", Log.Bucket.SKIPPED);
+            return;
+        }
+        if (cfg.withdrawMinFen > 0 && fen < cfg.withdrawMinFen) {
+            Log.magicBox("体育乐游记: 奖励余额 " + yuanText(fen) + "，没到设置的 "
+                    + yuanText(cfg.withdrawMinFen) + "，攒着");
+            Log.reportTask("提现奖励余额（没到设置金额）", Log.Bucket.SKIPPED);
             return;
         }
         SesameSportsRpcCall.Result r = SesameSportsRpcCall.withdrawBalance(fen);
         JSONObject rb = r == null ? null : r.body();
         if (r != null && r.ok && rb != null && rb.optBoolean("result", false)) {
             Status.flagToday(FLAG_WITHDRAWN, cfg.userId);
-            Log.magicBox("体育乐游记: 已提现奖励余额 " + fen + " 分到支付宝余额");
+            Log.magicBox("体育乐游记: 已提现奖励余额 " + yuanText(fen)
+                    + " 到支付宝余额（今天这一笔用掉了，一天只能提现一次）");
             // 提现不是新收益（解锁时已按现金分计过），只记任务不记收益
             Log.reportTask("提现奖励余额", true);
         } else if (r != null && (r.retText.contains("每天只能够提现")
                 || r.failReason.contains("每天只能够提现") || r.retText.contains("41809")
                 || r.retCode.contains("41809") || r.failReason.contains("41809"))) {
-            Status.flagToday(FLAG_WITHDRAWN, cfg.userId);
-            Log.magicBox("体育乐游记: 今日已提现过（多半是手动提的），每天限 1 笔，余额留到明天");
+            Status.flagToday(FLAG_WITHDRAW_DAILY_LIMIT, cfg.userId);
+            Log.magicBox("体育乐游记: 服务端按每日一笔拒了（41809，今天那一笔多半手动提过），"
+                    + "余额 " + yuanText(fen) + " 留到明天，今天不再试");
             Log.reportTask("提现奖励余额", Log.Bucket.PENDING);
         } else {
-            fail("提现奖励余额", r, "提现失败，本轮不重试");
+            fail("提现奖励余额", r, "提现没成功，本轮不重试；没落当日标记，下一轮还能再试");
         }
     }
 

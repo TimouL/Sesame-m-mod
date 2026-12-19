@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -40,8 +38,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import io.github.aw1y2z.sesame.data.ModelField
+import io.github.aw1y2z.sesame.model.task.magicbox.SesameSports
 import io.github.aw1y2z.sesame.model.task.magicbox.SportsHostActions
 import io.github.aw1y2z.sesame.model.task.magicbox.SportsStore
 import io.github.aw1y2z.sesame.ui.HostBridge
@@ -55,8 +53,6 @@ import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -319,7 +315,6 @@ internal fun SportsSettingsContent(
         if (done) ToastUtil.show(activity, message)
     }
     var showOpenCityReminder by remember { mutableStateOf(false) }
-    var showWithdrawEdit by remember { mutableStateOf(false) }
 
     fun openAwards(mode: String) {
         activity.startActivity(Intent(activity, MiuixSportsAwardActivity::class.java).apply {
@@ -341,17 +336,6 @@ internal fun SportsSettingsContent(
         )
     }
     val withdrawMinField = fields["sportsWithdrawMinFen"]
-    if (showWithdrawEdit && withdrawMinField != null) {
-        SportsWithdrawEditDialog(
-            fen = withdrawMinField.value as? Int ?: 100,
-            onDismiss = { showWithdrawEdit = false },
-            onSave = { fen ->
-                withdrawMinField.setConfigValue(fen.toString())
-                showWithdrawEdit = false
-                tick++
-            }
-        )
-    }
 
     Column(
         modifier = Modifier
@@ -538,27 +522,11 @@ internal fun SportsSettingsContent(
                     activity = activity,
                     field = field,
                     title = "自动提现奖励余额",
-                    summary = "每天只能提 1 笔，真钱，默认关"
+                    summary = "一天只能提现一次，真钱，默认关"
                 )
             }
             HorizontalDivider(modifier = Modifier.padding(start = 16.dp))
-            val fen = withdrawMinField?.value as? Int ?: 100
-            OriginPreferenceRow(
-                title = "最低提现金额",
-                origin = null,
-                summary = "余额达到这个数才提现",
-                onClick = { showWithdrawEdit = true },
-                endContent = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = String.format(Locale.CHINA, "%.2f 元", fen / 100.0),
-                            fontSize = 14.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                        )
-                        OriginRowArrow()
-                    }
-                }
-            )
+            withdrawMinField?.let { field -> SportsWithdrawSlider(activity, field) }
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -652,68 +620,68 @@ private fun SportsSwitchRow(
     )
 }
 
-/** 最低提现金额按元编辑、存分。只认最多两位小数的正数，0.001 元这种进不来。 */
+/**
+ * 最低提现金额拉条（2026-12-19 晚用户改定，确认稿同步修订）：0–10 元，步进 0.1 元，
+ * 显示一位小数，0 显示「不限制」。拉条内部按角走（0–100），松手才换成分写字段，
+ * 存量怎么对齐跟运行共用 [SesameSports.normalizeWithdrawMinFen]。
+ *
+ * 没加数字输入、加减按钮之类的别的控件。0–10 元分 100 格，手感肯定灵敏，
+ * 想停在某个整角可能要来回蹭一下；这是拉条本身的取舍，报告里提醒用户，
+ * 他说加微调再加，不自己发挥。
+ */
 @Composable
-private fun SportsWithdrawEditDialog(fen: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
-    var text by remember { mutableStateOf(String.format(Locale.CHINA, "%.2f", fen / 100.0)) }
-    var error by remember { mutableStateOf("") }
-    Dialog(onDismissRequest = onDismiss) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .background(MiuixTheme.colorScheme.surface, RoundedCornerShape(16.dp))
-                .padding(16.dp)
-        ) {
-            Column {
-                Text("最低提现金额", color = MiuixTheme.colorScheme.onBackground)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "余额达到这个数才提现。按元填，最多两位小数。",
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+private fun SportsWithdrawSlider(activity: MiuixGroupFieldsActivity, field: ModelField<*>) {
+    // 单位是角（0.1 元）：100 角 = 10 元。存量先过运行同一份对齐，显示和判断才是一回事
+    var value by remember(field.code, activity.configVersion) {
+        mutableFloatStateOf(
+            (SesameSports.normalizeWithdrawMinFen(field.value as? Int ?: 100) /
+                SesameSports.WITHDRAW_MIN_STEP_FEN).toFloat()
+        )
+    }
+    val tenths = value.roundToInt().coerceIn(0, 100)
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(verticalAlignment = Alignment.Top) {
+            Column(modifier = Modifier.weight(1f)) {
+                OriginTitleText(
+                    text = "最低提现金额",
+                    origin = null,
+                    color = MiuixTheme.colorScheme.onBackground
                 )
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextField(
-                        value = text,
-                        onValueChange = { text = it; error = "" },
-                        label = "金额",
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        " 元",
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(start = 8.dp)
-                    )
-                }
-                if (error.isNotEmpty()) {
-                    Text(
-                        error,
-                        fontSize = 12.sp,
-                        color = MiuixTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 6.dp)
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(text = "取消", onClick = onDismiss)
-                    Spacer(Modifier.width(8.dp))
-                    TextButton(text = "保存", onClick = {
-                        val clean = text.trim()
-                        if (!clean.matches(Regex("""\d+(\.\d{1,2})?"""))) {
-                            error = "填一个最多两位小数的数，比如 1.00"
-                            return@TextButton
-                        }
-                        val yuan = clean.toDoubleOrNull() ?: 0.0
-                        val newFen = (yuan * 100).roundToInt()
-                        if (newFen !in 1..100_000) {
-                            error = "金额要在 0.01 元到 1000 元之间"
-                            return@TextButton
-                        }
-                        onSave(newFen)
-                    })
-                }
+                Text(
+                    text = "余额大于等于这个数才提现；拉到 0 不限制，有余额就提。一天只能提现一次",
+                    style = MiuixTheme.textStyles.body2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(top = ORIGIN_SUMMARY_TOP_PADDING)
+                )
             }
+            Text(
+                text = if (tenths == 0) "不限制"
+                else String.format(Locale.CHINA, "%.1f 元", tenths / 10.0),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 4.dp, start = 8.dp)
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+        ) {
+            Text("0", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            Slider(
+                value = value,
+                onValueChange = { value = it.roundToInt().coerceIn(0, 100).toFloat() },
+                valueRange = 0f..100f,
+                steps = 0,
+                onValueChangeFinished = {
+                    field.setConfigValue(
+                        (value.roundToInt().coerceIn(0, 100) *
+                            SesameSports.WITHDRAW_MIN_STEP_FEN).toString()
+                    )
+                },
+                modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
+            )
+            Text("10 元", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
     }
 }

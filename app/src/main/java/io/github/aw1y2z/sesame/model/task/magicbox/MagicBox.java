@@ -172,8 +172,11 @@ public class MagicBox extends ModelTask {
         modelFields.addField(sportsPlay = new BooleanModelField("sportsPlay", "体育游乐记", false).setDescription("体育乐游记入口总开关：关掉后前进、做任务、开城都不跑。没开通过的账号会自动开通"));
         modelFields.addField(sportsMaxForwardPerRun = new IntegerModelField("sportsMaxForwardPerRun", "体育游乐记 | 单轮前进次数上限", 200, 0, 200).setDescription("跨城市总预算，拉到 0 不限制、跑到体力没有为止；每步最多 2000，临近站点和终点按剩余距离扣"));
         modelFields.addField(sportsAutoOpenCity = new BooleanModelField("sportsAutoOpenCity", "体育游乐记 | 自动开启新城市", false).setDescription("只开选好奖品的城，没选的不开；默认关。下一轮检查，没开通按预选开通、开通过跳过"));
-        modelFields.addField(sportsAutoWithdraw = new BooleanModelField("sportsAutoWithdraw", "体育游乐记 | 自动提现奖励余额", false).setDescription("每天只能提 1 笔，真钱，默认关"));
-        modelFields.addField(sportsWithdrawMinFen = new IntegerModelField("sportsWithdrawMinFen", "体育游乐记 | 最低提现金额(分)", 100, 1, 100000).setDescription("余额达到这个数才提现"));
+        modelFields.addField(sportsAutoWithdraw = new BooleanModelField("sportsAutoWithdraw", "体育游乐记 | 自动提现奖励余额", false).setDescription("一天只能提现一次，真钱，默认关"));
+        // 2026-12-19 晚用户定：界面是 0–10 元、步进 0.1 的拉条，存储仍是分，所以范围 0–1000。
+        // 存量超过 10 元的字段加载时先夹到 1000；非整角的对齐在 SesameSports.normalizeWithdrawMinFen，
+        // 界面和运行共用，向上对齐、正数绝不变成 0（0 只表示用户自己拉到不限制）
+        modelFields.addField(sportsWithdrawMinFen = new IntegerModelField("sportsWithdrawMinFen", "体育游乐记 | 最低提现金额(分)", 100, 0, SesameSports.WITHDRAW_MIN_MAX_FEN).setDescription("余额大于等于这个数才提现；0 是不限制，有余额就提。一天只能提现一次"));
         modelFields.addField(sportsAutoAssist = new BooleanModelField("sportsAutoAssist", "体育游乐记 | 自动帮遛好友", false).setDescription("只帮单选启用的那一位；关系没到期前只能绑一位，切换了服务端也不认，要等到期"));
         modelFields.addField(sportsAssistCodes = new StringModelField("sportsAssistCodes", "体育游乐记 | 好友邀请码（旧，只读迁移）", "").setDescription("旧字段，已迁到帮遛对象里，这里只留作迁移来源，不用再填"));
         // 种花大作战（2026-12-11 从 OTHER 分组搬进魔盒）：总开关 plantingFlowersPlay 已搬到魔盒一级页的入口行上，
