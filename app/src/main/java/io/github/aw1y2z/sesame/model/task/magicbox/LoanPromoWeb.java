@@ -8,6 +8,7 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.UUID;
 
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.model.common.rpcCall.BasePromoTaskRpcCall;
 import io.github.aw1y2z.sesame.util.Log;
@@ -48,6 +49,29 @@ public class LoanPromoWeb {
 
     private void log(String msg) {
         Log.magicBox("网商银行🏦" + msg);
+    }
+
+    /** 服务端文案（只取码和文案几个关键字段，不打整包）：失败行要能看出服务端说了什么。 */
+    private static String reason(JSONObject jo) {
+        if (jo == null) {
+            return "没回包";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String k : new String[]{"resultCode", "errorCode", "code"}) {
+            String v = jo.optString(k, "");
+            if (!v.isEmpty()) { sb.append(k).append("=").append(v).append(" "); break; }
+        }
+        for (String k : new String[]{"resultDesc", "resultView", "msg", "message", "memo", "errorMsg"}) {
+            String v = jo.optString(k, "").replaceAll("\\s+", " ").trim();
+            if (!v.isEmpty()) { sb.append(v.length() > 120 ? v.substring(0, 120) + "…" : v); break; }
+        }
+        String r = sb.toString().trim();
+        return r.isEmpty() ? "回包没带文案（success=" + jo.opt("success") + "）" : "服务端回 " + r;
+    }
+
+    /** 回包非空不算成：按 success 判，拒绝包别记成假成功（2026-12-19 审计建议3）。 */
+    private static boolean ok(JSONObject jo) {
+        return jo != null && jo.optBoolean("success", false);
     }
 
     private JSONObject requestString(String api, String fragment) {
@@ -96,14 +120,24 @@ public class LoanPromoWeb {
 
     /** 数币签到（XR 函数 f） */
     private void signIn() {
-        if (Status.hasFlagToday("wsyhConsultSignInInfo")) {
-            Log.reportTask("数币签到", Log.Bucket.SKIPPED);
+        if (!ExecContext.isForce() && Status.hasFlagToday("wsyhConsultSignInInfo")) {
+            Log.taskSkipped("数币签到", "今天已处理（已签到，或服务端没给这个账号下发签到日历）");
             return;
         }
         JSONObject resp = requestString("alipay.dceppromo.task.consultSignInInfo", "");
-        JSONArray list = resp == null ? null : resp.optJSONArray("signInInfoList");
+        if (resp == null) {
+            Log.taskResult("数币签到", false, "签到日历查询没回包");
+            return;
+        }
+        if (!ok(resp)) {
+            Log.taskResult("数币签到", false, "签到日历查询被拒，" + reason(resp));
+            return;
+        }
+        JSONArray list = resp.optJSONArray("signInInfoList");
         if (list == null) {
-            Log.reportTask("数币签到", false);
+            // 查询成功却不下发日历：和空表一样是这个账号没数币签到，不是失败
+            Status.flagToday("wsyhConsultSignInInfo");
+            Log.taskSkipped("数币签到", "服务端没下发签到日历，今天不再查");
             return;
         }
         boolean sawToday = false;
@@ -116,22 +150,27 @@ public class LoanPromoWeb {
             Object prizeAmount = item.opt("prizeAmount");
             if (item.optBoolean("signedIn")) {
                 Status.flagToday("wsyhConsultSignInInfo");
-                Log.reportTask("数币签到", Log.Bucket.SKIPPED);
+                Log.taskSkipped("数币签到", "今日已签到");
                 continue;
             }
             JSONObject signResp = requestString("alipay.dceppromo.task.signIn",
                     "\"requestId\":\"" + UUID.randomUUID() + "\"");
-            if (signResp != null) {
+            if (ok(signResp)) {
                 log("数币签到" + signResp.optInt("continuousNum", 0) + "天+" + prizeAmount + "福利金");
                 Log.reportTask("数币签到", true);
                 Status.flagToday("wsyhConsultSignInInfo");
                 return;
             }
-            Log.reportTask("数币签到", false);
+            Log.taskResult("数币签到", false, "签到没成，" + reason(signResp));
         }
         if (!sawToday) {
-            // 日历里没有今天这一项，判不了签没签
-            Log.reportTask("数币签到", false);
+            // 2026-12-19 审计：XR 两份抓包和分身一样，success=true、签到日历空表，
+            // XR 循环零次什么都不记。空表是这个账号数币活动没下发日历，不是失败；
+            // 当天不会再变，设当日标记省得每轮白查、每轮固定失败1。
+            Status.flagToday("wsyhConsultSignInInfo");
+            Log.taskSkipped("数币签到", list.length() == 0
+                    ? "签到日历为空（这个账号数币活动没下发日历），今天不再查"
+                    : "签到日历里没有今天，今天不再查");
         }
     }
 
@@ -140,12 +179,16 @@ public class LoanPromoWeb {
         JSONObject resp = requestString("alipay.dceppromo.task.consultTask",
                 "\"taskCenId\": \"AP10338218\"");
         if (resp == null) {
-            Log.reportTask("数币任务查询", false);
+            Log.taskResult("数币任务查询", false, "数币任务查询没回包");
+            return;
+        }
+        if (!ok(resp)) {
+            Log.taskResult("数币任务查询", false, "数币任务查询被拒，" + reason(resp));
             return;
         }
         JSONArray taskVOS = resp.optJSONArray("taskVOS");
         if (taskVOS == null) {
-            Log.reportTask("数币任务查询", false);
+            Log.taskResult("数币任务查询", false, "查询成功但回包没 taskVOS，" + reason(resp));
             return;
         }
         int reported = 0;
@@ -165,16 +208,31 @@ public class LoanPromoWeb {
             String taskName = task.optString("taskName", "");
             String prefix = "\"appletId\":\"" + appletId
                     + "\",\"taskCenId\":\"AP10338218\",\"stageCode\":\"";
-            boolean ok = task.optBoolean("canReceive")
-                    || (!isBlacklisted(appletId) && trigger(prefix + "SEND\",\"requestId\":\""
-                            + UUID.randomUUID() + "\"") != null);
             if (isBlacklisted(appletId) && !task.optBoolean("canReceive")) {
                 Log.reportTask("数币任务::" + appletId, Log.Bucket.SKIPPED);
-            } else if (ok && trigger(prefix + "RECEIVE\",\"requestId\":\"" + UUID.randomUUID() + "\"") != null) {
+                continue;
+            }
+            // SEND/RECEIVE 按 success 判：回包非空就算成的话，拒绝包会打出
+            // 「数币任务[X]+N福利金」的假成功
+            JSONObject send = null;
+            boolean canReceive = task.optBoolean("canReceive");
+            if (!canReceive) {
+                send = trigger(prefix + "SEND\",\"requestId\":\"" + UUID.randomUUID() + "\"");
+                canReceive = ok(send);
+            }
+            if (!canReceive) {
+                Log.taskResult("数币任务::" + appletId, false,
+                        "任务[" + taskName + "]完成触发没成，" + reason(send));
+                continue;
+            }
+            JSONObject receive = trigger(prefix + "RECEIVE\",\"requestId\":\""
+                    + UUID.randomUUID() + "\"");
+            if (ok(receive)) {
                 log("数币任务[" + taskName + "]+" + prizeAmount + "福利金");
                 Log.reportTask("数币任务::" + appletId, true);
             } else {
-                Log.reportTask("数币任务::" + appletId, false);
+                Log.taskResult("数币任务::" + appletId, false,
+                        "任务[" + taskName + "]领奖没成，" + reason(receive));
             }
         }
         if (reported == 0) {
@@ -201,24 +259,31 @@ public class LoanPromoWeb {
         JSONObject resp = requestString("com.alipay.loanpromoweb.promo.group.point.pointBanlance",
                 "\"queryExpireEndDate\": \"" + today + "\",\"sceneCode\": \"SUPER930\"");
         if (resp == null) {
-            Log.reportTask("福利金余额查询", false);
+            Log.taskResult("福利金余额查询", false, "福利金余额查询没回包");
+            return;
+        }
+        if (!ok(resp)) {
+            Log.taskResult("福利金余额查询", false, "福利金余额查询被拒，" + reason(resp));
             return;
         }
         JSONObject result = resp.optJSONObject("result");
         if (result == null) {
-            Log.reportTask("福利金余额查询", false);
+            Log.taskResult("福利金余额查询", false, "查询成功但回包没 result，" + reason(resp));
             return;
         }
         JSONObject expire = result.optJSONObject("assignDateExpirePoint");
         if (expire == null) {
-            Log.reportTask("福利金余额查询", false);
+            // XR 两份抓包同样 success=true、result 里没有 assignDateExpirePoint，
+            // XR 静默结束：没有到期福利金数据是正常空结果，不是查询失败
+            Log.taskSkipped("过期福利金抽奖", "服务端没给到期福利金数据（总福利金"
+                    + result.optInt("pointBalance", 0) + "），无可抽的");
             return;
         }
         log("总福利金[" + result.optInt("pointBalance", 0) + "]今年快过期["
                 + result.optInt("currentYearExpirePoint", 0) + "]过期[" + expire + "]");
         int expiringToday = expire.optInt(today.replace("-", ""), 0);
         if (expiringToday == 0) {
-            Log.reportTask("过期福利金抽奖", Log.Bucket.SKIPPED);
+            Log.taskSkipped("过期福利金抽奖", "今天没有到期的福利金");
             return;
         }
         int times = expiringToday / 300;
@@ -227,7 +292,7 @@ public class LoanPromoWeb {
                     "\"campId\":\"CP15205657\",\"extParams\": {\"bkPointUseMemo\":\"抽奖消耗\","
                             + "\"pcbfcCertMemo\":\"FULICenterUSE\"}");
             if (draw == null) {
-                Log.reportTask("抽奖第" + (i + 1) + "次", false);
+                Log.taskResult("抽奖第" + (i + 1) + "次", false, "抽奖调用没回包");
                 break;
             }
             String prizeName = "";
@@ -239,10 +304,13 @@ public class LoanPromoWeb {
                     prizeName = first.optString("prizeName", "");
                 }
             }
-            log("抽奖[" + prizeName + "]");
-            // 抽奖响应回来才算抽成；奖品名为空是服务端没给奖，不算成功
-            Log.reportTask("抽奖第" + (i + 1) + "次", prizeName.isEmpty()
-                    ? Log.Bucket.PENDING : Log.Bucket.SUCCESS);
+            // 奖品名为空是服务端没给奖，不算成功，也别打「抽奖[]」
+            if (prizeName.isEmpty()) {
+                Log.taskPending("抽奖第" + (i + 1) + "次", "服务端没给奖品，" + reason(draw));
+            } else {
+                log("抽奖[" + prizeName + "]");
+                Log.reportTask("抽奖第" + (i + 1) + "次", true);
+            }
         }
     }
 }

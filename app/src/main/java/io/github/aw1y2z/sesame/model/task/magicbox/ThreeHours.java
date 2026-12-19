@@ -23,6 +23,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.hook.AlipayMiniMarkHelper;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.AuthCodeHelper;
@@ -92,6 +93,26 @@ public class ThreeHours {
 
     private static boolean success(JSONObject jo) {
         return jo != null && jo.optBoolean("success", false);
+    }
+
+    /** 服务端文案（只取 code/msg，不打整包）：失败行要能看出服务端说了什么。 */
+    private static String reason(JSONObject jo) {
+        if (jo == null) {
+            return "没回包";
+        }
+        if (jo.optBoolean("success", false)) {
+            return "服务端说成功但数据不全";
+        }
+        String msg = jo.optString("msg", jo.optString("message", ""))
+                .replaceAll("\\s+", " ").trim();
+        if (msg.length() > 120) {
+            msg = msg.substring(0, 120) + "…";
+        }
+        String code = jo.optString("code", "");
+        if (code.isEmpty() && msg.isEmpty()) {
+            return "服务端说失败（没带文案）";
+        }
+        return "服务端回" + (code.isEmpty() ? "" : " " + code) + (msg.isEmpty() ? "" : " " + msg);
     }
 
     private static boolean hasValue(Object v) {
@@ -413,7 +434,7 @@ public class ThreeHours {
     private void initWish() {
         JSONObject jo = postMarket("/udc/wish/choose", new JSONObject(), BASE_WWW);
         if (!success(jo)) {
-            Log.reportTask("初始化心愿", false);
+            Log.taskResult("初始化心愿", false, reason(jo));
             return;
         }
         JSONObject data = dataOf(jo);
@@ -434,7 +455,7 @@ public class ThreeHours {
     private void checkWish() {
         JSONObject jo = getMarket("/udc/wish/current", new JSONObject(), BASE_WWW);
         if (!success(jo)) {
-            Log.reportTask("心愿查询", false);
+            Log.taskResult("心愿查询", false, reason(jo));
             return;
         }
         JSONObject data = dataOf(jo);
@@ -444,7 +465,7 @@ public class ThreeHours {
             return;
         }
         if (!Boolean.TRUE.equals(currentWish)) {
-            Log.reportTask("心愿查询", false);
+            Log.taskResult("心愿查询", false, "回包 currentWish 不是真也不是假，判不了有没有心愿");
             return;
         }
         JSONObject space = postMarket("/love_energy/space/index", new JSONObject());
@@ -490,7 +511,7 @@ public class ThreeHours {
                         "secondBeneficiaryId", beneficiary.opt("secondBeneficiaryId")),
                 BASE_WWW);
         if (!success(finish)) {
-            Log.reportTask("完成心愿", false);
+            Log.taskResult("完成心愿", false, reason(finish));
             return;
         }
         JSONObject fd = dataOf(finish);
@@ -564,7 +585,7 @@ public class ThreeHours {
                         "inviterId", "", "projectCode", "null"));
         if (!success(jo)) {
             // 重试也走这里，同键覆盖不重复计数；偷到的匿名成功另计
-            Log.reportTask("派对互动查询", false);
+            Log.taskResult("派对互动查询", false, reason(jo));
             return;
         }
         JSONObject data = dataOf(jo);
@@ -584,7 +605,7 @@ public class ThreeHours {
             log(name + "+" + str(data == null ? null : data.opt("charityTimeHour")) + "公益时");
             Log.reportTask(name, true);
         } else {
-            Log.reportTask(name, false);
+            Log.taskResult(name, false, reason(jo));
         }
     }
 
@@ -665,7 +686,7 @@ public class ThreeHours {
         JSONObject sd = dataOf(subjects);
         JSONArray list = sd == null ? null : sd.optJSONArray("list");
         if (list == null) {
-            Log.reportTask("益起读", false);
+            Log.taskResult("益起读", false, "没拿到题单列表，" + reason(subjects));
             return;
         }
         if (list.length() == 0) {
@@ -850,7 +871,7 @@ public class ThreeHours {
                     obj("durationMinutes", 15));
             JSONObject data = dataOf(jo);
             if (!success(jo) || data == null) {
-                Log.reportTask("无屏阅读", false);
+                Log.taskResult("无屏阅读", false, "开会话没成，" + reason(jo));
                 return;
             }
             sessionId = data.optString("sessionId", "");
@@ -881,7 +902,7 @@ public class ThreeHours {
     private void voteSection() {
         JSONObject jo = post("/index/mergerIndex", new JSONObject(), true);
         if (!success(jo)) {
-            Log.reportTask("投票查询", false);
+            Log.taskResult("投票查询", false, reason(jo));
             return;
         }
         JSONObject data = dataOf(jo);
@@ -898,7 +919,7 @@ public class ThreeHours {
                     obj("voteId", hotVote.opt("voteId"), "userOption", userOption), true);
             JSONObject vd = dataOf(vote);
             if (!success(vote) || vd == null) {
-                Log.reportTask("投票", false);
+                Log.taskResult("投票", false, reason(vote));
                 return;
             }
             JSONObject award = vd.optJSONObject("sendAwardResponse");
@@ -951,7 +972,7 @@ public class ThreeHours {
         JSONObject create = post("/content/vote/comment/create",
                 obj("voteId", hotVote.opt("voteId"), "userComment", comment), true);
         if (!success(create) || dataOf(create) == null) {
-            Log.reportTask("发表观点", false);
+            Log.taskResult("发表观点", false, reason(create));
             return;
         }
         JSONObject commentAward = awardConfig == null ? null
@@ -967,7 +988,7 @@ public class ThreeHours {
                 obj("unSupportDonateStep", false));
         JSONObject data = dataOf(jo);
         if (!success(jo) || data == null) {
-            Log.reportTask("公益机会查询", false);
+            Log.taskResult("公益机会查询", false, reason(jo));
             return;
         }
         JSONArray names = data.names();
@@ -1008,7 +1029,7 @@ public class ThreeHours {
         JSONObject jo = get("/apittznl/currentWish", new JSONObject(), true);
         JSONObject data = dataOf(jo);
         if (!success(jo) || data == null) {
-            Log.reportTask("心愿助力", false);
+            Log.taskResult("心愿助力", false, "心愿查询没成，" + reason(jo));
             return;
         }
         if (data.optBoolean("todayLiked", true)
@@ -1022,21 +1043,21 @@ public class ThreeHours {
             log("心愿助力+" + str(ld.opt("awardCharityTime")) + "公益时");
             Log.reportTask("心愿助力", true);
         } else {
-            Log.reportTask("心愿助力", false);
+            Log.taskResult("心愿助力", false, reason(like));
         }
     }
 
     private void donateSteps() {
         String authCode = AuthCodeHelper.getAuthCode(APP_ID);
         if (authCode == null || authCode.isEmpty()) {
-            Log.reportTask("捐步", false);
+            Log.taskResult("捐步", false, "拿不到 authCode");
             return;
         }
         JSONObject jo = get("/donateStep/v2/getTodayRemainStep",
                 obj("authCode", authCode, "timeZone", "Asia/Shanghai"), true);
         JSONObject data = dataOf(jo);
         if (!success(jo) || data == null) {
-            Log.reportTask("捐步", false);
+            Log.taskResult("捐步", false, "步数查询没成，" + reason(jo));
             return;
         }
         if (num(data.opt("remainSteps")) <= 0 || num(data.opt("todaySteps")) <= 0) {
@@ -1046,7 +1067,7 @@ public class ThreeHours {
         JSONObject donate = post("/donateStep/v2/donate",
                 obj("todayExerciseSteps", data.opt("todaySteps"), "donateSource", "web"), true);
         if (!success(donate)) {
-            Log.reportTask("捐步", false);
+            Log.taskResult("捐步", false, reason(donate));
             return;
         }
         JSONObject dd = dataOf(donate);
@@ -1069,7 +1090,7 @@ public class ThreeHours {
                         "userActionType", "", "subUserActionType", ""), true);
         JSONArray tasks = jo == null ? null : jo.optJSONArray("data");
         if (tasks == null) {
-            Log.reportTask("爱豆任务查询", false);
+            Log.taskResult("爱豆任务查询", false, "没拿到任务列表，" + reason(jo));
             return new int[]{0, 0};
         }
         int seen = 0;
@@ -1107,7 +1128,7 @@ public class ThreeHours {
                             obj("taskId", task.opt("id"), "deliverId", task.opt("deliverId")),
                             true);
                     if (!success(done)) {
-                        Log.reportTask("爱豆::" + code, false);
+                        Log.taskResult("爱豆::" + code, false, "完成任务没成，" + reason(done));
                         break;
                     }
                     JSONObject dd = dataOf(done);
@@ -1145,8 +1166,8 @@ public class ThreeHours {
         }
         JSONObject jo = post("/e_write/index", new JSONObject(), true);
         if (!success(jo)) {
-            if (writeNeed > 0) Log.reportTask("写回复", false);
-            if (reviewNeed > 0) Log.reportTask("推荐回复", false);
+            if (writeNeed > 0) Log.taskResult("写回复", false, "益起写页面查询没成，" + reason(jo));
+            if (reviewNeed > 0) Log.taskResult("推荐回复", false, "益起写页面查询没成，" + reason(jo));
             return;
         }
         JSONObject data = dataOf(jo);
@@ -1163,8 +1184,8 @@ public class ThreeHours {
             questionId = data.opt("questionId");
         }
         if (questionId == null || questionId == JSONObject.NULL) {
-            if (writeNeed > 0) Log.reportTask("写回复", false);
-            if (reviewNeed > 0) Log.reportTask("推荐回复", false);
+            if (writeNeed > 0) Log.taskResult("写回复", false, "益起写页面上取不到 questionId");
+            if (reviewNeed > 0) Log.taskResult("推荐回复", false, "益起写页面上取不到 questionId");
             return;
         }
         Object replyAward = participate == null ? null
@@ -1213,7 +1234,7 @@ public class ThreeHours {
                     log("写回复+" + replyAward + "公益时");
                     Log.reportTask("写回复", true);
                 } else {
-                    Log.reportTask("写回复", false);
+                    Log.taskResult("写回复", false, "提交回复没成，" + reason(submit));
                 }
             }
         } else if (writeNeed > 0) {
@@ -1225,13 +1246,13 @@ public class ThreeHours {
         }
         int remain = reviewNeed;
         int reviewed = 0;
-        boolean reviewQueryFailed = false;
+        String reviewFailReason = null;
         Set<String> seen = new HashSet<>();
         for (int round = 0; round < 3 && remain > 0; round++) {
             JSONObject recommend = post("/e_write/recommend_reply",
                     obj("questionId", questionId), true);
             if (!success(recommend)) {
-                reviewQueryFailed = true;
+                reviewFailReason = reason(recommend);
                 break;
             }
             JSONArray replies = recommend.optJSONArray("data");
@@ -1272,7 +1293,11 @@ public class ThreeHours {
                 Log.reportTask("推荐回复剩余", Log.Bucket.PENDING);
             }
         } else {
-            Log.reportTask("推荐回复", reviewQueryFailed ? Log.Bucket.FAILED : Log.Bucket.PENDING);
+            if (reviewFailReason != null) {
+                Log.taskResult("推荐回复", false, "推荐列表查询没成，" + reviewFailReason);
+            } else {
+                Log.taskPending("推荐回复", "推荐列表里没有能评的回复");
+            }
         }
     }
 
@@ -1289,7 +1314,7 @@ public class ThreeHours {
             log("戳一戳+" + (num == null || num == JSONObject.NULL ? 0 : num));
             Log.reportTask("戳一戳", true);
         } else {
-            Log.reportTask("戳一戳", false);
+            Log.taskResult("戳一戳", false, reason(jo));
         }
         Status.flagToday("戳一戳");
     }
@@ -1299,7 +1324,7 @@ public class ThreeHours {
                 obj("inviteToken", "timestamp", "neighborhoodCode", "",
                         "inviterId", "", "projectCode", "null"));
         if (!success(jo)) {
-            Log.reportTask("派对查询", false);
+            Log.taskResult("派对查询", false, reason(jo));
             return;
         }
         JSONObject data = dataOf(jo);
@@ -1318,7 +1343,7 @@ public class ThreeHours {
                 log("捐赠爱能+" + awardCharityTime + "公益时");
                 Log.reportTask("捐赠爱能", true);
             } else {
-                Log.reportTask("捐赠爱能", false);
+                Log.taskResult("捐赠爱能", false, reason(donate));
             }
         }
         if (hasValue(neighborhoodCode) && !Status.hasFlagToday("派对收爱能")) {
@@ -1331,10 +1356,15 @@ public class ThreeHours {
                 Log.reportTask("派对收爱能", true);
                 Status.flagToday("派对收爱能");
             } else {
-                Log.reportTask("派对收爱能", false);
+                Log.taskResult("派对收爱能", false, "收爱能没确认，" + reason(steal));
             }
         }
         Set<String> seen = new HashSet<>();
+        if (!ExecContext.isForce()
+                && Status.hasFlagToday("加入派对无社区")) {
+            Log.taskSkipped("加入派对", "今天已查过：账号没有社区信息，今天不再打");
+            return;
+        }
         JSONObject join = postMarket("/love_energy/community/change_location",
                 obj("location", 1));
         if (success(join)) {
@@ -1345,8 +1375,14 @@ public class ThreeHours {
             if (!stealFromGroups(groups, seen)) {
                 partySteal(seen, 3);
             }
+        } else if (join != null && join.optInt("code", -1) == 201) {
+            // 2026-12-19 审计：XR 两份实包都回 201 用户社区信息不存在（账号没进过
+            // 社区/没定位），XR 静默跳过。没社区一天之内不会变，记跳过+当日标记，
+            // 别再每轮固定失败1；其他错误码照旧记失败。
+            Status.flagToday("加入派对无社区");
+            Log.taskSkipped("加入派对", "账号没有社区信息（" + reason(join) + "），今天不再打");
         } else {
-            Log.reportTask("加入派对", false);
+            Log.taskResult("加入派对", false, reason(join));
         }
     }
 
@@ -1355,7 +1391,7 @@ public class ThreeHours {
                 obj("channelCode", "alipay_index"), true);
         JSONArray list = jo == null ? null : jo.optJSONArray("data");
         if (list == null) {
-            Log.reportTask("收取爱能查询", false);
+            Log.taskResult("收取爱能查询", false, "没拿到可收列表，" + reason(jo));
             return;
         }
         double total = 0;
@@ -1375,7 +1411,7 @@ public class ThreeHours {
         JSONObject collect = post("/love_energy/energy/collect_all_love_energy",
                 new JSONObject(), true);
         if (!success(collect)) {
-            Log.reportTask("收取爱能", false);
+            Log.taskResult("收取爱能", false, reason(collect));
             return;
         }
         JSONObject data = dataOf(collect);
@@ -1398,7 +1434,7 @@ public class ThreeHours {
         JSONObject first = data == null || data.length() == 0 ? null : data.optJSONObject(0);
         JSONArray projects = first == null ? null : first.optJSONArray("projectList");
         if (!success(jo) || projects == null) {
-            Log.reportTask("捐赠健康能量查询", false);
+            Log.taskResult("捐赠健康能量查询", false, reason(jo));
             return;
         }
         if (projects.length() == 0) {
@@ -1411,7 +1447,7 @@ public class ThreeHours {
                 : variables.opt("actionTypeAwardCharityTime");
         double remainPoints = num(project == null ? null : project.opt("remainPoints"));
         if (project == null || award == null || award == JSONObject.NULL) {
-            Log.reportTask("捐赠健康能量查询", false);
+            Log.taskResult("捐赠健康能量查询", false, "项目数据不全（没奖励字段）");
             return;
         }
         if (!(remainPoints >= 50)) {
@@ -1419,7 +1455,7 @@ public class ThreeHours {
             return;
         }
         int donated = 0;
-        boolean donateFailed = false;
+        String donateFailReason = null;
         for (int i = 0; i < 4 && remainPoints >= 50; i++) {
             JSONObject donate = post("/donate/project/donate",
                     obj("openBizCode", "alipay_health_donate",
@@ -1428,7 +1464,7 @@ public class ThreeHours {
                             "features", "{\"sourceSceneCode\":\"zfb_energy_donation\"}"),
                     true, "https://ef.3hours.taobao.com");
             if (!success(donate)) {
-                donateFailed = true;
+                donateFailReason = reason(donate);
                 break;
             }
             JSONObject dd = dataOf(donate);
@@ -1441,7 +1477,11 @@ public class ThreeHours {
         }
         if (donated == 0) {
             // 被拒是失败；接口说成功却没回捐赠数据，捐没捐上没确认
-            Log.reportTask("捐赠健康能量", donateFailed ? Log.Bucket.FAILED : Log.Bucket.PENDING);
+            if (donateFailReason != null) {
+                Log.taskResult("捐赠健康能量", false, donateFailReason);
+            } else {
+                Log.taskPending("捐赠健康能量", "接口说成功却没回捐赠数据，捐没捐上没确认");
+            }
         }
         Status.flagToday("捐赠健康能量");
     }
@@ -1459,7 +1499,7 @@ public class ThreeHours {
                 checkWish();
                 healthDonateSection();
             } else {
-                Log.reportTask("3小时登录", false);
+                Log.taskResult("3小时登录", false, "authCode 登录没成，本轮各段都没跑");
             }
         } catch (Throwable t) {
             Log.err("ThreeHours", "run err:", t);

@@ -67,8 +67,8 @@ public class BasePromoTaskRpcCall {
             String s = taskQuery(appletId);
             JSONObject jo = new JSONObject(s);
             if (!jo.optBoolean("success")) {
-                Log.i(tag + ".doTask.taskQuery", jo.optString("resultDesc"));
-                Log.reportTask(name + "任务查询", false);
+                Log.taskResult(name + "任务查询", false, "任务查询被拒："
+                        + jo.optString("resultDesc", "服务端没带文案"));
                 return;
             }
             JSONObject result = jo.getJSONObject("result");
@@ -105,8 +105,8 @@ public class BasePromoTaskRpcCall {
                     s = taskTrigger(taskId, "receive", appletId);
                     jo = new JSONObject(s);
                     if (!jo.optBoolean("success")) {
-                        Log.i(tag + ".doTask.receive", jo.optString("resultDesc"));
-                        Log.reportTask(name + "::" + taskId, false);
+                        Log.taskResult(name + "::" + taskId, false, "领奖被拒："
+                                + jo.optString("resultDesc", "服务端没带文案"));
                         continue;
                     }
                 } else if ("NONE_SIGNUP".equals(status)) {
@@ -114,8 +114,8 @@ public class BasePromoTaskRpcCall {
                     s = taskTrigger(taskId, "signup", appletId);
                     jo = new JSONObject(s);
                     if (!jo.optBoolean("success")) {
-                        Log.i(tag + ".doTask.signup", jo.optString("resultDesc"));
-                        Log.reportTask(name + "::" + taskId, false);
+                        Log.taskResult(name + "::" + taskId, false, "报名被拒："
+                                + jo.optString("resultDesc", "服务端没带文案"));
                         continue;
                     }
                 }
@@ -124,8 +124,8 @@ public class BasePromoTaskRpcCall {
                     s = taskTrigger(taskId, "send", appletId);
                     jo = new JSONObject(s);
                     if (!jo.optBoolean("success")) {
-                        Log.i(tag + ".doTask.send", jo.optString("resultDesc"));
-                        Log.reportTask(name + "::" + taskId, false);
+                        Log.taskResult(name + "::" + taskId, false, "完成触发被拒："
+                                + jo.optString("resultDesc", "服务端没带文案"));
                         continue;
                     }
                 } else if (!"TO_RECEIVE".equals(status)) {
@@ -145,7 +145,11 @@ public class BasePromoTaskRpcCall {
             if (th instanceof TaskCancelledException) {
                 Log.markScopeInterrupted();
             } else {
-                Log.reportTask(name + "任务异常", Log.Bucket.FAILED);
+                String msg = th.getMessage();
+                Log.taskResult(name + "任务异常", false, "回包结构对不上（"
+                        + th.getClass().getSimpleName()
+                        + (msg == null || msg.isEmpty() ? "" : "：" + (msg.length() > 80 ? msg.substring(0, 80) + "…" : msg))
+                        + "），这一段后面的任务没跑");
             }
         }
     }
