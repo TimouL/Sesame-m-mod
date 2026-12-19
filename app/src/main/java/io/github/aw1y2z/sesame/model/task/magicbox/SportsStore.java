@@ -700,6 +700,27 @@ public final class SportsStore {
                 System.currentTimeMillis(), 0, "", null));
     }
 
+    /** 进行中更新一句进度（比如正在补奖品图片），startedAt 不动，界面轮询才对得上这一轮。 */
+    public static synchronized void updateRefreshMessage(String userId, String action, String message) {
+        RefreshState cur = readRefreshState(userId);
+        if (cur == null || !cur.isRunning() || !cur.action.equals(action)) {
+            return;
+        }
+        writeRefresh(userId, new RefreshState(action, RefreshState.RUNNING,
+                cur.startedAt, 0, message, null));
+    }
+
+    /**
+     * 奖品缩略图文件（宿主刷新时下载，界面只读）。awardId 来自服务端，
+     * 进文件名之前只留字母数字下划线短横，免得拼出目录之外的路径；
+     * 清洗完是空的返回 null，界面回落占位。
+     */
+    public static File awardImageFile(String userId, String awardId) {
+        String safe = nz(awardId).replaceAll("[^A-Za-z0-9_-]", "");
+        return safe.isEmpty() ? null
+                : new File(FileUtil.getSportsAwardImageDirectory(userId), safe + ".img");
+    }
+
     public static synchronized void markRefreshDone(String userId, String action,
                                                     String message, JSONObject result) {
         RefreshState cur = readRefreshState(userId);

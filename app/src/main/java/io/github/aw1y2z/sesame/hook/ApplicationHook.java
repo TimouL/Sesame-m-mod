@@ -151,7 +151,7 @@ public class ApplicationHook extends XposedModule {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "memberBenefitRefresh", "memberBenefitPreview", "memberBenefitBatch", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "manualSwitch"));
+            "restart", "reloadConfig", "execute", "memberBenefitRefresh", "memberBenefitPreview", "memberBenefitBatch", "sportsAwardRefresh", "sportsInviteCode", "sportsAssistPreview", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "manualSwitch"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -1990,6 +1990,12 @@ public class ApplicationHook extends XposedModule {
                 return CONTROL_MIN_INTERVAL_STATUS;
             case "memberBenefitBatch":
                 return CONTROL_MIN_INTERVAL_RESTART;
+            case "sportsAwardRefresh":
+            case "sportsInviteCode":
+                return CONTROL_MIN_INTERVAL_RESTART;
+            case "sportsAssistPreview":
+                // 添加帮遛对象时连着试几个码很正常，照会员 preview 给 2 秒
+                return CONTROL_MIN_INTERVAL_STATUS;
             case "openProfile":
                 return CONTROL_MIN_INTERVAL_OPEN_PROFILE;
             case "restart":
@@ -2104,6 +2110,42 @@ public class ApplicationHook extends XposedModule {
                     Log.i(TAG, "memberBenefitBatch 跳过：账号不一致");
                 }
                 return null;
+            case "sportsAwardRefresh":
+            case "sportsInviteCode":
+            case "sportsAssistPreview": {
+                // 体育设置页的三个只读动作（2026-12-19 重构第二批）：刷新奖品/本人邀请码/
+                // 预览帮遛对象，绝不调 index、不绑定、不开城。账号对不上不能学会员静默——
+                // 把失败原因写进页面账号的状态文件，界面轮询到就说得清，不用等超时。
+                // data 只在预览时带邀请码，这里和下面都不许打进日志。
+                String current = UserIdMap.getCurrentUid();
+                String target = StringUtil.isEmpty(userId) ? current : userId;
+                if (StringUtil.isEmpty(target)) {
+                    return "missing userId";
+                }
+                if (!Objects.equals(current, target)) {
+                    io.github.aw1y2z.sesame.model.task.magicbox.SportsStore.markRefreshFailed(
+                            target, op, "支付宝当前不是这个账号，先在支付宝里切到这个账号再刷新");
+                    return null;
+                }
+                hook.ensureRpcBridgeForManualRefresh();
+                new Thread(Log.wrap(() -> {
+                    switch (op) {
+                        case "sportsAwardRefresh":
+                            io.github.aw1y2z.sesame.model.task.magicbox.SportsHostActions
+                                    .refreshAwards(target);
+                            break;
+                        case "sportsInviteCode":
+                            io.github.aw1y2z.sesame.model.task.magicbox.SportsHostActions
+                                    .refreshInviteCode(target);
+                            break;
+                        default:
+                            io.github.aw1y2z.sesame.model.task.magicbox.SportsHostActions
+                                    .previewAssist(target, data);
+                            break;
+                    }
+                }), "Sesame-SportsHostAction").start();
+                return null;
+            }
             case "manualSwitch":
                 // 0.1950：调试页手动切号。不计数、不受设置限制，跑完本轮清标志。
                 AccountSwitchController.requestManualRound();

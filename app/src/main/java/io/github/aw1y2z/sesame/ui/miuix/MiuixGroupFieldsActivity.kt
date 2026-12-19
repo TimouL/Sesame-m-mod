@@ -522,6 +522,25 @@ private fun MagicBoxSubpageEntryRow(
             putExtra(MiuixGroupFieldsActivity.EXTRA_SUBPAGE, subpage.id)
         })
     }
+    var showSportsShanghaiReminder by remember { mutableStateOf(false) }
+    if (showSportsShanghaiReminder) {
+        // 体育总闸打开时没选上海奖品就当场提醒（2026-12-19 定）：新手不能断在半路，
+        // 跳过没选会现金兜底开上海并通知，但先选好才不会替用户定实物还是现金
+        ConfirmDialog(
+            title = "先选上海终点奖品？",
+            text = "体育乐游记已经打开了，但这个账号还没选上海奖品。没开通过的账号会自动开通，" +
+                "走完新人城市就按选好的奖品开上海；没选的话会现金兜底并通知你。" +
+                "已经开通过上海的账号不用选，点取消就行。",
+            onConfirm = {
+                showSportsShanghaiReminder = false
+                activity.startActivity(Intent(activity, MiuixSportsAwardActivity::class.java).apply {
+                    putExtra(MiuixSportsAwardActivity.EXTRA_USER_ID, userId)
+                    putExtra(MiuixSportsAwardActivity.EXTRA_MODE, MiuixSportsAwardActivity.MODE_SHANGHAI)
+                })
+            },
+            onDismiss = { showSportsShanghaiReminder = false }
+        )
+    }
     OriginPreferenceRow(
         title = subpage.title,
         // 来源块底色：入口开关字段的来源（F 绿 / XR 蓝 / Lovesky 橙）
@@ -561,6 +580,10 @@ private fun MagicBoxSubpageEntryRow(
                             onCheckedChange = {
                                 checked = it
                                 switchField.setObjectValue(it)
+                                if (it && subpage.id == "sports" &&
+                                    sportsNeedsShanghaiReminder(userId)) {
+                                    showSportsShanghaiReminder = true
+                                }
                             }
                         )
                     }
@@ -721,22 +744,27 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
             LogTopBar(
                 title = when {
                     isOrchardTeamSubpage -> ORCHARD_TEAM_TITLE
+                    // 确认稿顶栏是「体育乐游记 · 魔盒」；入口行仍叫体育游乐记（mod 一直的叫法）
+                    activeSubpage?.id == "sports" -> "体育乐游记 · 魔盒"
                     activeSubpage != null -> activeSubpage.title
                     else -> group.getName()
                 },
                 onBack = { activity.saveAndFinish() },
                 onExecute = onExecute,
                 actions = {
-                    IconButton(onClick = {
-                        showSearch = !showSearch
-                        if (!showSearch) searchQuery = ""
-                    }) {
-                        Icon(
-                            imageVector = Icons.Filled.Search,
-                            contentDescription = "搜索",
-                            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.size(22.dp)
-                        )
+                    // 体育专用页面搜索没意义，藏搜索、留执行（已知差异，见第二批对照表）
+                    if (activeSubpage?.id != "sports") {
+                        IconButton(onClick = {
+                            showSearch = !showSearch
+                            if (!showSearch) searchQuery = ""
+                        }) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "搜索",
+                                tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
                 }
             )
@@ -824,6 +852,12 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                 activity.mergeRefreshConfig()
                 activity.configSyncBanner = "已同步最新"
             })
+            if (activeSubpage?.id == "sports") {
+                // 体育专用二级页（2026-12-19 重构第二批）：状态说明、奖品选择、邀请码、
+                // 帮遛对象都不是注册字段，通用字段行凑不出来，单独排。保存和执行弹层沿用本页的，
+                // 字段对象仍是 MagicBox 注册的那几个，改动只写内存、退出时落盘。
+                SportsSettingsContent(activity, userId, magicBoxFieldByCode)
+            } else {
             // 搜索框（C4：点顶栏放大镜才显示；点叉收起并清空。与四级页 MiuixSelectionEditActivity 一致）
             if (showSearch) {
                 val searchFocusRequester = remember { FocusRequester() }
@@ -933,6 +967,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                         }
                     }
                 }
+            }
             }
         }
     }

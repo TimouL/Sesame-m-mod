@@ -592,6 +592,11 @@ public class FileUtil {
         return getFile(getUserDataDirectoryFile(userId), "sports-runtime.json");
     }
 
+    /** 体育乐游记奖品缩略图目录（按账号，宿主刷新时下载、界面只读；界面进程不联网拉图） */
+    public static File getSportsAwardImageDirectory(String userId) {
+        return new File(getUserDataDirectoryFile(userId), "sports-award-images");
+    }
+
     /** 体育乐游记奖品总进度本地学习值（公共不按账号：跨号才有用，显示时标参考值） */
     public static File getSportsAwardProgressFile() {
         return getFile(MAIN_DIRECTORY_FILE, "sports-award-progress.json");

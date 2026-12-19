@@ -106,6 +106,17 @@
             android:exported="false"
             android:resizeableActivity="true" />
 
+        <!-- 体育乐游记奖品选择页 / 帮遛对象页（2026-12-19 重构第二批，照许愿池注册） -->
+        <activity
+            android:name=".ui.miuix.MiuixSportsAwardActivity"
+            android:exported="false"
+            android:resizeableActivity="true" />
+
+        <activity
+            android:name=".ui.miuix.MiuixSportsAssistActivity"
+            android:exported="false"
+            android:resizeableActivity="true" />
+
         <activity
             android:name=".ui.miuix.MiuixLogViewerActivity"
             android:exported="false"
