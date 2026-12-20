@@ -125,6 +125,8 @@ public class SesameSports {
     private String currentCityName = "";
     private String signFlag = "";
     private String taskActivityId = SesameSportsRpcCall.TASK_ACTIVITY_ID;
+    private String signActivityId = "";
+    private final Set<String> milestoneClaimedKeys = new HashSet<>();
     private int points = -1;
     private int unit = 2000;
     private List<Record> records = new ArrayList<>();
@@ -1417,6 +1419,7 @@ public class SesameSports {
      */
     private void supplyPoints() {
         signAndPopupTask();
+        milestoneSignIfNeeded();
         int p = refreshPointsAgain("签到后");
         if (p >= 0) {
             points = p;
@@ -1479,6 +1482,123 @@ public class SesameSports {
         if (points >= 0) {
             points += back.pointsGain;
         }
+    }
+
+    /**
+     * 登录里程碑奖励：签到即领奖，没有独立 grant。signActivityId 从首页 extraData 读，
+     * 每天只认服务端标的今日格子（isTodayPit && !signed），日期金额和服务端翻格都以
+     * getUserSignPits 为准——不硬编码第几天给多少，也不拿「每日签到已签」当门禁
+     * （实包里手动领时早就签过）。断签补签没有样本，这版只领服务端标出来的今日格。
+     */
+    private void milestoneSignIfNeeded() {
+        if (StringUtil.isEmpty(signActivityId)) {
+            runtime("体育乐游记: 登录里程碑没读到 signActivityId（首页 extraData），本轮跳过");
+            return;
+        }
+        SesameSportsRpcCall.Result pits = SesameSportsRpcCall.getUserSignPits(signActivityId);
+        if (pits == null || !pits.ok || pits.body() == null) {
+            fail("体育登录里程碑", "读里程碑格子", pits, "读不到，本轮跳过里程碑");
+            return;
+        }
+        JSONObject body = pits.body();
+        int periodId = toInt(body.optString("periodId"), -1);
+        int dateNum = toInt(body.optString("dateNum"), -1);
+        int signCount = toInt(body.optString("signCount"), -1);
+        JSONArray signPits = body.optJSONArray("signPits");
+        JSONObject todayPit = null;
+        int ordinal = -1;
+        if (signPits != null) {
+            for (int i = 0; i < signPits.length(); i++) {
+                JSONObject pit = signPits.optJSONObject(i);
+                if (pit != null && pit.optBoolean("isTodayPit") && !pit.optBoolean("signed")) {
+                    todayPit = pit;
+                    ordinal = i + 1;
+                    break;
+                }
+            }
+        }
+        if (todayPit == null) {
+            runtime("体育乐游记: 登录里程碑今日格子已领或没有待领格（signCount=" + signCount
+                    + "），本轮跳过");
+            return;
+        }
+        String key = signActivityId + "|" + periodId + "|" + dateNum + "|" + signCount;
+        if (milestoneClaimedKeys.contains(key)) {
+            runtime("体育乐游记: 登录里程碑 key=" + key + " 本轮已记过，跳过重复记账");
+            return;
+        }
+        if (periodId < 0) {
+            fail("体育登录里程碑", "读里程碑格子", pits,
+                    "今日格未领但 periodId 读不到，不敢领，本轮跳过");
+            return;
+        }
+        SesameSportsRpcCall.Result claim = SesameSportsRpcCall.milestoneSign(signActivityId, periodId);
+        if (claim == null || !claim.ok) {
+            fail("体育登录里程碑", "里程碑领取", claim, "领取失败，本轮跳过");
+            return;
+        }
+        JSONObject claimBody = claim.body();
+        String grantStatus = claimBody == null ? "" : claimBody.optString("grantStatus");
+        if (!"DONE".equals(grantStatus)) {
+            fail("体育登录里程碑", "里程碑领取", claim,
+                    "回包 grantStatus=" + orQ(grantStatus) + " 不是 DONE，先不记账");
+            return;
+        }
+        int gain = milestonePointsOf(claim, todayPit.optString("title"));
+        boolean confirmed = milestoneConfirmed(signActivityId, signCount);
+        if (!confirmed) {
+            Log.magicBox("体育乐游记⚠️ 登录里程碑第 " + ordinal + " 格领取回包说成了，"
+                    + "但刷新后格子没翻转，收益先不记、下轮再查（原始返回 "
+                    + Log.truncateRaw(raw(claim)) + "）");
+            Log.diagnosis("登录里程碑第 " + ordinal + " 格 · 领取后刷新确认",
+                    SesameSportsRpcCall.API_GET_SIGN_PITS, "格子没翻转",
+                    "sign 回包 grantStatus=DONE，但刷新 getUserSignPits 后今日格仍显示未领",
+                    raw(claim), "收益先不记，下轮按服务端状态重查", false);
+            return;
+        }
+        milestoneClaimedKeys.add(key);
+        Log.addReward("体力", Math.max(gain, 0));
+        Log.magicBox("体育乐游记✅ 登录里程碑第 " + ordinal + " 格领取成功，体力+"
+                + (gain > 0 ? gain : "?") + "（服务端实发，periodId=" + periodId + "）");
+        Log.reportTask("体育登录里程碑", true);
+    }
+
+    /** 里程碑实发体力：先取回包 signBenefit.title，没有就用今日格 title（如 +300），读不到返回 -1。 */
+    private static int milestonePointsOf(SesameSportsRpcCall.Result claim, String pitTitle) {
+        JSONObject body = claim == null ? null : claim.body();
+        JSONObject benefit = body == null ? null : body.optJSONObject("signBenefit");
+        String title = benefit == null ? "" : benefit.optString("title");
+        if (StringUtil.isEmpty(title)) {
+            title = pitTitle == null ? "" : pitTitle;
+        }
+        if (StringUtil.isEmpty(title)) {
+            return -1;
+        }
+        String digits = title.replaceAll("[^0-9]", "");
+        return StringUtil.isEmpty(digits) ? -1 : toInt(digits, -1);
+    }
+
+    /** 领取后再读一次格子：今日格已 signed 或 signCount 增长就算翻转。 */
+    private boolean milestoneConfirmed(String activityId, int beforeCount) {
+        SesameSportsRpcCall.Result r = SesameSportsRpcCall.getUserSignPits(activityId);
+        if (r == null || !r.ok || r.body() == null) {
+            return false;
+        }
+        JSONObject body = r.body();
+        int count = toInt(body.optString("signCount"), -1);
+        if (count > beforeCount) {
+            return true;
+        }
+        JSONArray signPits = body.optJSONArray("signPits");
+        if (signPits != null) {
+            for (int i = 0; i < signPits.length(); i++) {
+                JSONObject pit = signPits.optJSONObject(i);
+                if (pit != null && pit.optBoolean("isTodayPit") && pit.optBoolean("signed")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -2349,6 +2469,13 @@ public class SesameSports {
             String id = playing.optString("taskActivityId");
             if (!StringUtil.isEmpty(id)) {
                 taskActivityId = id;
+            }
+            JSONObject extraData = playing.optJSONObject("extraData");
+            if (extraData != null) {
+                String signActId = extraData.optString("signActivityId");
+                if (!StringUtil.isEmpty(signActId)) {
+                    signActivityId = signActId;
+                }
             }
             Record cur = recordByPlaying(currentPlayingId);
             long used = SportsStore.toLong(playing.optString("usedPoints"), -1);

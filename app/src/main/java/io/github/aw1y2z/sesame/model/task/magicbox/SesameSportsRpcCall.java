@@ -78,6 +78,10 @@ public class SesameSportsRpcCall {
     public static final String API_MINING_SIGN = "mtop.alisports.play.mining.sign";
     /** 开蚌页签到（空请求体）：同挖矿，回写体力任务 CLAM_PLAY。 */
     public static final String API_CLAM_SIGN = "mtop.alisports.play.clam.sign";
+    /** 登录里程碑格子（activityId=signActivityId）：读今日未领格子与 periodId/signCount。 */
+    public static final String API_GET_SIGN_PITS = "mtop.alisports.messi.sign.getUserSignPits";
+    /** 登录里程碑领取：签到即领奖，回包 grantStatus=DONE + signBenefit.title 实发，没有独立 grant。 */
+    public static final String API_MILESTONE_SIGN = "mtop.alisports.messi.sign.sign";
     /** 回首页结算（fromChannel=alipay.zfbsy.gg）：preDone 登记后调它才发体力，回包 taskRewardInfo 是结算表。 */
     public static final String API_MINI_APP_INDEX_VISIT = "mtop.alisports.activity.quest.quest.miniAppIndexVisit";
     /** 前进答题事件提交（answerKey + eventRecordKey，回 answerSuccess/awardPoints）。 */
@@ -571,6 +575,41 @@ public class SesameSportsRpcCall {
                     return send(api, VERSION, "{}", false, SportsAuth.ssoHeaders(token));
                 } catch (Throwable t) {
                     Log.err(TAG, api + " err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 登录里程碑格子：读 signActivityId 下的 periodId、signCount 和今日未领格子。 */
+    public static Result getUserSignPits(final String activityId) {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject data = new JSONObject();
+                    data.put("activityId", activityId);
+                    return send(API_GET_SIGN_PITS, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "getUserSignPits err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
+    /** 登录里程碑领取：activityId/periodId 用数字，签到即领奖，无独立 grant。 */
+    public static Result milestoneSign(final String activityId, final int periodId) {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    JSONObject data = new JSONObject();
+                    data.put("activityId", toInt(activityId, 0));
+                    data.put("periodId", periodId);
+                    return send(API_MILESTONE_SIGN, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, "milestoneSign err:", t);
                     return null;
                 }
             }
