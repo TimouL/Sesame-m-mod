@@ -176,8 +176,11 @@ public final class RotationWaitNotification {
             builder.setWhen(wait.since);
         }
         if (silent) {
-            // 同一状态已经提醒过：守护每轮对账只是把被划掉的通知补回来，不再响
-            builder.setSilent(true);
+            // 同一状态已经提醒过：原地更新靠 onlyAlertOnce 不再响，
+            // 这里再把声音/震动关死（setSilent 是 AndroidX 的，框架 Builder 没有）
+            builder.setDefaults(0);
+            builder.setSound(null);
+            builder.setVibrate(null);
         }
         return builder.build();
     }
