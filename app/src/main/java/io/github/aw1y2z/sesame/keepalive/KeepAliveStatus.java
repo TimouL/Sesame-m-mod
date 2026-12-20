@@ -8,6 +8,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 
 import io.github.aw1y2z.sesame.data.AccountSwitchConfig;
+import io.github.aw1y2z.sesame.data.RotationWaitStore;
 
 /**
  * 保活实时状态：开关 + 系统实测（无障碍 / 精确闹钟 / 电池豁免）+ 守护服务心跳。
@@ -64,12 +65,15 @@ public final class KeepAliveStatus {
         public final String wakeNoneReason;
         /** 本 user 总开关（启用模块）：TRUE 开 / FALSE 关 / null 未知（宿主没播报过） */
         public final Boolean moduleMasterOn;
+        /** 当前账号不在轮换内、等用户点「开始自动切号任务」；没在等时 waiting=false */
+        public final RotationWaitStore.Wait rotationWait;
 
         public Snapshot(boolean masterOn, boolean wakeAccessibilityOn, boolean wakeAlarmOn,
                         Boolean accessibilityEnabled, Boolean exactAlarmAllowed, Boolean batteryExempt,
                         boolean guardAlive, long lastAlipaySeen, long lastGuardTick,
                         WakeMethod effectiveWake, String wakeNoneReason,
-                        int ownUserId, Boolean moduleMasterOn) {
+                        int ownUserId, Boolean moduleMasterOn,
+                        RotationWaitStore.Wait rotationWait) {
             this.masterOn = masterOn;
             this.wakeAccessibilityOn = wakeAccessibilityOn;
             this.wakeAlarmOn = wakeAlarmOn;
@@ -83,6 +87,7 @@ public final class KeepAliveStatus {
             this.wakeNoneReason = wakeNoneReason;
             this.ownUserId = ownUserId;
             this.moduleMasterOn = moduleMasterOn;
+            this.rotationWait = rotationWait;
         }
     }
 
@@ -109,7 +114,9 @@ public final class KeepAliveStatus {
             wakeNoneReason = "保活总开关已关闭";
         } else if (Boolean.FALSE.equals(moduleMasterOn)) {
             effectiveWake = WakeMethod.NONE;
-            wakeNoneReason = "总开关已关闭";
+            wakeNoneReason = RotationWaitStore.read().waiting
+                    ? "当前账号不在轮换内，等待开始自动切号"
+                    : "总开关已关闭";
         } else if (moduleMasterOn == null) {
             effectiveWake = WakeMethod.NONE;
             wakeNoneReason = "总开关状态未知";
@@ -121,7 +128,7 @@ public final class KeepAliveStatus {
         return new Snapshot(masterOn, wakeAccessibilityOn, wakeAlarmOn,
                 accessibilityEnabled, exactAlarmAllowed, batteryExempt,
                 guardAlive, lastAlipaySeen, lastGuardTick, effectiveWake, wakeNoneReason,
-                ownUserId, moduleMasterOn);
+                ownUserId, moduleMasterOn, RotationWaitStore.read());
     }
 
     /** 当前实际生效的唤醒方式文案（设置页状态卡与守护通知共用） */

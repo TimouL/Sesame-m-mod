@@ -111,13 +111,18 @@ internal fun KeepAliveStatusCard(activated: Boolean) {
         else -> "未运行"
     }
     // 只显示本 user：另一边的守护有它自己的状态，这边收不到它的心跳（2026-12-18）
-    val summaryLine1 = when (snapshot.moduleMasterOn) {
-        false -> "保活未运行 · 原因：总开关已关闭"
-        null -> "保活未运行 · 原因：总开关状态未知"
+    val summaryLine1 = when {
+        snapshot.rotationWait.waiting && snapshot.moduleMasterOn == false ->
+            "保活未运行 · 原因：当前账号不在轮换内，等待开始自动切号"
+        snapshot.moduleMasterOn == false -> "保活未运行 · 原因：总开关已关闭"
+        snapshot.moduleMasterOn == null -> "保活未运行 · 原因：总开关状态未知"
         else -> "保活$guardText · ${KeepAliveStatus.wakeMethodLabel(snapshot)}"
     }
     // 保活小结第二行：本 user 支付宝心跳
-    val summaryLine2 = if (snapshot.lastAlipaySeen > 0) {
+    val summaryLine2 = if (snapshot.rotationWait.waiting) {
+        // 等待期间心跳必然旧，写心跳只会让人以为死了；如实说在等什么
+        snapshot.rotationWait.reasonText() + "，不会自己切走 · 点通知里的「开始自动切号任务」才切"
+    } else if (snapshot.lastAlipaySeen > 0) {
         "心跳 " + (if (snapshot.ownUserId == 999) "分身" else "主应用") +
             keepAliveHeartbeatText(snapshot.lastAlipaySeen)
     } else {

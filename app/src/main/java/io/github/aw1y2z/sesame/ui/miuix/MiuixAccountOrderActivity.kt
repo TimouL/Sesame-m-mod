@@ -23,7 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.aw1y2z.sesame.data.AccountSwitchConfig
+import io.github.aw1y2z.sesame.data.AccountConfigProbe
 import io.github.aw1y2z.sesame.data.AccountSwitchState
+import io.github.aw1y2z.sesame.data.RotationWaitStore
+import io.github.aw1y2z.sesame.ui.HostBridge
 import io.github.aw1y2z.sesame.util.ToastUtil
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -102,12 +105,30 @@ fun AccountOrderScreen(activity: MiuixAccountOrderActivity) {
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "${index + 1}. ${account.displayName}",
-                                style = MiuixTheme.textStyles.headline1,
-                                color = MiuixTheme.colorScheme.onBackground,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "${index + 1}. ${account.displayName}",
+                                    style = MiuixTheme.textStyles.headline1,
+                                    color = MiuixTheme.colorScheme.onBackground
+                                )
+                                // 轮换资格一目了然（2026-12-20）：总开关关的轮换跳过；
+                                // 分组全关不算不合格，只是切过去没活干，提示一句
+                                val probe = AccountConfigProbe.probe(account.uid)
+                                val hint = when {
+                                    !probe.configReadable -> "还没有配置（总开关按关算）· 轮换跳过"
+                                    !probe.masterEnabled -> "总开关关 · 轮换跳过"
+                                    !account.isSwitchEnabled() -> "切号开关关 · 轮换跳过"
+                                    probe.allGroupsOff -> "分组全关 · 切过去没活干"
+                                    else -> null
+                                }
+                                if (hint != null) {
+                                    Text(
+                                        text = hint,
+                                        style = MiuixTheme.textStyles.body2,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                }
+                            }
                             // 单账号切号开关：只改本地快照，点「保存」才整体写回
                             CustomSmallSwitch(
                                 checked = account.isSwitchEnabled(),
@@ -192,11 +213,14 @@ private fun SwitchStatusRow(label: String, value: String) {
 fun AccountSwitchStatusCard() {
     var config by remember { mutableStateOf(AccountSwitchConfig.read()) }
     var state by remember { mutableStateOf(AccountSwitchState.readFresh()) }
+    var wait by remember { mutableStateOf(RotationWaitStore.read()) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(Unit) {
         while (true) {
             delay(3_000)
             config = AccountSwitchConfig.read()
             state = AccountSwitchState.readFresh()
+            wait = RotationWaitStore.read()
         }
     }
     val now = System.currentTimeMillis()
@@ -223,6 +247,7 @@ fun AccountSwitchStatusCard() {
                 "CONFIRMING" -> "等待切换落地（对账中）"
                 "ROUND_WAIT" -> "轮次等待中"
                 "CAP_WAIT" -> "今日轮次已达上限，等午夜恢复"
+                "WAITING_USER" -> "当前账号不在轮换内，等你点开始"
                 else -> "未知"
             }
             val ageSec = if (state.statusUpdatedAt > 0) (now - state.statusUpdatedAt) / 1000 else -1L
@@ -234,16 +259,45 @@ fun AccountSwitchStatusCard() {
             }
             SwitchStatusRow("调度状态", phaseText + ageText)
             SwitchStatusRow("当前账号", display(state.statusUid))
+            if (wait.waiting) {
+                // 通知权限没开时这里就是唯一的按钮，所以状态卡也带一份
+                SwitchStatusRow(
+                    "等待你确认",
+                    wait.reasonText() + "，不会自己切走" +
+                        if (wait.hasTarget()) "；点了会切到 ${wait.targetLabel}"
+                        else "；名单里现在没有能切过去的账号"
+                )
+                if (wait.note.isNotEmpty()) {
+                    SwitchStatusRow("另外", wait.note)
+                }
+                if (wait.hasTarget()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(text = "开始自动切号任务", onClick = {
+                            if (RotationWaitStore.requestStart(wait.uid)) {
+                                HostBridge.send(context, "startRotation", null, null, false)
+                                ToastUtil.show(context, "好，正在切到 ${wait.targetLabel}")
+                            } else {
+                                ToastUtil.show(context, "请求没存下来，请检查存储权限")
+                            }
+                        })
+                    }
+                }
+            }
             if (state.statusNextUid.isNotEmpty()) {
                 SwitchStatusRow("下一目标", display(state.statusNextUid))
             }
             val roundInterval = config.accountSwitchRoundIntervalMinutes
             if (state.holdEnteredAt > 0 && roundInterval > 0
-                && state.statusUid == config.accountSwitchFinalAccountUid
+                && (state.statusUid == state.roundEndUid
+                    || (state.roundEndUid.isEmpty()
+                        && state.statusUid == config.accountSwitchFinalAccountUid))
             ) {
                 val remain = state.holdEnteredAt + roundInterval * 60_000L - now
                 if (remain > 0) {
-                    SwitchStatusRow("轮次等待", "保持账号等待中，还剩约 ${(remain + 59_999) / 60_000} 分钟")
+                    SwitchStatusRow("轮次等待", "轮收尾账号等待中，还剩约 ${(remain + 59_999) / 60_000} 分钟")
                 }
             }
             // 全天轮次计数（应用全局一个数，按天归属）：上限 0 表示不限

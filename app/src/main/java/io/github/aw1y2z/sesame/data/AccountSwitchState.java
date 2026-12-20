@@ -51,6 +51,9 @@ public final class AccountSwitchState {
     private static AccountSwitchState instance;
 
     private long holdEnteredAt;
+    // 作为一轮收尾进入的账号：保持账号可用时就是它，没保持账号时是回绕收尾点。
+    // 落盘是因为资格会变，重启后按「第一个合格账号」现算可能已经不是当时那个了
+    private String roundEndUid = "";
     private long lastScheduleCheckAt;
     private final Set<String> firedSchedulePoints = new HashSet<>();
     private final Map<String, Integer> consecutiveFailures = new HashMap<>();
@@ -102,6 +105,14 @@ public final class AccountSwitchState {
 
     public synchronized void setHoldEnteredAt(long holdEnteredAt) {
         this.holdEnteredAt = holdEnteredAt;
+    }
+
+    public synchronized String getRoundEndUid() {
+        return roundEndUid;
+    }
+
+    public synchronized void setRoundEndUid(String uid) {
+        roundEndUid = uid == null ? "" : uid;
     }
 
     public synchronized long getLastScheduleCheckAt() {
@@ -353,6 +364,7 @@ public final class AccountSwitchState {
         try {
             JSONObject json = new JSONObject();
             json.put("holdEnteredAt", holdEnteredAt);
+            json.put("roundEndUid", roundEndUid);
             json.put("lastScheduleCheckAt", lastScheduleCheckAt);
             JSONArray fired = new JSONArray();
             for (String key : firedSchedulePoints) {
@@ -411,6 +423,7 @@ public final class AccountSwitchState {
             }
             JSONObject json = new JSONObject(text);
             state.holdEnteredAt = json.optLong("holdEnteredAt", 0L);
+            state.roundEndUid = json.optString("roundEndUid", "");
             state.lastScheduleCheckAt = json.optLong("lastScheduleCheckAt", 0L);
             JSONArray fired = json.optJSONArray("firedSchedulePoints");
             if (fired != null) {

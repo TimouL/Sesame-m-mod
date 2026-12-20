@@ -69,6 +69,8 @@ public class GuardService extends Service {
             } catch (Throwable t) {
                 Log.err(TAG, "保活#前台服务刷新失败:", t);
             }
+            // 切号等待通知对账不看保活开关：保活关了，按钮通知也得挂着/撤掉
+            RotationWaitNotification.sync(this);
             if (!AccountSwitchConfig.isKeepAliveEnabled()) {
                 Log.other("保活#开关已关闭，守护服务退出");
                 stopGuard(this);
@@ -302,7 +304,10 @@ public class GuardService extends Service {
         String label = PrivilegeLadder.userLabel(userId);
         Boolean master = KeepAliveStore.getMasterEnabled(this, userId);
         if (Boolean.FALSE.equals(master)) {
-            return; // 总开关关了不需要保活，不唤醒（状态显示未运行+原因）
+            // 总开关关了不需要保活，不唤醒。当前号不在轮换内、等用户点按钮时
+            // 同样走这里（调度器会播报总开关真状态）：绝不为了「把调度器拉回来切号」
+            // 闪前台，用户定的是都等他点按钮，状态卡写清原因就行
+            return;
         }
         if (master == null) {
             // 宿主从没播报过总开关（只 attach 没初始化、全新 prefs）：未知不动手，
@@ -540,7 +545,11 @@ public class GuardService extends Service {
         }
         return builder
                 .setSmallIcon(R.drawable.logo)
-                .setContentTitle(Boolean.FALSE.equals(
+                .setContentTitle(io.github.aw1y2z.sesame.data.RotationWaitStore.read().waiting
+                        && Boolean.FALSE.equals(
+                                KeepAliveStore.getMasterEnabled(this, KeepAlive.ownUserId()))
+                        ? "smm｜保活未运行（当前账号不在轮换内，等待开始自动切号）"
+                        : Boolean.FALSE.equals(
                                 KeepAliveStore.getMasterEnabled(this, KeepAlive.ownUserId()))
                         ? "smm｜保活未运行（原因：总开关已关闭）"
                         : KeepAliveStore.getMasterEnabled(this, KeepAlive.ownUserId()) == null

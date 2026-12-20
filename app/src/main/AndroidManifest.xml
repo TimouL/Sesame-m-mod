@@ -260,6 +260,30 @@
             </intent-filter>
         </receiver>
 
+        <!--
+          切号：当前账号不在轮换内时，宿主调度器发「状态变了」过来刷常驻通知。
+          广播不带内容，收到重读 rotation_wait.json，伪造它造不出假状态。
+        -->
+        <receiver
+            android:name=".keepalive.RotationWaitReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.aw1y2z.sesame.mod.rotation.WAIT_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!--
+          切号：常驻通知「开始自动切号任务」按钮。exported 必须是 false：
+          这是用户的确认动作，只有本 App 自己造的 PendingIntent 能投进来。
+        -->
+        <receiver
+            android:name=".keepalive.RotationStartReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="io.github.aw1y2z.sesame.mod.rotation.START" />
+            </intent-filter>
+        </receiver>
+
         <!-- 保活：无障碍服务（只监听窗口状态变化；启用后守护服务才能在后台拉起支付宝） -->
         <service
             android:name=".keepalive.KeepAliveAccessibilityService"

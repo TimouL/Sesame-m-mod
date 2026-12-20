@@ -14,9 +14,12 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import io.github.aw1y2z.sesame.data.AccountConfigProbe;
 import io.github.aw1y2z.sesame.data.AccountSwitchConfig;
+import io.github.aw1y2z.sesame.data.RotationWaitStore;
 import io.github.aw1y2z.sesame.data.AccountSwitchState;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
+import io.github.aw1y2z.sesame.hook.accountswitch.RotationRules;
 import io.github.aw1y2z.sesame.hook.accountswitch.SwitchPlanner;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.RunGeneration;
@@ -43,6 +46,13 @@ import io.github.aw1y2z.sesame.util.TimeUtil;
  *   6. 切号确认超时不等于失败：进入「未知态」，任务保持暂停并持续对账，
  *      落地到目标就继续加载，落到别处就按实际账号恢复，最长 5 分钟。
  *
+ * 轮换资格（2026-12-20 用户定案）：
+ *   自动轮换只在总开关开着的号之间切，目标资格含总开关，读不到配置按关；
+ *   当前号不在轮换内时（未参与/总开关关/手动切过来的，一律同等）挂常驻通知，
+ *   永远不自己切走、不超时自动切——用户原话「都等我点按钮」。定时点在等待期间
+ *   同样跳过（那也是自己切）。等待检查在 tick 最前面、独立于任务是否跑起来，
+ *   所以总开关关的号上初始化提前返回也走得到这里，不再无日志卡死。
+ *
  * 切号顺序与轮次语义（用户配置层面的约定，不变）：
  *   按 config_common.json 的账号列表顺序循环；常态保持账号挪到一轮末尾收尾，
  *   轮次等待从切入它那一刻起算，期间它继续按自己的执行间隔跑任务但不切号；
@@ -53,6 +63,9 @@ public final class AccountSwitchController {
     public interface Host {
         String currentUid();
 
+        /** 内存配置加载的是哪个号（currentUid 是实际登录号，两者手动切号后会短暂不一致） */
+        String loadedUid();
+
         boolean isReadyForSwitch();
 
         /** 初始化指定账号；startMain=false 时只加载配置，不启动任务 */
@@ -61,6 +74,12 @@ public final class AccountSwitchController {
         void pause();
 
         void resume();
+
+        /** 等待状态已落盘，通知模块 App 过来刷常驻通知（广播丢了守护也会对账） */
+        void onRotationWaitChanged();
+
+        /** 播报当前号总开关给守护：等待期间进程没心跳，守护别误判死亡闪前台 */
+        void onCurrentMasterState(boolean enabled);
     }
 
     /** 调度阶段。阶段迁移只发生在 tick 与切换流程里，onAccountRunStarted 不迁移阶段 */
@@ -74,7 +93,9 @@ public final class AccountSwitchController {
         /** 坐在常态保持账号上等轮次间隔结束 */
         ROUND_WAIT,
         /** 今日切号轮次已达上限，停在轮收尾账号上等到午夜 00:00 再开始下一轮 */
-        CAP_WAIT
+        CAP_WAIT,
+        /** 当前账号不在轮换内，挂着通知等用户点「开始自动切号任务」；不阻塞任何线程 */
+        WAITING_USER
     }
 
     private static final String TAG = "AccountSwitch";
@@ -130,6 +151,12 @@ public final class AccountSwitchController {
     private static final long SCHEDULE_CATCHUP_MILLIS = 10 * 60_000L;
     /** 定时检查基准落盘的最短间隔（触发时立即落盘，平时节流） */
     private static final long STATE_PERSIST_INTERVAL_MILLIS = 60_000L;
+    /** 轮换资格复查间隔：读实际账号要反射，不必每秒；按钮请求倒是每 tick 都看 */
+    private static final long MEMBERSHIP_CHECK_INTERVAL_MILLIS = 5_000L;
+    /** 等待期间宿主账号列表缓存：算合格目标用，30 秒内的登录变化下轮自然跟上 */
+    private static final long HOST_MAP_CACHE_MILLIS = 30_000L;
+    /** 总开关重新打开后补加载的最小间隔，防初始化失败时每 tick 重试 */
+    private static final long RELOAD_RETRY_INTERVAL_MILLIS = 30_000L;
 
     private static final Object LOCK = new Object();
 
@@ -183,6 +210,22 @@ public final class AccountSwitchController {
     private static volatile String lastDiagnosedReason;
     private static volatile long lastStatePersistAt;
     private static volatile boolean disabledBaselineSynced;
+    /** 上次实际看到的登录账号：变了就清运行标志，手动切号的残留标志到此为止 */
+    private static volatile String observedUid;
+    /** 切号等待间隔锚点：这个号任务第一次跑完那一刻，再跑几轮都不挪（见 RotationRules） */
+    private static volatile long intervalAnchorAt;
+    private static volatile long lastMembershipCheckAt;
+    private static volatile RotationWaitStore.Wait currentWait = RotationWaitStore.notWaiting();
+    private static volatile long waitingSince;
+    private static volatile Map<String, AlipayAccountSwitchBridge.HostAccount> cachedHostMap;
+    private static volatile long cachedHostMapAt;
+    private static volatile long lastReloadAttemptAt;
+    /** 轮次等待停留的轮收尾账号（没保持账号时是回绕收尾点，不一定是保持账号） */
+    private static volatile String roundWaitUid;
+    private static volatile boolean confirmLeavingRoundEnd;
+    /** 调试页手动切号在等待期间点下：当一次明确确认消费，失败不自动连环重试 */
+    private static volatile boolean manualStartRequested;
+    private static volatile boolean startBlockedLogged;
 
     private static final AtomicBoolean syncRequested = new AtomicBoolean();
 
@@ -219,6 +262,10 @@ public final class AccountSwitchController {
         synchronized (LOCK) {
             host = newHost;
             if (processStartAt <= 0) {
+                // 进程重启后先认落盘的等待状态：不然号已经正常了，
+                // 内存里是「没在等」、文件里还挂着旧等待，通知永远撤不掉
+                currentWait = RotationWaitStore.read();
+                waitingSince = currentWait.since;
                 processStartAt = System.currentTimeMillis();
             }
             if (scheduler == null) {
@@ -240,28 +287,63 @@ public final class AccountSwitchController {
         return tasksHeld;
     }
 
+    /** 清这个号的运行计时标志；换号时调，上一个号的标志绝不带到新号上 */
+    private static void clearRunFlags() {
+        runStartTime = 0;
+        tasksStartedAt = 0;
+        idleSince = 0;
+        intervalAnchorAt = 0;
+        intervalWaitLogged = false;
+        unfinishedSince = 0;
+        lastDiagnosedReason = null;
+    }
+
+    /**
+     * 记下实际登录账号，变了就清运行标志。
+     * 手动切到总开关关的号时初始化提前返回、onAccountRunStarted 根本不调，
+     * 以前上一个号的 tasksStartedAt/idleSince 就这么残留下来，调度器误判
+     * 「任务全部跑完」、等完间隔把人切走。现在资格检查每 5 秒看一次实际账号，
+     * 残留标志在这里就被清掉；切不切走只认等待按钮那条路。
+     */
+    private static void noteActualAccount(String actual) {
+        if (StringUtil.isEmpty(actual) || actual.equals(observedUid)) {
+            return;
+        }
+        boolean first = StringUtil.isEmpty(observedUid);
+        observedUid = actual;
+        if (!first) {
+            clearRunFlags();
+            dryRunAwaitingRun = false;
+        }
+    }
+
     /**
      * 当前账号开始运行：只记录本轮运行的计时信息，不迁移阶段、不清退避——
      * 阶段迁移由 tick 与切换流程负责，失败退避由落盘状态负责，
      * 避免 resume()/重载把退避与轮次等待误清掉。
      */
     public static void onAccountRunStarted(String uid) {
+        // 同一个号恢复运行（切号失败退回、轮次等待继续跑）不清等待间隔锚点：
+        // 锚点是「这个号任务第一次跑完」，清了它，等待间隔比执行间隔长时又攒不够
+        noteActualAccount(uid);
         runStartTime = System.currentTimeMillis();
         tasksStartedAt = 0;
         idleSince = 0;
-        intervalWaitLogged = false;
         unfinishedSince = 0;
         lastDiagnosedReason = null;
         // 新一轮真实任务开始：演练推演可以继续出下一份计划
         dryRunAwaitingRun = false;
         // 演练模式下轮次等待是虚拟的：真实账号必然与虚拟保持账号不同，不能据此取消等待
         if (phase == Phase.ROUND_WAIT && !StringUtil.isEmpty(uid)
-                && !uid.equals(AccountSwitchConfig.getAccountSwitchFinalAccountUid())
+                && !StringUtil.isEmpty(roundWaitUid) && !uid.equals(roundWaitUid)
                 && !AccountSwitchConfig.isAccountSwitchDryRun()) {
-            // 轮次等待期间实际跑起来的不是保持账号（人工切号/对账纠正），等待作废
+            // 轮次等待期间实际跑起来的不是轮收尾账号（人工切号/对账纠正），等待作废。
+            // 拿进入等待时记下的 roundWaitUid 对账：没保持账号时收尾点是回绕点，
+            // 拿保持账号比会把正常等待误取消
             phase = Phase.RUNNING;
             resumeAt = 0;
             pendingTargetUid = null;
+            roundWaitUid = null;
             Log.accountSwitch("自动切号🔄️ 轮次等待期间账号已变更，取消轮次等待");
         }
         // 上限等待同理：实际跑起来的不是等待的轮收尾账号，等待作废（轮收尾账号可能是
@@ -284,6 +366,8 @@ public final class AccountSwitchController {
         tasksStartedAt = System.currentTimeMillis();
         idleSince = 0;
         unfinishedSince = 0;
+        // intervalAnchorAt 不动：新一轮任务开始不该把切号等待计时清零，
+        // 不然等待间隔比执行间隔长（收能量窗口 5 分钟一跳）时永远切不走
     }
 
     /**
@@ -332,6 +416,8 @@ public final class AccountSwitchController {
             }
             st.setManualRoundActive(true);
             st.persist();
+            // 当前号不在轮换内时，调试页这个按钮和通知按钮一样算用户明确确认
+            manualStartRequested = true;
             if (phase == Phase.ROUND_WAIT || phase == Phase.CAP_WAIT) {
                 resumeAt = 0;
                 Log.accountSwitch("手动切号🔄️手动轮次开始（不计数、不受限制），立即结束等待");
@@ -410,9 +496,43 @@ public final class AccountSwitchController {
                 return;
             }
             disabledBaselineSynced = false;
-            // 定时切号优先于一切常规判断
+            /*
+             * 轮换资格在一切之前查（2026-12-20 定案）。这里不看 init、不看任务跑没跑：
+             * 总开关关的号上初始化在「芝麻粒已禁用」就提前返回了，旧调度器要等
+             * 「本轮任务跑完」信号，信号永远不来，于是无日志卡死。切换流程进行中
+             * 和未知态对账时登录态正在迁移，这两段不查，落地后自然会查。
+             * 演练模式不进等待：它不真切，挂一个点了也不会真切的按钮只会误导人。
+             */
+            if (!flowActive && phase != Phase.CONFIRMING && !config.isAccountSwitchDryRun()) {
+                if (now - lastMembershipCheckAt >= MEMBERSHIP_CHECK_INTERVAL_MILLIS) {
+                    lastMembershipCheckAt = now;
+                    refreshMembership(currentHost, config, now);
+                }
+                if (currentWait.waiting) {
+                    // 定时点照样消费掉，但不切：等待期间自己切走就违背了「都等我点按钮」，
+                    // 哪怕那个时间点是用户早先排的。不消费的话它会在点完按钮后立刻补触发
+                    if (checkScheduleTrigger(config, now)) {
+                        Log.accountSwitch("自动切号🔄️ 定时点到了，但当前账号不在轮换内、"
+                                + "正等你点「开始自动切号任务」，这次定时跳过");
+                    }
+                    tickWaitingUser(currentHost, config, now);
+                    return;
+                }
+            } else if (config.isAccountSwitchDryRun() && currentWait.waiting) {
+                if (phase == Phase.WAITING_USER) {
+                    phase = Phase.RUNNING;
+                }
+                publishWait(currentHost, RotationWaitStore.notWaiting());
+            }
+            // 定时切号优先于一切常规判断。等待状态还在（按钮的流程正跑/对账中）时
+            // 只消费不触发，不然定时抢占会把用户刚点的那次确认冲掉
             if (checkScheduleTrigger(config, now)) {
-                onScheduleFired(currentHost, now);
+                if (currentWait.waiting) {
+                    Log.accountSwitch("自动切号🔄️ 定时点到了，但正按你的确认切换/等你点按钮，"
+                            + "这次定时跳过");
+                } else {
+                    onScheduleFired(currentHost, now);
+                }
             }
             // 未知态对账优先于新切换：登录态没落定之前不发起任何新动作
             if (phase == Phase.CONFIRMING) {
@@ -448,6 +568,19 @@ public final class AccountSwitchController {
             }
             if (!currentHost.isReadyForSwitch()) {
                 idleSince = 0;
+                // 在轮换内却没加载起来：多半是总开关刚被打开（等待刚解除），
+                // 或者冷启动时初始化没走完。节流补一次加载，别停在这儿等一个
+                // 永远不会自己来的任务信号
+                String actual = observedUid;
+                if (!StringUtil.isEmpty(actual) && !currentWait.waiting
+                        && processStartAt > 0 && now - processStartAt >= STARTUP_SETTLE_MILLIS
+                        && now - lastReloadAttemptAt >= RELOAD_RETRY_INTERVAL_MILLIS
+                        && AccountConfigProbe.isMasterEnabled(actual)) {
+                    lastReloadAttemptAt = now;
+                    Log.accountSwitch("自动切号🔄️ 当前账号在轮换内但还没加载起来，补一次加载："
+                            + label(actual));
+                    currentHost.initialize(actual, true);
+                }
                 return;
             }
             // 进程刚启动时先让支付宝自己的启动/登录流程跑完
@@ -463,7 +596,8 @@ public final class AccountSwitchController {
             }
             if (!ModelTask.isAllTaskFinished()) {
                 idleSince = 0;
-                intervalWaitLogged = false;
+                // 锚点和「等待中」日志标记都不清：这个号在等待间隔里继续按执行间隔
+                // 跑任务是正常的，跑新一轮不该把计时打回零（2026-12-20 修的那个 bug）
                 if (unfinishedSince <= 0) {
                     unfinishedSince = now;
                 } else if (now - unfinishedSince >= STUCK_DIAGNOSE_MILLIS) {
@@ -481,6 +615,7 @@ public final class AccountSwitchController {
             if (idleSince <= 0) {
                 idleSince = now;
             }
+            intervalAnchorAt = RotationRules.intervalAnchor(intervalAnchorAt, idleSince);
             if (now - idleSince < IDLE_GRACE_MILLIS) {
                 return;
             }
@@ -497,31 +632,33 @@ public final class AccountSwitchController {
             // 0.1950：手动轮次 bypass 切号间隔（只保留 60 秒硬底线与其它安全门）。
             long intervalMillis = isManualRound() ? 0 : config.getAccountSwitchIntervalMinutes() * 60_000L;
             /*
-             * 「切号等待间隔」从任务跑完那一刻（idleSince）起算，而不是从账号开始运行起算：
-             * 语义是「这个账号的任务跑完，再等 N 分钟才切走」，与配置项说明一致。
+             * 「切号等待间隔」从这个号任务第一次跑完（锚点）起算，语义是
+             * 「任务跑完再等 N 分钟才切走」。等待期间它照常按执行间隔跑新一轮，
+             * 但锚点不挪——旧写法每轮清 idleSince，等待比执行间隔长时
+             * （收能量窗口下一跳压到 5 分钟，等待 >5 分钟那半小时）永远切不走。
+             * 到点时任务正跑着就等这轮跑完，上面的 isAllTaskFinished 已经挡住了。
              */
-            long waitedMillis = now - idleSince;
-            if (waitedMillis < intervalMillis) {
+            if (!RotationRules.intervalSatisfied(intervalAnchorAt, now, intervalMillis)) {
                 if (!intervalWaitLogged) {
                     intervalWaitLogged = true;
-                    long remainMinutes = (intervalMillis - waitedMillis + 59_999L) / 60_000L;
+                    long remainMinutes = (intervalMillis - (now - intervalAnchorAt) + 59_999L) / 60_000L;
                     Log.accountSwitch("自动切号🔄️ 当前账号任务已全部完成，距离切号间隔还需 "
-                            + remainMinutes + " 分钟，等待中");
+                            + remainMinutes + " 分钟，等待中（期间继续按执行间隔跑任务，计时不重来）");
                 }
                 return;
             }
-            intervalWaitLogged = false;
-            // 单账号开关：开着的账号少于 2 个时轮换暂停（不是静默：日志 + 状态都说明原因）。
-            // 注意和下面「账号列表不足 2 个」的区别：那是总账号数不够（还没同步到），这里是
-            // 用户主动关掉了开关；定时切号不受这道检查限制（它在前面 scheduledPending 分支已处理）。
-            int switchOnCount = countSwitchEnabled(config);
-            if (switchOnCount < 2) {
+            // 在轮换内的账号少于 2 个时老实待着（2026-12-20：切号开关和总开关都得开着，
+            // 读不到配置按关）。以前只数切号开关，只剩一个号总开关开着也会离开它、
+            // 切到关着的号卡死。这里数成员不数合格目标：隔离是临时的，
+            // 拿合格数卡门会把「隔离到期就恢复」变成永远不提交流程。
+            int memberCount = countRotationMembers(config);
+            if (memberCount < 2) {
                 if (!switchPauseLogged) {
                     switchPauseLogged = true;
-                    Log.accountSwitch("自动切号🔄️ 可切号账号不足 2 个（仅 " + switchOnCount
-                            + " 个开启切号），轮换暂停");
+                    Log.accountSwitch("自动切号🔄️ 能轮换的账号不足 2 个（仅 " + memberCount
+                            + " 个切号开关和总开关都开着），停在当前账号上");
                     publishStatus(Phase.RUNNING, currentHost.currentUid(), "",
-                            "可切号账号不足 2 个，轮换暂停");
+                            "能轮换的账号不足 2 个，停在当前账号上");
                 }
                 return;
             }
@@ -535,10 +672,234 @@ public final class AccountSwitchController {
                 // 把时间线推得比真实执行快得多；等当前账号下一轮任务开始后继续
                 return;
             }
-            submitRotate();
+            submitRotate(false);
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#自动切号检查失败", t);
         }
+    }
+
+
+    // ------------------------------------------------------------------
+    // 当前账号不在轮换内：挂通知等按钮（2026-12-20 用户定案）
+    // ------------------------------------------------------------------
+
+    /**
+     * 复查当前号在不在轮换内，并把结果发布给通知/状态卡。
+     * 实际账号读不到时保持原状：登录态抖动不该弹通知，也不该撤掉真通知。
+     */
+    private static void refreshMembership(Host currentHost,
+                                          AccountSwitchConfig.Snapshot config, long now) {
+        String actual = AlipayAccountSwitchBridge.currentUid();
+        if (StringUtil.isEmpty(actual)) {
+            return;
+        }
+        noteActualAccount(actual);
+        // 手动切了号而内存配置还是旧号：按实际账号重载（看门狗在等待期间走不到，
+        // 这里不补，任务会拿旧号配置在新号上跑，按钮切号前存配置也会存错号）。
+        // 总开关关的号 initialize 会在「芝麻粒已禁用」返回 false，但配置已经换过来了
+        String loaded = currentHost.loadedUid();
+        if (!StringUtil.isEmpty(loaded) && !actual.equals(loaded)
+                && now - lastReloadAttemptAt >= WATCHDOG_INTERVAL_MILLIS) {
+            lastReloadAttemptAt = now;
+            Log.accountSwitch("自动切号🔄️ 实际登录账号与已加载账号不一致（实际 "
+                    + label(actual) + "，已加载 " + label(loaded) + "），按实际账号重新加载");
+            RunGeneration.advanceAccountEpoch();
+            currentHost.initialize(actual, true);
+        }
+        AccountSwitchConfig.Account self = null;
+        for (AccountSwitchConfig.Account account : config.getAccountSwitchAccounts()) {
+            if (account != null && actual.equals(account.getUid())) {
+                self = account;
+                break;
+            }
+        }
+        boolean masterOn = AccountConfigProbe.isMasterEnabled(actual);
+        RotationRules.Membership membership = RotationRules.membership(
+                self != null, self != null && self.isSwitchEnabled(), masterOn);
+        if (membership == RotationRules.Membership.IN_ROTATION) {
+            // 旧确认到此为止：号正常了以后再变回不在轮换内，得重新点按钮，
+            // 不能拿半小时前那次点击自己切
+            manualStartRequested = false;
+            if (RotationWaitStore.peekRequest() != null) {
+                RotationWaitStore.clearRequest();
+            }
+            if (currentWait.waiting) {
+                Log.accountSwitch("自动切号🔄️ 当前账号 " + label(actual)
+                        + " 已经在轮换内了，撤掉等待通知，照常运行");
+                waitingSince = 0;
+                startBlockedLogged = false;
+                if (phase == Phase.WAITING_USER) {
+                    phase = Phase.RUNNING;
+                }
+                publishWait(currentHost, RotationWaitStore.notWaiting());
+                publishStatus(Phase.RUNNING, actual, "", "当前账号已在轮换内");
+                // 总开关刚打开这类情况进程还没加载这个号：让 tick 的补加载立刻能跑
+                lastReloadAttemptAt = 0;
+            }
+            return;
+        }
+        // 不在轮换内：算清合格目标，通知里才能如实说「点了会切到谁」或「没人可切」
+        if (waitingSince <= 0 || !actual.equals(currentWait.uid)) {
+            waitingSince = now;
+            startBlockedLogged = false;
+        }
+        Set<String> eligible = new HashSet<>();
+        List<String> uids = new ArrayList<>();
+        Map<String, AlipayAccountSwitchBridge.HostAccount> hostMap = cachedHostMap(now);
+        for (AccountSwitchConfig.Account account : config.getAccountSwitchAccounts()) {
+            if (account == null || StringUtil.isEmpty(account.getUid())) {
+                continue;
+            }
+            uids.add(account.getUid());
+            if (RotationRules.eligibleTarget(account.isSwitchEnabled(),
+                    AccountConfigProbe.isMasterEnabled(account.getUid()),
+                    !StringUtil.isEmpty(resolveLoginId(account.getUid(), config, hostMap)),
+                    state().isQuarantined(account.getUid(), now))) {
+                eligible.add(account.getUid());
+            }
+        }
+        String holdUid = config.getAccountSwitchFinalAccountUid();
+        List<String> effective = SwitchPlanner.effectiveOrder(uids, holdUid);
+        SwitchPlanner.Target target = RotationRules.startTarget(effective, actual, eligible,
+                holdUid, SwitchPlanner.isHoldUsable(effective, holdUid, eligible));
+        String note = "";
+        long disabledUntil = state().getSwitchDisabledUntil();
+        if (disabledUntil > now) {
+            note = "另外切号现在熔断中（连续失败），"
+                    + TimeUtil.getTimeStr(disabledUntil) + " 后才能切。";
+        }
+        String reason = membership == RotationRules.Membership.NOT_IN_LIST
+                ? RotationWaitStore.REASON_NOT_IN_LIST
+                : membership == RotationRules.Membership.SWITCH_OFF
+                        ? RotationWaitStore.REASON_SWITCH_OFF
+                        : RotationWaitStore.REASON_MASTER_OFF;
+        RotationWaitStore.Wait wait = RotationWaitStore.waiting(actual, label(actual), reason,
+                countRotationMembers(config), target == null ? "" : target.uid,
+                target == null ? "" : label(target.uid), waitingSince, note);
+        boolean changed = !wait.fingerprint().equals(currentWait.fingerprint());
+        phase = Phase.WAITING_USER;
+        // 定时流程排着队也取消：它排队时这个号也许还在轮换内，现在不在了
+        scheduledPending = false;
+        scheduledPreempt = false;
+        if (changed) {
+            // 守护那边先知道总开关真状态，免得没心跳被误判死亡、闪前台拉一个关着的号
+            currentHost.onCurrentMasterState(masterOn);
+            Log.accountSwitch("自动切号🔄️ " + wait.reasonText() + "（" + label(actual)
+                    + "），自动切号停着等你点「开始自动切号任务」，不会自己切走"
+                    + (target == null ? "；名单里现在没有能切过去的账号"
+                            : "；点了会切到 " + label(target.uid)));
+            publishStatus(Phase.WAITING_USER, actual, target == null ? "" : target.uid,
+                    wait.reasonText() + "，等待开始自动切号");
+            if (tasksHeld) {
+                // 定时切号刚把任务停住就撞上等待：总开关开着的号把任务放回去跑自己的
+                tasksHeld = false;
+                if (masterOn) {
+                    try {
+                        currentHost.resume();
+                    } catch (Throwable t) {
+                        Log.printStackTrace(TAG + "#等待期间恢复任务失败", t);
+                    }
+                }
+            }
+        }
+        publishWait(currentHost, wait);
+        if (now - lastWatchdogAt >= WATCHDOG_INTERVAL_MILLIS) {
+            lastWatchdogAt = now;
+            publishHeartbeat(actual);
+        }
+    }
+
+    /** 状态真变了才落盘+广播；每 5 秒原样广播一次只会让通知反复对账 */
+    private static void publishWait(Host currentHost, RotationWaitStore.Wait wait) {
+        if (wait.fingerprint().equals(currentWait.fingerprint())) {
+            return;
+        }
+        currentWait = wait;
+        RotationWaitStore.publish(wait);
+        try {
+            currentHost.onRotationWaitChanged();
+        } catch (Throwable t) {
+            // 广播丢了不要紧，守护服务每轮检查都会按落盘状态对账通知
+            Log.printStackTrace(TAG + "#通知模块 App 刷等待通知失败", t);
+        }
+    }
+
+    /**
+     * 等待期间每 tick 只做一件事：看用户点没点按钮。不睡、不阻塞、
+     * 不计数——这一轮根本没开始，轮次计数只在真切入轮收尾账号时记，
+     * 点完按钮切过去那一跳也不算跑完一轮（见 flowRotate 的 userStart）。
+     */
+    private static void tickWaitingUser(Host currentHost,
+                                        AccountSwitchConfig.Snapshot config, long now) {
+        maintainAccountSync(config, now);
+        boolean manual = manualStartRequested;
+        RotationWaitStore.Request request = RotationWaitStore.peekRequest();
+        if (request == null && !manual) {
+            return;
+        }
+        if (request != null && request.expired(now)) {
+            RotationWaitStore.clearRequest();
+            Log.accountSwitch("自动切号🔄️ 有一条过期的「开始自动切号」请求，已作废，"
+                    + "想切请再点一次通知按钮");
+            request = null;
+            if (!manual) {
+                return;
+            }
+        }
+        if (request != null && !StringUtil.isEmpty(request.uid)
+                && !request.uid.equals(currentWait.uid)) {
+            // 点完按钮用户又切走了：那次确认是给旧号的，不能拿来切新号
+            RotationWaitStore.clearRequest();
+            Log.accountSwitch("自动切号🔄️ 「开始自动切号」请求是给上一个账号的，"
+                    + "当前账号已经变了，已作废");
+            request = null;
+            if (!manual) {
+                return;
+            }
+        }
+        if (!currentWait.hasTarget()) {
+            RotationWaitStore.clearRequest();
+            manualStartRequested = false;
+            Log.accountSwitch("自动切号🔄️ 你点了开始，但名单里没有能切过去的账号，"
+                    + "先停在这儿（通知还挂着，配好账号它会自己更新）");
+            return;
+        }
+        if (state().getSwitchDisabledUntil() > now) {
+            // 熔断是安全门，按钮不绕；请求留着，熔断一过（还在有效期内）就切
+            if (!startBlockedLogged) {
+                startBlockedLogged = true;
+                Log.accountSwitch("自动切号🔄️ 你点了开始，但切号熔断中，"
+                        + TimeUtil.getTimeStr(state().getSwitchDisabledUntil())
+                        + " 后再切（请求 30 分钟内有效）");
+            }
+            return;
+        }
+        RotationWaitStore.clearRequest();
+        manualStartRequested = false;
+        Log.accountSwitch("自动切号🔄️ 你点了「开始自动切号任务」，马上按切号设置切到 "
+                + currentWait.targetLabel);
+        submitRotate(true);
+    }
+
+    /** 按钮广播催一下：把资格复查提前到下一个 tick，请求文件本身才是事实 */
+    public static void requestStartRotation() {
+        lastMembershipCheckAt = 0;
+    }
+
+    private static Map<String, AlipayAccountSwitchBridge.HostAccount> cachedHostMap(long now) {
+        if (cachedHostMap != null && now - cachedHostMapAt < HOST_MAP_CACHE_MILLIS) {
+            return cachedHostMap;
+        }
+        try {
+            cachedHostMap = hostMap();
+        } catch (Throwable t) {
+            // 读不到宿主账号就按配置里存的登录标识算，不让通知挂不出来
+            if (cachedHostMap == null) {
+                cachedHostMap = new LinkedHashMap<>();
+            }
+        }
+        cachedHostMapAt = now;
+        return cachedHostMap;
     }
 
     /** 开关关闭时的收尾：解除一切等待与暂停，按实际账号恢复运行 */
@@ -558,6 +919,16 @@ public final class AccountSwitchController {
         scheduledPending = false;
         scheduledPreempt = false;
         scheduledFireAt = 0;
+        // 轮换关了等待就没有意义了：撤通知、清按钮请求，别留一条点了也没用的通知
+        if (currentWait.waiting) {
+            waitingSince = 0;
+            RotationWaitStore.clearRequest();
+            manualStartRequested = false;
+            publishWait(currentHost, RotationWaitStore.notWaiting());
+        }
+        if (phase == Phase.WAITING_USER) {
+            phase = Phase.RUNNING;
+        }
         if (flowActive) {
             // 流程进行中不硬打断：它会在步骤边界发现已关闭并自行释放；
             // 已发出切号请求的，落地后完成加载比半途丢下更安全
@@ -578,6 +949,7 @@ public final class AccountSwitchController {
             resumeAt = 0;
             pendingTargetUid = null;
             capWaitUid = null;
+            roundWaitUid = null;
         }
         if (tasksHeld && !flowActive) {
             tasksHeld = false;
@@ -644,7 +1016,7 @@ public final class AccountSwitchController {
             Log.accountSwitch(wasCapWait
                     ? "自动切号🔄️ 轮次上限等待结束（已过午夜，今日计数归零），开始下一轮"
                     : "自动切号🔄️ 轮次等待结束，开始下一轮");
-            submitRotate();
+            submitRotate(false);
         } else if (now - roundWaitLastLogAt >= ROUND_WAIT_LOG_INTERVAL_MILLIS) {
             roundWaitLastLogAt = now;
             if (phase == Phase.CAP_WAIT) {
@@ -681,6 +1053,7 @@ public final class AccountSwitchController {
         if (StringUtil.isEmpty(actual)) {
             return false;
         }
+        noteActualAccount(actual);
         AccountSwitchState st = state();
         if (st.isQuarantined(actual, now)
                 && AccountSwitchState.REASON_MANUAL_LOGIN.equals(st.getQuarantineReason(actual))) {
@@ -810,7 +1183,7 @@ public final class AccountSwitchController {
                 confirmTargetUid = null;
                 confirmHandling = false;
                 loadAccount(currentHost, fromUid, target, arrivingHold,
-                        isHoldUid(fromUid), roundEnd);
+                        confirmLeavingRoundEnd, roundEnd);
                 confirmRoundEnd = false;
             })) {
                 confirmHandling = false;
@@ -852,12 +1225,14 @@ public final class AccountSwitchController {
     // 流程提交
     // ------------------------------------------------------------------
 
-    /** 提交轮换流程：先把任务停住再提交，避免提交到执行之间拉起新一轮任务 */
-    private static void submitRotate() {
+    /** 提交轮换流程：先把任务停住再提交，避免提交到执行之间拉起新一轮任务。
+     * userStart=true 表示用户刚点了「开始自动切号任务」（或调试页手动切号），
+     * 当前号不在轮换内也照切，但这一跳不算跑完一轮。 */
+    private static void submitRotate(boolean userStart) {
         tasksHeld = true;
         phase = Phase.SWITCHING;
         publishStatus(Phase.SWITCHING, null, null, "开始切换");
-        if (!submitFlow(AccountSwitchController::flowRotate)) {
+        if (!submitFlow(() -> flowRotate(userStart))) {
             tasksHeld = false;
             phase = Phase.RUNNING;
             nextAttemptAt = System.currentTimeMillis() + FAILED_RETRY_MILLIS;
@@ -898,7 +1273,7 @@ public final class AccountSwitchController {
      * 常规轮换：规划目标 → （轮次等待）→ 静默 → 请求切号 → 确认落地 → 加载。
      * 任何失败都走分类处理并按事实恢复当前账号运行，不让任务永久停住。
      */
-    private static void flowRotate() {
+    private static void flowRotate(boolean userStart) {
         Host currentHost = host;
         if (currentHost == null) {
             tasksHeld = false;
@@ -930,8 +1305,9 @@ public final class AccountSwitchController {
             AccountSwitchState st = state();
             long now = System.currentTimeMillis();
 
-            // 合格账号：有登录记录、不在隔离期内、且开启了切号开关；
-            // 保持账号关掉开关时同样不合格，isHoldUsable 随之返回 false，走现有兜底
+            // 合格账号（2026-12-20）：切号开关开、总开关开（读不到配置按关）、
+            // 有登录记录、不在隔离期内。以前不看总开关，自动切到关着的号就卡死在那儿；
+            // 分组全关不算不合格，那种号轮次照开、约一分钟切走
             Set<String> eligible = new HashSet<>();
             List<String> uids = new ArrayList<>();
             for (AccountSwitchConfig.Account account : config.getAccountSwitchAccounts()) {
@@ -939,20 +1315,31 @@ public final class AccountSwitchController {
                     continue;
                 }
                 uids.add(account.getUid());
-                if (!StringUtil.isEmpty(resolveLoginId(account.getUid(), config, hostMap))
-                        && !st.isQuarantined(account.getUid(), now)
-                        && account.isSwitchEnabled()) {
+                if (RotationRules.eligibleTarget(account.isSwitchEnabled(),
+                        AccountConfigProbe.isMasterEnabled(account.getUid()),
+                        !StringUtil.isEmpty(resolveLoginId(account.getUid(), config, hostMap)),
+                        st.isQuarantined(account.getUid(), now))) {
                     eligible.add(account.getUid());
                 }
             }
-            if (uids.size() < 2) {
+            // 流程提交后用户才改了开关/手动切了号：不在轮换内就收手，
+            // 回到 tick 挂通知等按钮，绝不凭着旧快照自己切走
+            if (!userStart && !config.isAccountSwitchDryRun()
+                    && membershipOf(config, currentUid) != RotationRules.Membership.IN_ROTATION) {
+                tasksHeld = false;
+                phase = Phase.RUNNING;
+                lastMembershipCheckAt = 0;
+                Log.accountSwitch("自动切号🔄️ 当前账号已不在轮换内，取消本次切号，等你点按钮");
+                return;
+            }
+            if (!userStart && uids.size() < 2) {
                 failRecover(currentHost, FAILED_RETRY_MILLIS);
                 return;
             }
-            // 单账号开关兜底：tick 里的 <2 检查是主防线（不提交流程），这里防流程已提交后
-            // 用户才关开关的情况；开着的账号少于 2 个就不切，不静默
-            if (countSwitchEnabled(config) < 2) {
-                Log.accountSwitch("自动切号🔄️ 可切号账号不足 2 个，取消本次切号");
+            // 成员数兜底：tick 里的 <2 检查是主防线，这里防流程已提交后用户才关开关。
+            // 用户点了按钮不走这道：只剩一个合格号也该切过去停着
+            if (!userStart && countRotationMembers(config) < 2) {
+                Log.accountSwitch("自动切号🔄️ 能轮换的账号不足 2 个，取消本次切号");
                 failRecover(currentHost, FAILED_RETRY_MILLIS);
                 return;
             }
@@ -972,18 +1359,38 @@ public final class AccountSwitchController {
             List<String> effective = SwitchPlanner.effectiveOrder(uids, holdUid);
             boolean holdUsable = SwitchPlanner.isHoldUsable(effective, holdUid, eligible);
             boolean currentIsHold = holdUsable && currentUid.equals(holdUid);
-            // 本次是不是「作为一轮收尾」进入的常态保持账号（进入时刻已落盘，重启后依然成立）
-            boolean holdRoundEnd = currentIsHold && st.getHoldEnteredAt() > 0;
-            SwitchPlanner.Target target = SwitchPlanner.nextTarget(
-                    effective, currentUid, holdRoundEnd, eligible, holdUid, holdUsable);
+            // 本次是不是「作为一轮收尾」进入的账号（进入时刻和账号都已落盘，重启后依然成立）。
+            // 没保持账号时收尾点是回绕点：以前轮次等待只认保持账号，没选保持账号
+            // 就一轮接一轮连着切、轮次间隔形同虚设（2026-12-20 核实后补上）
+            boolean atRoundEnd = st.getHoldEnteredAt() > 0
+                    && (currentUid.equals(st.getRoundEndUid())
+                            || (StringUtil.isEmpty(st.getRoundEndUid())
+                                    && (currentIsHold || (!holdUsable
+                                            && currentUid.equals(firstEligible(effective, eligible))))));
+            boolean holdRoundEnd = currentIsHold && atRoundEnd;
+            SwitchPlanner.Target target = userStart
+                    ? RotationRules.startTarget(effective, currentUid, eligible, holdUid, holdUsable)
+                    : SwitchPlanner.nextTarget(effective, currentUid, holdRoundEnd, eligible,
+                            holdUid, holdUsable);
             if (target == null) {
-                Log.accountSwitch("自动切号🔄️ 没有可切换的账号（无登录记录或全部隔离中），稍后重试");
+                if (userStart) {
+                    // 点按钮到执行这几秒里资格又变了：如实停着，通知下轮对账会更新说法
+                    tasksHeld = false;
+                    phase = Phase.RUNNING;
+                    lastMembershipCheckAt = 0;
+                    Log.accountSwitch("自动切号🔄️ 你点了开始，但这会儿名单里没有能切过去的账号，先停在这儿");
+                    return;
+                }
+                Log.accountSwitch("自动切号🔄️ 没有可切换的账号（总开关关/无登录记录/全部隔离中），稍后重试");
                 failRecover(currentHost, FAILED_RETRY_MILLIS);
                 return;
             }
+            // 点按钮切过去那一跳不算跑完一轮：等待期间没计数，这一跳也不计数，
+            // 之后真切入轮收尾账号才按正常流程记
+            boolean roundEnd = target.roundEnd && !userStart;
 
             /*
-             * 轮次等待：只在「正坐在作为一轮收尾进入的常态保持账号上」时才等。
+             * 轮次等待：坐在作为一轮收尾进入的账号上就等，保持账号和回绕收尾点一视同仁。
              * 等待从切入那一刻起算（已落盘），期间它继续按自己的执行间隔跑任务；
              * 时间到了之后由 tick 提交新的轮换流程切走。
              */
@@ -991,25 +1398,26 @@ public final class AccountSwitchController {
             // 0.1950：手动轮次不被轮次间隔限制——跳过这段轮次等待，直接往下走去切换。
             // （不加这行时，requestManualRound 置的 resumeAt=0 会被这里按 holdEnteredAt
             // 重新算出的等待覆盖，手动轮次又回到轮次等待。）
-            if (holdRoundEnd && roundIntervalMinutes > 0 && !isManualRound()) {
+            if (!userStart && atRoundEnd && roundIntervalMinutes > 0 && !isManualRound()) {
                 long waitRemainMillis = st.getHoldEnteredAt() + roundIntervalMinutes * 60_000L - now;
                 if (waitRemainMillis > 0) {
                     phase = Phase.ROUND_WAIT;
                     resumeAt = now + waitRemainMillis;
                     pendingTargetUid = target.uid;
+                    roundWaitUid = currentUid;
                     roundWaitLastLogAt = now;
                     tasksHeld = false;
                     // 演练模式下当前账号一栏仍显示真实在跑的账号，虚拟进度看状态里的游标
                     publishStatus(Phase.ROUND_WAIT, dryRun ? realUid : currentUid,
                             target.uid, "进入轮次等待");
                     currentHost.resume();
-                    Log.accountSwitch("自动切号🔄️ 常态保持账号 " + label(currentUid)
+                    Log.accountSwitch("自动切号🔄️ 轮收尾账号 " + label(currentUid)
                             + " 进入轮次等待，期间按执行间隔继续运行，约 "
                             + ((waitRemainMillis + 59_999L) / 60_000L) + " 分钟后切换到 "
                             + label(target.uid));
                     return;
                 }
-                Log.accountSwitch("自动切号🔄️ 常态保持账号 " + label(currentUid)
+                Log.accountSwitch("自动切号🔄️ 轮收尾账号 " + label(currentUid)
                         + " 的轮次等待时间已到，直接切换");
             }
 
@@ -1019,17 +1427,11 @@ public final class AccountSwitchController {
              * 即生效顺序里第一个合格账号（与 isHoldUsable 退化分支一致）。
              * 演练模式也遵守真实上限（检查读已持久化计数，但演练本身不增加计数）。
              */
-            boolean leavingRoundEnd = holdRoundEnd;
-            if (!leavingRoundEnd && !holdUsable && st.getHoldEnteredAt() > 0) {
-                for (String uid : effective) {
-                    if (eligible.contains(uid)) {
-                        leavingRoundEnd = uid.equals(currentUid);
-                        break;
-                    }
-                }
-            }
+            boolean leavingRoundEnd = atRoundEnd;
             // 0.1950：手动轮次 bypass 全天轮次上限（不等午夜）。
-            if (leavingRoundEnd && !isManualRound() && isDailyRoundLimitReached(config, st)) {
+            // 点按钮开始也照切：通知承诺的是马上切过去，上限从之后正常轮换再算
+            if (!userStart && leavingRoundEnd && !isManualRound()
+                    && isDailyRoundLimitReached(config, st)) {
                 int limit = config.getAccountSwitchDailyRoundLimit();
                 int done = st.getRoundsToday(AccountSwitchState.todayKey(now));
                 phase = Phase.CAP_WAIT;
@@ -1050,10 +1452,12 @@ public final class AccountSwitchController {
                 // 演练：只记计划并推进虚拟游标（到达保持账号时同步模拟轮次等待的起点），
                 // 不停任务、不调宿主切换、不记失败；计划节奏由 tick 的单轮一计划闸门控制
                 st.setDryRunVirtualUid(target.uid);
-                if (target.arrivingHold) {
+                if (roundEnd || target.arrivingHold) {
                     st.setHoldEnteredAt(now);
-                } else if (currentIsHold) {
+                    st.setRoundEndUid(target.uid);
+                } else if (atRoundEnd) {
                     st.setHoldEnteredAt(0);
+                    st.setRoundEndUid("");
                 }
                 st.persist();
                 dryRunAwaitingRun = true;
@@ -1062,14 +1466,14 @@ public final class AccountSwitchController {
                         "演练：计划切换到 " + label(target.uid));
                 Log.accountSwitch("自动切号🔄️【演练】计划切换: " + label(currentUid)
                         + " -> " + label(target.uid)
-                        + (target.roundEnd ? "（本轮结束）" : "")
+                        + (roundEnd ? "（本轮结束）" : "")
                         + "，演练模式不真正执行");
                 return;
             }
 
             String loginId = resolveLoginId(target.uid, config, hostMap);
             Log.accountSwitch("自动切号🔄️ 开始切换: " + label(currentUid) + " -> " + label(target.uid)
-                    + (target.roundEnd ? "（本轮结束）" : ""));
+                    + (roundEnd ? "（本轮结束）" : userStart ? "（你点了开始自动切号）" : ""));
             quiesce(currentHost);
             if (!AccountSwitchConfig.read().isAccountSwitchEnabled()) {
                 releaseToCurrent(currentHost, "自动切换登录账号已关闭，取消本次切号");
@@ -1092,14 +1496,15 @@ public final class AccountSwitchController {
             confirmFromUid = fromUid;
             confirmTargetUid = target.uid;
             confirmArrivingHold = target.arrivingHold;
-            confirmRoundEnd = target.roundEnd;
+            confirmRoundEnd = roundEnd;
+            confirmLeavingRoundEnd = leavingRoundEnd || userStart;
             lastConfirmActual = null;
             publishStatus(Phase.CONFIRMING, fromUid, target.uid, "等待切换落地");
             if (waitForAccount(target.uid, CONFIRM_TIMEOUT_MILLIS)) {
                 confirmTargetUid = null;
                 confirmRoundEnd = false;
-                loadAccount(currentHost, fromUid, target.uid, target.arrivingHold, currentIsHold,
-                        target.roundEnd);
+                loadAccount(currentHost, fromUid, target.uid, target.arrivingHold,
+                        leavingRoundEnd || userStart, roundEnd);
                 return;
             }
             // 确认超时 ≠ 失败：进入未知态，任务保持暂停，tick 持续对账到截止时刻
@@ -1152,11 +1557,21 @@ public final class AccountSwitchController {
                     continue;
                 }
                 uids.add(account.getUid());
-                if (!StringUtil.isEmpty(resolveLoginId(account.getUid(), config, hostMap))
-                        && !st.isQuarantined(account.getUid(), now)
-                        && account.isSwitchEnabled()) {
+                if (RotationRules.eligibleTarget(account.isSwitchEnabled(),
+                        AccountConfigProbe.isMasterEnabled(account.getUid()),
+                        !StringUtil.isEmpty(resolveLoginId(account.getUid(), config, hostMap)),
+                        st.isQuarantined(account.getUid(), now))) {
                     eligible.add(account.getUid());
                 }
+            }
+            // 排队这 20 秒里当前号可能已经不在轮换内了：定时也是自己切，收手等按钮
+            if (!config.isAccountSwitchDryRun()
+                    && membershipOf(config, currentUid) != RotationRules.Membership.IN_ROTATION) {
+                lastMembershipCheckAt = 0;
+                Log.accountSwitch("自动切号🔄️ 定时点到了，但当前账号不在轮换内，这次定时跳过，"
+                        + "等你点「开始自动切号任务」");
+                failRecover(currentHost, 0L);
+                return;
             }
             // 演练模式：规划同样从虚拟当前账号出发，真实登录账号不动
             boolean dryRun = config.isAccountSwitchDryRun();
@@ -1172,6 +1587,25 @@ public final class AccountSwitchController {
             }
             String holdUid = config.getAccountSwitchFinalAccountUid();
             List<String> effective = SwitchPlanner.effectiveOrder(uids, holdUid);
+            /*
+             * 保持账号总开关关着（读不到配置也算）：跳过这个时间点，不挑别的号顶上
+             * （2026-12-20 定案）。定时点是用户排给保持账号的，拿别的号凑数会把
+             * 轮次和计数都搅乱；没选保持账号、或保持账号不在名单里，才走下面的
+             * 「第一个合格账号」兜底。隔离/没登录记录这类临时不可用也保持原兜底。
+             */
+            if (!StringUtil.isEmpty(holdUid) && uids.contains(holdUid)
+                    && !AccountConfigProbe.isMasterEnabled(holdUid)) {
+                scheduledRetryCount = 0;
+                Log.accountSwitch("自动切号🔄️ 定时点到了，但常态保持账号 " + label(holdUid)
+                        + " 的总开关关着，这次定时跳过，不挑别的账号顶上");
+                if (dryRun) {
+                    tasksHeld = false;
+                    phase = Phase.RUNNING;
+                    return;
+                }
+                failRecover(currentHost, 0L);
+                return;
+            }
             String targetUid = null;
             if (SwitchPlanner.isHoldUsable(effective, holdUid, eligible)) {
                 targetUid = holdUid;
@@ -1193,6 +1627,7 @@ public final class AccountSwitchController {
                 // 不停任务、不调宿主切换、不占用定时重试预算
                 st.setDryRunVirtualUid(targetUid);
                 st.setHoldEnteredAt(now);
+                st.setRoundEndUid(targetUid);
                 st.persist();
                 dryRunAwaitingRun = true;
                 tasksHeld = false;
@@ -1239,6 +1674,8 @@ public final class AccountSwitchController {
             if (currentHost.initialize(targetUid, true)) {
                 scheduledRetryCount = 0;
                 st.setHoldEnteredAt(System.currentTimeMillis());
+                st.setRoundEndUid(targetUid);
+                lastMembershipCheckAt = 0;
                 if (!sameAccount) {
                     // 定时切到轮收尾账号：这一轮计入全天上限；同账号只是「重开一轮」，
                     // 没有完成一轮，不计（否则同一轮会被重复计数）。
@@ -1350,27 +1787,25 @@ public final class AccountSwitchController {
      * 所以这里记的都是真实轮次。
      */
     private static void loadAccount(Host currentHost, String fromUid, String targetUid,
-                                    boolean arrivingHold, boolean leavingHold, boolean roundEnd) {
+                                    boolean arrivingHold, boolean leavingRoundEnd, boolean roundEnd) {
         tasksHeld = false;
         if (currentHost.initialize(targetUid, true)) {
             AccountSwitchState st = state();
             long now = System.currentTimeMillis();
             st.clearFailures(targetUid);
             st.clearGlobalFailures();
-            if (arrivingHold) {
-                // 切入常态保持账号：一轮到此结束，轮次等待从这一刻起算
+            if (arrivingHold || roundEnd) {
+                // 切入轮收尾账号（保持账号，或没保持账号时的回绕点）：
+                // 轮次等待从这一刻起算，账号也落盘，重启后不用现猜收尾点是谁。
+                // 点按钮直接切到保持账号也走这里，但 roundEnd=false、不计数
                 st.setHoldEnteredAt(now);
-            } else if (leavingHold) {
-                // 离开保持账号开始新一轮：清掉「作为一轮收尾」的标记
+                st.setRoundEndUid(targetUid);
+            } else if (leavingRoundEnd) {
+                // 离开轮收尾账号开始新一轮：清掉收尾标记
                 st.setHoldEnteredAt(0L);
+                st.setRoundEndUid("");
             }
             if (roundEnd) {
-                // 进入轮收尾账号：一轮完成。保持账号不可用时收尾点是回绕点，
-                // 同样用 holdEnteredAt 做「作为一轮收尾进入」的标记（轮次等待只在
-                // 保持账号可用时才进，不会因此误触发）。
-                if (!arrivingHold) {
-                    st.setHoldEnteredAt(now);
-                }
                 // 0.1950：手动轮次不计数，跑完清标志（UI 轮询它恢复按钮可用）。
                 if (isManualRound()) {
                     st.setManualRoundActive(false);
@@ -1386,6 +1821,8 @@ public final class AccountSwitchController {
             st.recordSwitch(fromUid, targetUid, now, "ok");
             st.persist();
             nextAttemptAt = 0;
+            // 下个 tick 就复查资格：点了按钮切过来，等待通知该马上撤，不等 5 秒节流
+            lastMembershipCheckAt = 0;
             publishStatus(Phase.RUNNING, targetUid, "",
                     "已切换到 " + label(targetUid) + (arrivingHold ? "（本轮结束）" : ""));
             Log.accountSwitch("自动切号🔄️ 已切换到账号: " + label(targetUid)
@@ -1527,23 +1964,47 @@ public final class AccountSwitchController {
         return null;
     }
 
-    private static boolean isHoldUid(String uid) {
-        return !StringUtil.isEmpty(uid)
-                && uid.equals(AccountSwitchConfig.getAccountSwitchFinalAccountUid());
+    /** 某个号在不在轮换内（名单/切号开关/总开关，读不到配置按关） */
+    private static RotationRules.Membership membershipOf(
+            AccountSwitchConfig.Snapshot config, String uid) {
+        if (config == null || StringUtil.isEmpty(uid)) {
+            return RotationRules.Membership.NOT_IN_LIST;
+        }
+        for (AccountSwitchConfig.Account account : config.getAccountSwitchAccounts()) {
+            if (account != null && uid.equals(account.getUid())) {
+                return RotationRules.membership(true, account.isSwitchEnabled(),
+                        AccountConfigProbe.isMasterEnabled(uid));
+            }
+        }
+        return RotationRules.Membership.NOT_IN_LIST;
     }
 
-    /** 开启了切号开关的账号数（单账号开关的计数口径，与资格判断一致） */
-    private static int countSwitchEnabled(AccountSwitchConfig.Snapshot config) {
+    /** 在轮换内的账号数：切号开关和总开关都开着。隔离/登录记录是临时的，不进这个数 */
+    private static int countRotationMembers(AccountSwitchConfig.Snapshot config) {
         int count = 0;
         if (config == null) {
             return 0;
         }
         for (AccountSwitchConfig.Account account : config.getAccountSwitchAccounts()) {
-            if (account != null && account.isSwitchEnabled()) {
+            if (account != null && !StringUtil.isEmpty(account.getUid())
+                    && account.isSwitchEnabled()
+                    && AccountConfigProbe.isMasterEnabled(account.getUid())) {
                 count++;
             }
         }
         return count;
+    }
+
+    private static String firstEligible(List<String> effective, Set<String> eligible) {
+        if (effective == null || eligible == null) {
+            return null;
+        }
+        for (String uid : effective) {
+            if (eligible.contains(uid)) {
+                return uid;
+            }
+        }
+        return null;
     }
 
     /** 全天轮次上限是否已达：上限为 0 表示不限；计数按天归属，跨天自动清零 */
@@ -1566,7 +2027,8 @@ public final class AccountSwitchController {
         return calendar.getTimeInMillis();
     }
 
-    /** 日志统一打码显示账号：登录名打码后展示，查不到再退回昵称/uid */
+    /** 日志和通知统一打码显示账号：登录名打码后展示，查不到再退回昵称/打码 uid。
+     * 不在名单里的号以前会把完整 uid 打出来，通知上更不该露 */
     private static String label(String uid) {
         if (StringUtil.isEmpty(uid)) {
             return "未知";
@@ -1583,7 +2045,8 @@ public final class AccountSwitchController {
                 break;
             }
         }
-        return uid;
+        return uid.length() <= 4 ? "****"
+                : uid.substring(0, 2) + "****" + uid.substring(uid.length() - 2);
     }
 
     private static final class DaemonThreadFactory implements ThreadFactory {

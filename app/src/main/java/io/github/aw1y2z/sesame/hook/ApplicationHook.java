@@ -151,7 +151,7 @@ public class ApplicationHook extends XposedModule {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "memberBenefitRefresh", "memberBenefitPreview", "memberBenefitBatch", "sportsAwardRefresh", "sportsInviteCode", "sportsAssistPreview", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "manualSwitch"));
+            "restart", "reloadConfig", "execute", "memberBenefitRefresh", "memberBenefitPreview", "memberBenefitBatch", "sportsAwardRefresh", "sportsInviteCode", "sportsAssistPreview", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "manualSwitch", "startRotation"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -217,6 +217,11 @@ public class ApplicationHook extends XposedModule {
                 }
 
                 @Override
+                public String loadedUid() {
+                    return UserIdMap.getCurrentUid();
+                }
+
+                @Override
                 public boolean isReadyForSwitch() {
                     return init && !offline && service != null && getUserId() != null;
                 }
@@ -269,6 +274,29 @@ public class ApplicationHook extends XposedModule {
                     // 此时 startTask 会因抢不到槽而放弃，本轮就白跑（下次要等一整个执行间隔）。
                     // startMainTask 内部会重试，等上一代线程退出后再起跑。
                     startMainTask();
+                }
+
+                @Override
+                public void onRotationWaitChanged() {
+                    // 等待状态已经落盘，广播只带「变了」三个字，模块 App 重读文件刷通知；
+                    // 广播丢了也不要紧，守护服务每轮检查都会对账
+                    try {
+                        if (context == null) return;
+                        Intent intent = new Intent(
+                                io.github.aw1y2z.sesame.keepalive.RotationWaitNotification
+                                        .ACTION_WAIT_CHANGED);
+                        intent.setPackage(KeepAlive.MODULE_PACKAGE_NAME);
+                        context.sendBroadcast(intent);
+                    } catch (Throwable t) {
+                        Log.err(TAG, "onRotationWaitChanged err:", t);
+                    }
+                }
+
+                @Override
+                public void onCurrentMasterState(boolean enabled) {
+                    // 只播报、不起心跳：总开关关着等按钮时守护要知道「别拉」，
+                    // 开着时心跳本来就在发，这里只是把状态对齐
+                    sendMasterState(enabled);
                 }
             };
 
@@ -1998,6 +2026,9 @@ public class ApplicationHook extends XposedModule {
                 return CONTROL_MIN_INTERVAL_STATUS;
             case "openProfile":
                 return CONTROL_MIN_INTERVAL_OPEN_PROFILE;
+            case "startRotation":
+                // 按钮连点没关系，请求文件只有一份；2 秒足够挡刷
+                return CONTROL_MIN_INTERVAL_STATUS;
             case "restart":
             case "reloadConfig":
             default:
@@ -2155,6 +2186,11 @@ public class ApplicationHook extends XposedModule {
             case "manualSwitch":
                 // 0.1950：调试页手动切号。不计数、不受设置限制，跑完本轮清标志。
                 AccountSwitchController.requestManualRound();
+                return null;
+            case "startRotation":
+                // 常驻通知「开始自动切号任务」：请求已经落盘，这条只是催调度器
+                // 下个 tick 就看，不等 5 秒资格节流
+                AccountSwitchController.requestStartRotation();
                 return null;
             case "status":
                 hook.replyStatus();
