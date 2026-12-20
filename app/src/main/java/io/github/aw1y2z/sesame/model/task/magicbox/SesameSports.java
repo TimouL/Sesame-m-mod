@@ -1496,6 +1496,8 @@ public class SesameSports {
         final List<SesameSportsRpcCall.TaskItem> externalBrowse = new ArrayList<>();
         final Map<String, SesameSportsRpcCall.Result> externalPre = new HashMap<>();
         final Map<String, SesameSportsRpcCall.Result> externalRefresh = new HashMap<>();
+        final List<SesameSportsRpcCall.TaskItem> playSign = new ArrayList<>();
+        final Map<String, SesameSportsRpcCall.Result> playSignResult = new HashMap<>();
     }
 
     /**
@@ -1504,7 +1506,7 @@ public class SesameSports {
      * 猜，「27 个只做完 8 个」这种账要用户拿界面对。分类互斥、加起来等于总数。
      */
     private void logTaskCenterComposition(List<SesameSportsRpcCall.TaskItem> tasks) {
-        int browse = 0, links = 0, backHome = 0, claimable = 0, claimed = 0;
+        int browse = 0, links = 0, backHome = 0, playSign = 0, claimable = 0, claimed = 0;
         int unhandled = 0, offline = 0, settled = 0;
         for (SesameSportsRpcCall.TaskItem task : tasks) {
             if (visitSettledTaskIds.contains(task.taskId)) {
@@ -1522,14 +1524,17 @@ public class SesameSports {
                 links++;
             } else if ("BROWSE_PAGE".equals(task.type) || task.browseExternal()) {
                 browse++;
+            } else if (task.playSign()) {
+                playSign++;
             } else {
                 unhandled++;
             }
         }
         runtime("体育乐游记: 任务中心构成（活动id=" + taskActivityId + "）：共 " + tasks.size()
-                + " 个，能做 " + (browse + links + backHome) + "（浏览 " + browse + "、点击 "
-                + links + "、回首页 " + backHome + "）、已完成待领 " + claimable + "、已领取 "
-                + claimed + "、没接类型 " + unhandled + "、未上线 " + offline
+                + " 个，能做 " + (browse + links + backHome + playSign) + "（浏览 " + browse
+                + "、点击 " + links + "、回首页 " + backHome + "、玩玩法 " + playSign
+                + "）、已完成待领 " + claimable + "、已领取 " + claimed + "、没接类型 "
+                + unhandled + "、未上线 " + offline
                 + (settled > 0 ? "、本轮已结算 " + settled : ""));
     }
 
@@ -1638,6 +1643,7 @@ public class SesameSports {
         }
         settleBrowseTasks(attempts, tasks, refreshedOk, claimTouched);
         settleExternalBrowseTasks(attempts, tasks, refreshedOk, claimTouched);
+        settlePlaySignTasks(attempts, tasks, refreshedOk, claimTouched);
         if (attempts.attempted == 0 && claimable == 0) {
             runtime("体育乐游记: 任务中心这遍没什么可做、也没什么可领（活动id="
                     + taskActivityId + "），不查结算余额");
@@ -1781,6 +1787,63 @@ public class SesameSports {
     }
 
     /**
+     * 挖矿/开蚌的收口：签到回 SUCCESS 不算数，翻没翻看统一刷新后的列表。
+     * 领奖碰到的交给领奖循环定论；没碰到的按刷新结果分情况记最终行，诊断里带
+     * 签到的真回包，不拿签到的 SUCCESS 冒充成功。
+     */
+    private void settlePlaySignTasks(TaskAttempts attempts,
+                                     List<SesameSportsRpcCall.TaskItem> tasks, boolean refreshedOk,
+                                     Set<String> claimTouched) {
+        for (SesameSportsRpcCall.TaskItem play : attempts.playSign) {
+            if (claimTouched.contains(play.taskId)
+                    || visitSettledTaskIds.contains(play.taskId)) {
+                continue; // 领奖或回首页结算已经给了它最终行
+            }
+            String key = countKeyOf(play.taskId);
+            String label = taskLabel(play);
+            if (!refreshedOk) {
+                Log.magicBox("体育乐游记: 任务" + label
+                        + "玩法签到已做，但列表没刷新成，没法确认翻没翻、奖励还没领，下一轮再查");
+                Log.reportTask(key, Log.Bucket.PENDING);
+                continue;
+            }
+            SesameSportsRpcCall.TaskItem now = null;
+            for (SesameSportsRpcCall.TaskItem t : tasks) {
+                if (t.taskId.equals(play.taskId)) {
+                    now = t;
+                    break;
+                }
+            }
+            SesameSportsRpcCall.Result sign = attempts.playSignResult.get(play.taskId);
+            String api = play.miningPlay()
+                    ? SesameSportsRpcCall.API_MINING_SIGN : SesameSportsRpcCall.API_CLAM_SIGN;
+            if (now == null) {
+                Log.magicBox("体育乐游记: 任务" + label
+                        + "玩法签到已做，但刷新列表里找不到它了，先记待处理、奖励没确认");
+                Log.reportTask(key, Log.Bucket.PENDING);
+            } else if (now.claimed()) {
+                Log.magicBox("体育乐游记✅ 任务" + label
+                        + "已完成，刷新后服务端已是已领取（这份不是本轮 grant 领的，不重复记收益）");
+                Log.reportTask(key, true);
+            } else if (now.done()) {
+                Log.magicBox("体育乐游记: 任务" + label
+                        + "刷新后已完成待领，但这遍领奖没碰到它，记待处理、下一轮再领");
+                Log.reportTask(key, Log.Bucket.PENDING);
+            } else {
+                Log.magicBox("体育乐游记⚠️ 任务" + label
+                        + "玩法签到后刷新仍没完成（status=" + now.status
+                        + "，完成 " + now.finishCount + "/" + now.goalFinishCount + "），不记完成");
+                Log.reportTask(key, false);
+                Log.diagnosis("任务" + label + " · 玩法签到后刷新确认",
+                        api, sign == null ? "无响应" : sign.retCode,
+                        "签到后任务中心仍是 status=" + now.status
+                                + "、完成 " + now.finishCount + "/" + now.goalFinishCount,
+                        "签到 " + raw(sign), "不记完成、不记收益，别的任务照常", false);
+            }
+        }
+    }
+
+    /**
      * 点击类的定论：preDone 的 SUCCESS 不算数，刷新后状态说了算。
      * 已完成待领取的留给领奖循环定论（grant 成败就是最终结果），已是已领取的
      * 直接记成功，刷新后还没完成的记失败带诊断；列表没刷新成就记待处理。
@@ -1908,6 +1971,16 @@ public class SesameSports {
                         + "外部浏览已登记，带标记刷新"
                         + (refresh == null ? "无响应" : refresh.ok ? "成功" : "失败（" + refresh.brief() + "）")
                         + "，等统一刷新确认后领奖定论");
+            } else if (task.playSign()) {
+                // 挖矿/开蚌：完成是玩法页签到在服务端回写的，preDone/done 都不翻它。
+                // 只调对应签到，下一遍统一刷新读 status，领奖走通用 grant 循环。
+                SesameSportsRpcCall.Result sign = task.miningPlay()
+                        ? SesameSportsRpcCall.miningSign() : SesameSportsRpcCall.clamSign();
+                attempts.playSign.add(task);
+                attempts.playSignResult.put(task.taskId, sign);
+                runtime("体育乐游记: 任务" + taskLabel(task) + "玩法签到"
+                        + (sign == null ? "无响应" : sign.ok ? "成功" : "失败（" + sign.brief() + "）")
+                        + "，等统一刷新确认后领奖定论");
             } else {
                 // preDone 的回包不作判据（原打法就是这样），但留着：done 失败或刷新
                 // 对不上时，诊断里要有两步的真回包，不能只剩 done 一句
@@ -1981,6 +2054,10 @@ public class SesameSports {
                 return "回首页类";
             case "BROWSE_EXTERNAL_PAGE":
                 return "外部浏览类";
+            case "MINING_PLAY":
+                return "挖矿类";
+            case "CLAM_PLAY":
+                return "开蚌类";
             case "ITEM_CLICK_TASK":
             case "ITEM_CLICK":
                 return "点商品/购物车类";
@@ -2001,6 +2078,9 @@ public class SesameSports {
                 return "点商品/购物车类还没验证自动打法，本版不做";
             case "BROWSE_EXTERNAL_PAGE":
                 return "外部浏览类（带 backwardTaskId 结算已接上）";
+            case "MINING_PLAY":
+            case "CLAM_PLAY":
+                return "玩玩法类（玩法页签到回写已接上）";
             default:
                 return "其他没接类型（" + (StringUtil.isEmpty(type) ? "类型为空" : type) + "）";
         }

@@ -74,6 +74,10 @@ public class SesameSportsRpcCall {
     public static final String API_CLAIM_TASK = "mtop.alisports.messi.taskcenter.grant";
     /** 每日签到领体力（2026-12-15 抓包：extendData={"chn":""}，重复调不重复发）。 */
     public static final String API_SIGN = "mtop.alisports.play.dog.common.sign";
+    /** 挖矿页签到（空请求体）：服务端回写把体力任务 MINING_PLAY 翻成待领取，不是任务中心判完成。 */
+    public static final String API_MINING_SIGN = "mtop.alisports.play.mining.sign";
+    /** 开蚌页签到（空请求体）：同挖矿，回写体力任务 CLAM_PLAY。 */
+    public static final String API_CLAM_SIGN = "mtop.alisports.play.clam.sign";
     /** 回首页结算（fromChannel=alipay.zfbsy.gg）：preDone 登记后调它才发体力，回包 taskRewardInfo 是结算表。 */
     public static final String API_MINI_APP_INDEX_VISIT = "mtop.alisports.activity.quest.quest.miniAppIndexVisit";
     /** 前进答题事件提交（answerKey + eventRecordKey，回 answerSuccess/awardPoints）。 */
@@ -546,6 +550,33 @@ public class SesameSportsRpcCall {
         });
     }
 
+    /**
+     * 挖矿页签到：空请求体，服务端回写把 MINING_PLAY 任务翻成待领取。
+     * needWua=false 照脚本桥实测（裸调即可 SUCCESS），与上面的每日 sign 一致。
+     */
+    public static Result miningSign() {
+        return playSign(API_MINING_SIGN);
+    }
+
+    /** 开蚌页签到：同挖矿，回写 CLAM_PLAY 任务。 */
+    public static Result clamSign() {
+        return playSign(API_CLAM_SIGN);
+    }
+
+    private static Result playSign(final String api) {
+        return withToken(new TokenCall() {
+            @Override
+            public Result run(String token) {
+                try {
+                    return send(api, VERSION, "{}", false, SportsAuth.ssoHeaders(token));
+                } catch (Throwable t) {
+                    Log.err(TAG, api + " err:", t);
+                    return null;
+                }
+            }
+        });
+    }
+
     public static Result miniAppIndexVisit() {
         return withToken(new TokenCall() {
             @Override
@@ -772,6 +803,8 @@ public class SesameSportsRpcCall {
                 case "LINK_CLICK":
                 case "MINI_APP_INDEX_VISIT":
                 case "BROWSE_EXTERNAL_PAGE":
+                case "MINING_PLAY":
+                case "CLAM_PLAY":
                     return true;
                 default:
                     return false;
@@ -791,6 +824,19 @@ public class SesameSportsRpcCall {
         /** 外部浏览类：preDone 登记后带 backwardTaskId 刷新结算，没有 done 接口。 */
         public boolean browseExternal() {
             return "BROWSE_EXTERNAL_PAGE".equals(type);
+        }
+
+        /** 玩玩法类：进玩法页签到由服务端回写任务，preDone/done 都不翻它。 */
+        public boolean playSign() {
+            return miningPlay() || clamPlay();
+        }
+
+        public boolean miningPlay() {
+            return "MINING_PLAY".equals(type);
+        }
+
+        public boolean clamPlay() {
+            return "CLAM_PLAY".equals(type);
         }
 
         /** preDone 到 done 之间需要停留的毫秒数。 */
