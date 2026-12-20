@@ -682,6 +682,30 @@ public final class SportsStore {
         writeJson(FileUtil.getSportsRuntimeFile(userId), root);
     }
 
+    /**
+     * 这个账号撞到过这个类型的前进事件任务没有。浏览/点击类事件没实包，
+     * 第一次撞到要把整条链的原始回包留诊断样本；标记落盘而不是按天，
+     * 免得以后每天都为同一种事件再报一条诊断、把结果词降一级。
+     */
+    public static synchronized boolean hasSeenEventTaskType(String userId, String type) {
+        JSONObject seen = runtimeRoot(userId).optJSONObject("seenEventTaskTypes");
+        return seen != null && seen.optBoolean(nz(type), false);
+    }
+
+    public static synchronized void markSeenEventTaskType(String userId, String type) {
+        JSONObject root = runtimeRoot(userId);
+        JSONObject seen = root.optJSONObject("seenEventTaskTypes");
+        if (seen == null) {
+            seen = new JSONObject();
+        }
+        put(seen, nz(type), true);
+        try {
+            root.put("seenEventTaskTypes", seen);
+        } catch (Throwable ignore) {
+        }
+        writeJson(FileUtil.getSportsRuntimeFile(userId), root);
+    }
+
     private static JSONObject runtimeRoot(String userId) {
         JSONObject root = readJson(FileUtil.getSportsRuntimeFile(userId));
         return root == null ? base() : root;

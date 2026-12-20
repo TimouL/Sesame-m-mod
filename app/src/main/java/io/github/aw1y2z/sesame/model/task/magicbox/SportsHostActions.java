@@ -400,9 +400,11 @@ public final class SportsHostActions {
             }
             String playState = playStateOf(SesameSportsRpcCall.playState());
             if ("INITIALIZE".equals(playState)) {
-                // assistpopinfo 在未开通下回什么、会不会顺手建档没实包，设置页动作一律不拿新手样本试
+                // assistpopinfo 在未开通下回什么、会不会顺手建档没实包，这道拦截不撤；
+                // 对象本身不用等开通，界面可以直接保存，名字开通后补认
                 SportsStore.markRefreshFailed(userId, ACTION_PREVIEW,
-                        "这个账号还没开通体育乐游记，开通后再添加帮遛对象");
+                        "这个账号还没开通体育乐游记，预览先不调（怕接口顺手建档）。"
+                                + "可以先直接保存邀请码，开通后点补认名字，或者任务轮次帮遛时自动认");
                 return;
             }
             if (clean.equals(SportsStore.ownInviteCode(userId))) {
@@ -425,9 +427,9 @@ public final class SportsHostActions {
             int points = (int) SportsStore.toLong(body.optString("points"), 0);
             if (StringUtil.isEmpty(nickname)) {
                 Log.diagnosis("体育帮遛预览", SesameSportsRpcCall.API_ASSIST_POP, pop.retCode,
-                        "预览回包里没读到昵称", "" /*回包可能回显邀请码，不进诊断*/, "不添加，免得存一个认不出的人", false);
+                        "预览回包里没读到昵称", "" /*回包可能回显邀请码，不进诊断*/, "预览没认出，用户仍可直接保存、之后补认", false);
                 SportsStore.markRefreshFailed(userId, ACTION_PREVIEW,
-                        "服务端回了，但没读到昵称，这个对象先没添加");
+                        "服务端回了，但没读到昵称。可以先直接保存，之后再补认名字");
                 return;
             }
             JSONObject result = new JSONObject();

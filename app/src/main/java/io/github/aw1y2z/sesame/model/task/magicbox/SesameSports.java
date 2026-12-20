@@ -6,6 +6,7 @@ import org.json.JSONObject;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -136,6 +137,17 @@ public class SesameSports {
     private int supplements;
     private final Set<String> enteredCities = new HashSet<>();
     private final Set<String> supplementedActivities = new HashSet<>();
+    /**
+     * 本轮已经在 miniAppIndexVisit 结算表里出现过的任务 id。visit 是全局结算：
+     * 一次调用可能把早先登记、还挂在服务端的别的任务一起发了（2026-12-20 天天3
+     * 签到弹窗那份就是被后面的 visit 顺带发出的），所以结算表里的每个键都要
+     * 记账，这个集合就是防同一任务被三处入口或两次结算重复计数、重复记收益。
+     */
+    private final Set<String> visitSettledTaskIds = new HashSet<>();
+    /** 回首页任务的计数键，按第一次见到它的入口定死，顺带结算和后来重试都用同一个键。 */
+    private final Map<String, String> backHomeCountKeys = new HashMap<>();
+    /** 见过的任务标题，顺带结算时日志能说人话而不是只甩 id。 */
+    private final Map<String, String> knownTaskTitles = new HashMap<>();
 
     public SesameSports(Config cfg) {
         this.cfg = cfg;
@@ -625,7 +637,7 @@ public class SesameSports {
         }
         Log.magicBox("体育乐游记: 本轮前进 " + totalForward + " 次"
                 + (cfg.maxForwardPerRun == 0 ? "（上限不限制）" : "（上限 " + cfg.maxForwardPerRun + " 次）")
-                + " | 体力 " + (pointsBefore < 0 ? "?" : pointsBefore)
+                + " | 体力 前进前 " + (pointsBefore < 0 ? "?" : pointsBefore)
                 + " → " + (points < 0 ? "?" : points)
                 + " | 停在 " + orQ(currentCityName) + " | " + remainText());
         SportsStore.updateOpenedSnapshot(cfg.userId, playState, openedSnapshot());
@@ -1006,31 +1018,250 @@ public class SesameSports {
         }
     }
 
+    /**
+     * 前进事件任务，按 taskType 分发——旧代码不读类型、只调 preDone 就报成功记预期
+     * 收益，2026-12-20 天天3实包证实是假成功：唯一实证过的 38182「关注回访得
+     * 25000体力」是 MINI_APP_INDEX_VISIT，preDone 只登记、体力一分没涨，要紧接着
+     * 的 miniAppIndexVisit 结算才发。回首页类走三处共用的 {@link #backHomeTask}；
+     * 浏览/点击类事件没撞到过，按任务中心同类型的打法做、到账只认 grant 实发，
+     * 第一次撞到留诊断样本；其余类型要真实跳转，如实跳过。
+     */
     private int eventTask(JSONObject info) {
         String taskId = info.optString("taskId");
         String title = info.optString("taskMainHead");
-        int reward = 0;
-        JSONObject td = info.optJSONObject("taskData");
-        if (td != null) {
-            try {
-                JSONObject f = new JSONObject(td.optString("awardExtendFields"));
-                reward = new JSONObject(f.optString("benefitHSFParams", "{}")).optInt("pointNum", 0);
-            } catch (Throwable ignore) {
-                // 奖励数读不到不挡做任务，到账以校准为准
-            }
+        String type = info.optString("taskType");
+        if (StringUtil.isEmpty(taskId)) {
+            Log.magicBox("体育乐游记: 前进事件任务没带 taskId（键名 " + keysOf(info) + "），暂不处理");
+            Log.reportTask("前进事件任务（无 taskId）", Log.Bucket.SKIPPED);
+            return 0;
         }
+        rememberTask(taskId, title, "前进事件任务::" + taskId);
+        switch (type) {
+            case "MINI_APP_INDEX_VISIT":
+                // 收益是结算表里的实发数（含顺带结算的别的任务），返回给前进循环加回余额
+                return backHomeTask(taskId, title, SesameSportsRpcCall.CHN, "前进事件任务").pointsGain;
+            case "BROWSE_PAGE":
+            case "LINK_CLICK":
+                return eventBrowseOrClick(info, taskId, title, type);
+            default:
+                Log.magicBox("体育乐游记: 前进事件任务「" + title + "」类型="
+                        + (StringUtil.isEmpty(type) ? "（空）" : type)
+                        + "，要真实跳转才认，本次跳过");
+                Log.reportTask("前进事件任务::" + taskId, Log.Bucket.SKIPPED);
+                return 0;
+        }
+    }
+
+    /**
+     * 浏览/点击类前进事件：没撞到过、无实包，打法照任务中心同类型（浏览 preDone →
+     * 等秒数 → done，点击只 preDone，2026-12-20 实包证实点击调 done 只会吃
+     * NOT_SUPPORT_CURRENT_REQUEST）。事件任务不在任务中心列表里、没法刷新状态，
+     * 到账只认紧接着的 grant 实发数，读不到就不记收益、不加余额（每 5 步校准会
+     * 把真余额拉回来）。某个账号第一次撞到这个类型时，整条链的原始回包进诊断，
+     * 免得下次又只能猜；样本标记落盘，不会每天重复报诊断。
+     */
+    private int eventBrowseOrClick(JSONObject info, String taskId, String title, String type) {
+        boolean browse = "BROWSE_PAGE".equals(type);
+        String key = "前进事件任务::" + taskId;
         SesameSportsRpcCall.Result pre = SesameSportsRpcCall.preDoneTask(taskId);
-        if (pre != null && pre.ok) {
-            Log.magicBox("体育乐游记✅ 前进事件任务「" + title + "」已完成，体力+" + reward
-                    + "（以校准对账为准）");
-            Log.reportTask("前进事件任务::" + taskId, true);
-            if (reward > 0) {
-                Log.addReward("体力", reward);
+        SesameSportsRpcCall.Result done = null;
+        SesameSportsRpcCall.Result grant = null;
+        String outcome;
+        int gain = 0;
+        boolean success = false;
+        if (pre == null || !pre.ok) {
+            outcome = "preDone 登记失败：" + (pre == null ? "无响应" : pre.brief());
+        } else {
+            if (browse) {
+                JSONObject td = info.optJSONObject("taskData");
+                int seconds = td == null ? 0 : toInt(td.optString("browseTime"), 0);
+                TimeUtil.sleep((seconds > 0 ? seconds : 3) * 1000L + 800L);
+                done = SesameSportsRpcCall.doneTask(taskId);
             }
-            return reward;
+            if (browse && (done == null || !done.ok)) {
+                outcome = "done 上报失败：" + (done == null ? "无响应" : done.brief());
+            } else {
+                grant = SesameSportsRpcCall.claimTaskReward(taskId);
+                if (grant != null && grant.ok) {
+                    int p = SesameSportsRpcCall.claimedPoints(grant);
+                    int k = SesameSportsRpcCall.claimedKabi(grant);
+                    if (p > 0) {
+                        gain = p;
+                        Log.addReward("体力", p);
+                    }
+                    if (k > 0) {
+                        Log.addReward("卡币", k);
+                    }
+                    success = true;
+                    outcome = "grant 已确认，体力+" + Math.max(0, p)
+                            + (k > 0 ? "、卡币+" + k : "") + "（服务端实发）";
+                } else if (SesameSportsRpcCall.isAlreadyClaimed(grant)) {
+                    success = true;
+                    outcome = "服务端说这份已经领过了，余额等校准对上";
+                } else {
+                    outcome = "grant 没确认到账：" + (grant == null ? "无响应" : grant.brief());
+                }
+            }
         }
-        fail("前进事件任务::" + taskId, pre, "事件任务没做成，前进照常");
-        return 0;
+        Log.magicBox("体育乐游记" + (success ? "✅" : "⚠️") + " 前进事件任务「" + title + "」（"
+                + (browse ? "浏览类" : "点击类") + "）" + outcome);
+        Log.reportTask(key, success);
+        boolean firstSample = !SportsStore.hasSeenEventTaskType(cfg.userId, type);
+        if (firstSample || !success) {
+            // 失败照常诊断；成功但没撞到过也留一次样本，诊断框架会标一个错误，
+            // 这是拿结果词降一级换真回包，标记落盘后这个账号这个类型不再重复
+            Log.diagnosis(key,
+                    grant != null ? grant.api : done != null ? done.api
+                            : SesameSportsRpcCall.API_TASK_PRE_DONE,
+                    firstSample ? "首次样本" : (grant != null ? grant.retCode
+                            : done != null ? done.retCode : pre == null ? "无响应" : pre.retCode),
+                    (firstSample ? "浏览/点击类前进事件第一次撞到（" + type + "），结果：" : "")
+                            + outcome,
+                    "事件任务 " + info + "\npreDone " + raw(pre)
+                            + (done == null ? "" : "\ndone " + raw(done))
+                            + (grant == null ? "" : "\ngrant " + raw(grant)),
+                    success ? "已按 grant 实发记账，样本留档核对打法"
+                            : "没确认到账就不记收益，前进照常，余额靠校准",
+                    false);
+            if (firstSample) {
+                SportsStore.markSeenEventTaskType(cfg.userId, type);
+            }
+        }
+        return gain;
+    }
+
+    // ═══════════════════════════ 回首页类任务（三处共用一条链） ═══════════════════════════
+
+    /** 一次回首页结算的结果：目标任务有没有进结算表，这次结算一共实发了多少体力（含顺带的）。 */
+    private static final class BackHomeResult {
+        final boolean settled;
+        final int pointsGain;
+
+        BackHomeResult(boolean settled, int pointsGain) {
+            this.settled = settled;
+            this.pointsGain = pointsGain;
+        }
+    }
+
+    /** 第一次见到就把标题和计数键记下，后面哪处入口再碰到同一 id 都沿用，不双计。 */
+    private String rememberTask(String taskId, String title, String countKey) {
+        if (!StringUtil.isEmpty(title)) {
+            knownTaskTitles.put(taskId, title);
+        }
+        String existing = backHomeCountKeys.get(taskId);
+        if (existing == null) {
+            backHomeCountKeys.put(taskId, countKey);
+            return countKey;
+        }
+        return existing;
+    }
+
+    /**
+     * 回首页类任务唯一的一条链：preDone 登记，紧接着 miniAppIndexVisit 结算。
+     *
+     * <p>签到弹窗、任务中心、前进事件三处都走这里。顺序是 2026-12-20 天天3实包
+     * 定的，12-16「先 visit 再 preDone」正好反了：弹窗 35001 的 6000 是靠后面为
+     * 35189 调的那次 visit 顺带发出的，35189 自己 preDone 后没人再调 visit，刷新
+     * 列表仍是 status 0；事件 38182 只 preDone，25000 一分没涨。preDone 的回包是
+     * 空的、不带奖励，所以完成只看 visit 回包 {@code taskRewardInfo} 表里有没有
+     * 该任务的键，收益记键里的实发数（grantResult.pointNum/kabiNum，现金类是
+     * benefitName，12-15 实包 32838「天降现金0.01元」就是后一种），不记任务卡上
+     * 的预期数。
+     *
+     * <p>visit 是全局结算，一次可能带出好几个键——还挂在服务端的旧登记会被这次
+     * 顺带补发。所以表里的每个键都记账、都报成功，{@link #visitSettledTaskIds}
+     * 防同一 id 在两次结算或三处入口之间重复计数、重复记收益。目标任务不在表里
+     * 就是没到账：记失败带诊断，不拿 preDone 的 SUCCESS 糊弄；登记还在服务端，
+     * 下一次结算仍可能顺带补发，那时按顺带键记账。
+     *
+     * <p>本方法不碰体力余额字段，实发体力总数返回给调用方：前进循环加回余额，
+     * 领体力阶段后面有 refreshPoints 结算校准、只在校准失败时靠它兜底。
+     */
+    private BackHomeResult backHomeTask(String taskId, String title, String chn, String label) {
+        String key = rememberTask(taskId, title, "回首页任务::" + taskId);
+        if (visitSettledTaskIds.contains(taskId)) {
+            Log.magicBox("体育乐游记: " + label + "「" + title
+                    + "」本轮早先的回首页结算已经顺带发过了，不重复调、也不重复记账");
+            return new BackHomeResult(true, 0);
+        }
+        SesameSportsRpcCall.Result pre = SesameSportsRpcCall.preDoneTask(taskId, chn);
+        if (pre == null || !pre.ok) {
+            Log.magicBox("体育乐游记⚠️ " + label + "「" + title + "」没登记成："
+                    + (pre == null ? "无响应" : pre.brief()));
+            fail(key, pre, "preDone 登记失败就没调 miniAppIndexVisit，别的任务照常");
+            return new BackHomeResult(false, 0);
+        }
+        SesameSportsRpcCall.Result visit = SesameSportsRpcCall.miniAppIndexVisit();
+        if (visit == null || !visit.ok) {
+            Log.magicBox("体育乐游记⚠️ " + label + "「" + title + "」登记了但结算接口失败："
+                    + (visit == null ? "无响应" : visit.brief()) + "，没确认到账");
+            fail(key, visit, "登记还挂在服务端，下一次回首页结算可能顺带补发，那时按结算表记账");
+            return new BackHomeResult(false, 0);
+        }
+        JSONObject body = visit.body();
+        JSONObject table = body == null ? null : body.optJSONObject("taskRewardInfo");
+        int gain = 0;
+        boolean settled = false;
+        if (table != null) {
+            Iterator<String> it = table.keys();
+            while (it.hasNext()) {
+                String id = it.next();
+                if (!visitSettledTaskIds.add(id)) {
+                    // 服务端正常不会重发（12-15 实包第二次 visit 是空表），真重发了也不双记
+                    continue;
+                }
+                JSONObject reward = table.optJSONObject(id);
+                JSONObject grant = reward == null ? null : reward.optJSONObject("grantResult");
+                int p = grant == null ? 0 : Math.max(0, toInt(grant.optString("pointNum"), 0));
+                int k = grant == null ? 0 : Math.max(0, toInt(grant.optString("kabiNum"), 0));
+                String benefit = reward == null ? "" : reward.optString("benefitName");
+                int fen = fenOf(benefit);
+                if (p > 0) {
+                    gain += p;
+                    Log.addReward("体力", p);
+                }
+                if (k > 0) {
+                    Log.addReward("卡币", k);
+                }
+                if (fen > 0) {
+                    Log.addReward("现金分", fen);
+                }
+                Log.reportTask(rememberTask(id, "", "回首页任务::" + id), true);
+                String name = knownTaskTitles.get(id);
+                String what = p > 0 ? "体力+" + p : "";
+                if (k > 0) {
+                    what += (what.isEmpty() ? "" : "、") + "卡币+" + k;
+                }
+                if (!StringUtil.isEmpty(benefit)) {
+                    what += (what.isEmpty() ? "" : "、") + benefit;
+                }
+                if (what.isEmpty()) {
+                    what = "结算表里有它，但没读到奖励数（键名 " + keysOf(reward) + "）";
+                }
+                if (id.equals(taskId)) {
+                    settled = true;
+                    Log.magicBox("体育乐游记✅ " + label + "「" + title + "」已结算，"
+                            + what + "（服务端实发）");
+                } else {
+                    Log.magicBox("体育乐游记✅ 回首页结算顺带发了"
+                            + (StringUtil.isEmpty(name) ? "任务 " + id : "「" + name + "」")
+                            + "，" + what + "（服务端实发，早先挂着的登记）");
+                }
+            }
+        }
+        if (!settled) {
+            Log.magicBox("体育乐游记⚠️ " + label + "「" + title
+                    + "」登记了，但结算表里没有它，没到账（登记还挂在服务端，"
+                    + "下一次结算可能顺带补发）");
+            Log.reportTask(key, false);
+            Log.diagnosis(key, SesameSportsRpcCall.API_MINI_APP_INDEX_VISIT, visit.retCode,
+                    label + "「" + title + "」（" + taskId + "）preDone 成功，"
+                            + "但 miniAppIndexVisit 的 taskRewardInfo 里没有这个键"
+                            + (table == null ? "（回包里连 taskRewardInfo 都没有）" : ""),
+                    raw(visit), "不记完成、不记收益；登记还挂着，后面的结算带出这个键时再记账",
+                    false);
+        }
+        return new BackHomeResult(settled, gain);
     }
 
     private int eventAnswer(JSONObject event, JSONObject info) {
@@ -1091,8 +1322,16 @@ public class SesameSports {
         }
     }
 
-    /** 每日签到加首页弹窗 6000（先报首页场景，12-16 实测不报场景 preDone 不到账）。 */
+    /**
+     * 每日签到加首页弹窗任务。弹窗是回首页类，走共用的 {@link #backHomeTask}
+     * （preDone 登记、紧接着 visit 结算），旧的「先报首页场景」顺序 2026-12-20
+     * 实包证实反了。签到收益只在首页 signFlag=SIGN（今日待领）时记，记
+     * basePoints 实发——重复调 sign 服务端不重复发，SIGNED 时 todayTotalPoints
+     * 还在回包里，照记就是每轮虚增 10000；sign 回包的 points 含前进加成
+     * （实包 10400，refreshPoints 余额是 10000），也不能拿它记账。
+     */
     private void signAndPopupTask() {
+        boolean pending = "SIGN".equals(signFlag);
         SesameSportsRpcCall.Result r = SesameSportsRpcCall.sign();
         if (r == null || !r.ok) {
             fail("体育签到", r, "签到失败不挡任务中心");
@@ -1100,21 +1339,45 @@ public class SesameSports {
         }
         Log.reportTask("体育签到", true);
         JSONObject body = r.body();
+        int base = body == null ? 0 : toInt(body.optString("basePoints"), 0);
+        if (pending && base > 0) {
+            Log.addReward("体力", base);
+            if (points >= 0) {
+                points += base;
+            }
+        }
         Log.magicBox("体育乐游记: 每日签到 " + (body == null ? "" : body.optString("signStatus"))
+                + (pending && base > 0 ? "，体力+" + base + "（服务端实发）"
+                        : pending ? "（待领，但回包没读到 basePoints，签到收益先不记）"
+                        : "SIGNED".equals(signFlag) ? "（今天已经签过了）" : "")
                 + " 今日签到体力=" + (body == null ? "?" : body.optString("todayTotalPoints")));
         JSONObject task = body == null ? null : body.optJSONObject("taskDTO");
         if (task != null && "0".equals(task.optString("status"))) {
             String taskId = task.optString("taskId");
-            SesameSportsRpcCall.miniAppIndexVisit();
-            SesameSportsRpcCall.Result pre = SesameSportsRpcCall.preDoneTask(taskId, "");
-            Log.magicBox(pre != null && pre.ok
-                    ? "体育乐游记✅ 首页弹窗任务「" + task.optString("taskMainHead") + "」已完成，到账以刷新对账为准"
-                    : "体育乐游记⚠️ 首页弹窗任务没做成：" + (pre == null ? "无响应" : pre.brief()));
-            Log.reportTask("首页弹窗任务::" + taskId, pre != null && pre.ok);
+            rememberTask(taskId, task.optString("taskMainHead"), "首页弹窗任务::" + taskId);
+            // 签到弹窗那份抓包里 chn 是空的，任务中心和事件用渠道常量，别统一
+            BackHomeResult back = backHomeTask(taskId, task.optString("taskMainHead"), "", "首页弹窗任务");
+            if (points >= 0) {
+                points += back.pointsGain;
+            }
         }
     }
 
-    /** 任务中心：能做的都做完、做完马上领、没可做的退出。返回结算后体力，取不到 -1。 */
+    /** 一遍任务中心试过什么：试过几个（决定要不要刷新），点击类哪几个还没定论。 */
+    private static final class TaskAttempts {
+        int attempted;
+        final List<SesameSportsRpcCall.TaskItem> links = new ArrayList<>();
+        final Map<String, SesameSportsRpcCall.Result> linkPre = new HashMap<>();
+    }
+
+    /**
+     * 任务中心：能做的都做完、做完马上领、没可做的退出。返回结算后体力，取不到 -1。
+     *
+     * <p>刷新列表按「试过没有」判，不按成功数判（2026-12-20 查到的真 bug）：
+     * 点击类只调 preDone、定论要看刷新后的状态，如果一遍只剩点击任务、成功数
+     * 还是 0，旧的 {@code completed > 0} 就不刷新，领奖循环拿着旧列表什么都
+     * 领不回。试过任何一个就刷新，刷新失败也明说，点击类先记待处理不冒充成功。
+     */
     private int supplyByTaskCenter() {
         SesameSportsRpcCall.Result r = SesameSportsRpcCall.taskModuleInfo(taskActivityId);
         if (r == null || !r.ok) {
@@ -1126,20 +1389,32 @@ public class SesameSports {
             Log.reportTask("体育任务中心（暂无任务）", Log.Bucket.SKIPPED);
             return -1;
         }
-        int completed = completeBrowsableTasks(tasks);
-        if (completed > 0) {
-            SesameSportsRpcCall.Result refreshed = SesameSportsRpcCall.taskModuleInfo(taskActivityId);
+        TaskAttempts attempts = completeBrowsableTasks(tasks);
+        boolean refreshedOk = false;
+        SesameSportsRpcCall.Result refreshed = null;
+        if (attempts.attempted > 0) {
+            refreshed = SesameSportsRpcCall.taskModuleInfo(taskActivityId);
             if (refreshed != null && refreshed.ok) {
                 tasks = SesameSportsRpcCall.parseTasks(refreshed);
+                refreshedOk = true;
+            } else if (!attempts.links.isEmpty()) {
+                Log.diagnosis("体育任务中心刷新", SesameSportsRpcCall.API_TASK_MODULE,
+                        refreshed == null ? "无响应" : refreshed.retCode,
+                        "试过任务后刷新列表失败：" + (refreshed == null ? "无响应" : refreshed.brief()),
+                        raw(refreshed), "点击类没法确认状态，先记待处理；领奖按旧列表走",
+                        false);
             }
         }
+        settleLinkTasks(attempts, tasks, refreshedOk);
         int gotPoints = 0;
         int claimable = 0;
         for (SesameSportsRpcCall.TaskItem task : tasks) {
-            if (task.claimed() || !task.done()) {
+            if (task.claimed() || !task.done() || visitSettledTaskIds.contains(task.taskId)) {
+                // 回首页结算发过的别再 grant：结算表就是它的到账凭证，再领是重复调用
                 continue;
             }
             claimable++;
+            String key = countKeyOf(task.taskId);
             SesameSportsRpcCall.Result claim = SesameSportsRpcCall.claimTaskReward(task.taskId);
             if (claim != null && claim.ok) {
                 int p = SesameSportsRpcCall.claimedPoints(claim);
@@ -1153,86 +1428,159 @@ public class SesameSports {
                 }
                 Log.magicBox("体育乐游记: 已领任务奖励 " + (p >= 0 ? p + " 体力" : "?")
                         + (k > 0 ? " + " + k + " 卡币" : "") + "（" + task.title + "）");
-                Log.reportTask("体育任务::" + task.taskId, true);
+                Log.reportTask(key, true);
                 TimeUtil.sleep(1500L);
             } else if (SesameSportsRpcCall.isAlreadyClaimed(claim)) {
                 // 服务端说已领过就是这条成了，记跳过同样会洗掉刚做完的成功
-                Log.reportTask("体育任务::" + task.taskId, true);
+                Log.reportTask(key, true);
             } else {
-                fail("体育任务::" + task.taskId, claim, "领奖失败，别的任务照常");
+                Log.magicBox("体育乐游记⚠️ 任务「" + task.title + "」领奖失败："
+                        + (claim == null ? "无响应" : claim.brief()));
+                fail(key, claim, "领奖失败，别的任务照常");
             }
         }
-        if (completed == 0 && claimable == 0) {
+        if (attempts.attempted == 0 && claimable == 0) {
             return -1;
         }
-        // 回首页类只 preDone 即到账、不进可领列表，不二次结算会误判体力不足
+        // 回首页结算是直接入账、不进可领列表，grant 的也一样；最后以服务端余额为准
         int settled = refreshPointsAgain("任务中心后");
         if (settled >= 0) {
             return settled;
         }
-        return points >= 0 && gotPoints > 0 ? points + gotPoints : -1;
+        // 校准失败才兜底：points 里已经加了回首页实发，这里只补 grant 的，别双加
+        return points >= 0 ? points + gotPoints : -1;
     }
 
     /**
-     * 自动完成浏览/点击/回首页类任务。任务中心同名的回首页任务也先报首页场景再 preDone：
-     * 弹窗那份 12-16 实测必须先报，任务中心这份是嫌疑修法、无实包，但修法一样、无副作用。
+     * 点击类的定论：preDone 的 SUCCESS 不算数，刷新后状态说了算。
+     * 已完成待领取的留给领奖循环定论（grant 成败就是最终结果），已是已领取的
+     * 直接记成功，刷新后还没完成的记失败带诊断；列表没刷新成就记待处理。
      */
-    private int completeBrowsableTasks(List<SesameSportsRpcCall.TaskItem> tasks) {
-        int attempted = 0;
-        int completed = 0;
+    private void settleLinkTasks(TaskAttempts attempts,
+                                 List<SesameSportsRpcCall.TaskItem> tasks, boolean refreshedOk) {
+        for (SesameSportsRpcCall.TaskItem link : attempts.links) {
+            String key = countKeyOf(link.taskId);
+            if (!refreshedOk) {
+                Log.magicBox("体育乐游记: 点击任务「" + link.title
+                        + "」登记了，但列表没刷新成，还没确认完成");
+                Log.reportTask(key, Log.Bucket.PENDING);
+                continue;
+            }
+            SesameSportsRpcCall.TaskItem now = null;
+            for (SesameSportsRpcCall.TaskItem t : tasks) {
+                if (t.taskId.equals(link.taskId)) {
+                    now = t;
+                    break;
+                }
+            }
+            if (now != null && now.claimed()) {
+                Log.magicBox("体育乐游记✅ 点击任务「" + link.title + "」已完成，服务端已是已领取");
+                Log.reportTask(key, true);
+            } else if (now != null && now.done()) {
+                // 完成已确认，成败和收益等紧接着的 grant 一起定论，不先报一个成功再被领奖失败覆盖出歧义
+                continue;
+            } else {
+                SesameSportsRpcCall.Result pre = attempts.linkPre.get(link.taskId);
+                Log.magicBox("体育乐游记⚠️ 点击任务「" + link.title + "」登记后刷新仍没完成"
+                        + (now == null ? "（刷新列表里找不到它了）"
+                                : "（status=" + now.status + "，完成 "
+                                        + now.finishCount + "/" + now.goalFinishCount + "）"));
+                Log.reportTask(key, false);
+                Log.diagnosis(key, SesameSportsRpcCall.API_TASK_PRE_DONE,
+                        pre == null ? "无响应" : pre.retCode,
+                        "点击任务「" + link.title + "」（" + link.taskId + "）preDone="
+                                + (pre == null ? "无响应" : pre.brief())
+                                + "，刷新后仍未完成",
+                        raw(pre), "不记完成、不记收益，别的任务照常", false);
+            }
+        }
+    }
+
+    /** 计数键：回首页任务沿用第一次见到它时定下的键，其余就是任务中心键。 */
+    private String countKeyOf(String taskId) {
+        String key = backHomeCountKeys.get(taskId);
+        return key == null ? "体育任务::" + taskId : key;
+    }
+
+    /**
+     * 自动完成浏览/点击/回首页类任务，三类打法不一样（2026-12-20 天天3实包）：
+     *
+     * <ul>
+     *   <li>回首页走共用的 {@link #backHomeTask}，完成只看结算表；</li>
+     *   <li>点击类只 preDone，不调 done、不等浏览秒数——实包里六个点击任务
+     *       preDone 后就已经 status 1，调 done 全回 NOT_SUPPORT_CURRENT_REQUEST，
+     *       白等秒数还刷六条假诊断。定论留给刷新后的状态和 grant；</li>
+     *   <li>浏览类才是 preDone → 等浏览秒数 → done，done 成功是服务端对完成的
+     *       确认，收益仍只记 grant 实发。</li>
+     * </ul>
+     */
+    private TaskAttempts completeBrowsableTasks(List<SesameSportsRpcCall.TaskItem> tasks) {
+        TaskAttempts attempts = new TaskAttempts();
         int skipped = 0;
         for (SesameSportsRpcCall.TaskItem task : tasks) {
+            knownTaskTitles.put(task.taskId, task.title);
+        }
+        for (SesameSportsRpcCall.TaskItem task : tasks) {
+            if (visitSettledTaskIds.contains(task.taskId)) {
+                // 早先的回首页结算顺带发过它，旧列表还写着未完成；已记成功和收益，别再试
+                continue;
+            }
             if (!task.autoCompletable()) {
                 // 只报真做不了的。已完成/已领取的不报跳过——补体力第二遍扫到它们时，
                 // 同键覆盖会把第一遍的成功洗成跳过，计数就假了（第三批自审抓到）
                 if (task.online && !task.done() && !task.claimed()) {
                     skipped++;
-                    Log.reportTask("体育任务::" + task.taskId, Log.Bucket.SKIPPED);
+                    Log.reportTask(countKeyOf(task.taskId), Log.Bucket.SKIPPED);
                 }
                 continue;
             }
-            if (attempted >= MAX_TASK_ATTEMPTS) {
-                Log.reportTask("体育任务::" + task.taskId, Log.Bucket.PENDING);
+            if (attempts.attempted >= MAX_TASK_ATTEMPTS) {
+                Log.reportTask(countKeyOf(task.taskId), Log.Bucket.PENDING);
                 continue;
             }
-            attempted++;
-            if (task.preDoneOnly()) {
-                SesameSportsRpcCall.miniAppIndexVisit();
-            }
-            SesameSportsRpcCall.Result pre = SesameSportsRpcCall.preDoneTask(task.taskId);
-            if (task.preDoneOnly()) {
-                boolean ok = pre != null && pre.ok;
-                if (ok) {
-                    completed++;
+            attempts.attempted++;
+            if (task.backHome()) {
+                rememberTask(task.taskId, task.title, "体育任务::" + task.taskId);
+                BackHomeResult back = backHomeTask(task.taskId, task.title,
+                        SesameSportsRpcCall.CHN, "任务");
+                if (points >= 0) {
+                    points += back.pointsGain;
                 }
-                Log.magicBox("体育乐游记" + (ok ? "✅" : "⚠️") + " 任务「" + task.title + "」"
-                        + (ok ? "已完成" : "没做成：" + (pre == null ? "无响应" : pre.brief())));
-                Log.reportTask("体育任务::" + task.taskId, ok);
-                TimeUtil.sleep(700L);
-                continue;
-            }
-            TimeUtil.sleep(task.browseWaitMs());
-            SesameSportsRpcCall.Result done = SesameSportsRpcCall.doneTask(task.taskId);
-            boolean ok = done != null && done.ok;
-            if (ok) {
-                completed++;
-                Log.magicBox("体育乐游记✅ 任务「" + task.title + "」已完成");
-                Log.reportTask("体育任务::" + task.taskId, true);
+            } else if (task.linkClick()) {
+                SesameSportsRpcCall.Result pre = SesameSportsRpcCall.preDoneTask(task.taskId);
+                attempts.links.add(task);
+                attempts.linkPre.put(task.taskId, pre);
+                // 这里不定论：刷新后的状态和 grant 才算数，preDone 失败也等刷新一起说清
             } else {
-                fail("体育任务::" + task.taskId, done, "这个任务没做成，别的照常");
+                // preDone 的回包不作判据（原打法就是这样），done 成功才是服务端对完成的确认
+                SesameSportsRpcCall.preDoneTask(task.taskId);
+                TimeUtil.sleep(task.browseWaitMs());
+                SesameSportsRpcCall.Result done = SesameSportsRpcCall.doneTask(task.taskId);
+                if (done != null && done.ok) {
+                    Log.magicBox("体育乐游记✅ 任务「" + task.title + "」已完成，奖励等领取确认");
+                    Log.reportTask(countKeyOf(task.taskId), true);
+                } else {
+                    Log.magicBox("体育乐游记⚠️ 任务「" + task.title + "」没做成："
+                            + (done == null ? "无响应" : done.brief()));
+                    fail(countKeyOf(task.taskId), done, "这个任务没做成，别的照常");
+                }
             }
             TimeUtil.sleep(700L);
         }
         if (skipped > 0) {
             Log.magicBox("体育乐游记: 跳过 " + skipped + " 个要真实跳转/下单/连续多日的任务");
         }
-        return completed;
+        return attempts;
     }
 
     private int refreshPointsAgain(String why) {
         SesameSportsRpcCall.Result r = SesameSportsRpcCall.refreshPoints();
         if (r != null && r.ok) {
             int p = pointsOf(r.body());
+            int u = unitOf(r.body());
+            if (u > 0) {
+                unit = u;
+            }
             if (p >= 0) {
                 Log.magicBox("体育乐游记: " + why + "结算 体力=" + p);
                 return p;
@@ -1288,6 +1636,17 @@ public class SesameSports {
     }
 
     private void assistItem() {
+        if (!canPlay) {
+            // 没开通或停滞档不调帮遛接口：assistpopinfo 在未开通下回什么、会不会顺手
+            // 建档都没实包，设置页那边一直挡着，任务轮次不能绕过去。对象可以先直接
+            // 保存，开通后的下一轮自然认名字、自动帮遛
+            Log.configItemSkipped("自动帮遛好友", "sportsAutoAssist",
+                    "这个账号还没开通或不在可前进状态（状态="
+                            + (StringUtil.isEmpty(playState) ? "?" : playState)
+                            + (StringUtil.isEmpty(nodeState) ? "" : "/" + nodeState)
+                            + "），先不调帮遛接口；对象存着，开通后下一轮自动认名字帮遛");
+            return;
+        }
         SportsStore.AssistTarget target = SportsStore.enabledAssistTarget(cfg.userId);
         if (target == null) {
             Log.configItemSkipped("自动帮遛好友", "sportsAutoAssist", "还没存帮遛对象");
@@ -1472,8 +1831,7 @@ public class SesameSports {
         if (p >= 0) {
             points = p;
         }
-        JSONObject info = body.optJSONObject("userPointsInfo");
-        int u = info == null ? 0 : toInt(info.optString("singleConsumePoints"), 0);
+        int u = unitOf(body);
         if (u > 0) {
             unit = u;
         }
@@ -1695,9 +2053,29 @@ public class SesameSports {
         return StringUtil.isEmpty(s) ? body.optString("state") : s;
     }
 
+    /**
+     * 体力余额，两种形态都认：index 是 userPointsInfo.points，refreshPoints 是
+     * 平铺的 {"points":22000,"singleConsumePoints":2000}（2026-12-20 天天3实包，
+     * 12-15 抓包其实也一直是平铺）。旧代码只认嵌套，三次结算全回 -1，起始体力
+     * 和收益对账一起假，纯靠前进回包扣前余额和每 5 步校准兜着没出事。
+     */
     private static int pointsOf(JSONObject body) {
-        JSONObject info = body == null ? null : body.optJSONObject("userPointsInfo");
-        return info == null ? -1 : toInt(info.optString("points"), -1);
+        if (body == null) {
+            return -1;
+        }
+        JSONObject info = body.optJSONObject("userPointsInfo");
+        int nested = info == null ? -1 : toInt(info.optString("points"), -1);
+        return nested >= 0 ? nested : toInt(body.optString("points"), -1);
+    }
+
+    /** 每步最多扣多少，和 pointsOf 同样两种形态都认。读不到 0，调用方保持原值。 */
+    private static int unitOf(JSONObject body) {
+        if (body == null) {
+            return 0;
+        }
+        JSONObject info = body.optJSONObject("userPointsInfo");
+        int nested = info == null ? 0 : toInt(info.optString("singleConsumePoints"), 0);
+        return nested > 0 ? nested : toInt(body.optString("singleConsumePoints"), 0);
     }
 
     /** "0.03元现金" → 3 分；解析不到 0，实物不记现金。 */

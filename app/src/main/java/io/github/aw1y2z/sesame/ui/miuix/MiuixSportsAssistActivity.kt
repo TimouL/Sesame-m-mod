@@ -56,7 +56,13 @@ import java.util.Locale
  *
  * 帮遛关系没到期前只能绑一个被帮者（很多人可同时帮你，但你同时只能帮一个；
  * 12 是被帮侧摇人次数，不是每天可帮 12 人）。所以邀请码存多个、单选只启用一个，
- * 添加时只预览昵称不绑定，确认帮遛只在任务轮次按启用的那一位发生。
+ * 确认帮遛只在任务轮次按启用的那一位发生。
+ *
+ * 添加有两条路（2026-12-20 用户定）：已开通可以先预览昵称再添加；没开通时宿主侧
+ * 挡着预览（assistpopinfo 会不会顺手建档没实包，那道拦截不撤），所以对象得能
+ * 直接保存、不预览也存得下，名字开通后补认——对象行上点补认名字，或者任务
+ * 轮次真帮遛时自动认。旧写法只有预览一条路，没开通的账号连对象都存不了；
+ * 已存的空昵称对象还被「已经存过了」挡掉、永远补不上名字，这次一起修。
  * 绑定期天数没有只读接口，只有撞绑定错误时才缓存到期信息——不为查天数故意帮别的码。
  */
 class MiuixSportsAssistActivity : MiuixBaseActivity() {
@@ -86,8 +92,21 @@ private fun SportsAssistScreen(activity: MiuixSportsAssistActivity, userId: Stri
     var removeTarget by remember { mutableStateOf<SportsStore.AssistTarget?>(null) }
     val preview = rememberSportsAction(userId, SportsHostActions.ACTION_PREVIEW) { done, _, result ->
         if (done && result != null) {
-            pendingNickname = result.optString("nickname")
-            pendingPoints = result.optInt("points")
+            val nickname = result.optString("nickname")
+            // 预览的是已存的空昵称对象就当场把名字补上，不再让用户去下面点一次「添加」
+            val existing = userId?.let {
+                SportsStore.assistTargets(it).firstOrNull { t -> t.code == pendingCode }
+            }
+            if (existing != null && userId != null && nickname.isNotEmpty()) {
+                SportsStore.addAssistTarget(userId, pendingCode, nickname)
+                ToastUtil.show(activity, "认出来了：这位是「$nickname」，名字已经补上了")
+                pendingCode = ""
+                pendingNickname = ""
+                codeInput = ""
+            } else {
+                pendingNickname = nickname
+                pendingPoints = result.optInt("points")
+            }
         } else {
             pendingCode = ""
             pendingNickname = ""
@@ -130,14 +149,15 @@ private fun SportsAssistScreen(activity: MiuixSportsAssistActivity, userId: Stri
             item {
                 SportsNote(
                     "关系没到期前只能绑一位，切换了启用的对象服务端也不认，要等到期。" +
-                        "添加对象只预览昵称、不绑定，真正帮遛在任务轮次里按启用的那一位发生。"
+                        "添加对象不绑定，真正帮遛在任务轮次里按启用的那一位发生。" +
+                        "这个账号还没开通也能先直接保存邀请码，开通后再补认名字。"
                 )
             }
             item { SmallTitle(text = "已存的对象") }
             item {
                 if (targets.isEmpty()) {
                     Text(
-                        text = "还没存帮遛对象。把好友的邀请码粘到下面，先预览认出是谁再添加。",
+                        text = "还没存帮遛对象。把好友的邀请码粘到下面，已开通可以先预览认人，没开通就直接保存、开通后再补认名字。",
                         fontSize = 13.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
@@ -165,7 +185,20 @@ private fun SportsAssistScreen(activity: MiuixSportsAssistActivity, userId: Stri
                                         tick++
                                     }
                                 },
-                                onRemove = { removeTarget = target }
+                                onRemove = { removeTarget = target },
+                                onPreview = {
+                                    if (preview.busy) {
+                                        ToastUtil.show(activity, "正在预览，稍等")
+                                    } else {
+                                        pendingCode = target.code
+                                        pendingNickname = ""
+                                        preview.start(
+                                            context,
+                                            "正在只读预览这位好友，不绑定…",
+                                            data = target.code
+                                        )
+                                    }
+                                }
                             )
                         }
                     }
@@ -186,7 +219,9 @@ private fun SportsAssistScreen(activity: MiuixSportsAssistActivity, userId: Stri
                             modifier = Modifier.fillMaxWidth()
                         )
                         Text(
-                            text = "粘贴好友的 32 位邀请码。点预览只看昵称和这次的体力，不绑定、不帮遛。",
+                            text = "粘贴好友的 32 位邀请码。预览只看昵称和这次的体力，不绑定、不帮遛；" +
+                                "这个账号还没开通时预览调不了（怕顺手建档），直接保存就行，" +
+                                "开通后在对象行上补认名字，或者任务轮次帮遛时自动认。",
                             fontSize = 12.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                             modifier = Modifier.padding(top = 6.dp)
@@ -244,15 +279,56 @@ private fun SportsAssistScreen(activity: MiuixSportsAssistActivity, userId: Stri
                                     }
                                 })
                             } else {
+                                // 直接保存不调任何接口：没开通的账号预览被宿主挡着，
+                                // 对象先存下来，名字开通后补认（对象行补认，或帮遛时自动认）
+                                TextButton(text = "直接保存", onClick = {
+                                    val existing = targets.firstOrNull { it.code == codeInput }
+                                    val uid = userId
+                                    when {
+                                        codeInput.isEmpty() ->
+                                            ToastUtil.show(activity, "先粘贴好友邀请码")
+                                        uid == null -> Unit
+                                        codeInput == SportsStore.ownInviteCode(uid) ->
+                                            ToastUtil.show(activity, "这是你自己的邀请码，不能帮遛自己")
+                                        existing != null -> ToastUtil.show(
+                                            activity,
+                                            if (existing.nickname.isEmpty()) {
+                                                "这个邀请码已经存过了，还没认出名字；开通后在对象行上点补认名字"
+                                            } else {
+                                                "这个邀请码已经存过了，是「${existing.nickname}」"
+                                            }
+                                        )
+                                        else -> {
+                                            SportsStore.addAssistTarget(uid, codeInput, "")
+                                            ToastUtil.show(
+                                                activity,
+                                                if (targets.isEmpty()) {
+                                                    "已直接保存，第一个对象自动启用；开通后补认名字"
+                                                } else {
+                                                    "已直接保存，启用的还是原来那一位；开通后补认名字"
+                                                }
+                                            )
+                                            codeInput = ""
+                                            tick++
+                                        }
+                                    }
+                                })
+                                Spacer(Modifier.size(8.dp))
                                 TextButton(
                                     text = if (preview.busy) "预览中…" else "预览昵称",
                                     onClick = {
+                                        val existing = targets.firstOrNull { it.code == codeInput }
                                         when {
                                             preview.busy -> ToastUtil.show(activity, "正在预览，稍等")
                                             codeInput.isEmpty() ->
                                                 ToastUtil.show(activity, "先粘贴好友邀请码")
-                                            targets.any { it.code == codeInput } ->
-                                                ToastUtil.show(activity, "这个邀请码已经存过了")
+                                            // 已存但还没认出名字的允许补预览：旧写法按「存过」一律挡掉，
+                                            // 直接保存的对象永远补不上名字
+                                            existing != null && existing.nickname.isNotEmpty() ->
+                                                ToastUtil.show(
+                                                    activity,
+                                                    "这个邀请码已经存过了，是「${existing.nickname}」"
+                                                )
                                             else -> {
                                                 pendingCode = codeInput
                                                 pendingNickname = ""
@@ -282,7 +358,8 @@ private fun SportsAssistRow(
     runtime: SportsStore.AssistRuntime?,
     today: String,
     onEnable: () -> Unit,
-    onRemove: () -> Unit
+    onRemove: () -> Unit,
+    onPreview: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().clickable { onEnable() }
@@ -300,6 +377,15 @@ private fun SportsAssistRow(
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                 modifier = Modifier.padding(top = 2.dp)
+            )
+        }
+        if (target.nickname.isEmpty()) {
+            // 直接保存的对象没名字，开通后从这里补认，不用再去找那串邀请码重粘一遍
+            Text(
+                text = "补认名字",
+                fontSize = 13.sp,
+                color = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.clickable { onPreview() }.padding(8.dp)
             )
         }
         Text(

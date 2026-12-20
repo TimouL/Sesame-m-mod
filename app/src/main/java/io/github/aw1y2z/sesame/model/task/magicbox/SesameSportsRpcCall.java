@@ -74,7 +74,7 @@ public class SesameSportsRpcCall {
     public static final String API_CLAIM_TASK = "mtop.alisports.messi.taskcenter.grant";
     /** 每日签到领体力（2026-12-15 抓包：extendData={"chn":""}，重复调不重复发）。 */
     public static final String API_SIGN = "mtop.alisports.play.dog.common.sign";
-    /** 首页场景访问上报（2026-12-16 实包：fromChannel=alipay.zfbsy.gg，6000任务靠它判场景）。 */
+    /** 回首页结算（fromChannel=alipay.zfbsy.gg）：preDone 登记后调它才发体力，回包 taskRewardInfo 是结算表。 */
     public static final String API_MINI_APP_INDEX_VISIT = "mtop.alisports.activity.quest.quest.miniAppIndexVisit";
     /** 前进答题事件提交（answerKey + eventRecordKey，回 answerSuccess/awardPoints）。 */
     public static final String API_EVENT_ANSWER = "mtop.alisports.play.dog.event.answer";
@@ -298,7 +298,8 @@ public class SesameSportsRpcCall {
 
     /**
      * 刷新/结算体力（抓包实测的「领体力」入口：活动页点体力条会打这个接口）。
-     * needWua=true；返回 {@code points}（结算后余额）与 {@code singleConsumePoints}。
+     * needWua=true；返回平铺的 {@code points}（结算后余额）与 {@code singleConsumePoints}，
+     * 没有 index 那层 userPointsInfo（2026-12-20 实包，旧解析只认嵌套一直读不到）。
      */
     public static Result refreshPoints() {
         return withToken(new TokenCall() {
@@ -735,12 +736,18 @@ public class SesameSportsRpcCall {
         }
 
         /**
-         * 是否能靠「preDone → 等浏览秒数 → done」自动完成。
+         * 能不能自动做。三类的打法不一样，别再按 Lovesky 的旧说法一锅烩
+         * （2026-12-20 天天3实包推翻了一半）：
          *
-         * <p>Lovesky 真机实测：BROWSE_PAGE 与 LINK_CLICK 可以；BROWSE_EXTERNAL_PAGE /
-         * MINI_APP_INDEX_VISIT 必须真实跳到目标页面并让页面自己上报，直接调 done 会返回
-         * {@code NOT_SUPPORT_CURRENT_REQUEST}，因此不在这里硬做。
-         * 下单类和多日游玩类需要真实交易/连续几天，同样不处理。
+         * <ul>
+         *   <li>BROWSE_PAGE：preDone → 等浏览秒数 → done，只有它需要 done；</li>
+         *   <li>LINK_CLICK：只 preDone。实包里六个点击任务 preDone 后就已经
+         *       status 1，调 done 全回 {@code NOT_SUPPORT_CURRENT_REQUEST}，
+         *       完成看刷新后的状态和 grant；</li>
+         *   <li>MINI_APP_INDEX_VISIT：preDone 登记、紧接着 miniAppIndexVisit
+         *       结算才发体力，完成只看结算表里有没有这个键。</li>
+         * </ul>
+         * BROWSE_EXTERNAL_PAGE、下单类和多日游玩类需要真实跳转/交易/连续几天，不处理。
          */
         public boolean autoCompletable() {
             if (!online || done() || claimed()) {
@@ -749,7 +756,6 @@ public class SesameSportsRpcCall {
             switch (type) {
                 case "BROWSE_PAGE":
                 case "LINK_CLICK":
-                // 2026-12-15 抓包实证：回首页类只 preDone 即到账（签到弹窗/任务中心同名任务各一份），不调 done
                 case "MINI_APP_INDEX_VISIT":
                     return true;
                 default:
@@ -757,9 +763,14 @@ public class SesameSportsRpcCall {
             }
         }
 
-        /** 只 preDone 即到账、不调 done 的类型（回首页类，抓包实证）。 */
-        public boolean preDoneOnly() {
+        /** 回首页类：preDone 只登记，miniAppIndexVisit 结算才发体力（2026-12-20 实包）。 */
+        public boolean backHome() {
             return "MINI_APP_INDEX_VISIT".equals(type);
+        }
+
+        /** 点击类：只 preDone，调 done 只会吃 NOT_SUPPORT_CURRENT_REQUEST（2026-12-20 实包）。 */
+        public boolean linkClick() {
+            return "LINK_CLICK".equals(type);
         }
 
         /** preDone 到 done 之间需要停留的毫秒数。 */
