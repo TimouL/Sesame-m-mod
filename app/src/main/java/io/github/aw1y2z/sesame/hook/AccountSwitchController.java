@@ -318,6 +318,34 @@ public final class AccountSwitchController {
     }
 
     /**
+     * 当前登录账号已知：立刻把落盘的当前账号（statusUid）对到实际账号。
+     *
+     * 界面（首页徽标、账号配置列表、状态卡）只认落盘的 statusUid，而它以前只由
+     * 切号调度器在自动切号开着时发布。自动切号关着时用户手动切号，宿主明明在
+     * LauncherActivity.onResume 里就发现了新账号，却没人更新状态文件——关闭分支
+     * 还传 null 保持原值，于是界面时间很新、账号却停在上一个号（2026-12-20 实测：
+     * 真实登录天天3，界面一直显示天天2，帮遛对象因此存错了账号）。
+     *
+     * 所以更新放在「知道实际账号」的那一刻，不分手动还是自动、也不看自动切号开关：
+     * onResume 发现登录账号、runInit 加载账号都调这里。账号没变就什么都不写，
+     * onResume 每回前台都调也不会反复落盘；阶段保持原样（传 null），
+     * 调度器自己的阶段迁移不受影响，下一目标清掉（换了号，旧目标已经作废）。
+     */
+    public static void onCurrentAccountKnown(String uid) {
+        if (StringUtil.isEmpty(uid)) {
+            return;
+        }
+        noteActualAccount(uid);
+        try {
+            if (!uid.equals(state().getStatusUid())) {
+                state().publishStatus(null, uid, "", "当前登录账号已更新");
+            }
+        } catch (Throwable ignored) {
+            // 状态发布失败不影响切号/初始化本身，下一轮对账还会再写
+        }
+    }
+
+    /**
      * 当前账号开始运行：只记录本轮运行的计时信息，不迁移阶段、不清退避——
      * 阶段迁移由 tick 与切换流程负责，失败退避由落盘状态负责，
      * 避免 resume()/重载把退避与轮次等待误清掉。
@@ -495,7 +523,12 @@ public final class AccountSwitchController {
                 handleDisabled(currentHost, now);
                 return;
             }
-            disabledBaselineSynced = false;
+            if (disabledBaselineSynced) {
+                disabledBaselineSynced = false;
+                // 关闭期间兜底对账刚刷过看门狗时间戳：归零让看门狗下一 tick 就发心跳，
+                // 不然阶段还是关闭时写的空串，状态卡最多 15 秒显示「未知」
+                lastWatchdogAt = 0;
+            }
             /*
              * 轮换资格在一切之前查（2026-12-20 定案）。这里不看 init、不看任务跑没跑：
              * 总开关关的号上初始化在「芝麻粒已禁用」就提前返回了，旧调度器要等
@@ -911,10 +944,31 @@ public final class AccountSwitchController {
             st.setLastScheduleCheckAt(now);
             st.persist();
             try {
-                st.publishStatus("", null, "", "自动切换已关闭");
+                // 当前账号必须带实际值，不能传 null：null 是「保持原值」，关闭前若
+                // 已经手动切过号，界面就会一直显示旧号。读不到实际账号（登录态抖动）
+                // 时显式保留已发布的值，不拿空串把界面清成未知
+                String actual = AlipayAccountSwitchBridge.currentUid();
+                if (StringUtil.isEmpty(actual)) {
+                    actual = currentHost.currentUid();
+                }
+                noteActualAccount(actual);
+                st.publishStatus("", StringUtil.isEmpty(actual) ? st.getStatusUid() : actual,
+                        "", "自动切换已关闭");
             } catch (Throwable ignored) {
                 // 状态发布失败不影响关闭流程
             }
+            lastWatchdogAt = now;
+        } else if (now - lastWatchdogAt >= WATCHDOG_INTERVAL_MILLIS) {
+            // 关闭期间的兜底对账：手动切号正常由 onResume/runInit 立刻更新，
+            // 但支付宝没回前台、或初始化提前返回时那两处可能都赶不上。
+            // 这里按看门狗间隔看一眼实际账号，变了才写（onCurrentAccountKnown
+            // 账号没变不落盘），关着也不会每秒反射+写文件
+            lastWatchdogAt = now;
+            String actual = AlipayAccountSwitchBridge.currentUid();
+            if (StringUtil.isEmpty(actual)) {
+                actual = currentHost.currentUid();
+            }
+            onCurrentAccountKnown(actual);
         }
         scheduledPending = false;
         scheduledPreempt = false;

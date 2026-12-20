@@ -494,6 +494,10 @@ public class ApplicationHook extends XposedModule {
                             Toast.show("用户未登录");
                             return;
                         }
+                        // 切号在这里被发现（手动、自动都一样）：先把界面认的当前
+                        // 登录账号更新到实际账号，再走重载。自动切号关着时调度器
+                        // 不发布状态，漏了这一步界面就一直显示上一个号
+                        AccountSwitchController.onCurrentAccountKnown(targetUid);
                         if (!init) {
                             // 重载在后台线程执行，加载成功后会自行置 init=true；此处无需依赖返回值
                             initHandler(true);
@@ -1087,6 +1091,9 @@ public class ApplicationHook extends XposedModule {
                 // 自动切号：启动调度器，并在后台线程同步支付宝登录账号
                 // （反射调用支付宝服务不能在主线程做，否则会卡住宿主）
                 AccountSwitchController.configure(accountSwitchHost);
+                // 加载哪个号就发布哪个号：冷启动、自动切号落地、后台重载都走这里，
+                // 且赶在总开关关闭提前返回之前，关着的号界面也不会停在上一个号
+                AccountSwitchController.onCurrentAccountKnown(userId);
                 AccountSwitchController.requestAccountSync();
 
                 boolean enableModule = Model.getModel(BaseModel.class).getEnableField().getValue();
