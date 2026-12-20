@@ -1071,8 +1071,12 @@ public class ApplicationHook extends XposedModule {
                     return false;
                 }
 
-                //调用 startIfNeeded 方法，参数与 Kotlin 保持一致
-                ModuleHttpServerManager.getInstance().startIfNeeded(8080, resolveHttpToken(), processName, "com.eg.android.AlipayGphone");
+                // 端口不再写死 8080：管理器按 Android user 固定（主应用 8080、分身 8081），
+                // 被占顺延；局域网直达只在抓包和局域网开关都开时监听（2026-12-20 确认稿）
+                ModuleHttpServerManager.getInstance().startIfNeeded(resolveHttpToken(), processName,
+                        "com.eg.android.AlipayGphone",
+                        Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog()),
+                        Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableLanDebug()));
 
                 UserIdMap.initUser(userId);
                 Model.initAllModel();
@@ -1197,9 +1201,39 @@ public class ApplicationHook extends XposedModule {
 
     private static void writeMainCaptureHeartbeat() {
         String missing = captureMissingDetail();
+        // HTTP 服务状态（实际端口/局域网地址/顺延）跟着心跳走，界面抓包卡只认它
         CaptureHeartbeat.write(CaptureHeartbeat.ROLE_MAIN,
                 Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog()),
-                missing.isEmpty(), processName, missing);
+                missing.isEmpty(), processName, missing,
+                ModuleHttpServerManager.getInstance().snapshot());
+    }
+
+    /** 令牌解析失败时的重试间隔锚点：resolveHttpToken 失败会记日志，15 秒一轮不许刷屏 */
+    private static volatile long lastHttpTokenTryAt;
+
+    /**
+     * 按当前开关对齐 HTTP 监听（热重绑）：reloadConfig 立刻调，15 秒心跳每轮也调，
+     * 广播丢了、IP 变了、端口腾出来了都能自己跟上，不用重启支付宝。
+     * 服务还没请求启动过时管理器直接返回，启动时机保持原样。
+     */
+    private static void syncHttpServer() {
+        try {
+            String token = httpToken;
+            if (token == null) {
+                long now = System.currentTimeMillis();
+                if (lastHttpTokenTryAt != 0 && now - lastHttpTokenTryAt < 5 * 60_000L) {
+                    token = "";
+                } else {
+                    lastHttpTokenTryAt = now;
+                    token = resolveHttpToken();
+                }
+            }
+            ModuleHttpServerManager.getInstance().sync(token,
+                    Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableDebugLog()),
+                    Boolean.TRUE.equals(AppConfig.INSTANCE.getEnableLanDebug()));
+        } catch (Throwable t) {
+            Log.err(TAG, "syncHttpServer err:", t);
+        }
     }
 
     /**
@@ -1231,6 +1265,8 @@ public class ApplicationHook extends XposedModule {
                             removeMirrorTokenFile();
                         }
                     }
+                    // 每轮都对齐，不只在开关变时：切 Wi-Fi 换 IP、端口腾出来都靠这一轮跟上
+                    syncHttpServer();
                     writeMainCaptureHeartbeat();
                     Thread.sleep(15000);
                 } catch (Throwable ignored) {
@@ -2357,6 +2393,8 @@ public class ApplicationHook extends XposedModule {
                     syncLegacyHttpToken(mirrorToken);
                 }
             }
+            // 抓包/局域网开关热生效：先重绑监听，再写心跳，界面拿到的是对齐后的实际端口
+            syncHttpServer();
             // 开关变化立刻写心跳，界面小字不用等下一周期才更新生效状态
             writeMainCaptureHeartbeat();
             // 常驻钩子不卸载：关开关只不记，再开立即生效

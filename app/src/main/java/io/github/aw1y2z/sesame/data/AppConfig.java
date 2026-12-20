@@ -48,6 +48,13 @@ public class AppConfig {
      * 否则「多记点日志」会顺带变成「开放远程执行」。
      */
     private Boolean enableDebugLog = false;
+    /**
+     * 局域网直达（2026-12-20 确认稿）：PC 调试不用 adb forward，同网段直接连。
+     * <p>默认关，界面点开先弹确认框（令牌走明文 HTTP、同网段都摸得到端口）。
+     * 它单独开着不算数：只有抓包记录也开时宿主才真的监听局域网地址，
+     * 抓包一关局域网监听立刻停。鉴权连续失败临时拒绝在 HttpAuthGuard。
+     */
+    private Boolean enableLanDebug = false;
     private Boolean enableViewErrorLog = true;
     private Boolean enableViewRuntimeLog = true;
     private Boolean logViewByRun = false;
@@ -181,6 +188,9 @@ public class AppConfig {
 
     public Boolean getEnableDebugLog() { return enableDebugLog; }
     public void setEnableDebugLog(Boolean value) { enableDebugLog = value; }
+
+    public Boolean getEnableLanDebug() { return enableLanDebug; }
+    public void setEnableLanDebug(Boolean value) { enableLanDebug = value; }
 
     public Boolean getEnableViewErrorLog() { return enableViewErrorLog; }
     public void setEnableViewErrorLog(Boolean value) { enableViewErrorLog = value; }

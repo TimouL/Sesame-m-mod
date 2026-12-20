@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -79,9 +80,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -1154,40 +1161,12 @@ fun LogsTab(activity: MiuixMainActivity) {
     }
     Spacer(Modifier.height(16.dp))
 
+    SmallTitle(text = "抓包与调试")
+    CaptureDebugCard(activity)
+    Spacer(Modifier.height(16.dp))
+
     SmallTitle(text = "系统记录")
     CardColumn {
-        var debug by remember { mutableStateOf(AppConfig.INSTANCE.enableDebugLog ?: false) }
-        // 抓包生效小字读两进程心跳如实显示（2026-12-15 定稿），3 秒刷新一次
-        var captureSummary by remember {
-            mutableStateOf(io.github.aw1y2z.sesame.util.CaptureHeartbeat.summary(debug))
-        }
-        LaunchedEffect(debug) {
-            while (true) {
-                captureSummary = io.github.aw1y2z.sesame.util.CaptureHeartbeat.summary(debug)
-                delay(3000)
-            }
-        }
-        LogSwitchRow(
-            "抓包记录", debug,
-            onClick = { openLog(activity, LogType.DEBUG) },
-            // 同时是 /debugHandler 的门禁：开了等于允许 PC 端打任意 RPC
-            summary = captureSummary
-        ) {
-            debug = it
-            AppConfig.INSTANCE.enableDebugLog = it
-            AppConfig.save()
-            if (it) {
-                // 副本由宿主写入，未配对时只能等它下次加载
-                if (!HostBridge.isPaired(activity)) {
-                    ToastUtil.show(activity, "已开启，打开支付宝后生效")
-                }
-            } else {
-                // 关闭即撤销副本：宿主那条 reloadConfig 在未配对、宿主未运行或频控命中时都不生效
-                HostBridge.revokeMirrorToken(activity)
-            }
-            activity.broadcastReloadConfig()
-            // 关闭时**不清空** debug 日志：抓到的包是排查证据，要清空请到日志页点「删除」
-        }
         var error by remember { mutableStateOf(AppConfig.INSTANCE.enableViewErrorLog ?: true) }
         LogSwitchRow("查看异常日志", error, onClick = { openLog(activity, LogType.ERROR) }) {
             error = it
@@ -1204,6 +1183,294 @@ fun LogsTab(activity: MiuixMainActivity) {
         }
     }
     Spacer(Modifier.height(16.dp))
+}
+
+/**
+ * 抓包与调试卡（2026-12-20 确认稿）：抓包从系统记录拆出来，开关在上、
+ * 日志入口在下，不再把开关和入口挤同一行。开关行只有开关本身能点，
+ * 「查看抓包日志」整行进日志。端口小字只认主进程心跳里的实际监听状态，
+ * 3 秒刷一次；进程没跑心跳就过期，旧地址不会留在界面上。
+ */
+@Composable
+fun CaptureDebugCard(activity: MiuixMainActivity) {
+    var debug by remember { mutableStateOf(AppConfig.INSTANCE.enableDebugLog ?: false) }
+    var lan by remember { mutableStateOf(AppConfig.INSTANCE.enableLanDebug ?: false) }
+    var confirmLan by remember { mutableStateOf(false) }
+    var captureSummary by remember {
+        mutableStateOf(io.github.aw1y2z.sesame.util.CaptureHeartbeat.summary(debug))
+    }
+    var httpInfo by remember {
+        mutableStateOf(io.github.aw1y2z.sesame.util.CaptureHeartbeat.httpInfo())
+    }
+    LaunchedEffect(debug, lan) {
+        while (true) {
+            captureSummary = io.github.aw1y2z.sesame.util.CaptureHeartbeat.summary(debug)
+            httpInfo = io.github.aw1y2z.sesame.util.CaptureHeartbeat.httpInfo()
+            delay(3000)
+        }
+    }
+
+    fun applyLan(value: Boolean) {
+        lan = value
+        AppConfig.INSTANCE.enableLanDebug = value
+        AppConfig.save()
+        // 宿主收到就热重绑并立刻写心跳；广播丢了也有 15 秒心跳那一轮对齐，不用重启支付宝
+        activity.broadcastReloadConfig()
+    }
+
+    CardColumn {
+        // 同时是 /debugHandler 的门禁：开了等于允许 PC 端打任意 RPC
+        CaptureSwitchRow(
+            title = "抓包记录",
+            summary = AnnotatedString(captureSummary),
+            checked = debug,
+            onColor = MiuixTheme.colorScheme.primary
+        ) {
+            debug = it
+            AppConfig.INSTANCE.enableDebugLog = it
+            AppConfig.save()
+            if (it) {
+                // 副本由宿主写入，未配对时只能等它下次加载
+                if (!HostBridge.isPaired(activity)) {
+                    ToastUtil.show(activity, "已开启，打开支付宝后生效")
+                }
+            } else {
+                // 关闭即撤销副本：宿主那条 reloadConfig 在未配对、宿主未运行或频控命中时都不生效
+                HostBridge.revokeMirrorToken(activity)
+            }
+            activity.broadcastReloadConfig()
+            // 关闭时**不清空** debug 日志：抓到的包是排查证据，要清空请到日志页点「删除」
+        }
+        CaptureSwitchRow(
+            title = "局域网直达",
+            summary = lanDebugSummary(debug, lan, httpInfo, MiuixTheme.colorScheme.primary),
+            checked = lan,
+            onColor = CaptureOrange
+        ) {
+            // 能打任意 RPC 的服务，不该一次误触就开到局域网：点开先确认，关掉直接关
+            if (it) confirmLan = true else applyLan(false)
+        }
+        // 开关区和日志入口之间的分隔带（确认稿的 6px 背景色间隔）
+        Box(
+            Modifier.fillMaxWidth().height(6.dp)
+                .background(MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.10f))
+        )
+        ArrowPreference(
+            title = "查看抓包日志",
+            summary = "RPC / MTOP / 小程序HTTP / H5 / 原生HTTP / WebSocket",
+            onClick = { openLog(activity, LogType.DEBUG) }
+        )
+    }
+
+    if (confirmLan) {
+        Dialog(onDismissRequest = { confirmLan = false }) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .background(MiuixTheme.colorScheme.surface, RoundedCornerShape(20.dp))
+                    .padding(20.dp)
+            ) {
+                Column {
+                    Text(
+                        "打开局域网直达？", fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                        color = MiuixTheme.colorScheme.onBackground
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "PC 调试能调用任意 RPC。打开后同网段设备都能摸到这个端口，只靠令牌拦着，令牌走明文 HTTP。",
+                        fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "鉴权连续失败会自动临时拒绝。建议只在家里的网络开，用完关掉。",
+                        fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                                .background(MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.12f))
+                                .clickable { confirmLan = false }
+                                .padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("取消", fontSize = 14.sp, color = MiuixTheme.colorScheme.onBackground)
+                        }
+                        Box(
+                            Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                                .background(CaptureOrange)
+                                .clickable {
+                                    confirmLan = false
+                                    applyLan(true)
+                                }
+                                .padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("打开", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 确认稿配色：局域网开着是橙色，不可用是红字；本机端口用主题蓝 */
+private val CaptureOrange = Color(0xFFE07B00)
+private val CaptureRed = Color(0xFFD92D20)
+
+/**
+ * 局域网直达行小字：六个稳态照确认稿文案，地址只来自新鲜心跳的实际监听。
+ * 开关刚拨、宿主还没同步到时如实说同步中，不拿旧地址假装已经生效/已经关掉。
+ */
+private fun lanDebugSummary(
+    debug: Boolean,
+    lan: Boolean,
+    info: io.github.aw1y2z.sesame.util.CaptureHeartbeat.HttpInfo?,
+    blue: Color
+): AnnotatedString {
+    fun portStyle(color: Color) = SpanStyle(
+        color = color, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace
+    )
+    if (info != null && info.present && info.state != "not_started"
+        && (info.hostCaptureOn != debug || info.hostLanOn != lan)
+    ) {
+        return AnnotatedString("开关同步中…（最迟 15 秒，支付宝主进程还没同步到）")
+    }
+    if (!debug) {
+        // 调试未开就写未开，不显示端口：回环控制通道虽然常驻，/debugHandler 被抓包开关挡着
+        return AnnotatedString(
+            if (lan) "已开，但抓包关着不生效 · 打开抓包后才监听"
+            else "默认关 · PC调试未开（抓包关着）"
+        )
+    }
+    if (info == null) {
+        return buildAnnotatedString {
+            if (lan) {
+                withStyle(SpanStyle(color = CaptureRed, fontWeight = FontWeight.SemiBold)) {
+                    append("局域网调试不可用（支付宝主进程未运行）")
+                }
+            } else {
+                append("默认关 · 支付宝主进程未运行，PC调试没启动")
+            }
+        }
+    }
+    if (!info.present) {
+        return AnnotatedString("PC调试端口未知（支付宝里还是旧版本，重启支付宝后显示）")
+    }
+    val subject = if (lan) "局域网调试" else "PC调试"
+    when (info.state) {
+        "not_started" -> return AnnotatedString(
+            if (lan) "已开，支付宝登录初始化后才监听"
+            else "默认关 · PC调试还没启动（支付宝登录初始化后监听）"
+        )
+        "token_unavailable" -> return buildAnnotatedString {
+            withStyle(SpanStyle(color = CaptureRed, fontWeight = FontWeight.SemiBold)) {
+                append(subject + "不可用（鉴权令牌不可用）")
+            }
+        }
+        "bind_failed" -> return buildAnnotatedString {
+            withStyle(SpanStyle(color = CaptureRed, fontWeight = FontWeight.SemiBold)) {
+                append(
+                    subject + "不可用（端口 " + info.preferredPort + "–" +
+                        (info.preferredPort + 9) + " 都绑不上，15 秒后自动再试）"
+                )
+            }
+        }
+    }
+    val rolledNote = if (info.rolled) "（" + info.preferredPort + " 被占顺延）" else ""
+    if (!lan) {
+        return buildAnnotatedString {
+            append("默认关 · PC调试 ")
+            withStyle(portStyle(blue)) { append("127.0.0.1:" + info.port) }
+            append(rolledNote)
+        }
+    }
+    return buildAnnotatedString {
+        when (info.lanState) {
+            "running" -> {
+                withStyle(SpanStyle(color = CaptureOrange, fontWeight = FontWeight.SemiBold)) {
+                    append("局域网调试已开")
+                }
+                append(" ")
+                withStyle(portStyle(CaptureOrange)) { append(info.lanAddress + ":" + info.port) }
+                // 确认稿：正常时提醒用完关，顺延时那句换成说清为什么不是首选端口
+                append(if (info.rolled) rolledNote else " · 用完记得关")
+            }
+            "no_address" -> {
+                withStyle(SpanStyle(color = CaptureRed, fontWeight = FontWeight.SemiBold)) {
+                    append("局域网调试不可用（没拿到局域网地址）")
+                }
+                append(" · 本机仍可用")
+            }
+            "bind_failed" -> {
+                withStyle(SpanStyle(color = CaptureRed, fontWeight = FontWeight.SemiBold)) {
+                    append("局域网调试不可用（局域网地址绑不上）")
+                }
+                append(" · 本机仍可用")
+            }
+            else -> append("已开，正在监听局域网…")
+        }
+    }
+}
+
+/**
+ * 抓包卡的开关行：只有开关本身能点，整行不进任何页面。
+ * 自己画行是因为库的 SwitchPreference 小字只能纯文本、开关也换不了橙色；
+ * 排版照 OriginPreferenceRow（标题 headline1、小字 body2、16dp 边距），
+ * 开关照确认稿 46×27。
+ */
+@Composable
+private fun CaptureSwitchRow(
+    title: String,
+    summary: AnnotatedString,
+    checked: Boolean,
+    onColor: Color,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            OriginTitleText(
+                text = title,
+                origin = null,
+                color = MiuixTheme.colorScheme.onBackground
+            )
+            Text(
+                text = summary,
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        CaptureSwitch(checked, onColor, onCheckedChange)
+    }
+}
+
+@Composable
+private fun CaptureSwitch(checked: Boolean, onColor: Color, onCheckedChange: (Boolean) -> Unit) {
+    val track by androidx.compose.animation.animateColorAsState(
+        targetValue = if (checked) onColor
+        else MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.35f),
+        label = "captureSwitchTrack"
+    )
+    val thumbX by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (checked) 21.dp else 2.dp,
+        label = "captureSwitchThumb"
+    )
+    Box(
+        Modifier.size(width = 46.dp, height = 27.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(track)
+            .toggleable(value = checked, onValueChange = onCheckedChange, role = Role.Switch)
+    ) {
+        Box(
+            Modifier.offset(x = thumbX, y = 2.dp).size(23.dp)
+                .clip(CircleShape).background(Color.White)
+        )
+    }
 }
 
 /**

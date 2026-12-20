@@ -28,6 +28,16 @@ public final class CaptureHeartbeat {
     }
 
     public static void write(String role, boolean enabled, boolean installed, String processName, String detail) {
+        write(role, enabled, installed, processName, detail, null);
+    }
+
+    /**
+     * 主进程专用：多带一份 HTTP 服务状态（实际端口/监听地址/顺延/局域网状态，
+     * ModuleHttpServerManager.snapshot）。界面抓包卡的端口小字只认它，
+     * 心跳一过期整份作废，进程没跑不会留旧地址。
+     */
+    public static void write(String role, boolean enabled, boolean installed, String processName,
+                             String detail, JSONObject http) {
         try {
             JSONObject json = new JSONObject();
             json.put("role", role);
@@ -35,6 +45,9 @@ public final class CaptureHeartbeat {
             json.put("installed", installed);
             json.put("process", processName == null ? "" : processName);
             json.put("detail", detail == null ? "" : detail);
+            if (http != null) {
+                json.put("http", http);
+            }
             json.put("ts", System.currentTimeMillis());
             File f = FileUtil.getCaptureHeartbeatFile(role);
             File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
@@ -85,10 +98,63 @@ public final class CaptureHeartbeat {
         return hbEnabled ? "停记未同步" : "已停记";
     }
 
-    /** 抓包行小字整句：启用后立即生效 + 主/小程序两进程真实状态 */
+    /**
+     * 抓包行小字整句（2026-12-20 确认稿文案）：开着报两进程生效状态，
+     * 关着报停记状态并说清历史包保留。PC 调试地址归局域网直达那一行，这里不再提。
+     */
     public static String summary(boolean switchOn) {
-        return "启用后立即生效 · 主进程" + statusText(ROLE_MAIN, switchOn)
-                + " · 小程序进程" + statusText(ROLE_LITE, switchOn)
-                + " · 同时允许 PC 调试";
+        if (switchOn) {
+            return "启用后立即生效 · 主进程" + statusText(ROLE_MAIN, true)
+                    + " · 小程序进程" + statusText(ROLE_LITE, true);
+        }
+        return "主进程" + statusText(ROLE_MAIN, false)
+                + " · 小程序进程" + statusText(ROLE_LITE, false)
+                + " · 历史包保留";
+    }
+
+    /** 主进程心跳里的 HTTP 服务状态，界面抓包卡据此显示实际端口/地址 */
+    public static final class HttpInfo {
+        /** 心跳新鲜才有值；过期/没文件整份返回 null，旧端口不许留在界面上 */
+        public boolean present;
+        /** not_started / running / bind_failed / token_unavailable；旧版本宿主没上报时 present=false */
+        public String state = "";
+        public int userId;
+        public int preferredPort;
+        /** 实际绑上的端口，0 = 没绑上 */
+        public int port;
+        public boolean rolled;
+        /** off / capture_off / running / no_address / bind_failed */
+        public String lanState = "";
+        public String lanAddress = "";
+        /** 宿主上次对齐时读到的两个开关：和界面开关对不上 = 还没同步到主进程 */
+        public boolean hostCaptureOn;
+        public boolean hostLanOn;
+    }
+
+    /**
+     * 读主进程 HTTP 状态。心跳过期或没文件返回 null（进程未运行）；
+     * 心跳新鲜但没 http 字段返回 present=false（支付宝里还是旧版本）。
+     */
+    public static HttpInfo httpInfo() {
+        JSONObject hb = read(ROLE_MAIN);
+        if (hb == null || System.currentTimeMillis() - hb.optLong("ts", 0L) > FRESH_MS) {
+            return null;
+        }
+        HttpInfo info = new HttpInfo();
+        JSONObject http = hb.optJSONObject("http");
+        if (http == null) {
+            return info;
+        }
+        info.present = true;
+        info.state = http.optString("state", "");
+        info.userId = http.optInt("userId", 0);
+        info.preferredPort = http.optInt("preferredPort", 0);
+        info.port = http.optInt("port", 0);
+        info.rolled = http.optBoolean("rolled", false);
+        info.lanState = http.optString("lanState", "");
+        info.lanAddress = http.optString("lanAddress", "");
+        info.hostCaptureOn = http.optBoolean("captureOn", false);
+        info.hostLanOn = http.optBoolean("lanOn", false);
+        return info;
     }
 }

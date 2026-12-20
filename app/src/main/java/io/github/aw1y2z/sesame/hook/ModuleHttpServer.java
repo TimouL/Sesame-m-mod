@@ -8,31 +8,22 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
-/** 宿主内的 HTTP 服务，只监听回环。 */
+/** 宿主内的 HTTP 服务。一个实例绑一个地址：回环常驻一个，局域网直达开时同端口再绑一个（见 ModuleHttpServerManager）。 */
 public class ModuleHttpServer extends NanoHTTPD {
     /** 请求体上限：最大请求是 RPC 参数，1 MB 足够；超限直接拒读，避免按声明长度分配内存 */
     private static final int MAX_BODY_BYTES = 1024 * 1024;
     private final String tag = "ModuleHttpServer";
     private final Map<String, HttpHandler> routes = new HashMap<>();
     
-    /** 端口 8080、无令牌 */
-    public ModuleHttpServer() {
-        this(8080, "");
-    }
-    
-    /** 只指定端口，无令牌 */
-    public ModuleHttpServer(int port) {
-        this(port, "");
-    }
-    
     /**
-     * @param port 监听端口
-     * @param secretToken 访问令牌
+     * @param host 监听地址：127.0.0.1，或局域网直达开时的局域网 IP。
+     *             不绑 0.0.0.0——绑了连 Tailscale/蜂窝那几面都露出去，
+     *             用户开的是「家里局域网能连」，就只绑局域网那一个地址。
+     * @param port 监听端口（按 Android user 固定，被占顺延，管理器算好再传）
+     * @param secretToken 访问令牌，每条路由都要
      */
-    public ModuleHttpServer(int port, String secretToken) {
-        // 只绑回环：绑 0.0.0.0 时未鉴权路由可被同网段任意设备调用；
-        // 从电脑访问用 adb forward tcp:8080 tcp:8080
-        super("127.0.0.1", port);
+    public ModuleHttpServer(String host, int port, String secretToken) {
+        super(host, port);
         register("/debugHandler", new DebugHandler(secretToken), "调试接口");
         // 不继承 BaseHandler，令牌传入后由其自行校验
         register("/getAlipayMiniMark", new AlipayMiniMarkHandler(secretToken), "获取支付宝小程序标记");
@@ -63,6 +54,11 @@ public class ModuleHttpServer extends NanoHTTPD {
     /** 匹配路由 → 读请求体（仅 POST/PUT）→ 调处理器，异常就地兜住 */
     @Override
     public Response serve(IHTTPSession session) {
+        // 鉴权连续失败被临时拒绝的来源，读请求体之前就挡掉（回环不进频控）
+        if (HttpAuthGuard.isBlocked(session.getRemoteIpAddress())) {
+            return newFixedLengthResponse(Response.Status.FORBIDDEN,
+                    ServerCommon.MIME_PLAINTEXT, "Too many failed attempts, try again later");
+        }
         String uri = session.getUri();
         HttpHandler handler = routes.get(uri);
         if (handler == null) {

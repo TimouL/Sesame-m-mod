@@ -93,14 +93,20 @@ public abstract class BaseHandler implements io.github.aw1y2z.sesame.hook.HttpHa
      * @return 鉴权是否通过
      */
     protected static boolean verifyToken(String secretToken, NanoHTTPD.IHTTPSession session) {
-        // 未配置令牌时一律拒绝：不做「无令牌即放行」的默认开放
+        // 未配置令牌时一律拒绝：不做「无令牌即放行」的默认开放。
+        // 这不是来源的错，不记频控失败。
         if (secretToken == null || secretToken.trim().isEmpty() || session == null) {
             return false;
         }
+        String remoteIp = session.getRemoteIpAddress();
+        if (HttpAuthGuard.isBlocked(remoteIp)) {
+            return false;
+        }
 
-        // 获取Authorization请求头
+        // 获取Authorization请求头；局域网来源没带令牌也算一次鉴权失败，扫端口攒满就临时拒绝
         String authHeader = session.getHeaders().get("authorization");
         if (authHeader == null) {
+            HttpAuthGuard.recordFailure(remoteIp);
             return false;
         }
 
@@ -114,8 +120,15 @@ public abstract class BaseHandler implements io.github.aw1y2z.sesame.hook.HttpHa
         }
 
         // 常数时间比较，避免按字符逐位比较泄漏令牌
-        return MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),
+        boolean ok = MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),
                 secretToken.getBytes(StandardCharsets.UTF_8));
+        // 频控只数连续失败：成功清零，正常请求量再大也不受影响
+        if (ok) {
+            HttpAuthGuard.recordSuccess(remoteIp);
+        } else {
+            HttpAuthGuard.recordFailure(remoteIp);
+        }
+        return ok;
     }
     
     /**

@@ -8,7 +8,9 @@ import java.util.Map;
 /**
  * 受控通道的 HTTP 入口：与广播 {@code sesame.control} 共用 {@link ApplicationHook#dispatchControl}，
  * 语义与副作用一致（HTTP 不通时「重启」只能靠广播）。
- * <p>不做频控：只监听回环且每个请求都要令牌；限流是给广播那条路防令牌泄露用的。
+ * <p>回环常驻；局域网直达开时（抓包也得开着）同端口的局域网地址也能到这里，
+ * 每个请求都要令牌，非回环来源鉴权连续失败由 HttpAuthGuard 临时拒绝。
+ * 广播那条路另有自己的限流，防的是令牌泄露后被刷。
  * <p>参数走 query：{@code userId}、{@code group}、{@code data}、{@code exec=1}。
  */
 public class ControlHandler extends BaseHandler {
