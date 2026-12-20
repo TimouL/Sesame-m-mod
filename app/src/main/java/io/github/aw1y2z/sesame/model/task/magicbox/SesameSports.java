@@ -1993,7 +1993,7 @@ public class SesameSports {
                     attempts.browseDone.add(task);
                     attempts.browsePre.put(task.taskId, pre);
                     attempts.browseDoneResult.put(task.taskId, done);
-                    runtime("体育乐游记: 任务" + taskLabel(task)
+                    Log.magicBox("体育乐游记: 任务" + taskLabel(task)
                             + "done 上报成功，等刷新列表确认后领奖定论");
                 } else {
                     String label = taskLabel(task);
