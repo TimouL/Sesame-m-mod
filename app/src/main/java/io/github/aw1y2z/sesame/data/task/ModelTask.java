@@ -2,6 +2,7 @@ package io.github.aw1y2z.sesame.data.task;
 
 import static io.github.aw1y2z.sesame.model.normal.base.BaseModel.taskRpcRequest;
 
+import io.github.aw1y2z.sesame.entity.UserEntity;
 import io.github.aw1y2z.sesame.util.FileUtil;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
@@ -206,8 +207,32 @@ public abstract class ModelTask extends Model {
             // 不然它自己会把「本轮无操作」的日志条数撑起来
             Log.Scope groupScope = run.groupScope;
             if (groupScope != null && Log.markGroupStarted(groupScope, account)) {
+                // 分组开始行带账号备注/昵称（2026-12-20 用户定）：每行 [账号N] 前缀不动，
+                // 只在开始行把「天天3」这类人认得的名字写出来，省得对着序号猜是哪个号。
+                // 备注优先、其次昵称；不用 getShowName——它查不到人时回 uid 原文，
+                // 查到但没备注昵称时兜底实名，两样都不该进日志。拿不到就回落账号N。
+                String nick = null;
+                try {
+                    String uid = UserIdMap.getCurrentUid();
+                    // 账号序号对得上才用这个昵称：本线程的账号简称是起跑时绑的快照，
+                    // 万一中间切了号，现读的 uid 已经是别人的了，不能把别人的名字安上来
+                    if (!StringUtil.isEmpty(uid) && account != null
+                            && account.equals(UserIdMap.getAccountLabel(uid))) {
+                        UserEntity self = UserIdMap.get(uid);
+                        if (self != null) {
+                            nick = !StringUtil.isEmpty(self.getRemarkName())
+                                    ? self.getRemarkName().trim()
+                                    : !StringUtil.isEmpty(self.getNickName())
+                                    ? self.getNickName().trim() : null;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                    // 名字只是锦上添花，通讯录没载入/查表抛错都回落账号N，不挡分组开跑
+                }
                 Log.moduleSummary(groupScope.path() + " 开始"
-                        + (account == null ? "" : "（" + account + "）")
+                        + (account == null ? ""
+                                : StringUtil.isEmpty(nick) ? "（" + account + "）"
+                                : "（" + nick + " · " + account + "）")
                         + "（触发方式：" + trigger + "）");
             }
             Log.Scope prevScope = Log.installScope(groupScope);

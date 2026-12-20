@@ -817,6 +817,10 @@ public class Log {
         final Map<String, Long> spending = new java.util.LinkedHashMap<>();
         int errors;
         int segments;
+        // 分段配置项（configItemFirstPart/LastPart）：开始行记过了、完成行还没出；
+        // 耗时只累各段自身的运行时间，段与段之间插进来的别项不算这项的耗时
+        boolean stagedOpen;
+        long stagedCostMs;
         int anonSeq;
         int logLines;
         String skipReason;
@@ -1192,6 +1196,89 @@ public class Log {
      */
     public static void configItem(String name, String code, Runnable body) {
         runScope(ScopeKind.CONFIG, name, code, body, false);
+    }
+
+    /**
+     * 分段配置项的第一段：只记开始行、不记完成行。给体育日常这种一项被别项
+     * （自动开城）从中间劈开、实际跑两段的配置项用——旧法调两次 {@link #configItem}，
+     * 出两对开始/完成，第二对还写「第2段/累计」，读日志的人得自己把两对拼回去，
+     * 中间开城的耗时也说不清算谁的。分段口子下两段共用同一个作用域（计数本来
+     * 就累计），开始行在第一段出，完成行等 {@link #configItemLastPart} 或
+     * {@link #closeConfigItem} 才出，耗时只加各段自身的运行时间。
+     * <p>一轮里一项只用一对首末段；关着的配置项照旧根本不调这里。
+     */
+    public static void configItemFirstPart(String name, String code, Runnable body) {
+        runConfigPart(name, code, body, false);
+    }
+
+    /** 分段配置项的最后一段：跑完就出整项的完成行（累计计数、收益、两段耗时之和）。 */
+    public static void configItemLastPart(String name, String code, Runnable body) {
+        runConfigPart(name, code, body, true);
+    }
+
+    /**
+     * 分段配置项提前收口：第一段就判定本轮跑不下去（体育探测 fatal）、或段间
+     * 插进来的别项抛了异常、最后一段不会再跑时，调用方拿它把开始行配上完成行，
+     * 不留一个只有开始没有完成的悬空项。没开过分段、或已经收过口的，什么都不做，
+     * 也不凭空登记一个空配置项。
+     */
+    public static void closeConfigItem(String name, String code) {
+        Scope parent = targetScope();
+        Scope scope;
+        synchronized (parent.lock) {
+            scope = parent.children.get(ScopeKind.CONFIG + "|" + code);
+        }
+        if (scope != null) closeStaged(scope);
+    }
+
+    private static void runConfigPart(String name, String code, Runnable body, boolean last) {
+        Scope parent = targetScope();
+        Scope scope = parent.child(ScopeKind.CONFIG, name, code);
+        boolean printStart;
+        synchronized (scope.lock) {
+            scope.segments++;
+            scope.skipReason = null; // 之前跳过、这段真跑了：以真跑为准（同 runScope）
+            printStart = !scope.stagedOpen;
+            if (printStart) {
+                scope.stagedOpen = true;
+                scope.stagedCostMs = 0;
+            }
+        }
+        Scope prev = installScope(scope);
+        long startAt = System.currentTimeMillis();
+        // 最后一段没等到第一段（调用方漏了首段）也先补开始行，不出没头没尾的完成行
+        if (printStart) moduleSummary(scope.path() + " 开始");
+        boolean cancelled = false;
+        try {
+            body.run();
+        } catch (TaskCancelledException e) {
+            synchronized (scope.lock) { scope.interrupted = true; }
+            cancelled = true;
+            throw e;
+        } catch (RuntimeException | Error e) {
+            // 普通异常不收口：调用方可能还要跑最后一段，或判定 fatal 后自己 close；
+            // 这里抢先出完成行，后面那段的计数就没地方交代了
+            synchronized (scope.lock) { scope.exception = true; }
+            throw e;
+        } finally {
+            synchronized (scope.lock) {
+                scope.stagedCostMs += Math.max(0, System.currentTimeMillis() - startAt);
+            }
+            // 代际作废是整轮收尾，最后一段不会再跑了，当场配上完成行（结果词中断）
+            if (last || cancelled) closeStaged(scope);
+            restoreScope(prev);
+        }
+    }
+
+    private static void closeStaged(Scope scope) {
+        long costMs;
+        synchronized (scope.lock) {
+            if (!scope.stagedOpen) return;
+            scope.stagedOpen = false;
+            costMs = scope.stagedCostMs;
+        }
+        moduleSummary(scope.path() + " 完成：" + scope.resultWord()
+                + "；" + scope.summaryText() + "；耗时" + Math.max(0, costMs / 1000) + "秒");
     }
 
     /**
@@ -1673,7 +1760,7 @@ public class Log {
                 1, -1L, "", "", "");
     }
 
-    /** 同类诊断去重：面包屑/接口/错误码/文案相同，10 分钟内后续只计数合并，不重复刷异常日志 */
+    /** 同类诊断去重：面包屑/阶段/接口/错误码/文案相同，10 分钟内后续只计数合并，不重复刷异常日志 */
     private static final java.util.Map<String, long[]> DIAGNOSIS_DEDUPE =
             new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -1687,24 +1774,32 @@ public class Log {
                                  int attempt, long elapsedMs, String params,
                                  String expectedText, String actualText) {
         String crumb = breadcrumb();
+        // 阶段拼进运行摘要和去重键（2026-12-20 体育审计）：面包屑只到配置项为止，
+        // 同一配置项里几个任务在同一个接口上以同一种文案失败时，旧法去重键分不出
+        // 任务、第二条起全被合并掉，运行摘要也不说是哪个任务哪一步。调用方把
+        // 「任务标签 · 步骤」放进 stage，这里负责让三条线（预期失败、去重、摘要）
+        // 都带上；stage 空着就不拼，旧调用方的行样不变。
+        stage = stage == null ? "" : stage.trim();
+        String where = crumb.isEmpty() ? stage
+                : stage.isEmpty() ? crumb : crumb + " › " + stage;
         if (expected) {
             // 预期业务失败不进异常，也不在这里计数：任务落哪个桶由调用方定论处上报
             // （400000040 当日关腿是跳过、达上限是跳过），这里硬记一个失败会跟定论双计、
             // 还把跳过说成失败。调用方没上报的，配置项会明说未上报，不会假完成。
-            moduleSummary((crumb.isEmpty() ? "" : crumb + " ") + "失败：" + message);
+            moduleSummary((where.isEmpty() ? "" : where + " ") + "失败：" + message);
             return;
         }
         // 非预期：只记错误降级结果词，不进任务计数。厂商失败走这里已经标了错误，
         // 调用方再把任务报失败是一个任务一个数，不双计。
         recordScopeError();
         long now = System.currentTimeMillis();
-        String dedupeKey = crumb + "|" + api + "|" + errorCode + "|"
+        String dedupeKey = crumb + "|" + stage + "|" + api + "|" + errorCode + "|"
                 + (message == null ? "" : message.substring(0, Math.min(80, message.length())));
         long[] seen = DIAGNOSIS_DEDUPE.get(dedupeKey);
         if (seen != null && now - seen[1] < 10 * 60 * 1000L) {
             seen[0]++;
             seen[1] = now;
-            runtimeWrite((crumb.isEmpty() ? "" : crumb + " ") + "失败：" + message
+            runtimeWrite((where.isEmpty() ? "" : where + " ") + "失败：" + message
                     + "（同类第" + seen[0] + "次，已合并去重；接口=" + api + "；错误码=" + errorCode + "）");
             return;
         }
@@ -1713,7 +1808,7 @@ public class Log {
             DIAGNOSIS_DEDUPE.entrySet().removeIf(e -> now - e.getValue()[1] > 10 * 60 * 1000L);
         }
         String id = nextDiagnosisId();
-        String head = "[诊断 " + id + "]" + (crumb.isEmpty() ? "" : " " + crumb);
+        String head = "[诊断 " + id + "]" + (where.isEmpty() ? "" : " " + where);
         boolean toError = io.github.aw1y2z.sesame.data.AppConfig.INSTANCE.getEnableViewErrorLog();
         if (toError) {
             errorLogger.i(withUser(head

@@ -747,7 +747,11 @@ public class SesameSportsRpcCall {
          *   <li>MINI_APP_INDEX_VISIT：preDone 登记、紧接着 miniAppIndexVisit
          *       结算才发体力，完成只看结算表里有没有这个键。</li>
          * </ul>
-         * BROWSE_EXTERNAL_PAGE、下单类和多日游玩类需要真实跳转/交易/连续几天，不处理。
+         * 其余类型本版没接，但别写成「做不了」（2026-12-20 查实）：BROWSE_EXTERNAL_PAGE
+         * 的官方链是 preDone 登记后，刷新列表时带 backwardTaskId 结算，mod 还没接这条
+         * 通道——Lovesky 直接调 done 被拒，不能扩大成「要真实跳转」；ITEM_CLICK_TASK /
+         * ITEM_CLICK 这类点商品/购物车的还没验证自动打法。跳过时日志里的人话原因见
+         * {@code SesameSports.skipReason}，别在两处各写一套说法。
          */
         public boolean autoCompletable() {
             if (!online || done() || claimed()) {
@@ -786,30 +790,54 @@ public class SesameSportsRpcCall {
         }
     }
 
-    /** 解析任务中心返回的任务列表（失败返回空表）。 */
+    /**
+     * 解析任务中心返回的任务列表（失败返回空表）。丢了什么要在运行日志留一行
+     * （2026-12-20 体育审计）：旧法结构不对、任务没 taskId 都静默 continue，
+     * 日志里「任务中心共 8 个」和服务端真下发几个对不上时，一点线索都没有。
+     * 只进运行、不进专项——这是解析过程，不是任务结果。
+     */
     public static List<TaskItem> parseTasks(Result result) {
         List<TaskItem> list = new ArrayList<>();
         if (result == null || !result.ok) {
+            // 调用方都先判过 ok，走到这里是防御分支，留一行说明按空表处理了
+            parseRuntime("体育乐游记: 任务中心回包没法解析（"
+                    + (result == null ? "无响应" : result.brief()) + "），按空列表处理");
             return list;
         }
         JSONObject body = result.body();
         JSONArray groups = body == null ? null : body.optJSONArray("groups");
         if (groups == null) {
+            parseRuntime("体育乐游记: 任务中心回包结构不对，没有 groups 数组（body 键名 "
+                    + (body == null ? "无" : String.valueOf(body.names())) + "），按空列表处理");
             return list;
         }
+        int badGroups = 0;
+        int dropped = 0;
+        StringBuilder droppedNames = new StringBuilder();
         for (int i = 0; i < groups.length(); i++) {
             JSONObject group = groups.optJSONObject(i);
             JSONArray tasks = group == null ? null : group.optJSONArray("tasks");
             if (tasks == null) {
+                badGroups++;
                 continue;
             }
             for (int j = 0; j < tasks.length(); j++) {
                 JSONObject task = tasks.optJSONObject(j);
                 if (task == null) {
+                    dropped++;
                     continue;
                 }
                 String id = task.optString("taskId");
                 if (StringUtil.isEmpty(id)) {
+                    dropped++;
+                    String title = task.optString("taskMainHead");
+                    if (!StringUtil.isEmpty(title)) {
+                        if (droppedNames.length() > 0) {
+                            droppedNames.append("、");
+                        }
+                        droppedNames.append("「").append(title).append("」（")
+                                .append(task.optString("taskType")).append("）");
+                    }
                     continue;
                 }
                 String sub = task.optString("subAddInfo");
@@ -822,7 +850,21 @@ public class SesameSportsRpcCall {
                         "1".equals(task.optString("taskOnlineStatus"))));
             }
         }
+        if (badGroups > 0 || dropped > 0) {
+            parseRuntime("体育乐游记: 任务中心解析丢了东西："
+                    + (badGroups > 0 ? badGroups + " 个分组没有 tasks 数组" : "")
+                    + (badGroups > 0 && dropped > 0 ? "；" : "")
+                    + (dropped > 0 ? dropped + " 条任务没 taskId 或不是对象"
+                            + (droppedNames.length() == 0 ? "" : "（" + droppedNames + "）") : "")
+                    + "，剩下 " + list.size() + " 个接着跑");
+        }
         return list;
+    }
+
+    /** 解析过程行只进运行日志，带完整面包屑（日志规范第 7 条）。 */
+    private static void parseRuntime(String text) {
+        String crumb = Log.breadcrumb();
+        Log.record((crumb.isEmpty() ? "" : crumb + " › ") + text);
     }
 
     /** 今日已完成的任务数（任务中心字段 taskFinishedCountToday）。 */
