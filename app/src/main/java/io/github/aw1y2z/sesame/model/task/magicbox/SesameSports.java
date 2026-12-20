@@ -1493,6 +1493,9 @@ public class SesameSports {
         final List<SesameSportsRpcCall.TaskItem> browseDone = new ArrayList<>();
         final Map<String, SesameSportsRpcCall.Result> browsePre = new HashMap<>();
         final Map<String, SesameSportsRpcCall.Result> browseDoneResult = new HashMap<>();
+        final List<SesameSportsRpcCall.TaskItem> externalBrowse = new ArrayList<>();
+        final Map<String, SesameSportsRpcCall.Result> externalPre = new HashMap<>();
+        final Map<String, SesameSportsRpcCall.Result> externalRefresh = new HashMap<>();
     }
 
     /**
@@ -1517,7 +1520,7 @@ public class SesameSports {
                 backHome++;
             } else if (task.linkClick()) {
                 links++;
-            } else if ("BROWSE_PAGE".equals(task.type)) {
+            } else if ("BROWSE_PAGE".equals(task.type) || task.browseExternal()) {
                 browse++;
             } else {
                 unhandled++;
@@ -1634,6 +1637,7 @@ public class SesameSports {
             }
         }
         settleBrowseTasks(attempts, tasks, refreshedOk, claimTouched);
+        settleExternalBrowseTasks(attempts, tasks, refreshedOk, claimTouched);
         if (attempts.attempted == 0 && claimable == 0) {
             runtime("体育乐游记: 任务中心这遍没什么可做、也没什么可领（活动id="
                     + taskActivityId + "），不查结算余额");
@@ -1714,6 +1718,64 @@ public class SesameSports {
                         "preDone " + raw(attempts.browsePre.get(browse.taskId))
                                 + "\ndone " + raw(done),
                         "不记完成、不记收益，别的任务照常", false);
+            }
+        }
+    }
+
+    /**
+     * 外部浏览的收口：带标记刷新只为触发结算，翻没翻看统一刷新后的列表。
+     * 领奖碰到的交给领奖循环定论；没碰到的按刷新结果分情况记最终行，诊断里带
+     * preDone 和带标记刷新的真回包，不拿 preDone 的 SUCCESS 冒充成功。
+     */
+    private void settleExternalBrowseTasks(TaskAttempts attempts,
+                                           List<SesameSportsRpcCall.TaskItem> tasks, boolean refreshedOk,
+                                           Set<String> claimTouched) {
+        for (SesameSportsRpcCall.TaskItem browse : attempts.externalBrowse) {
+            if (claimTouched.contains(browse.taskId)
+                    || visitSettledTaskIds.contains(browse.taskId)) {
+                continue; // 领奖或回首页结算已经给了它最终行
+            }
+            String key = countKeyOf(browse.taskId);
+            String label = taskLabel(browse);
+            if (!refreshedOk) {
+                Log.magicBox("体育乐游记: 任务" + label
+                        + "外部浏览已登记，但列表没刷新成，没法确认翻没翻、奖励还没领，下一轮再查");
+                Log.reportTask(key, Log.Bucket.PENDING);
+                continue;
+            }
+            SesameSportsRpcCall.TaskItem now = null;
+            for (SesameSportsRpcCall.TaskItem t : tasks) {
+                if (t.taskId.equals(browse.taskId)) {
+                    now = t;
+                    break;
+                }
+            }
+            String diag = "preDone " + raw(attempts.externalPre.get(browse.taskId))
+                    + "\n带标记刷新 " + raw(attempts.externalRefresh.get(browse.taskId));
+            if (now == null) {
+                Log.magicBox("体育乐游记: 任务" + label
+                        + "外部浏览已登记，但刷新列表里找不到它了，先记待处理、奖励没确认");
+                Log.reportTask(key, Log.Bucket.PENDING);
+            } else if (now.claimed()) {
+                Log.magicBox("体育乐游记✅ 任务" + label
+                        + "已完成，刷新后服务端已是已领取（这份不是本轮 grant 领的，不重复记收益）");
+                Log.reportTask(key, true);
+            } else if (now.done()) {
+                Log.magicBox("体育乐游记: 任务" + label
+                        + "刷新后已完成待领，但这遍领奖没碰到它，记待处理、下一轮再领");
+                Log.reportTask(key, Log.Bucket.PENDING);
+            } else {
+                Log.magicBox("体育乐游记⚠️ 任务" + label
+                        + "外部浏览登记后带标记刷新仍没完成（status=" + now.status
+                        + "，完成 " + now.finishCount + "/" + now.goalFinishCount + "），不记完成");
+                Log.reportTask(key, false);
+                SesameSportsRpcCall.Result refresh = attempts.externalRefresh.get(browse.taskId);
+                Log.diagnosis("任务" + label + " · 外部浏览带标记刷新后确认",
+                        SesameSportsRpcCall.API_TASK_MODULE,
+                        refresh == null ? "无响应" : refresh.retCode,
+                        "带标记刷新后任务中心仍是 status=" + now.status
+                                + "、完成 " + now.finishCount + "/" + now.goalFinishCount,
+                        diag, "不记完成、不记收益，别的任务照常", false);
             }
         }
     }
@@ -1833,6 +1895,19 @@ public class SesameSports {
                 runtime("体育乐游记: 点击任务" + taskLabel(task) + "preDone 登记"
                         + (pre == null ? "无响应" : pre.ok ? "成功" : "失败（" + pre.brief() + "）")
                         + "，等刷新列表确认后定论");
+            } else if (task.browseExternal()) {
+                // 外部浏览没有 done 接口：preDone 登记、等够秒数，刷新带自己的 taskId 才翻状态。
+                // 带标记刷新只为触发结算，返回的整体列表丢弃；落库持久，后面的统一刷新能读到。
+                SesameSportsRpcCall.Result pre = SesameSportsRpcCall.preDoneTask(task.taskId);
+                TimeUtil.sleep(task.browseExternalWaitMs());
+                SesameSportsRpcCall.Result refresh = SesameSportsRpcCall.taskModuleInfo(taskActivityId, task.taskId);
+                attempts.externalBrowse.add(task);
+                attempts.externalPre.put(task.taskId, pre);
+                attempts.externalRefresh.put(task.taskId, refresh);
+                runtime("体育乐游记: 任务" + taskLabel(task)
+                        + "外部浏览已登记，带标记刷新"
+                        + (refresh == null ? "无响应" : refresh.ok ? "成功" : "失败（" + refresh.brief() + "）")
+                        + "，等统一刷新确认后领奖定论");
             } else {
                 // preDone 的回包不作判据（原打法就是这样），但留着：done 失败或刷新
                 // 对不上时，诊断里要有两步的真回包，不能只剩 done 一句
@@ -1915,10 +1990,9 @@ public class SesameSports {
     }
 
     /**
-     * 没接类型的跳过原因（2026-12-20 查实后定的说法）。外部浏览不写「要真实跳转」：
-     * 官方链是 preDone 登记后带 backwardTaskId 刷新结算，mod 还没接这条通道而已，
-     * 写成做不了会把后面接它的人带偏；点商品/购物车是打法还没验证；其余老实说
-     * 没接并印原始类型，新类型冒出来时日志里一眼能认。
+     * 没接类型的跳过原因（2026-12-20 查实后定的说法）。外部浏览已接上带 backwardTaskId
+     * 的刷新结算，不会被跳过；保留这个分支只是万一类型放行被回退时文案不说「做不了」；
+     * 点商品/购物车是打法还没验证；其余老实说没接并印原始类型，新类型一眼能认。
      */
     private static String skipReason(String type) {
         switch (type == null ? "" : type) {
@@ -1926,7 +2000,7 @@ public class SesameSports {
             case "ITEM_CLICK":
                 return "点商品/购物车类还没验证自动打法，本版不做";
             case "BROWSE_EXTERNAL_PAGE":
-                return "外部浏览类本版还没接上";
+                return "外部浏览类（带 backwardTaskId 结算已接上）";
             default:
                 return "其他没接类型（" + (StringUtil.isEmpty(type) ? "类型为空" : type) + "）";
         }

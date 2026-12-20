@@ -432,12 +432,22 @@ public class SesameSportsRpcCall {
     }
 
     public static Result taskModuleInfo(final String activityId) {
+        return taskModuleInfo(activityId, null);
+    }
+
+    /** 外部浏览结算：刷新列表时带 backwardTaskId 才翻状态（2026-12-20 实包）。 */
+    public static Result taskModuleInfo(final String activityId, final String backwardTaskId) {
         return withToken(new TokenCall() {
             @Override
             public Result run(String token) {
                 try {
                     JSONObject data = new JSONObject();
                     data.put("taskActivityId", activityId == null ? "" : activityId);
+                    if (!StringUtil.isEmpty(backwardTaskId)) {
+                        JSONObject extend = new JSONObject();
+                        extend.put("backwardTaskId", backwardTaskId);
+                        data.put("extendParams", extend.toString());
+                    }
                     return send(API_TASK_MODULE, VERSION, data.toString(), false, SportsAuth.ssoHeaders(token));
                 } catch (Throwable t) {
                     Log.err(TAG, "taskModuleInfo err:", t);
@@ -736,7 +746,7 @@ public class SesameSportsRpcCall {
         }
 
         /**
-         * 能不能自动做。三类的打法不一样，别再按 Lovesky 的旧说法一锅烩
+         * 能不能自动做。四类的打法不一样，别再按 Lovesky 的旧说法一锅烩
          * （2026-12-20 天天3实包推翻了一半）：
          *
          * <ul>
@@ -746,11 +756,11 @@ public class SesameSportsRpcCall {
          *       完成看刷新后的状态和 grant；</li>
          *   <li>MINI_APP_INDEX_VISIT：preDone 登记、紧接着 miniAppIndexVisit
          *       结算才发体力，完成只看结算表里有没有这个键。</li>
+         *   <li>BROWSE_EXTERNAL_PAGE：preDone 登记、等够秒数，刷新列表时带
+         *       backwardTaskId 结算，没有 done 接口（2026-12-20 三组实包）。</li>
          * </ul>
-         * 其余类型本版没接，但别写成「做不了」（2026-12-20 查实）：BROWSE_EXTERNAL_PAGE
-         * 的官方链是 preDone 登记后，刷新列表时带 backwardTaskId 结算，mod 还没接这条
-         * 通道——Lovesky 直接调 done 被拒，不能扩大成「要真实跳转」；ITEM_CLICK_TASK /
-         * ITEM_CLICK 这类点商品/购物车的还没验证自动打法。跳过时日志里的人话原因见
+         * 其余类型本版没接，但别写成「做不了」：ITEM_CLICK_TASK / ITEM_CLICK 这类
+         * 点商品/购物车的还没验证自动打法。跳过时日志里的人话原因见
          * {@code SesameSports.skipReason}，别在两处各写一套说法。
          */
         public boolean autoCompletable() {
@@ -761,6 +771,7 @@ public class SesameSportsRpcCall {
                 case "BROWSE_PAGE":
                 case "LINK_CLICK":
                 case "MINI_APP_INDEX_VISIT":
+                case "BROWSE_EXTERNAL_PAGE":
                     return true;
                 default:
                     return false;
@@ -777,10 +788,20 @@ public class SesameSportsRpcCall {
             return "LINK_CLICK".equals(type);
         }
 
+        /** 外部浏览类：preDone 登记后带 backwardTaskId 刷新结算，没有 done 接口。 */
+        public boolean browseExternal() {
+            return "BROWSE_EXTERNAL_PAGE".equals(type);
+        }
+
         /** preDone 到 done 之间需要停留的毫秒数。 */
         public long browseWaitMs() {
             int seconds = browseTime > 0 ? browseTime : 3;
             return seconds * 1000L + 800L;
+        }
+
+        /** 外部浏览的等待：实包 4s/4.5s 才翻，通用 browseWaitMs 留白不够，多留 700ms。 */
+        public long browseExternalWaitMs() {
+            return browseWaitMs() + 700L;
         }
 
         @Override
