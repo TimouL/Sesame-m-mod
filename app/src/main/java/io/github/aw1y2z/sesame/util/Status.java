@@ -856,13 +856,18 @@ public class Status {
                 Log.printStackTrace(TAG, e);
             }
         }
-        if (INSTANCE.saveTime == 0) {
+        if (INSTANCE.saveTime == null || INSTANCE.saveTime == 0) {
             INSTANCE.saveTime = System.currentTimeMillis();
         }
         return INSTANCE;
     }
-    
+
     public static synchronized void unload() {
+        // 状态与归属必须一起清：只清状态不清 loadedUid，ensureLoadedForCurrentUid()
+        // 会以为空状态仍属于当前账号、不再重载，随后 save() 把空状态写回
+        // status.json，整天的熔断计数/已做标记全被冲掉（2026-12-20 实证）。
+        // 清掉归属后，下一次读写会按当前 uid 从磁盘重载。
+        loadedUid = null;
         try {
             JsonUtil.copyMapper().updateValue(INSTANCE, new Status());
         }
@@ -924,10 +929,8 @@ public class Status {
             Log.debug(TAG + ", 状态文件加载失败，跳过保存");
             return;
         }
-        if (updateDay(nowCalendar)) {
-            Log.system(TAG, "重置 status.json");
-        }
-        else {
+        // 跨天重置的原因行由 updateDay() 打（带上次保存时间），这里不重复记
+        if (!updateDay(nowCalendar)) {
             // 每次落盘都记一行会淹没有效日志（实测约 68 行/天），降为由「抓包记录」开关控制的调试日志
             Log.debug(TAG + ", 保存 status.json");
         }
@@ -989,11 +992,24 @@ public class Status {
     }
     
     public static synchronized Boolean updateDay(Calendar nowCalendar) {
+        // saveTime 为 0/null 只说明状态还没正常加载/保存过（unload 后的空状态、
+        // 新文件），永远不当跨天：当跨天会把空状态当昨天的写回磁盘，
+        // 冲掉当天全部标记。真正的跨天只认一个真实的旧保存日期。
+        if (INSTANCE.saveTime == null || INSTANCE.saveTime <= 0) {
+            return false;
+        }
         if (TimeUtil.isLessThanSecondOfDays(INSTANCE.saveTime, nowCalendar.getTimeInMillis())) {
+            Log.system(TAG, "重置 status.json：原因=跨天，上次保存时间戳="
+                    + INSTANCE.saveTime + "，当前时间戳=" + nowCalendar.getTimeInMillis());
             // 周标记跨天保留：每日重置只清当日状态（切号走 unload/load 不保值，防串号）
             String decorationWeek = INSTANCE.decorationWeek;
             long consumeGoldLastRun = INSTANCE.consumeGoldLastRunEpochMinutes;
+            // 跨天重置仍是同一账号的状态：unload() 清归属是防销毁/重载后拿空
+            // 状态冒充已加载，这里重置完把归属恢复回来。否则下一次读写会把
+            // 昨天的旧文件重载进来，刚重置的当日状态和保留值全被顶掉。
+            String ownerUid = loadedUid;
             Status.unload();
+            loadedUid = ownerUid;
             INSTANCE.decorationWeek = decorationWeek;
             INSTANCE.consumeGoldLastRunEpochMinutes = consumeGoldLastRun;
             // 跨天：解禁超期的"自动拉黑"任务，给它们一次重试机会

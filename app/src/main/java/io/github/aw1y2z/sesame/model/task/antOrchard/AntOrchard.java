@@ -720,7 +720,7 @@ public class AntOrchard extends ModelTask {
         // 0.1944：本轮去重集合与重复计数每轮清；error 去重同步清（MessageUtil 侧）。
         roundLoggedKeys.clear();
         roundRepeatSkipCount = 0;
-        // 2026-12-18：熔断计数与乐园已报的同轮去重每轮清（5「轮」原来是 5 遍）
+        // 2026-12-18：熔断计数与乐园已报的同轮去重每轮清（阈值的「轮」原来按遍数）
         roundCountedFuseKeys.clear();
         playReportedThisRound.clear();
         gameReportedThisRound.clear();
@@ -1945,7 +1945,7 @@ public class AntOrchard extends ModelTask {
                 task.put("sceneCode", "ORCHARD");
             }
             // Fa 调 U(task, false)：b=false 即跳过内联 triggerTbTask。
-            // 熔断外壳与主清单/Ca 共用（ZHTC0 内层恒 false，满 5 轮当日停）
+            // 熔断外壳与主清单/Ca 共用（ZHTC0 内层恒 false，满 FUSE_LIMIT 轮当日停）
             Boolean dispatched = finishOrchardTaskFused(task, title, taskId);
             if (dispatched == null) {
                 // 熔断了，或还在游戏核对窗里（熔断外壳已记一行原因）
@@ -2389,7 +2389,7 @@ public class AntOrchard extends ModelTask {
             String playFailKey = "farmPlayFail:" + title;
             if (Status.getIntFlagToday(playFailKey) >= FUSE_LIMIT) {
                 logSkipOncePerRound("playcircuit:" + title,
-                        "⏭️[" + title + "]#今日已失败5轮，当日跳过（领奖不受影响）");
+                        "⏭️[" + title + "]#今日已失败" + FUSE_LIMIT + "轮，当日跳过（领奖不受影响）");
                 reportPlayTask(playKey, Log.Bucket.SKIPPED);
                 continue;
             }
@@ -2410,7 +2410,7 @@ public class AntOrchard extends ModelTask {
                 }
             } else {
                 countFuseOncePerRound(playFailKey);
-                // 悬浮球和厂商上报都没成：记待处理，下轮再试，攒满 5 轮熔断后改记跳过
+                // 悬浮球和厂商上报都没成：记待处理，下轮再试，攒满 FUSE_LIMIT 轮熔断后改记跳过
                 reportPlayTask(playKey, Log.Bucket.PENDING);
             }
         }
@@ -5139,7 +5139,7 @@ public class AntOrchard extends ModelTask {
         claimOkThisPass = false;
         try {
             // 2026-12-18：游戏上报核对挪到分发前、拿本遍清单做（版 C）。
-            // 满 5 的那一轮不会先报一次才熔断；距上报不到 20 分钟的原样保留，
+            // 满阈值的那一轮不会先报一次才熔断；距上报不到 20 分钟的原样保留，
             // 分发那边见条目就不重报
             verifyPendingGameReports(taskArray);
             for (int i = 0; i < taskArray.length(); i++) {
@@ -5404,7 +5404,7 @@ public class AntOrchard extends ModelTask {
         String failKey = "farmTaskFail:" + taskId;
         if (Status.getIntFlagToday(failKey) >= FUSE_LIMIT) {
             logSkipOncePerRound("circuit:" + taskId,
-                    "⏭️[" + title + "]#今日已失败5轮，当日跳过（领奖不受影响）");
+                    "⏭️[" + title + "]#今日已失败" + FUSE_LIMIT + "轮，当日跳过（领奖不受影响）");
             return null;
         }
         roundTasks++;
@@ -5837,7 +5837,7 @@ public class AntOrchard extends ModelTask {
 
     /**
      * 本轮已经计过熔断的键（2026-12-18）。主清单一轮最多 5 遍、乐园 4 遍，
-     * 计数原先在遍循环里面又没去重，日志写着「今日已失败5轮」，实际第一两轮
+     * 计数原先在遍循环里面又没去重，日志写着已失败满轮，实际第一两轮
      * 就关门了（乐园招募英雄四遍报四次）。去重放计数前，四个计数点共用：
      * 主清单/Ca/Fa 的分发失败、游戏核对仍 TODO、乐园领奖没领到、乐园上报失败。
      */
@@ -5846,8 +5846,8 @@ public class AntOrchard extends ModelTask {
     /** 乐园本轮厂商已上报成功的任务标题：同轮后几遍只重查领奖，不重复上报。 */
     private static final Set<String> playReportedThisRound = new HashSet<>();
 
-    /** 熔断阈值：5 次。游戏任务那一路另有 20 分钟间隔，最快也要 100 分钟才关门。 */
-    private static final int FUSE_LIMIT = 5;
+    /** 熔断阈值：3 轮（2026-12-22 由 5 改 3）。游戏任务那一路另有 20 分钟间隔，最快也要 60 分钟才关门。 */
+    private static final int FUSE_LIMIT = 3;
 
     /**
      * 给熔断键计一次，同轮已计过的不再计。返回计数后的值。
@@ -5979,7 +5979,7 @@ public class AntOrchard extends ModelTask {
 
     /**
      * 核对落盘的游戏上报（2026-12-18 版 C），在分发<b>之前</b>、拿本遍刚拉的清单做，
-     * 不另发请求。核对挪到分发后的话，满 5 的那一轮已经先报过一次了。
+     * 不另发请求。核对挪到分发后的话，满阈值的那一轮已经先报过一次了。
      * <ul>
      * <li>距上报不到 20 分钟：不计数、保留条目，分发那边也不重报。</li>
      * <li>FINISHED：摘掉条目，领奖交给本遍分发的 FINISHED 路（熔断不挡领奖，
@@ -5987,8 +5987,8 @@ public class AntOrchard extends ModelTask {
      * <li>RECEIVED：摘掉并打当日标记，不计本轮成功（奖不是本轮领的）。</li>
      * <li>仍 TODO 且进度涨了（rightsTimes 比上报时大）：熔断清零，摘掉条目，
      * 本轮可以再报——多次任务进度涨一半还要再报，不能误杀。</li>
-     * <li>仍 TODO 没动静：熔断 +1（同轮去重），摘掉条目；没满 5 本轮照常再报，
-     * 满 5 分发那边直接跳过。招募武将就是这一路：厂商每次回成功、进度永不翻转，
+     * <li>仍 TODO 没动静：熔断 +1（同轮去重），摘掉条目；没满阈值本轮照常再报，
+     * 满阈值分发那边直接跳过。招募武将就是这一路：厂商每次回成功、进度永不翻转，
      * 原先核对处只记一行、不给任何计数器 +1，一天报 151 次。</li>
      * <li>不在列表：只记一行，不算成功不计数（见 TaskAlternative 三路核对同理）。</li>
      * </ul>
@@ -6134,8 +6134,8 @@ public class AntOrchard extends ModelTask {
      * <p>为什么以任务列表为准：见 {@link #finishTaskTwice} 的注释——响应会撒谎（回 102 但已做成），
      * 服务端是异步推进状态的，只有任务列表的 {@code taskStatus} 才是最终判据。
      * <p>游戏上报不在这里核对：落盘登记后由 {@link #verifyPendingGameReports}
-     * 在分发前定论（2026-12-18 版 C；0.1878「不拉黑」保留，补的是 5 次熔断上限，
-     * 慢翻转实证都在 2 分钟内，5 次乘 20 分钟不会误杀）。
+     * 在分发前定论（2026-12-18 版 C；0.1878「不拉黑」保留，补的是熔断上限，
+     * 慢翻转实证都在 2 分钟内，阈值乘 20 分钟不会误杀）。
      * 0.1869④：核对结果计入本轮汇总（成功/拉黑）；不在列表的不计。
      *
      * @return 0.1914 P0-7：本遍有无核对确认（任一任务确认已翻 FINISHED）——
