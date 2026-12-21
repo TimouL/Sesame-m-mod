@@ -1167,6 +1167,78 @@ public class MessageUtil {
     }
 
     /**
+     * 清掉一条自动拉黑记录（2026-12-22）：UI 手动解禁（取消勾选）时必须连自动记录一起清，
+     * 否则记录里的 retry/blackDay 还在，下一次失败会按旧账直接永久拉黑。
+     * 只清记录、不动黑名单本身（名单由 UI 保存路径改）。
+     */
+    public static void clearAutoBlackRecord(String module, String listTitle, String taskTitle) {
+        try {
+            synchronized (AutoBlackListMap.class) {
+                AutoBlackListMap.load();
+                if (AutoBlackListMap.get(autoBlackKey(module, listTitle, taskTitle)) != null) {
+                    AutoBlackListMap.remove(autoBlackKey(module, listTitle, taskTitle));
+                    AutoBlackListMap.save();
+                    Log.record("自动拉黑记录已清[" + taskTitle + "]#手动解禁");
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "clearAutoBlackRecord err:", t);
+        }
+    }
+
+    /**
+     * 2026-12-22 一次性解禁：缺参没发请求被误判永久拉黑的农场五项
+     * （12-20 两项 + 12-21 三项，见 log-review-log）。按账号清：当前账号的
+     * AntOrchardTaskList 里移出这五项、自动记录一并删；每个账号只清一次
+     * （标记键带 uid 存 AutoBlackListMap），清过之后用户再手动拉黑同名任务不会被反复解禁。
+     * 自动记录表本身不分账号，故标记必须带 uid，否则先跑的账号清掉记录后，
+     * 后跑账号名单里还留着、却被当手动项永远解不掉。
+     */
+    private static final String[] MISBLACKLISTED_ORCHARD_TITLES = {
+            "逛一逛农场限时福利活动", "奇幻果园完成4个居民订单",
+            "镇邪人招募1次镇邪人", "向末日开炮涨2万历史最高战力", "向末日开炮升级建筑3次"};
+
+    public static void sweepMisblacklistedOrchardOnce() {
+        try {
+            String uid = UserIdMap.getCurrentUid();
+            if (uid == null || uid.isEmpty()) {
+                return;
+            }
+            String marker = "misblacklist-unban-20261222|" + uid + "|done";
+            synchronized (AutoBlackListMap.class) {
+                AutoBlackListMap.load();
+                if (AutoBlackListMap.get(marker) != null) {
+                    return;
+                }
+                SelectModelField field = findTaskListField("AntOrchard", "AntOrchardTaskList");
+                if (field == null) {
+                    return;
+                }
+                List<String> removed = new ArrayList<>();
+                for (String title : MISBLACKLISTED_ORCHARD_TITLES) {
+                    if (field.getValue() != null && field.getValue().contains(title)) {
+                        field.remove(title);
+                        removed.add(title);
+                    }
+                    AutoBlackListMap.remove(autoBlackKey("AntOrchard", "AntOrchardTaskList", title));
+                }
+                // 标记值写成合法的永久记录形态，否则 sweepExpiredBlackList 解析失败会把标记删掉
+                AutoBlackListMap.put(marker, "0;0;" + AutoBlackRecord.PERMANENT + ";0");
+                AutoBlackListMap.save();
+                if (!removed.isEmpty()) {
+                    ConfigV2.save(uid, false);
+                    for (String title : removed) {
+                        Log.record("误拉黑解禁🕊️[" + title + "]#缺参误伤一次性解禁，自动记录已清");
+                        ApplicationHook.notifyConfigChanged(uid, "AntOrchardTaskList", false, title);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "sweepMisblacklistedOrchardOnce err:", t);
+        }
+    }
+
+    /**
      * 该任务是否已在自动拉黑记录中（观察期 / 已拉黑 / 已解禁待重试 / 永久拉黑）。
      * <p>供各模块把"技术性不可自动化"的默认项作为**一次性种子**写入：
      * 只在该任务从未进入过自动拉黑生命周期时写一次，之后完全交给

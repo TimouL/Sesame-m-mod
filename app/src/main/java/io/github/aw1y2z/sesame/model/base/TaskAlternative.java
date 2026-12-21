@@ -340,6 +340,17 @@ public final class TaskAlternative {
      */
     public static VerifyOutcome verifyDetailedByStatus(Map<String, String> pending, VerifyConfig cfg,
                                                        TaskStatusSnapshot snapshot) {
+        return verifyDetailedByStatus(pending, cfg, snapshot, null);
+    }
+
+    /**
+     * 三路核对（带不拉黑名单，2026-12-22）：{@code noBlacklistKeys} 里的任务失败分类是
+     * 缺参没发请求 / 无响应 / 本地异常 / 游戏无通道——不是服务端明确不认。仍 TODO 时
+     * 只记跳过（当天熔断由调用方的熔断计数管），永不进自动拉黑；翻 FINISHED 照常确认。
+     */
+    public static VerifyOutcome verifyDetailedByStatus(Map<String, String> pending, VerifyConfig cfg,
+                                                       TaskStatusSnapshot snapshot,
+                                                       Set<String> noBlacklistKeys) {
         if (pending == null || pending.isEmpty()) {
             return new VerifyOutcome(0, 0);
         }
@@ -358,7 +369,11 @@ public final class TaskAlternative {
                 String key = item.getKey();
                 String title = item.getValue();
                 String status = statuses.get(key);
-                if ("TODO".equals(status)) {
+                if ("TODO".equals(status) && noBlacklistKeys != null && noBlacklistKeys.contains(key)) {
+                    cfg.sink.log(cfg.logPrefix + "⏭️未完成[" + title
+                            + "]#失败分类为缺参/无响应/无通道，不拉黑，当天熔断");
+                    Log.reportTask(key, Log.Bucket.SKIPPED);
+                } else if ("TODO".equals(status)) {
                     cfg.sink.log(cfg.logPrefix + "⚠️未完成[" + title + "]，已交给自动拉黑机制");
                     Log.i(cfg.logPrefix + "⚠️未完成[" + title + "]，已交给自动拉黑机制");
                     MessageUtil.MarkTaskBlackList(cfg.moduleName, cfg.taskListField, cfg.listDisplay,

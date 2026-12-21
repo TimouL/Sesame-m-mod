@@ -397,6 +397,14 @@ fun SelectionEditContent(
         val saved = if (userId != null) ConfigV2.save(userId, true) else false
         Log.i("SelectionEdit", "applyAndSave: field=${field.code}, saved=$saved, value=${configField.value}")
         if (saved) {
+            // 2026-12-22：手动解禁连自动拉黑记录一起清，否则旧 retry 账还在，
+            // 下一次失败会按旧账直接永久拉黑。只对黑名单字段、只清本次取消勾选的。
+            val blacklistTarget = MessageUtil.autoBlackListTarget(field.code)
+            if (blacklistTarget != null) {
+                (selectedIds - sel).forEach { removedId ->
+                    MessageUtil.clearAutoBlackRecord(blacklistTarget[0], field.code, removedId)
+                }
+            }
             // 本页的保存是"退出时隐式落盘"，成功不弹气泡（失败才提示）
             dirty = false
             // 0.1945：保存后 diff。宿主同时期的改动已由三路合并并进 field.value，

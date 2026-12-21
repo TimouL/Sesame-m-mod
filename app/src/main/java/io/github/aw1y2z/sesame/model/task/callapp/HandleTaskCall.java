@@ -52,6 +52,24 @@ public class HandleTaskCall {
                     + "ANTFOREST_VITALITY_TASK ANTFARM_ORCHARD_TASK_V2 ANTORCHARD_DRAW_TIMES_TASK "
                     + "ANTFOREST_NORMAL_DRAW_TASK ";
 
+    /**
+     * 失败分类（2026-12-22）：决定失败能不能进自动拉黑。
+     * 缺参没发请求 / 无响应 / 本地异常都不是服务端明确不认，只当天熔断、永不永久拉黑；
+     * 只有请求真发了、服务端回了拒绝（REJECTED）才走原拉黑规则。
+     */
+    public enum FailKind {
+        /** 成功，或尚未失败 */
+        NONE,
+        /** 缺参数，请求根本没发出去（无 targetUrl、淘宝生活缺 token/taskType/sceneCode、无 token） */
+        MISSING_PARAM,
+        /** 请求发了但无响应（空返回） */
+        NO_RESPONSE,
+        /** 请求发了，服务端明确回了失败 */
+        REJECTED,
+        /** 本地异常 */
+        EXCEPTION
+    }
+
     /** 完成上报结果。 */
     public static final class Result {
         /** notify/taobaoLife 回告成功 */
@@ -62,6 +80,15 @@ public class HandleTaskCall {
         public String sceneCode;
         /** 是否走了淘宝生活分支 */
         public boolean taobaoLife;
+        /** 失败分类，成功为 NONE（2026-12-22，拉黑判据用） */
+        public FailKind failKind = FailKind.NONE;
+    }
+
+    private static Result fail(Result r, FailKind kind, String reason) {
+        r.success = false;
+        r.failKind = kind;
+        r.reason = reason;
+        return r;
     }
 
     /**
@@ -460,14 +487,17 @@ public class HandleTaskCall {
         String taskType = taskTypeFromUrl(targetUrl);
         if (token == null || token.isEmpty() || taskType == null || taskType.isEmpty()
                 || sceneCode == null || sceneCode.isEmpty()) {
-            r.success = false;
-            r.reason = "淘宝生活缺 " + missingTaobaoLifeParts(token, taskType, sceneCode);
-            return r;
+            return fail(r, FailKind.MISSING_PARAM,
+                    "淘宝生活缺 " + missingTaobaoLifeParts(token, taskType, sceneCode));
         }
         String resp = taobaoLifeFinish(sceneCode, taskType, token);
         r.success = isMtopSuccess(resp);
-        if (!r.success) {
-            r.reason = "taobaoLifeFinish 失败";
+        if (r.success) {
+            r.failKind = FailKind.NONE;
+        } else if (resp == null || resp.isEmpty()) {
+            fail(r, FailKind.NO_RESPONSE, "taobaoLifeFinish 无响应");
+        } else {
+            fail(r, FailKind.REJECTED, "taobaoLifeFinish 失败");
         }
         return r;
     }
@@ -522,9 +552,7 @@ public class HandleTaskCall {
         try {
             String targetUrl = extractTaskUrl(task);
             if (targetUrl.isEmpty()) {
-                r.success = false;
-                r.reason = "无 targetUrl";
-                return r;
+                return fail(r, FailKind.MISSING_PARAM, "无 targetUrl");
             }
             String sceneCode = sceneCodeFromUrl(targetUrl);
             r.sceneCode = sceneCode == null ? "" : sceneCode;
@@ -544,9 +572,7 @@ public class HandleTaskCall {
                 if (helper.success) {
                     return helper;
                 }
-                r.success = false;
-                r.reason = "queryCallAppSchema 无响应";
-                return r;
+                return fail(r, FailKind.NO_RESPONSE, "queryCallAppSchema 无响应");
             }
             String token = extractToken(queryResp);
             if (token == null || token.isEmpty()) {
@@ -555,26 +581,29 @@ public class HandleTaskCall {
                 if (helper.success) {
                     return helper;
                 }
-                r.success = false;
-                r.reason = "无 token";
-                return r;
+                return fail(r, FailKind.MISSING_PARAM, "无 token");
             }
             String resp = notifyAlipayTaskFinish(sceneCode, token);
             r.success = isMtopSuccess(resp);
-            if (!r.success) {
-                // 0.1890：同上，notify 失败时先回落淘宝 helper 再定。
-                Result helper = tryTaobaoLife(targetUrl, sceneCode, r);
-                if (helper.success) {
-                    return helper;
-                }
-                r.reason = "notifyAlipayTaskFinish 失败";
+            if (r.success) {
+                r.failKind = FailKind.NONE;
+                return r;
             }
-            return r;
+            // notify 已真发：分类以 notify 的结果为准，helper 回落失败（多半缺参）
+            // 不许把「服务端已拒绝」降级成缺参，否则拉黑判据被回落洗掉。
+            FailKind notifyKind = (resp == null || resp.isEmpty())
+                    ? FailKind.NO_RESPONSE : FailKind.REJECTED;
+            String notifyReason = notifyKind == FailKind.NO_RESPONSE
+                    ? "notifyAlipayTaskFinish 无响应" : "notifyAlipayTaskFinish 失败";
+            // 0.1890：同上，notify 失败时先回落淘宝 helper 再定。
+            Result helper = tryTaobaoLife(targetUrl, sceneCode, r);
+            if (helper.success) {
+                return helper;
+            }
+            return fail(r, notifyKind, notifyReason);
         } catch (Throwable t) {
             Log.err(TAG, "completeBrowseTask err:", t);
-            r.success = false;
-            r.reason = "异常";
-            return r;
+            return fail(r, FailKind.EXCEPTION, "异常");
         }
     }
 

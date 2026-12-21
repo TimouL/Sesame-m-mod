@@ -356,7 +356,14 @@ public class AntOrchard extends ModelTask {
      */
     private static final Set<String> KB_VISIT_FINISH_TASK_IDS = new HashSet<>(Arrays.asList(
             "ORCHARD_NORMAL_JINDOUDUOBAO", "ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU_NEW",
-            "ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU"));
+            "ORCHARD_NORMAL_ZHIMAXINYONG_JINDOU",
+            // 2026-12-22：逛一逛农场限时福利活动。XR 12-20 01:06 抓包实证直调
+            // com.alipay.antiep.finishTask（taskType=任务 taskId、sceneCode=任务顶层
+            // sceneCode ANTFARM_ORCHARD_TASK_V2），回 success +500 后 triggerTbTask 领奖，
+            // 全程无 token。mod 原先不在 kb 名单、落进 D 通用分支走淘宝生活 helper，
+            // URL 无 token/taskType/sceneCode 必然缺参失败、还被自动拉黑。
+            // 注意 taskId 带日期后缀（_1208），换期可能失效，届时按新 taskId 补表。
+            "GYGRW_1208"));
     /**
      * 0.1923：点淘与 104322 已移出本表（2026-12-05 18:13 调查确认、用户 18:14 批准）——
      * 它俩的直调 finishTask 全是虚假完成：104322 当日 30 次「完成+0g」、点淘 35 次
@@ -532,6 +539,8 @@ public class AntOrchard extends ModelTask {
             }
             // 0.1869④：本轮计数清零
             resetRoundCounters();
+            // 2026-12-22：缺参误拉黑五项一次性解禁（按账号，只清一次）
+            MessageUtil.sweepMisblacklistedOrchardOnce();
 
             // 0.1905 P0-5：XR ra [14]——uploadAssistCode 在轮首（wa 之后、xa 之前）；
             // mod 近似位置：checkOrchardOpen 之后、extraInfoGet 之前。XR 无开关，
@@ -837,6 +846,8 @@ public class AntOrchard extends ModelTask {
                             }
                             boolean ok = dispatched;
                             pendingVerifyTasks.remove(taskId);
+                            pendingVerifyNoBlacklist.remove(taskId);
+                            pendingVerifyBlacklistEligible.remove(taskId);
                             gameReportedThisRound.remove(taskId);
                             // Ca 任务不在主清单里，落盘的游戏待核对也要摘，
                             // 否则主清单核对会因「不在列表」记一行
@@ -1955,6 +1966,8 @@ public class AntOrchard extends ModelTask {
             boolean ok = dispatched;
             // Fa 任务不在主清单里：摘出主清单的待核对集合，改由下面的重拉核对。
             pendingVerifyTasks.remove(taskId);
+            pendingVerifyNoBlacklist.remove(taskId);
+            pendingVerifyBlacklistEligible.remove(taskId);
             gameReportedThisRound.remove(taskId);
             removePendingGameReport(taskId);
             if (!ok) {
@@ -5359,6 +5372,8 @@ public class AntOrchard extends ModelTask {
             if (claimTaskAwardInline(task, title, taskId, false)) {
                 // 当场领到了就不必再核对：留着条目会被核对再记一次成功（双计）
                 pendingVerifyTasks.remove(taskId);
+                pendingVerifyNoBlacklist.remove(taskId);
+                pendingVerifyBlacklistEligible.remove(taskId);
                 gameReportedThisRound.remove(taskId);
                 removePendingGameReport(taskId);
             }
@@ -5372,7 +5387,8 @@ public class AntOrchard extends ModelTask {
                 || AntOrchardTaskList.getValue().contains(title);
         if (!resolved) {
             Log.record("⏭️[" + title + "]#本轮未进入待核对，交任务列表核对");
-            pendingVerifyTasks.put(taskId, title);
+            // 分类不明时按原规则；已标不拉黑的保持不拉黑
+            putPendingVerify(taskId, title, !pendingVerifyNoBlacklist.contains(taskId));
         }
         if (pendingVerifyTasks.containsKey(taskId) || gameReportedThisRound.containsKey(taskId)) {
             // 定论在核对处（TaskAlternative 同键状态转移），这里先占待处理
@@ -5475,7 +5491,7 @@ public class AntOrchard extends ModelTask {
                     }
                     // 0.1887：kb 逐次成功不再单记行——领到后调用方只打一条「完成[标题]+Xg」
                     //（XR U 式）；失败由 finishTaskTwice 记行。
-                    pendingVerifyTasks.put(taskId, title);
+                    putPendingVerify(taskId, title, true);
                     remain--;
                     TimeUtil.sleep(500);
                 }
@@ -5498,18 +5514,20 @@ public class AntOrchard extends ModelTask {
                 }
                 if (ok) {
                     // 0.1887：prize.trigger 成功不再单记行——领到后调用方只打一条「完成[标题]+Xg」。
-                    pendingVerifyTasks.put(taskId, title);
+                    putPendingVerify(taskId, title, true);
                     return true;
                 }
                 Log.record("⏭️[" + title + "]#prize.trigger 失败，结果以任务列表为准");
-                pendingVerifyTasks.put(taskId, title);
+                // 无响应不拉黑；服务端回了拒绝才走原拉黑（2026-12-22 失败分类）
+                putPendingVerify(taskId, title, resp != null && !resp.isEmpty());
                 return false;
             }
 
             // D：通用分支（U 行 309–565）。tdc 为空 → XR 返回 false。
             if (tdc == null || tdc.length() == 0) {
                 Log.record("⏭️[" + title + "]#无任务显示配置，结果以任务列表为准");
-                pendingVerifyTasks.put(taskId, title);
+                // 没发任何请求，不拉黑（2026-12-22）
+                putPendingVerify(taskId, title, false);
                 return false;
             }
             String targetUrl = HandleTaskCall.extractTaskUrl(task);
@@ -5533,7 +5551,7 @@ public class AntOrchard extends ModelTask {
             if (browse.success) {
                 // 0.1887：handleTask 成功不再单记行——领到后调用方只打一条「完成[标题]+Xg」。
                 TaskAlternative.markVerifiedToday(taskId);
-                pendingVerifyTasks.put(taskId, title);
+                putPendingVerify(taskId, title, true);
                 return true;
             }
             // 0.1944 B 类：失败任务首次记全套（含原因），同一任务一轮内重复分发只记轮末汇总 1 行。
@@ -5543,11 +5561,19 @@ public class AntOrchard extends ModelTask {
                     + "#sceneCode=" + browse.sceneCode
                     + "#淘宝生活=" + (browse.taobaoLife ? "是" : "否")
                     + "#失败（" + browse.reason + "）");
+            // 2026-12-22 失败分类：四段里只要有一段真发了请求且被服务端/厂商明确拒绝，
+            // 才许进自动拉黑；全程缺参/无响应/游戏无通道只当天熔断、记跳过。
+            boolean blacklistEligible = browse.failKind == HandleTaskCall.FailKind.REJECTED;
+            // 悬浮球只有 URL 带 driverId/passThrough 才真发请求，缺参返回 false 不算被拒
+            boolean floatingAttempted = hasFloatingBallParams(targetUrl);
             // 2. V：悬浮球 1 次 + 游戏上报（V [62]）。
             if (floatingBall(targetUrl, 1, title)) {
                 // 0.1887：悬浮球成功不再单记行——领到后调用方只打一条「完成[标题]+Xg」。
-                pendingVerifyTasks.put(taskId, title);
+                putPendingVerify(taskId, title, true);
                 return true;
+            }
+            if (floatingAttempted) {
+                blacklistEligible = true;
             }
             MiniGameReporter.Result gr = reportGameByType(tdc, targetUrl, title, ModelGroup.ORCHARD.getCode());
             if (gr != null) {
@@ -5562,6 +5588,10 @@ public class AntOrchard extends ModelTask {
                 // 0.1944 B 类：上报失败首次记，重复分发只记轮末汇总。
                 logSkipOncePerRound("gamereport:" + taskId,
                         "肥料任务🎮跳过[" + title + "]#上报失败（" + gr.reason + "），走原有流程");
+                // unsupported=游戏无通道（没发上报），不拉黑；真上报了没进展才算被拒
+                if (!gr.unsupported) {
+                    blacklistEligible = true;
+                }
             }
             // 0.1890：删掉 0.1889 的 2.5 段（主清单 CHOUCHOULE_GAME 直调 finish）。
             // 挖 XR 的 U 分支证实：Bb [110] 的直调只对第二清单实例有效（taskType =
@@ -5575,13 +5605,15 @@ public class AntOrchard extends ModelTask {
             // 3. U 的悬浮球（m 次，try/catch 包裹，异常 → false；U 行 379–439）。
             if (m > 0 && floatingBall(targetUrl, m, title)) {
                 // 0.1887：悬浮球成功不再单记行——领到后调用方只打一条「完成[标题]+Xg」。
-                pendingVerifyTasks.put(taskId, title);
+                putPendingVerify(taskId, title, true);
                 return true;
             }
             // 4. xlight 兜底 lb（U 行 520–565）：结果按 XR 被丢弃——即使做成了也返回 false，
             //    由下一轮拉表定论；任务进 pendingVerify。
             String spaceCodeFeeds = HandleTaskCall.urlParam(targetUrl, "spaceCodeFeeds");
-            xlightFallback(spaceCodeFeeds, sceneCode, taskId, title);
+            if (xlightFallback(spaceCodeFeeds, sceneCode, taskId, title)) {
+                blacklistEligible = true;
+            }
             // 0.1944 B 类：四段回落首次记，重复分发只记轮末汇总。
             logSkipOncePerRound("fallback:" + taskId,
                     "肥料任务⏭️跳过[" + title + "]#四段回落均未完成，结果以任务列表为准");
@@ -5591,7 +5623,7 @@ public class AntOrchard extends ModelTask {
                     UnsupportedTaskCollector.keyForTask(taskId), title,
                     UnsupportedTaskCollector.REASON_PENDING,
                     "四段回落均未完成（handleTask：" + browse.reason + "）");
-            pendingVerifyTasks.put(taskId, title);
+            putPendingVerify(taskId, title, blacklistEligible);
             return false;
         } catch (Throwable t) {
             Log.err(TAG, "finishOrchardTask err:", t);
@@ -5700,6 +5732,14 @@ public class AntOrchard extends ModelTask {
         // 导致 hnyc/microfun 登录 scene 与上报 channel 全错，服务端不认进度、
         // 领奖报 400000004。实包证实：XR 发 nongchangleyuan，mod 发 P2E_GAME_TRAN_CHANNEL。
         return MiniGameReporter.reportMiniGameByJumpUrl(targetUrl, title, type);
+    }
+
+    /** 悬浮球这一步会不会真发请求（URL 带 driverId 或 passThrough 才发，见 floatingBall）。 */
+    private static boolean hasFloatingBallParams(String targetUrl) {
+        String driverId = HandleTaskCall.urlParam(targetUrl, "trafficDriverId");
+        String passThrough = HandleTaskCall.urlParam(targetUrl, "channelTaskPassThrough");
+        return (driverId != null && !driverId.isEmpty())
+                || (passThrough != null && !passThrough.isEmpty());
     }
 
     /**
@@ -5831,6 +5871,26 @@ public class AntOrchard extends ModelTask {
      * <p>由 {@link #verifyPendingTasksByList()} 在列表处理完后用任务列表状态核对。
      */
     private static final LinkedHashMap<String, String> pendingVerifyTasks = new LinkedHashMap<>();
+
+    /**
+     * 待核对里不许拉黑的任务（2026-12-22）：失败分类是缺参没发请求 / 无响应 / 本地异常 /
+     * 游戏无通道，不是服务端明确不认。核对仍 TODO 只记跳过（当天熔断），永不进自动拉黑。
+     * 与 pendingVerifyTasks 同生命周期，核对时整表传给 TaskAlternative 后清空。
+     */
+    private static final Set<String> pendingVerifyNoBlacklist = new HashSet<>();
+    /** 同批待核对里已证实「真发且被拒」的任务：分类只升不降，后一遍缺参不许洗掉前一遍的被拒。 */
+    private static final Set<String> pendingVerifyBlacklistEligible = new HashSet<>();
+
+    /** 登记待核对；blacklistEligible=false 表示这次失败不许拉黑（见上）。 */
+    private static void putPendingVerify(String taskId, String title, boolean blacklistEligible) {
+        pendingVerifyTasks.put(taskId, title);
+        if (blacklistEligible) {
+            pendingVerifyBlacklistEligible.add(taskId);
+            pendingVerifyNoBlacklist.remove(taskId);
+        } else if (!pendingVerifyBlacklistEligible.contains(taskId)) {
+            pendingVerifyNoBlacklist.add(taskId);
+        }
+    }
 
     /** 本轮新上报成功的游戏任务标题，只供轮末「推迟核对」一行；待核对本体落盘，见下。 */
     private static final LinkedHashMap<String, String> gameReportedThisRound = new LinkedHashMap<>();
@@ -6098,7 +6158,14 @@ public class AntOrchard extends ModelTask {
      */
     private static String finishTaskTwice(String sceneCode, String taskTitle, String taskId) {
         try {
-            JSONObject finishResponse = new JSONObject(AntOrchardRpcCall.finishTask(sceneCode, taskId));
+            String finishResp = AntOrchardRpcCall.finishTask(sceneCode, taskId);
+            if (finishResp == null || finishResp.isEmpty()) {
+                // 无响应不拉黑，只当天熔断（2026-12-22 失败分类）
+                putPendingVerify(taskId, taskTitle, false);
+                Log.record("❌[" + taskTitle + "]失败：finishTask 无响应，结果以任务列表为准");
+                return null;
+            }
+            JSONObject finishResponse = new JSONObject(finishResp);
             // 首选接口对多数任务必然回错（400000040 不支持调用、400000001 任务未配置），属预期：
             // 静默判定，交给列表核对；其它错误仍照常记录
             String finishCode = finishResponse.optString("code", "").trim();
@@ -6120,10 +6187,13 @@ public class AntOrchard extends ModelTask {
             // 0.1890：XR 的 kb 失败是静默的（U 偏移 588–591 直接 return false，无记录），
             // 不直接拉黑。所有 kb 失败都进 pendingVerify，交 verifyPendingTasksByList 用任务列表核对
             //（仍 TODO 的才计入自动拉黑）；黑名单本身保留，只是决策权交给列表，不由一次 RPC 失败定。
-            pendingVerifyTasks.put(taskId, taskTitle);
+            // 服务端回了拒绝（400000040/400000001 等），走原拉黑判据
+            putPendingVerify(taskId, taskTitle, true);
             Log.record("❌[" + taskTitle + "]失败：" + MessageUtil.readableReason(finishResponse)
                     + "，结果以任务列表为准");
         } catch (Throwable t) {
+            // 本地异常不拉黑（2026-12-22）
+            putPendingVerify(taskId, taskTitle, false);
             Log.err(TAG, "finishTaskTwice err:", t);
         }
         return null;
@@ -6147,6 +6217,9 @@ public class AntOrchard extends ModelTask {
         // 落盘 + 20 分钟间隔），这里只剩本轮已触发任务的同轮核对。
         // 三路定论：仍 TODO 交自动拉黑；FINISHED/RECEIVED 确认；
         // 不在列表只记一行——旧两路版把「消失」算成功，是 70000 假完成的来源
+        java.util.Set<String> noBlacklist = new HashSet<>(pendingVerifyNoBlacklist);
+        pendingVerifyNoBlacklist.clear();
+        pendingVerifyBlacklistEligible.clear();
         TaskAlternative.VerifyOutcome outcome = TaskAlternative.verifyDetailedByStatus(
                 pendingVerifyTasks, VERIFY_CFG, () -> {
                     JSONObject jo = new JSONObject(AntOrchardRpcCall.orchardListTask());
@@ -6169,7 +6242,7 @@ public class AntOrchard extends ModelTask {
                         }
                     }
                     return statuses;
-                });
+                }, noBlacklist);
         roundSuccess += outcome.confirmed;
         roundBlacklisted += outcome.blacklisted;
         return outcome.confirmed > 0;
