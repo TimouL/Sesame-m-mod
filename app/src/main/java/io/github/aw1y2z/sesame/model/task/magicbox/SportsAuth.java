@@ -14,7 +14,7 @@ import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 /**
  * 体育游乐记 alisports 授权：直接复用宿主会话换 alisports SSO token。
  * <p>原样移植自 F（Sesame-F）{@code hook/SesameDogAuth.java}，只改传输层（走 mod 的
- * {@link SesameSportsRpcCall} + {@code MtopCaller}）与日志通道（{@code Log.magicBox}）。
+ * {@link SesameSportsRpcCall} + {@code MtopCaller}）与日志通道（过程行只进运行日志）。
  *
  * <p>鉴权链路（F 抓包实测）：
  * <ol>
@@ -143,7 +143,7 @@ public final class SportsAuth {
         // 1) 主路径：宿主会话直接换 alisports SSO token（不需要授权码）
         String token = queryHostSsoToken(true);
         if (!StringUtil.isEmpty(token)) {
-            Log.magicBox("体育游乐记授权: 已复用宿主会话拿到 alisports token(7天有效)");
+            runtime("授权：已复用宿主会话拿到 alisports token(7天有效)");
             return token;
         }
         // 2) 兜底：auth_code 换 token（部分宿主版本不提供授权码，失败不影响主路径）
@@ -156,11 +156,11 @@ public final class SportsAuth {
         if (!StringUtil.isEmpty(authCode)) {
             token = grantByAuthCode(authCode);
             if (!StringUtil.isEmpty(token)) {
-                Log.magicBox("体育游乐记授权: 已用 auth_code 换取 alisports token");
+                runtime("授权：已用 auth_code 换取 alisports token");
                 return token;
             }
         }
-        Log.magicBox("体育游乐记授权⚠️未取到 alisports token, 请确认支付宝处于登录态后在活动页打开过体育游乐记");
+        runtime("授权失败：未取到 alisports token, 请确认支付宝处于登录态后在活动页打开过体育游乐记");
         return "";
     }
 
@@ -172,12 +172,12 @@ public final class SportsAuth {
             SesameSportsRpcCall.Result r = SesameSportsRpcCall.send(API_AUTH_QUERY, VERSION,
                     data.toString(), false, null);
             if (r == null || !r.ok) {
-                Log.magicBox("体育游乐记授权⚠️宿主会话换取 token 失败: " + (r == null ? "无响应" : r.brief()));
+                runtime("授权失败：宿主会话换取 token 失败: " + (r == null ? "无响应" : r.brief()));
                 return "";
             }
             JSONObject body = r.body();
             if (body == null) {
-                Log.magicBox("体育游乐记授权⚠️宿主会话换取 token 返回体为空");
+                runtime("授权失败：宿主会话换取 token 返回体为空");
                 return "";
             }
             String token = body.optString("ssoToken");
@@ -187,7 +187,7 @@ public final class SportsAuth {
             lastAliuid = body.optString("aliuid");
             lastNick = body.optString("nick");
             if (StringUtil.isEmpty(token)) {
-                Log.magicBox("体育游乐记授权⚠️宿主会话返回里没有 ssoToken");
+                runtime("授权失败：宿主会话返回里没有 ssoToken");
             }
             return token;
         } catch (Throwable t) {
@@ -209,7 +209,7 @@ public final class SportsAuth {
             SesameSportsRpcCall.Result r = SesameSportsRpcCall.send(API_ALIPAY_GRANT, VERSION,
                     data.toString(), false, null);
             if (r == null || !r.ok) {
-                Log.magicBox("体育游乐记授权⚠️auth_code 换取 token 失败: " + (r == null ? "无响应" : r.brief()));
+                runtime("授权失败：auth_code 换取 token 失败: " + (r == null ? "无响应" : r.brief()));
                 return "";
             }
             JSONObject body = r.body();
@@ -223,7 +223,7 @@ public final class SportsAuth {
             } else {
                 int alispCode = body.optInt("alispCode", 200);
                 if (alispCode != 200) {
-                    Log.magicBox("体育游乐记授权⚠️auth_code 换取失败, alispCode=" + alispCode);
+                    runtime("授权失败：auth_code 换取失败, alispCode=" + alispCode);
                 }
             }
             String token = grant.optString("sso_token");
@@ -316,4 +316,11 @@ public final class SportsAuth {
     private static String expireKey(String scope) {
         return "sso_expire_" + scope;
     }
+
+    /** 授权是过程判断：只进运行日志，带完整面包屑；最终成败由调用方内部任务行定论。 */
+    private static void runtime(String text) {
+        String crumb = Log.breadcrumb();
+        Log.record((crumb.isEmpty() ? "" : crumb + " › ") + text);
+    }
+
 }

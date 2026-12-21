@@ -17,7 +17,7 @@ import io.github.aw1y2z.sesame.util.StringUtil;
  * <p>原样移植自 F（Sesame-F）{@code model/task/sesameSports/SesameSportsRpcCall.java}，
  * 任务自动完成（preDone/done）部分取自 Lovesky 1.5.38（与 F 全量 diff 过，只差这两接口与
  * TaskItem 的 subHead/browseTime/autoCompletable）。传输层改走 mod 的 {@code MtopCaller}
- *（乐游记同款，已实测跑通），日志改走 {@code Log.magicBox}。
+ *（乐游记同款，已实测跑通），日志按框架分工（专项结果/运行过程/异常诊断）。
  *
  * <p>参数模板全部对齐真机抓包（F 注释）：
  * <ul>
@@ -127,6 +127,10 @@ public class SesameSportsRpcCall {
         public final JSONObject data;
         public final String failReason;
         public final String note;
+        /** 本次调用耗时（毫秒），诊断材料用；-1 未知。 */
+        public long elapsedMs = -1L;
+        /** 第几次尝试（token 作废重试后为 2），诊断材料用。 */
+        public int attempt = 1;
 
         Result(boolean ok, String api, String retCode, String retMsg, String retText, JSONObject data,
                String failReason, String note) {
@@ -209,9 +213,12 @@ public class SesameSportsRpcCall {
     /** 经 MtopCaller 调一次 mtop，包成 Result。version 如 1.0；headersJson 可为 null。 */
     public static Result send(String apiName, String version, String dataText, boolean needWua,
                               String headersJson) {
+        long startAt = System.currentTimeMillis();
         String resp = MtopCaller.call(ApplicationHook.getClassLoader(), apiName, dataText,
                 headersJson, false, needWua, 15000, version);
-        return toResult(apiName, resp);
+        Result r = toResult(apiName, resp);
+        r.elapsedMs = Math.max(0L, System.currentTimeMillis() - startAt);
+        return r;
     }
 
     private static Result toResult(String api, String resp) {
@@ -1154,6 +1161,12 @@ public class SesameSportsRpcCall {
         return list;
     }
 
+    /** 过程/重试行只进运行日志，带完整面包屑（日志规范第 7 条）。 */
+    private static void runtime(String text) {
+        String crumb = Log.breadcrumb();
+        Log.record((crumb.isEmpty() ? "" : crumb + " › ") + text);
+    }
+
     /** 解析过程行只进运行日志，带完整面包屑（日志规范第 7 条）。 */
     private static void parseRuntime(String text) {
         String crumb = Log.breadcrumb();
@@ -1223,10 +1236,13 @@ public class SesameSportsRpcCall {
                 return last;
             }
             last = call.run(token);
+            if (last != null) {
+                last.attempt = attempt + 1;
+            }
             if (last == null || last.ok || !last.isAuthExpired()) {
                 return last;
             }
-            Log.magicBox("体育游乐记: 接口返回 " + last.brief() + ", 作废 token 后重试一次");
+            runtime("接口返回 " + last.brief() + "，作废 token 后重试一次");
             SportsAuth.invalidate();
         }
         return last;
