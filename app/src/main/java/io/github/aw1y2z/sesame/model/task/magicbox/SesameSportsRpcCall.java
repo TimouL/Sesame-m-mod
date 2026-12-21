@@ -57,6 +57,11 @@ public class SesameSportsRpcCall {
     /** 任务完成上报：请求体只有 taskId（Lovesky 1.5.38）。 */
     public static final String API_TASK_DONE = "mtop.alisports.activity.taskcenter.done";
 
+    /** 商品广告列表（2026-12-21 实包）：ITEM_CLICK_TASK 要点的数据来源，无需加载 H5 页面。 */
+    public static final String API_GOODS_ADS = "mtop.alisports.club.goodsad.getAds";
+    /** 商品点击上报（2026-12-21 实包）：纯主动调即可推进 hasClickItemNum，无需页面。 */
+    public static final String API_GOODS_CLICK = "mtop.alisports.club.goodsad.report.click";
+
     /**
      * 任务奖励（体力/卡币）领取接口。
      *
@@ -494,6 +499,159 @@ public class SesameSportsRpcCall {
         });
     }
 
+    /**
+     * 商品广告列表（2026-12-21 实包）。ITEM_CLICK_TASK 要点的数据来源，
+     * 纯 Mtop 主动调、无需 token/WUA、无需加载淘宝/支付宝 H5 页面。
+     * 必需参数：moduleId/pageNo/pageSize/spm（缺 spm 或 pageSize 会被服务端拒）。
+     * 返回的每条商品要连 reportExt 一起用——report.click 的 9 个埋点字段全从它透传。
+     */
+    public static Result goodsAds(final int pageNo, final int pageSize) {
+        try {
+            JSONObject data = new JSONObject();
+            data.put("apiVersion", "1.0");
+            data.put("deviceOs", "android");
+            data.put("moduleId", 505);
+            data.put("pageNo", pageNo);
+            data.put("pageSize", pageSize);
+            data.put("spm", "a21i0.47045326");
+            data.put("tabId", "");
+            return send(API_GOODS_ADS, VERSION, data.toString(), false, null);
+        } catch (Throwable t) {
+            Log.err(TAG, "goodsAds err:", t);
+            return null;
+        }
+    }
+
+    /**
+     * 一条商品广告 + 它所在回包的公共埋点上下文。
+     * 逐商品的 9 字段来自 item.reportExt；moduleId/tabId/module_id/tab_id/nowTime
+     * 来自 getAds 回包 data 层——这些不写死，跟着服务端的回包走。
+     */
+    public static final class ItemAd {
+        public final String strItemId;
+        public final String reportExtJson;
+        public final String moduleId;
+        public final String tabId;
+        public final String moduleIdText;
+        public final String tabIdText;
+        public final long nowTime;
+
+        ItemAd(String strItemId, String reportExtJson, String moduleId, String tabId,
+               String moduleIdText, String tabIdText, long nowTime) {
+            this.strItemId = strItemId;
+            this.reportExtJson = reportExtJson;
+            this.moduleId = moduleId;
+            this.tabId = tabId;
+            this.moduleIdText = moduleIdText;
+            this.tabIdText = tabIdText;
+            this.nowTime = nowTime;
+        }
+    }
+
+    /** 从 goodsAds 回包解析商品列表；只留有 strItemId 的条目。公共字段一次取好挂每条上。 */
+    public static List<ItemAd> parseGoodsAds(Result result) {
+        List<ItemAd> list = new ArrayList<>();
+        if (result == null || !result.ok) {
+            return list;
+        }
+        JSONObject body = result.body();
+        JSONArray items = body == null ? null : body.optJSONArray("goodsAdItems");
+        if (items == null) {
+            return list;
+        }
+        String moduleId = StringUtil.isEmpty(body.optString("moduleId"))
+                ? "505" : body.optString("moduleId");
+        String tabId = "";
+        JSONArray tabList = body.optJSONArray("tabList");
+        if (tabList != null && tabList.length() > 0) {
+            JSONObject firstTab = tabList.optJSONObject(0);
+            if (firstTab != null) {
+                tabId = firstTab.optString("tabId");
+            }
+        }
+        String moduleIdText = "M_" + moduleId;
+        String tabIdText = StringUtil.isEmpty(tabId) ? "" : "T_" + tabId;
+        JSONObject dataReportExt = body.optJSONObject("reportExt");
+        if (dataReportExt != null) {
+            if (!StringUtil.isEmpty(dataReportExt.optString("module_id"))) {
+                moduleIdText = dataReportExt.optString("module_id");
+            }
+            if (!StringUtil.isEmpty(dataReportExt.optString("tab_id"))) {
+                tabIdText = dataReportExt.optString("tab_id");
+            }
+        }
+        long nowTime = System.currentTimeMillis();
+        try {
+            String nt = body.optString("nowTime");
+            if (!StringUtil.isEmpty(nt)) {
+                nowTime = Long.parseLong(nt);
+            }
+        } catch (Throwable ignore) {
+        }
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject item = items.optJSONObject(i);
+            if (item == null) {
+                continue;
+            }
+            String id = item.optString("strItemId");
+            if (StringUtil.isEmpty(id)) {
+                continue;
+            }
+            JSONObject re = item.optJSONObject("reportExt");
+            list.add(new ItemAd(id, re == null ? "{}" : re.toString(),
+                    moduleId, tabId, moduleIdText, tabIdText, nowTime));
+        }
+        return list;
+    }
+
+    /**
+     * 商品点击上报（2026-12-21 实包验证：纯主动调、cna 传空串、
+     * sig 用 getAds 的 reportExt 原值，服务端回 SUCCESS 且 hasClickItemNum 从 0
+     * 翻到 1、cartClickedItems 记下该 id）。
+     * moduleId/tabId/module_id/tab_id/nowTime 全部跟着 getAds 回包走，不写死。
+     * 剩下 version/spmId/spm前缀/type/cna/taskType 是 report.click 自身的固定埋点协议，
+     * getAds 不回、H5 也不从 getAds 传，只能按协议常量填。needWua=false、无需 token。
+     */
+    public static Result reportItemClick(final ItemAd ad, final String taskId) {
+        try {
+            JSONObject re = StringUtil.isEmpty(ad.reportExtJson)
+                    ? new JSONObject() : new JSONObject(ad.reportExtJson);
+            JSONObject ext = new JSONObject();
+            ext.put("catid", re.optString("catid"));
+            ext.put("p_dp", re.optString("p_dp"));
+            ext.put("p_ir", re.optString("p_ir"));
+            ext.put("p_mp", re.optString("p_mp"));
+            ext.put("p_tp", re.optString("p_tp"));
+            ext.put("p_up", re.optString("p_up"));
+            ext.put("pict", re.optString("pict"));
+            ext.put("pid", re.optString("pid"));
+            ext.put("sig", re.optString("sig"));
+            ext.put("module_id", ad.moduleIdText);
+            ext.put("tab_id", ad.tabIdText);
+            ext.put("version", "0.1.23");
+            ext.put("req_session_id", ad.nowTime);
+            ext.put("tab_session_id", ad.nowTime);
+            ext.put("taskId", taskId == null ? "" : taskId);
+            ext.put("taskType", "ITEM_CLICK_TASK");
+            ext.put("kw_input_type", "");
+            ext.put("keyword", "");
+            ext.put("auto_clk_hide", true);
+            ext.put("type", "CPS");
+            ext.put("cna", "");
+            ext.put("spm", "a21i0.28763914.tasklist." + (taskId == null ? "" : taskId));
+            JSONObject data = new JSONObject();
+            data.put("ext", ext);
+            data.put("moduleId", toInt(ad.moduleId, 505));
+            data.put("spmId", "a21i0.47045326.goods-fall.0");
+            data.put("strItemId", ad.strItemId);
+            data.put("tabId", ad.tabId);
+            return send(API_GOODS_CLICK, VERSION, data.toString(), false, null);
+        } catch (Throwable t) {
+            Log.err(TAG, "reportItemClick err:", t);
+            return null;
+        }
+    }
+
     /** 上报「任务完成」（Lovesky 1.5.38）。 */
     public static Result doneTask(final String taskId) {
         return taskStateCall(API_TASK_DONE, taskId);
@@ -784,9 +942,13 @@ public class SesameSportsRpcCall {
         public final int goalFinishCount;
         public final int browseTime;
         public final boolean online;
+        /** ITEM_CLICK_TASK：已点商品数 / 点满所需数（taskData 里的字符串字段）。 */
+        public final int hasClickItemNum;
+        public final int needClickItemNum;
 
         TaskItem(String taskId, String pitId, String type, String title, String subHead, String status, int reward,
-                 int finishCount, int goalFinishCount, int browseTime, boolean online) {
+                 int finishCount, int goalFinishCount, int browseTime, boolean online,
+                 int hasClickItemNum, int needClickItemNum) {
             this.taskId = taskId;
             this.pitId = pitId;
             this.type = type;
@@ -798,6 +960,8 @@ public class SesameSportsRpcCall {
             this.goalFinishCount = goalFinishCount;
             this.browseTime = browseTime;
             this.online = online;
+            this.hasClickItemNum = hasClickItemNum;
+            this.needClickItemNum = needClickItemNum;
         }
 
         /** 任务目标是否已达（regardless of 领取）。 */
@@ -844,6 +1008,7 @@ public class SesameSportsRpcCall {
                 case "BROWSE_EXTERNAL_PAGE":
                 case "MINING_PLAY":
                 case "CLAM_PLAY":
+                case "ITEM_CLICK_TASK":
                     return true;
                 default:
                     return false;
@@ -858,6 +1023,11 @@ public class SesameSportsRpcCall {
         /** 点击类：只 preDone，调 done 只会吃 NOT_SUPPORT_CURRENT_REQUEST（2026-12-20 实包）。 */
         public boolean linkClick() {
             return "LINK_CLICK".equals(type);
+        }
+
+        /** 商品点击类：preDone 登记 → getAds 拿列表 → 逐条 report.click（2026-12-21 实包）。 */
+        public boolean itemClick() {
+            return "ITEM_CLICK_TASK".equals(type);
         }
 
         /** 外部浏览类：preDone 登记后带 backwardTaskId 刷新结算，没有 done 接口。 */
@@ -949,11 +1119,13 @@ public class SesameSportsRpcCall {
                 String sub = task.optString("subAddInfo");
                 JSONObject taskData = task.optJSONObject("taskData");
                 int browseTime = taskData == null ? 0 : toInt(taskData.optString("browseTime"), 0);
+                int hasClick = taskData == null ? 0 : toInt(taskData.optString("hasClickItemNum"), 0);
+                int needClick = taskData == null ? 0 : toInt(taskData.optString("onceDoneTaskNeedClickItemNum"), 0);
                 list.add(new TaskItem(id, task.optString("pitId"), task.optString("taskType"),
                         task.optString("taskMainHead"), task.optString("taskSubHead"), task.optString("status"),
                         rewardOf(sub), toInt(task.optString("finishCount"), 0),
                         toInt(task.optString("goalFinishCount"), 0), browseTime,
-                        "1".equals(task.optString("taskOnlineStatus"))));
+                        "1".equals(task.optString("taskOnlineStatus")), hasClick, needClick));
             }
         }
         if (badGroups > 0 || dropped > 0) {

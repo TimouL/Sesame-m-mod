@@ -1626,7 +1626,7 @@ public class SesameSports {
      * 猜，「27 个只做完 8 个」这种账要用户拿界面对。分类互斥、加起来等于总数。
      */
     private void logTaskCenterComposition(List<SesameSportsRpcCall.TaskItem> tasks) {
-        int browse = 0, links = 0, backHome = 0, playSign = 0, claimable = 0, claimed = 0;
+        int browse = 0, links = 0, itemClicks = 0, backHome = 0, playSign = 0, claimable = 0, claimed = 0;
         int unhandled = 0, offline = 0, settled = 0;
         for (SesameSportsRpcCall.TaskItem task : tasks) {
             if (visitSettledTaskIds.contains(task.taskId)) {
@@ -1640,6 +1640,8 @@ public class SesameSports {
                 offline++;
             } else if (task.backHome()) {
                 backHome++;
+            } else if (task.itemClick()) {
+                itemClicks++;
             } else if (task.linkClick()) {
                 links++;
             } else if ("BROWSE_PAGE".equals(task.type) || task.browseExternal()) {
@@ -1651,8 +1653,8 @@ public class SesameSports {
             }
         }
         runtime("体育乐游记: 任务中心构成（活动id=" + taskActivityId + "）：共 " + tasks.size()
-                + " 个，能做 " + (browse + links + backHome + playSign) + "（浏览 " + browse
-                + "、点击 " + links + "、回首页 " + backHome + "、玩玩法 " + playSign
+                + " 个，能做 " + (browse + links + itemClicks + backHome + playSign) + "（浏览 " + browse
+                + "、点击 " + links + "、点商品 " + itemClicks + "、回首页 " + backHome + "、玩玩法 " + playSign
                 + "）、已完成待领 " + claimable + "、已领取 " + claimed + "、没接类型 "
                 + unhandled + "、未上线 " + offline
                 + (settled > 0 ? "、本轮已结算 " + settled : ""));
@@ -2069,6 +2071,35 @@ public class SesameSports {
                 if (points >= 0) {
                     points += back.pointsGain;
                 }
+            } else if (task.itemClick()) {
+                // 点商品类：preDone 登记 → getAds 拿列表 → 逐条 report.click。
+                // 全程纯 Mtop 主动调，不加载商品页、不产生用户可见页面变化（2026-12-21 实包验证）。
+                // 点满后服务端自动把 finishCount/goalFinishCount 翻到完成，定论和领奖走通用刷新+grant。
+                SesameSportsRpcCall.Result pre = SesameSportsRpcCall.preDoneTask(task.taskId);
+                int need = task.needClickItemNum > 0 ? task.needClickItemNum : 5;
+                int left = need - task.hasClickItemNum;
+                if (left <= 0) {
+                    left = need;
+                }
+                SesameSportsRpcCall.Result ads = SesameSportsRpcCall.goodsAds(1, Math.max(need, 10));
+                List<SesameSportsRpcCall.ItemAd> items = SesameSportsRpcCall.parseGoodsAds(ads);
+                int clicked = 0;
+                for (SesameSportsRpcCall.ItemAd ad : items) {
+                    if (clicked >= left) {
+                        break;
+                    }
+                    SesameSportsRpcCall.Result click = SesameSportsRpcCall.reportItemClick(ad, task.taskId);
+                    if (click != null && click.ok) {
+                        clicked++;
+                    }
+                    TimeUtil.sleep(300L);
+                }
+                attempts.links.add(task);
+                attempts.linkPre.put(task.taskId, pre);
+                runtime("体育乐游记: 点商品任务" + taskLabel(task)
+                        + "登记" + (pre == null ? "无响应" : pre.ok ? "成功" : "失败（" + pre.brief() + "）")
+                        + "，拿列表" + items.size() + "条，点了" + clicked + "/" + left
+                        + "个，等刷新列表确认后领奖定论");
             } else if (task.linkClick()) {
                 SesameSportsRpcCall.Result pre = SesameSportsRpcCall.preDoneTask(task.taskId);
                 attempts.links.add(task);
