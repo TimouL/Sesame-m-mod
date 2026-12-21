@@ -90,6 +90,8 @@ public class TaskAttemptPolicy {
         FAILED,
         /** 今日已试过，本轮跳过 */
         TRIED_TODAY,
+        /** 无已知上报通道：没发请求，记跳过不记失败，不刷新列表核对（2026-12-22） */
+        NO_CHANNEL,
         /** 无可执行动作，未处理 */
         SKIPPED
     }
@@ -430,6 +432,7 @@ public class TaskAttemptPolicy {
                 break;
             case SKIPPED:
             case TRIED_TODAY:
+            case NO_CHANNEL:
                 bucket = Log.Bucket.SKIPPED;
                 break;
             case UNABLE:
@@ -536,7 +539,9 @@ public class TaskAttemptPolicy {
             outcome = attempt.run();
             // 列表复核：完成与否一律以任务列表为准——只有列表能宣布"完成"，响应不可信
             // （多档里程碑任务除外：中间态在列表上永远不完成，见 Site#trustResponse）
-            if (site != null && site.probe != null && !site.trustResponse) {
+            // 无通道没发请求，列表状态不会变，刷新核对纯属白拉
+            if (outcome != Outcome.NO_CHANNEL
+                    && site != null && site.probe != null && !site.trustResponse) {
                 // 仅当响应成功时才长轮询等待异步落定（如森林「消耗活力值得机会」十几秒才变完成）；
                 // 未成功的尝试无需空等，单次快速核对即可，避免把每个做不了的任务都拖满整段轮询窗口。
                 ProbeResult pr = (outcome == Outcome.DONE)
@@ -624,6 +629,11 @@ public class TaskAttemptPolicy {
         if (outcome == Outcome.UNABLE) {
             unableReason[0] = "attempt";
             log.accept("任务尝试⏳未完成[" + title + "]#今日不再尝试");
+        }
+        if (outcome == Outcome.NO_CHANNEL) {
+            // 跳过行由调用方记（带任务名和原因），这里只定性：当天标记照落，
+            // 明天通道表更新了自动再试
+            unableReason[0] = "no_channel";
         }
         // 0.1890：代际已作废（本轮被打断，如配置重载/停止任务）时不要记当日标记——
         // 这次失败是轮次夭折，不是任务本身做不了；记了会锁死当天（如 12-04 00:00

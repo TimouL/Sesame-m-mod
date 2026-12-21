@@ -879,7 +879,7 @@ public class MagicBox extends ModelTask {
             }
             if (!io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter.supports(appId)) {
                 Log.magicBox("游戏中心🪙玩一玩[" + title + "]#无已知厂商上报通道，跳过");
-                return TaskAttemptPolicy.Outcome.UNABLE;
+                return TaskAttemptPolicy.Outcome.NO_CHANNEL;
             }
             io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter.Result result =
                     io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter.reportMiniGame(
@@ -889,7 +889,7 @@ public class MagicBox extends ModelTask {
                 return TaskAttemptPolicy.Outcome.DONE;
             }
             Log.magicBox("游戏中心🪙玩一玩[" + title + "]#" + result.reason);
-            return result.unsupported ? TaskAttemptPolicy.Outcome.UNABLE : TaskAttemptPolicy.Outcome.RETRY;
+            return result.unsupported ? TaskAttemptPolicy.Outcome.NO_CHANNEL : TaskAttemptPolicy.Outcome.RETRY;
         }
         catch (Throwable t) {
             Log.err(TAG, "p2eAttemptMiniGameTask err:", t);
