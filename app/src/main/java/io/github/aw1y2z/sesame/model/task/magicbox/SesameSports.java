@@ -1675,6 +1675,8 @@ public class SesameSports {
     private static final class TaskAttempts {
         int attempted;
         final List<SesameSportsRpcCall.TaskItem> links = new ArrayList<>();
+        /** links 里点商品类的 taskId：刷新未翻先记待处理，不直接判失败（2026-12-22） */
+        final Set<String> itemClickIds = new HashSet<>();
         final Map<String, SesameSportsRpcCall.Result> linkPre = new HashMap<>();
         final List<SesameSportsRpcCall.TaskItem> browseDone = new ArrayList<>();
         final Map<String, SesameSportsRpcCall.Result> browsePre = new HashMap<>();
@@ -2065,6 +2067,10 @@ public class SesameSports {
             } else if (now != null && now.done()) {
                 // 完成已确认，成败和收益等紧接着的 grant 一起定论，不先报一个成功再被领奖失败覆盖出歧义
                 continue;
+            } else if (attempts.itemClickIds.contains(link.taskId)) {
+                // 点商品服务端异步计数：刷新未翻先记待处理，下一遍再确认，不直接判失败
+                resultLine("点击任务" + label + "待处理：点完刷新仍没翻状态，下一遍再确认");
+                Log.reportTask(key, Log.Bucket.PENDING);
             } else {
                 SesameSportsRpcCall.Result pre = attempts.linkPre.get(link.taskId);
                 resultLine("体育乐游记⚠️ 点击任务" + label + "登记后刷新仍没完成"
@@ -2170,9 +2176,13 @@ public class SesameSports {
                     if (click != null && click.ok) {
                         clicked++;
                     }
-                    TimeUtil.sleep(300L);
+                    // 点击间隔 500–1200ms 随机（2026-12-22 用户定）：点太快服务端计数跟不上
+                    TimeUtil.sleep(500L + java.util.concurrent.ThreadLocalRandom.current().nextInt(701));
                 }
+                // 点完等 1500ms 再走统一刷新：服务端异步翻状态，立刻刷新会假失败
+                TimeUtil.sleep(1500L);
                 attempts.links.add(task);
+                attempts.itemClickIds.add(task.taskId);
                 attempts.linkPre.put(task.taskId, pre);
                 runtime("体育乐游记: 点商品任务" + taskLabel(task)
                         + "登记" + (pre == null ? "无响应" : pre.ok ? "成功" : "失败（" + pre.brief() + "）")
