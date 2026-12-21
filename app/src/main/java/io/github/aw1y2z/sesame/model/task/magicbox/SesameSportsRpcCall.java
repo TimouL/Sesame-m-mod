@@ -945,10 +945,12 @@ public class SesameSportsRpcCall {
         /** ITEM_CLICK_TASK：已点商品数 / 点满所需数（taskData 里的字符串字段）。 */
         public final int hasClickItemNum;
         public final int needClickItemNum;
+        /** ITEM_CLICK_TASK：服务端已计入的商品 id（cartClickedItems），点击时跳过避免重复点击不计数。 */
+        public final List<String> clickedItemIds;
 
         TaskItem(String taskId, String pitId, String type, String title, String subHead, String status, int reward,
                  int finishCount, int goalFinishCount, int browseTime, boolean online,
-                 int hasClickItemNum, int needClickItemNum) {
+                 int hasClickItemNum, int needClickItemNum, List<String> clickedItemIds) {
             this.taskId = taskId;
             this.pitId = pitId;
             this.type = type;
@@ -962,6 +964,7 @@ public class SesameSportsRpcCall {
             this.online = online;
             this.hasClickItemNum = hasClickItemNum;
             this.needClickItemNum = needClickItemNum;
+            this.clickedItemIds = clickedItemIds;
         }
 
         /** 任务目标是否已达（regardless of 领取）。 */
@@ -1121,11 +1124,23 @@ public class SesameSportsRpcCall {
                 int browseTime = taskData == null ? 0 : toInt(taskData.optString("browseTime"), 0);
                 int hasClick = taskData == null ? 0 : toInt(taskData.optString("hasClickItemNum"), 0);
                 int needClick = taskData == null ? 0 : toInt(taskData.optString("onceDoneTaskNeedClickItemNum"), 0);
+                List<String> clickedIds = new ArrayList<String>();
+                if (taskData != null) {
+                    JSONArray clicked = taskData.optJSONArray("cartClickedItems");
+                    if (clicked != null) {
+                        for (int c = 0; c < clicked.length(); c++) {
+                            String cid = clicked.optString(c);
+                            if (!cid.isEmpty() && !clickedIds.contains(cid)) {
+                                clickedIds.add(cid);
+                            }
+                        }
+                    }
+                }
                 list.add(new TaskItem(id, task.optString("pitId"), task.optString("taskType"),
                         task.optString("taskMainHead"), task.optString("taskSubHead"), task.optString("status"),
                         rewardOf(sub), toInt(task.optString("finishCount"), 0),
                         toInt(task.optString("goalFinishCount"), 0), browseTime,
-                        "1".equals(task.optString("taskOnlineStatus")), hasClick, needClick));
+                        "1".equals(task.optString("taskOnlineStatus")), hasClick, needClick, clickedIds));
             }
         }
         if (badGroups > 0 || dropped > 0) {

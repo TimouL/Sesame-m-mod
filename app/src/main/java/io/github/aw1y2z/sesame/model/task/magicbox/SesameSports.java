@@ -2088,6 +2088,10 @@ public class SesameSports {
                     if (clicked >= left) {
                         break;
                     }
+                    // 服务端按 strItemId 去重计数，重复点已点过的商品不会推进 hasClickItemNum。
+                    if (task.clickedItemIds.contains(ad.strItemId)) {
+                        continue;
+                    }
                     SesameSportsRpcCall.Result click = SesameSportsRpcCall.reportItemClick(ad, task.taskId);
                     if (click != null && click.ok) {
                         clicked++;
