@@ -300,20 +300,45 @@ public class AntSesameCredit extends ModelTask {
     // 标题在 taskMaterial.title，净化值在 taskMaterial.finishOneTaskGetPurificationValue。
     // 兑换不走任务列表：树满 8 级时直接调 ZHIMA_TREE_PLAY_PRIZE_RECEIVE（XR 芝麻树.js 备份）。
 
+    /** 首页解不出树时缺哪一层，parseSesameTreeHome 填，失败行带出（2026-12-22 补原因）。 */
+    private String sesameTreeHomeParseFailReason = "";
+
+    /** 芝麻树首页查询失败统一出口：一行人话原因 + 原始返回交诊断（脱敏截断、去重）。 */
+    private void failSesameTreeHome(String reason, String errorCode, String rawResponse,
+                                    String decision) {
+        Log.taskResult("芝麻树首页查询", false, reason);
+        Log.diagnosis("芝麻树首页查询", "ZHIMA_TREE_HOME_PAGE", errorCode, reason,
+                rawResponse == null ? "" : rawResponse, decision, false);
+    }
+
+    private static String firstNonEmpty(JSONObject jo, String... keys) {
+        for (String key : keys) {
+            String value = jo.optString(key, "").trim();
+            if (!value.isEmpty()) {
+                return value;
+            }
+        }
+        return "";
+    }
+
     private void runSesameTree() {
         treePurificationGot = 0;
         try {
             SesameTreePrizeMap.load();
             String homeResp = AntSesameCreditRpcCall.getSesameTreeHomePage();
             if (homeResp == null || homeResp.isEmpty()) {
-                Log.reportTask("芝麻树首页查询", false);
+                failSesameTreeHome("首页查询无返回", "EMPTY_RESPONSE", homeResp, "本轮芝麻树整项跳过，下轮再试");
                 return;
             }
             JSONObject home = new JSONObject(homeResp);
             // 0.1851⑥：触发器响应是 {"success":true,...}，无 desc 也无 resultCode，
             // checkResultCode 永远判 false，改认触发器自己的 success:true。
             if (!home.optBoolean("success", false)) {
-                Log.reportTask("芝麻树首页查询", false);
+                String code = firstNonEmpty(home, "errorCode", "resultCode", "code", "retCode");
+                String message = firstNonEmpty(home, "errorMsg", "errorMessage", "message",
+                        "desc", "resultDesc", "memo");
+                failSesameTreeHome("服务端未受理" + (message.isEmpty() ? "" : "：" + message),
+                        code.isEmpty() ? "SUCCESS_FALSE" : code, homeResp, "本轮芝麻树整项跳过，下轮再试");
                 return;
             }
             // 首页快照：等级/进度写文件供设置页摘要读；奖品列表刷新库存映射
@@ -326,7 +351,10 @@ public class AntSesameCredit extends ModelTask {
             }
             if (info == null) {
                 // 首页受理了却解不出树：限时活动/浏览/净化都无从下手，记查询失败，任务列表照跑
-                Log.reportTask("芝麻树首页查询", false);
+                failSesameTreeHome("首页已受理但解不出树："
+                        + (sesameTreeHomeParseFailReason.isEmpty()
+                                ? "原因未记录" : sesameTreeHomeParseFailReason),
+                        "HOME_PARSE_FAILED", homeResp, "本轮跳过限时活动/浏览/净化，任务列表照跑");
             }
             // D-11 按 XR x() [8]：限时活动 → 浏览任务 → 任务列表（最多 2 遍）→ 兑换 → 净化
             if (info != null) {
@@ -359,22 +387,27 @@ public class AntSesameCredit extends ModelTask {
     }
 
     private SesameTreeHomeInfo parseSesameTreeHome(JSONObject home) {
+        sesameTreeHomeParseFailReason = "";
         try {
             JSONObject ext = home.optJSONObject("extInfo");
             if (ext == null) {
+                sesameTreeHomeParseFailReason = "返回缺 extInfo";
                 return null;
             }
             JSONObject result = ext.optJSONObject("zhimaTreeHomePageQueryResult");
             if (result == null) {
+                sesameTreeHomeParseFailReason = "返回缺 zhimaTreeHomePageQueryResult";
                 return null;
             }
             JSONArray trees = result.optJSONArray("trees");
             if (trees == null || trees.length() == 0) {
+                sesameTreeHomeParseFailReason = "树列表为空";
                 return null;
             }
             // XR [8]：取最后一棵树
             JSONObject tree = trees.optJSONObject(trees.length() - 1);
             if (tree == null) {
+                sesameTreeHomeParseFailReason = "最后一棵树不是对象";
                 return null;
             }
             SesameTreeHomeInfo info = new SesameTreeHomeInfo();
@@ -390,6 +423,8 @@ public class AntSesameCredit extends ModelTask {
             info.browseTaskList = result.optJSONArray("browseTaskList");
             return info;
         } catch (Throwable t) {
+            sesameTreeHomeParseFailReason = "解析异常 " + t.getClass().getSimpleName()
+                    + (t.getMessage() == null ? "" : "：" + t.getMessage());
             Log.err(TAG, "sesameTreeHome parse err:", t);
             return null;
         }
