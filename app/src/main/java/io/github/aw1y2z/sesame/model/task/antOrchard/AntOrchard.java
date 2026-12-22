@@ -1587,21 +1587,7 @@ public class AntOrchard extends ModelTask {
             }
             orchardSupportAgriStages(jo);
             orchardChouChouLeScene(activityId, "助农刮刮乐", "ORCHARD_GOODS_DRAW");
-            if (assistSuccess > 0 || assistFail > 0 || assistLimit) {
-            // 计数不按人拆：整轮一个「农场助力」任务，逐人结果只进运行过程行
-            String detail = "成功 " + assistSuccess + " 人、失败 " + assistFail + " 人"
-                    + (assistLimit ? "，今日助力他人次数已到上限" : "")
-                    + (alreadyDone > 0 ? "，今天已助力过 " + alreadyDone + " 人" : "")
-                    + (noCode > 0 ? "，取不到分享码 " + noCode + " 人" : "");
-            if (assistFail > 0) {
-                OrchardLog.task("农场助力", Log.Bucket.FAILED,
-                        (assistSuccess > 0 ? "部分完成：" : "") + detail);
-            } else if (assistSuccess > 0) {
-                OrchardLog.task("农场助力", Log.Bucket.SUCCESS, detail);
-            } else {
-                OrchardLog.task("农场助力", Log.Bucket.SKIPPED, detail);
-            }
-        } else if (Log.currentScopeEmpty()) {
+            if (Log.currentScopeEmpty()) {
                 Log.taskSkipped("助农刮刮乐", "没有可领的阶段奖励，抽奖也没机会");
             }
         } catch (Throwable t) {
@@ -6847,6 +6833,21 @@ public class AntOrchard extends ModelTask {
             }
         } catch (Throwable t) {
             Log.err(TAG, "orchardAssistFriend err:", t);
+        }
+        if (assistSuccess > 0 || assistFail > 0 || assistLimit) {
+            // 计数不按人拆：整轮一个「农场助力」任务，逐人结果只进运行过程行
+            String detail = "成功 " + assistSuccess + " 人、失败 " + assistFail + " 人"
+                    + (assistLimit ? "，今日助力他人次数已到上限" : "")
+                    + (alreadyDone > 0 ? "，今天已助力过 " + alreadyDone + " 人" : "")
+                    + (noCode > 0 ? "，取不到分享码 " + noCode + " 人" : "");
+            if (assistFail > 0) {
+                OrchardLog.task("农场助力", Log.Bucket.FAILED,
+                        (assistSuccess > 0 ? "部分完成：" : "") + detail);
+            } else if (assistSuccess > 0) {
+                OrchardLog.task("农场助力", Log.Bucket.SUCCESS, detail);
+            } else {
+                OrchardLog.task("农场助力", Log.Bucket.SKIPPED, detail);
+            }
         }
         if (Log.currentScopeEmpty()) {
             // 列表里的人今天全助力过了（或全取不到分享码）：这是最常见的空轮，
