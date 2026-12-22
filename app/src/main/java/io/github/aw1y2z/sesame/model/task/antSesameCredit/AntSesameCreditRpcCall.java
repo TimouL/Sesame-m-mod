@@ -218,7 +218,7 @@ public class AntSesameCreditRpcCall {
         String resp = ApplicationHook.requestString("alipay.promoprod.play.trigger", requestData);
         // XR w() [12]：errorCode=20030303 记「四同功能已关闭」；存值映射无法证实，只记日志（D-11 已定）
         if (resp != null && resp.contains("\"20030303\"")) {
-            io.github.aw1y2z.sesame.util.Log.other("芝麻树🌳四同功能已关闭");
+            SesameCreditLog.runtime("芝麻树四同功能已关闭（20030303，过程）");
         }
         return resp;
     }
