@@ -38,13 +38,83 @@ import java.util.concurrent.TimeUnit;
 public class AntDodo extends ModelTask {
     private static final String TAG = AntDodo.class.getSimpleName();
 
-    /** 顶层异常计数：轮次被打断记中断，其余记一条失败（Log.err 已记错误，这条让计数不留空）。 */
+    // 日志合规聚合计数（2026-12-22）：同类循环逐个明细只进运行，收尾合并一次定论，
+    // 不按卡/好友/道具实例拆计数键；查询/辅助失败并进主任务的失败明细。
+    private int instantGiftOk;
+    private int instantGiftFail;
+    private int propCards;
+    private int giftOk;
+    private int giftFail;
+    private int scratchOk;
+    private int scratchFail;
+    private int scratchEnergy;
+
+    /** 异常定论：轮次被打断记中断，其余出一条带面包屑的失败最终行（堆栈由 Log.err 进异常）。 */
     private static void reportException(String key, Throwable t) {
         if (t instanceof TaskCancelledException) {
             Log.markScopeInterrupted();
         } else {
-            Log.reportTask(key, Log.Bucket.FAILED);
+            DodoLog.task(key, Log.Bucket.FAILED,
+                    "异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
         }
+    }
+
+    /** 内部任务失败定论：专项一行最终结果 + 长诊断；预期业务失败不进异常。 */
+    private static void fail(String key, String display, String stage, String api,
+                             JSONObject jo, String decision, String params) {
+        DodoLog.fail(key, display, stage, api, jo, decision,
+                DodoLog.expectedBusiness(jo), params);
+    }
+
+    private static void failRaw(String key, String display, String stage, String api,
+                                String errorCode, String message, String rawText,
+                                String decision, String params) {
+        DodoLog.failRaw(key, display, stage, api, errorCode, message, rawText,
+                decision, false, params);
+    }
+
+    /**
+     * 中间步失败：最终行由调用方聚合后出，这里只交诊断材料——
+     * 预期业务失败只记运行过程行，非预期原始返回经长诊断进异常。
+     */
+    private static String diagnoseIntermediate(String stage, String api, JSONObject jo,
+                                               String decision, String params) {
+        String message = DodoLog.messageOf(jo);
+        if (DodoLog.expectedBusiness(jo)) {
+            DodoLog.runtime(stage + "失败：" + message + "；" + decision);
+        } else {
+            DodoLog.diagnose(stage, api, jo, decision, false, params);
+        }
+        return message;
+    }
+
+    /** 中间步结构异常（响应成功但缺关键字段）：原始返回只经长诊断进异常，最终行调用方出。 */
+    private static void diagnoseIntermediateRaw(String stage, String api, String errorCode,
+                                                String message, String rawText,
+                                                String decision, String params) {
+        DodoLog.diagnose(stage, api, errorCode, message, rawText, decision, false,
+                params, "", "");
+    }
+
+    /** 循环合并计数定论桶：有失败记失败（部分完成写进明细），只有待处理记待处理。 */
+    private static Log.Bucket aggregateBucket(int success, int failed, int pending) {
+        if (failed > 0) {
+            return Log.Bucket.FAILED;
+        }
+        if (pending > 0) {
+            return Log.Bucket.PENDING;
+        }
+        return success > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED;
+    }
+
+    /** 循环聚合明细的计数段：成功/失败/跳过/待处理只写非零的。 */
+    private static String tallyText(String unit, int success, int failed, int skipped, int pending) {
+        StringBuilder sb = new StringBuilder();
+        if (success > 0) sb.append("成功 ").append(success).append(" ").append(unit);
+        if (failed > 0) sb.append(sb.length() > 0 ? "，" : "").append("失败 ").append(failed).append(" ").append(unit);
+        if (skipped > 0) sb.append(sb.length() > 0 ? "，" : "").append("跳过 ").append(skipped).append(" ").append(unit);
+        if (pending > 0) sb.append(sb.length() > 0 ? "，" : "").append("待处理 ").append(pending).append(" ").append(unit);
+        return sb.toString();
     }
 
     @Override
@@ -111,7 +181,7 @@ public class AntDodo extends ModelTask {
     @Override
     public Boolean check() {
         if (TaskCommon.IS_ENERGY_TIME) {
-            Log.i("任务暂停⏸️神奇物种:当前为仅收能量时间");
+            DodoLog.runtime("神奇物种暂停：当前为仅收能量时间");
             return false;
         }
         return true;
@@ -127,7 +197,8 @@ public class AntDodo extends ModelTask {
             }
 
             if (Status.hasFlagToday("dodo::collect")) {
-                Log.configItemSkipped("神奇物种收集", "collect", "今天已经收集过了");
+                // 收集没开关、今天已收集：没活只记运行过程，不每轮刷专项跳过
+                DodoLog.runtime("神奇物种收集：今天已经收集过了，本轮不再查");
             } else {
                 Log.configItem("神奇物种收集", "collect", this::collect);
             }
@@ -176,7 +247,11 @@ public class AntDodo extends ModelTask {
 
             if (dodoTaskList) {
                 JSONObject jo = new JSONObject(AntDodoRpcCall.taskList());
-                if (MessageUtil.checkResultCode(TAG, jo)) {
+                if (!DodoLog.resultCodeOk(jo)) {
+                    diagnoseIntermediate("神奇物种任务列表 · 同步查询",
+                            "alipay.antdodo.rpc.h5.taskList", jo,
+                            "本轮不同步任务列表，物种任务配置项内再定论", "初始化同步神奇物种任务列表");
+                } else {
                     jo = jo.getJSONObject("data");
                     JSONArray taskGroupInfoList = jo.optJSONArray("taskGroupInfoList");
                     if (taskGroupInfoList != null) {
@@ -196,7 +271,7 @@ public class AntDodo extends ModelTask {
 
                 //保存任务到配置文件
                 AntDodoTaskListMap.save();
-                Log.record("同步任务🉑神奇物种任务列表");
+                DodoLog.runtime("神奇物种任务列表已同步");
 
                 //自动按模块初始化设定调整黑名单和白名单
                 if (AutoAntDodoTaskList) {
@@ -224,7 +299,10 @@ public class AntDodo extends ModelTask {
     private long getEndDateTime() {
         try {
             JSONObject jo = new JSONObject(AntDodoRpcCall.homePage());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!DodoLog.resultCodeOk(jo)) {
+                diagnoseIntermediate("使用道具 · 专辑结束日查询",
+                        "alipay.antdodo.rpc.h5.homePage", jo,
+                        "拿不到专辑结束日，按原逻辑继续判断使用时机", "查询专辑结束日");
                 return 0;
             }
             jo = jo.getJSONObject("data");
@@ -242,88 +320,119 @@ public class AntDodo extends ModelTask {
     }
 
     private void collect() {
+        instantGiftOk = 0;
+        instantGiftFail = 0;
         if (Status.hasFlagToday("dodo::collect")) {
-            Log.taskSkipped("每日抽卡", "今天已经收集过了");
+            DodoLog.task("每日抽卡", Log.Bucket.SKIPPED, "今天已经收集过了");
             return;
         }
         try {
             JSONObject jo = new JSONObject(AntDodoRpcCall.queryAnimalStatus());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!DodoLog.resultCodeOk(jo)) {
                 // 查询失败不是跳过：不知道今天抽没抽，本项按失败记
-                Log.reportTask("每日抽卡", Log.Bucket.FAILED);
+                fail("每日抽卡", "每日抽卡", "每日抽卡 · 收集状态查询",
+                        "alipay.antdodo.rpc.h5.queryAnimalStatus", jo,
+                        "本轮不抽卡，下轮再试", "查询今日收集状态");
                 return;
             }
             JSONObject data = jo.getJSONObject("data");
             if (data.getBoolean("collect")) {
-                Log.forest("神奇物种卡片今日收集完成！");
-                Log.reportTask("每日抽卡", Log.Bucket.SKIPPED);
+                DodoLog.task("每日抽卡", Log.Bucket.SKIPPED, "卡片今日已收集");
             } else {
                 collectAnimalCard();
             }
             Status.flagToday("dodo::collect");
         } catch (Throwable t) {
             Log.err(TAG, "collect err:", t);
-            reportException("每日抽卡异常", t);
+            if (t instanceof TaskCancelledException || Log.currentScopeEmpty()) {
+                reportException("每日抽卡", t);
+            } else {
+                DodoLog.runtime("每日抽卡部分完成后异常（" + t.getClass().getSimpleName()
+                        + "），已抽的按上面最终行");
+            }
         }
     }
 
     private void collectAnimalCard() {
-        int reported = 0;
+        int ok = 0;
+        int failed = 0;
         try {
             JSONObject jo = new JSONObject(AntDodoRpcCall.homePage());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("每日抽卡", Log.Bucket.FAILED);
+            if (!DodoLog.resultCodeOk(jo)) {
+                fail("每日抽卡", "每日抽卡", "每日抽卡 · 首页查询",
+                        "alipay.antdodo.rpc.h5.homePage", jo,
+                        "本轮不抽卡，下轮再试", "查询每日抽卡额度");
                 return;
             }
-            {
-
-                JSONObject data = jo.optJSONObject("data");
-                JSONArray ja = data == null ? null : data.optJSONArray("limit");
-                int index = -1;
-                if (ja != null) {
-                    for (int i = 0; i < ja.length(); i++) {
-                        jo = ja.optJSONObject(i);
-                        if (jo == null) {
-                            continue;
-                        }
-                        if ("DAILY_COLLECT".equals(jo.optString("actionCode", ""))) {
-                            index = i;
-                            break;
-                        }
+            JSONObject data = jo.optJSONObject("data");
+            JSONArray ja = data == null ? null : data.optJSONArray("limit");
+            int index = -1;
+            if (ja != null) {
+                for (int i = 0; i < ja.length(); i++) {
+                    jo = ja.optJSONObject(i);
+                    if (jo == null) {
+                        continue;
                     }
-                }
-                if (index < 0 || jo == null) {
-                    Log.taskResult("每日抽卡", false, "首页没给每日抽卡额度");
-                    return;
-                }
-                int leftFreeQuota = jo.optInt("leftFreeQuota", 0);
-                if (leftFreeQuota <= 0) {
-                    Log.taskSkipped("每日抽卡", "今天的免费抽卡次数用完了");
-                    return;
-                }
-                for (int j = 0; j < leftFreeQuota; j++) {
-                    jo = new JSONObject(AntDodoRpcCall.collect());
-                    if (MessageUtil.checkResultCode(TAG, jo)) {
-                        data = jo.getJSONObject("data");
-                        JSONObject animal = data.getJSONObject("animal");
-                        Log.forest("神奇物种🦕[每日抽卡]" + getAnimalInfo(animal));
-                        Log.reportTask("每日抽卡::" + j, true);
-                        Log.addReward("物种卡片", 1);
-                        reported++;
-                        checkAnimalAndGiftToFriend(animal);
-                    } else {
-                        Log.reportTask("每日抽卡::" + j, false);
-                        reported++;
+                    if ("DAILY_COLLECT".equals(jo.optString("actionCode", ""))) {
+                        index = i;
+                        break;
                     }
                 }
             }
+            if (index < 0 || jo == null) {
+                failRaw("每日抽卡", "每日抽卡", "每日抽卡 · 首页查询",
+                        "alipay.antdodo.rpc.h5.homePage", "MISSING_DAILY_LIMIT",
+                        "首页没给每日抽卡额度", data == null ? "" : data.toString(),
+                        "本轮不抽卡，下轮再试", "查询每日抽卡额度");
+                return;
+            }
+            int leftFreeQuota = jo.optInt("leftFreeQuota", 0);
+            if (leftFreeQuota <= 0) {
+                DodoLog.task("每日抽卡", Log.Bucket.SKIPPED, "今天的免费抽卡次数用完了");
+                return;
+            }
+            for (int j = 0; j < leftFreeQuota; j++) {
+                jo = new JSONObject(AntDodoRpcCall.collect());
+                if (DodoLog.resultCodeOk(jo)) {
+                    data = jo.getJSONObject("data");
+                    JSONObject animal = data.getJSONObject("animal");
+                    // 逐抽明细只进运行，收尾合并计数一次定论；卡片服务端确认才计收益
+                    DodoLog.runtime("每日抽卡抽到" + getAnimalInfo(animal));
+                    Log.addReward("物种卡片", 1);
+                    ok++;
+                    checkAnimalAndGiftToFriend(animal);
+                } else {
+                    diagnoseIntermediate("每日抽卡 · 抽卡",
+                            "alipay.antdodo.rpc.h5.collect", jo,
+                            "这一抽没抽成，继续下一抽", "第" + (j + 1) + "抽");
+                    failed++;
+                }
+            }
+            DodoLog.task("每日抽卡", aggregateBucket(ok, failed, 0),
+                    tallyText("抽", ok, failed, 0, 0)
+                            + (ok > 0 ? "，物种卡片 +" + ok : ""));
+            reportInstantGift();
         } catch (Throwable t) {
             Log.err(TAG, "collectAnimalCard err:", t);
-            if (reported == 0) {
-                reportException("每日抽卡", t);
-            } else if (t instanceof TaskCancelledException) {
+            if (t instanceof TaskCancelledException) {
                 Log.markScopeInterrupted();
+            } else if (ok + failed == 0) {
+                reportException("每日抽卡", t);
+            } else {
+                DodoLog.task("每日抽卡", Log.Bucket.FAILED,
+                        tallyText("抽", ok, failed, 0, 0)
+                                + (ok > 0 ? "，物种卡片 +" + ok : "")
+                                + "；其后异常（" + t.getClass().getSimpleName() + "），剩余抽卡未确认");
+                reportInstantGift();
             }
+        }
+    }
+
+    /** 抽到神奇卡顺手赠送的聚合定论：逐卡明细已进运行，这里合并计数一次出最终行。 */
+    private void reportInstantGift() {
+        if (instantGiftOk + instantGiftFail > 0) {
+            DodoLog.task("赠送神奇卡", aggregateBucket(instantGiftOk, instantGiftFail, 0),
+                    tallyText("张", instantGiftOk, instantGiftFail, 0, 0));
         }
     }
 
@@ -332,14 +441,20 @@ public class AntDodo extends ModelTask {
         int received = 0;
         try {
             JSONObject jo = new JSONObject(AntDodoRpcCall.taskList());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("神奇物种任务查询", Log.Bucket.FAILED);
+            if (!DodoLog.resultCodeOk(jo)) {
+                // 查询键并进主任务，不再另拆「神奇物种任务查询」计数
+                fail("神奇物种任务", "神奇物种任务", "神奇物种任务 · 列表查询",
+                        "alipay.antdodo.rpc.h5.taskList", jo,
+                        "本轮不做物种任务，下轮再试", "查询神奇物种任务列表");
                 return;
             }
             jo = jo.getJSONObject("data");
             JSONArray taskGroupInfoList = jo.optJSONArray("taskGroupInfoList");
             if (taskGroupInfoList == null) {
-                Log.taskResult("神奇物种任务查询", false, "服务端没给任务列表");
+                failRaw("神奇物种任务", "神奇物种任务", "神奇物种任务 · 列表查询",
+                        "alipay.antdodo.rpc.h5.taskList", "MISSING_TASK_LIST",
+                        "服务端没给任务列表", jo.toString(),
+                        "本轮不做物种任务，下轮再试", "查询神奇物种任务列表");
                 return;
             }
             for (int i = 0; i < taskGroupInfoList.length(); i++) {
@@ -374,6 +489,10 @@ public class AntDodo extends ModelTask {
                         }
                         Outcome outcome = finishTask(sceneCode, taskType, taskTitle, key);
                         reported++;
+                        if (outcome == Outcome.RETRY) {
+                            // 计数已由 TaskAttemptPolicy 按同键定论，这里只补最终行
+                            DodoLog.result("物种任务[" + taskTitle + "] 待处理：临时故障，下轮重试");
+                        }
                         if (outcome == Outcome.DONE || outcome == Outcome.TRIGGERED) {
                             // 伪申报刚发出还没确认时领奖失败仍是待处理，不能把待处理改判失败
                             receiveTaskAward(sceneCode, taskType, taskTitle, key, outcome == Outcome.DONE);
@@ -382,11 +501,17 @@ public class AntDodo extends ModelTask {
                 }
             }
             if (reported == 0) {
-                Log.taskSkipped("神奇物种任务", received > 0 ? "任务都已领取" : "服务端没下发任务");
+                DodoLog.task("神奇物种任务", Log.Bucket.SKIPPED,
+                        received > 0 ? "任务都已领取" : "服务端没下发任务");
             }
         } catch (Throwable t) {
             Log.err(TAG, "taskList err:", t);
-            reportException("神奇物种任务异常", t);
+            if (t instanceof TaskCancelledException || Log.currentScopeEmpty()) {
+                reportException("神奇物种任务", t);
+            } else {
+                DodoLog.runtime("神奇物种任务部分完成后异常（" + t.getClass().getSimpleName()
+                        + "），已定论的任务按上面最终行");
+            }
         }
     }
 
@@ -398,7 +523,7 @@ public class AntDodo extends ModelTask {
         }
         // 做不了的当天只试一次、临时故障留待下一轮（见 TaskAttemptPolicy）；handle 已按 key 上报
         Outcome outcome = TaskAttemptPolicy.handle(key, taskTitle, null,
-                () -> attemptFinishTask(sceneCode, taskType, taskTitle), Log::forest,
+                () -> attemptFinishTask(sceneCode, taskType, taskTitle), DodoLog::result,
                 new TaskAttemptPolicy.Site("AntDodoTaskList", "神奇物种", taskType, sceneCode,
                         (k) -> probeDodoStatus(sceneCode, taskType))
                         // 本家值：任务场景 + af-biodiversity
@@ -412,17 +537,24 @@ public class AntDodo extends ModelTask {
             JSONObject jo = new JSONObject(AntDodoRpcCall.finishTask(sceneCode, taskType));
             //检查并标记黑名单任务
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntDodoTaskList", taskTitle, jo);
-            if (MessageUtil.checkSuccess(TAG, jo)) {
-                Log.forest("神奇物种🦕完成[" + taskTitle + "]");
+            if (DodoLog.success(jo)) {
+                DodoLog.runtime("物种任务[" + taskTitle + "]完成上报已确认，去领奖");
                 return Outcome.DONE;
             }
             if (MessageUtil.isRetryable(jo) || MessageUtil.isServerBusy(jo)) {
+                DodoLog.runtime("物种任务[" + taskTitle + "]完成上报遇临时故障（"
+                        + DodoLog.messageOf(jo) + "），下轮重试");
                 return Outcome.RETRY;
             }
             // 不支持rpc调用（400000040）→ 由 TaskAttemptPolicy 代为伪申报
             if (TaskAlternative.hit(jo, sceneCode)) {
+                DodoLog.runtime("物种任务[" + taskTitle + "]不支持直接完成上报，转伪申报");
                 return Outcome.UNSUPPORTED;
             }
+            diagnoseIntermediate("物种任务[" + taskTitle + "] · 完成上报",
+                    "com.alipay.antiep.finishTask", jo,
+                    "已交自动拉黑判定，今天不再试",
+                    "sceneCode=" + sceneCode + "；taskType=" + taskType);
             return Outcome.UNABLE;
         } catch (Throwable t) {
             Log.err(TAG, "finishTask err:", t);
@@ -435,7 +567,7 @@ public class AntDodo extends ModelTask {
         // 结构为 data.taskGroupInfoList[].taskInfoList[].taskBaseInfo：
         // 用分组数组作为"列表"，statusOf 里再向下找匹配的 taskBaseInfo
         return TaskAttemptPolicy.probeByNestedList(TAG, AntDodoRpcCall::taskList,
-                jo -> MessageUtil.checkResultCode(TAG, jo),
+                jo -> DodoLog.resultCodeOk(jo),
                 jo -> {
                     JSONObject data = jo.optJSONObject("data");
                     return data == null ? null : data.optJSONArray("taskGroupInfoList");
@@ -468,40 +600,66 @@ public class AntDodo extends ModelTask {
     private void receiveTaskAward(String sceneCode, String taskType, String taskTitle, String key, boolean confirmed) {
         try {
             JSONObject jo = new JSONObject(AntDodoRpcCall.receiveTaskAward(sceneCode, taskType));
-            if (MessageUtil.checkSuccess(TAG, jo)) {
-                Log.forest("神奇物种🦕领取[" + taskTitle + "]奖励");
-                Log.reportTask(key, true);
+            if (DodoLog.success(jo)) {
+                // 奖励面额响应里没解析，不编收益数，只记已领取
+                DodoLog.task(key, "物种任务[" + taskTitle + "]", Log.Bucket.SUCCESS,
+                        "奖励已领取，面额未确认不计收益");
                 return;
             }
             // 领奖收口：先按任务列表复核"已领到"，未确认才交自动拉黑（顺序由 TaskAward 固定）
             TimeUtil.sleep(800);
-            boolean claimed = TaskAward.confirmReceivedOrBlackList("神奇物种🦕领取",
+            boolean claimed = TaskAward.confirmReceivedOrBlackList("物种任务领取",
                     k -> probeDodoStatus(sceneCode, taskType), taskTitle, taskTitle,
                     () -> MessageUtil.checkResultCodeAndMarkTaskBlackList("AntDodoTaskList", taskTitle, jo),
-                    msg -> Log.forest(msg));
-            Log.reportTask(key, claimed ? Log.Bucket.SUCCESS
-                    : confirmed ? Log.Bucket.FAILED : Log.Bucket.PENDING);
+                    DodoLog::runtime);
+            if (claimed) {
+                DodoLog.task(key, "物种任务[" + taskTitle + "]", Log.Bucket.SUCCESS,
+                        "奖励已按列表确认领取，面额未确认不计收益");
+            } else {
+                String message = diagnoseIntermediate("物种任务[" + taskTitle + "] · 领奖",
+                        "com.alipay.antiep.receiveTaskAward", jo,
+                        "已交自动拉黑判定，下轮再看",
+                        "sceneCode=" + sceneCode + "；taskType=" + taskType);
+                DodoLog.task(key, "物种任务[" + taskTitle + "]",
+                        confirmed ? Log.Bucket.FAILED : Log.Bucket.PENDING,
+                        "领奖未确认：" + message);
+            }
         } catch (Throwable t) {
             Log.err(TAG, "receiveTaskAward err:", t);
             if (t instanceof TaskCancelledException) {
                 Log.markScopeInterrupted();
             } else {
-                Log.reportTask(key, confirmed ? Log.Bucket.FAILED : Log.Bucket.PENDING);
+                DodoLog.task(key, "物种任务[" + taskTitle + "]",
+                        confirmed ? Log.Bucket.FAILED : Log.Bucket.PENDING,
+                        "异常（" + t.getClass().getSimpleName() + "），领奖结果未确认");
             }
         }
     }
 
     private void propList() {
-        int reported = 0;
+        instantGiftOk = 0;
+        instantGiftFail = 0;
+        propCards = 0;
+        int ok = 0;
+        int failed = 0;
+        int skipped = 0;
         boolean sawProp = false;
         try {
             th:
             do {
                 JSONObject jo = new JSONObject(AntDodoRpcCall.propList());
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
-                    // 首查失败本项就是失败；用掉一件后重查失败也记一条，不然汇总假装全做完了
-                    Log.reportTask("道具列表查询", Log.Bucket.FAILED);
-                    reported++;
+                if (!DodoLog.resultCodeOk(jo)) {
+                    // 查询键并进主任务：首查失败本项就是失败；用掉一件后重查失败并进聚合
+                    if (ok + failed + skipped == 0) {
+                        fail("使用道具", "使用道具", "使用道具 · 道具列表查询",
+                                "alipay.antdodo.rpc.h5.propList", jo,
+                                "本轮不用道具，下轮再试", "查询道具列表");
+                        return;
+                    }
+                    diagnoseIntermediate("使用道具 · 道具列表查询",
+                            "alipay.antdodo.rpc.h5.propList", jo,
+                            "重查道具列表失败，本轮到此为止", "查询道具列表");
+                    failed++;
                     break;
                 }
                 jo = jo.getJSONObject("data");
@@ -519,28 +677,31 @@ public class AntDodo extends ModelTask {
                     if (!isUseProp && !willExpireSoon) {
                         continue;
                     }
-                    // 用掉一件会重查整张列表：按道具实例 id 作键，同一件跳过几次都只算一件，
-                    // 同一种道具的下一件是新 id，不会塌成一件
-                    String key = "道具::" + propId;
+                    // 逐件明细只进运行，收尾合并计数一次定论，不按道具实例拆键
                     if (PropGroup.UNIVERSAL_CARD.name().equals(propGroup)) {
                         int used = usePropUniversalCard(propId, propType);
-                        Log.reportTask(key, used > 0 ? Log.Bucket.SUCCESS
-                                : used == 0 ? Log.Bucket.SKIPPED : Log.Bucket.FAILED);
-                        reported++;
+                        if (used > 0) {
+                            ok++;
+                        } else if (used == 0) {
+                            DodoLog.runtime("使用道具[" + propType + "]跳过：没找到合条件的卡");
+                            skipped++;
+                        } else {
+                            failed++;
+                        }
                         if (used <= 0) {
                             continue;
                         }
                     } else {
                         if (PropGroup.COLLECT_ANIMAL.name().equals(propGroup) && !willExpireSoon && useCollectTimingType.getValue() == TimingType.LAST_DAY && !isLastDay()) {
                             // 抽卡道具设了专辑最后一天再用，今天不到时间
-                            Log.reportTask(key, Log.Bucket.SKIPPED);
-                            reported++;
+                            DodoLog.runtime("使用道具[" + propType + "]跳过：设了专辑最后一天再用，今天不到时间");
+                            skipped++;
                             continue;
                         }
-                        boolean consumed = consumeProp(propId, propType);
-                        Log.reportTask(key, consumed);
-                        reported++;
-                        if (!consumed) {
+                        if (consumeProp(propId, propType)) {
+                            ok++;
+                        } else {
+                            failed++;
                             continue;
                         }
                     }
@@ -550,12 +711,28 @@ public class AntDodo extends ModelTask {
                 }
                 break;
             } while (true);
-            if (reported == 0) {
-                Log.taskSkipped("神奇物种道具", sawProp ? "没有选中或快过期的道具" : "没有道具");
+            if (ok + failed + skipped == 0) {
+                DodoLog.task("使用道具", Log.Bucket.SKIPPED,
+                        sawProp ? "没有选中或快过期的道具" : "没有道具");
+            } else {
+                DodoLog.task("使用道具", aggregateBucket(ok, failed, 0),
+                        tallyText("件", ok, failed, skipped, 0)
+                                + (propCards > 0 ? "，物种卡片 +" + propCards : ""));
             }
+            reportInstantGift();
         } catch (Throwable th) {
             Log.err(TAG, "propList err:", th);
-            reportException("神奇物种道具异常", th);
+            if (th instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            } else if (ok + failed + skipped == 0) {
+                reportException("使用道具", th);
+            } else {
+                DodoLog.task("使用道具", Log.Bucket.FAILED,
+                        tallyText("件", ok, failed, skipped, 0)
+                                + (propCards > 0 ? "，物种卡片 +" + propCards : "")
+                                + "；其后异常（" + th.getClass().getSimpleName() + "），剩余道具未确认");
+                reportInstantGift();
+            }
         }
     }
 
@@ -568,7 +745,10 @@ public class AntDodo extends ModelTask {
             JSONObject animal = null;
             do {
                 JSONObject jo = new JSONObject(AntDodoRpcCall.queryBookList(9, pageStart));
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
+                if (!DodoLog.resultCodeOk(jo)) {
+                    diagnoseIntermediate("使用道具 · 万能卡图鉴查询",
+                            "alipay.antdodo.rpc.h5.queryBookList", jo,
+                            "图鉴没查全，这件万能卡本轮不用", "propType=" + propType);
                     queryFailed = true;
                     break;
                 }
@@ -620,7 +800,10 @@ public class AntDodo extends ModelTask {
     private JSONObject queryUniversalAnimal(String bookId, JSONObject animal) {
         try {
             JSONObject jo = new JSONObject(AntDodoRpcCall.queryBookInfo(bookId));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!DodoLog.resultCodeOk(jo)) {
+                diagnoseIntermediate("使用道具 · 万能卡图鉴详情查询",
+                        "alipay.antdodo.rpc.h5.queryBookInfo", jo,
+                        "这本图鉴本轮不参与选卡", "bookId=" + bookId);
                 return animal;
             }
             // data: animalBookResult{}
@@ -676,22 +859,28 @@ public class AntDodo extends ModelTask {
     private Boolean consumeProp(String propId, String propType) {
         try {
             JSONObject jo = new JSONObject(AntDodoRpcCall.consumeProp(propId, propType));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!DodoLog.resultCodeOk(jo)) {
+                diagnoseIntermediate("使用道具 · 消耗道具",
+                        "alipay.antdodo.rpc.h5.consumeProp", jo,
+                        "这件道具没用成", "propType=" + propType);
                 return false;
             }
-
             jo = jo.getJSONObject("data");
             String propName = jo.getJSONObject("propConfig").getString("propName");
-
             JSONObject animal = jo.getJSONObject("useResult").optJSONObject("animal");
-            Log.forest("使用道具🎭[" + propName + "]" + getAnimalInfo(animal));
+            // 逐件明细只进运行；卡片服务端确认才计收益
+            DodoLog.runtime("使用道具[" + propName + "]" + getAnimalInfo(animal));
             if (animal != null) {
                 Log.addReward("物种卡片", 1);
+                propCards++;
             }
             checkAnimalAndGiftToFriend(animal);
             return true;
         } catch (Throwable t) {
             Log.err(TAG, "consumeProp err:", t);
+            if (t instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            }
         }
         return false;
     }
@@ -699,109 +888,135 @@ public class AntDodo extends ModelTask {
     private Boolean consumeProp(String propId, String propType, String animalId) {
         try {
             JSONObject jo = new JSONObject(AntDodoRpcCall.consumeProp(propId, propType, animalId));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!DodoLog.resultCodeOk(jo)) {
+                diagnoseIntermediate("使用道具 · 消耗道具",
+                        "alipay.antdodo.rpc.h5.consumeProp", jo,
+                        "这件道具没用成", "propType=" + propType + "；animalId=" + animalId);
                 return false;
             }
             jo = jo.getJSONObject("data");
             String propName = jo.getJSONObject("propConfig").getString("propName");
             JSONObject animal = jo.getJSONObject("useResult").optJSONObject("animal");
-            Log.forest("使用道具🎭[" + propName + "]" + getAnimalInfo(animal));
+            DodoLog.runtime("使用道具[" + propName + "]" + getAnimalInfo(animal));
             if (animal != null) {
                 Log.addReward("物种卡片", 1);
+                propCards++;
             }
             checkAnimalAndGiftToFriend(animal);
             return true;
         } catch (Throwable th) {
             Log.err(TAG, "consumeProp err:", th);
+            if (th instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            }
         }
         return false;
     }
 
     private void collectToFriend() {
-        int reported = 0;
+        int ok = 0;
+        int failed = 0;
         try {
             JSONObject jo = new JSONObject(AntDodoRpcCall.queryFriend());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("帮好友收集", Log.Bucket.FAILED);
+            if (!DodoLog.resultCodeOk(jo)) {
+                fail("帮好友收集", "帮好友收集", "帮好友收集 · 好友列表查询",
+                        "alipay.antdodo.rpc.h5.queryFriend", jo,
+                        "本轮不帮抽，下轮再试", "查询好友列表与帮抽额度");
                 return;
             }
-            {
-                int count = 0;
-                boolean sawLimit = false;
-                JSONObject dodoData = jo.optJSONObject("data");
-                JSONObject extend = dodoData == null ? null : dodoData.optJSONObject("extend");
-                JSONArray limitList = extend == null ? null : extend.optJSONArray("limit");
-                if (limitList != null) {
-                    for (int i = 0; i < limitList.length(); i++) {
-                        JSONObject limit = limitList.optJSONObject(i);
-                        if (limit == null) {
-                            continue;
+            int count = 0;
+            boolean sawLimit = false;
+            JSONObject dodoData = jo.optJSONObject("data");
+            JSONObject extend = dodoData == null ? null : dodoData.optJSONObject("extend");
+            JSONArray limitList = extend == null ? null : extend.optJSONArray("limit");
+            if (limitList != null) {
+                for (int i = 0; i < limitList.length(); i++) {
+                    JSONObject limit = limitList.optJSONObject(i);
+                    if (limit == null) {
+                        continue;
+                    }
+                    if ("COLLECT_TO_FRIEND".equals(limit.optString("actionCode", ""))) {
+                        sawLimit = true;
+                        if (limit.optLong("startTime", 0L) > System.currentTimeMillis()) {
+                            DodoLog.task("帮好友收集", Log.Bucket.SKIPPED, "还没到可以帮抽的时间");
+                            return;
                         }
-                        if ("COLLECT_TO_FRIEND".equals(limit.optString("actionCode", ""))) {
-                            sawLimit = true;
-                            if (limit.optLong("startTime", 0L) > System.currentTimeMillis()) {
-                                Log.taskSkipped("帮好友收集", "还没到可以帮抽的时间");
-                                return;
-                            }
-                            count = limit.optInt("leftLimit", 0);
-                            break;
-                        }
-
+                        count = limit.optInt("leftLimit", 0);
+                        break;
                     }
                 }
-                JSONArray friendList = dodoData == null ? null : dodoData.optJSONArray("friends");
-                if (friendList == null) {
-                    Log.taskResult("帮好友收集", false, "服务端没给好友列表");
-                    return;
+            }
+            JSONArray friendList = dodoData == null ? null : dodoData.optJSONArray("friends");
+            if (friendList == null) {
+                failRaw("帮好友收集", "帮好友收集", "帮好友收集 · 好友列表查询",
+                        "alipay.antdodo.rpc.h5.queryFriend", "MISSING_FRIEND_LIST",
+                        "服务端没给好友列表", jo.toString(),
+                        "本轮不帮抽，下轮再试", "查询好友列表与帮抽额度");
+                return;
+            }
+            if (!sawLimit) {
+                failRaw("帮好友收集", "帮好友收集", "帮好友收集 · 好友列表查询",
+                        "alipay.antdodo.rpc.h5.queryFriend", "MISSING_COLLECT_LIMIT",
+                        "服务端没给帮抽额度", jo.toString(),
+                        "本轮不帮抽，下轮再试", "查询好友列表与帮抽额度");
+                return;
+            }
+            if (count <= 0) {
+                DodoLog.task("帮好友收集", Log.Bucket.SKIPPED, "今天帮抽次数用完了");
+                return;
+            }
+            for (int i = 0; i < friendList.length() && count > 0; i++) {
+                JSONObject friend = friendList.optJSONObject(i);
+                if (friend == null) {
+                    continue;
                 }
-                if (!sawLimit) {
-                    Log.taskResult("帮好友收集", false, "服务端没给帮抽额度");
-                    return;
+                if (friend.optBoolean("dailyCollect", false)) {
+                    continue;
                 }
-                if (count <= 0) {
-                    Log.taskSkipped("帮好友收集", "今天帮抽次数用完了");
-                    return;
+                String useId = friend.optString("userId", "");
+                if (useId.isEmpty()) {
+                    continue;
                 }
-                for (int i = 0; i < friendList.length() && count > 0; i++) {
-                    JSONObject friend = friendList.optJSONObject(i);
-                    if (friend == null) {
-                        continue;
-                    }
-                    if (friend.optBoolean("dailyCollect", false)) {
-                        continue;
-                    }
-                    String useId = friend.optString("userId", "");
-                    if (useId.isEmpty()) {
-                        continue;
-                    }
-                    boolean isCollectToFriend = collectToFriendList.getValue().contains(useId);
-                    if (collectToFriendType.getValue() != CollectToFriendType.COLLECT) {
-                        isCollectToFriend = !isCollectToFriend;
-                    }
-                    if (!isCollectToFriend) {
-                        continue;
-                    }
-                    jo = new JSONObject(AntDodoRpcCall.collect(useId));
-                    if (MessageUtil.checkResultCode(TAG, jo)) {
-                        String userName = UserIdMap.getMaskName(useId);
-                        JSONObject animal = jo.getJSONObject("data").optJSONObject("animal");
-                        Log.forest("帮抽卡片🦕[" + userName + "]" + getAnimalInfo(animal));
-                        // 卡是好友的，不记自己的收益
-                        Log.reportTask("帮抽::" + useId, true);
-                        reported++;
-                        count--;
-                    } else {
-                        Log.reportTask("帮抽::" + useId, false);
-                        reported++;
-                    }
+                boolean isCollectToFriend = collectToFriendList.getValue().contains(useId);
+                if (collectToFriendType.getValue() != CollectToFriendType.COLLECT) {
+                    isCollectToFriend = !isCollectToFriend;
                 }
-                if (reported == 0) {
-                    Log.taskSkipped("帮好友收集", "没有可帮抽的好友（都已抽过或不在名单里）");
+                if (!isCollectToFriend) {
+                    continue;
                 }
+                jo = new JSONObject(AntDodoRpcCall.collect(useId));
+                String userName = UserIdMap.getMaskName(useId);
+                if (DodoLog.resultCodeOk(jo)) {
+                    JSONObject animal = jo.getJSONObject("data").optJSONObject("animal");
+                    // 逐好友明细只进运行（只记脱敏名），收尾合并计数；卡是好友的，不记自己的收益
+                    DodoLog.runtime("帮抽卡片[" + userName + "]" + getAnimalInfo(animal));
+                    ok++;
+                    count--;
+                } else {
+                    diagnoseIntermediate("帮好友收集 · 帮抽",
+                            "alipay.antdodo.rpc.h5.collect", jo,
+                            "这位好友本轮没帮抽成", "好友=" + userName);
+                    failed++;
+                }
+            }
+            if (ok + failed == 0) {
+                DodoLog.task("帮好友收集", Log.Bucket.SKIPPED,
+                        "没有可帮抽的好友（都已抽过或不在名单里）");
+            } else {
+                DodoLog.task("帮好友收集", aggregateBucket(ok, failed, 0),
+                        tallyText("位好友", ok, failed, 0, 0));
             }
         } catch (Throwable t) {
             Log.err(TAG, "collectHelpFriend err:", t);
-            reportException("帮好友收集异常", t);
+            if (t instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            } else if (ok + failed == 0) {
+                reportException("帮好友收集", t);
+            } else {
+                DodoLog.task("帮好友收集", Log.Bucket.FAILED,
+                        tallyText("位好友", ok, failed, 0, 0)
+                                + "；其后异常（" + t.getClass().getSimpleName() + "），剩余好友未确认");
+            }
         }
     }
 
@@ -814,15 +1029,25 @@ public class AntDodo extends ModelTask {
 
         // 卡片收集进度
         // collectProgress 10/10 2/10
-        int reported = 0;
+        int ok = 0;
+        int failed = 0;
         try {
             boolean hasMore;
             int pageStart = 0;
             do {
                 JSONObject jo = new JSONObject(AntDodoRpcCall.queryBookList(9, pageStart));
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
-                    Log.reportTask("图鉴列表查询", Log.Bucket.FAILED);
-                    reported++;
+                if (!DodoLog.resultCodeOk(jo)) {
+                    // 查询键并进主任务：还没合成过就是本项失败，已合成的并进聚合
+                    if (ok + failed == 0) {
+                        fail("图鉴勋章", "图鉴勋章", "图鉴勋章 · 图鉴列表查询",
+                                "alipay.antdodo.rpc.h5.queryBookList", jo,
+                                "本轮不合成勋章，下轮再试", "查询图鉴列表");
+                        return;
+                    }
+                    diagnoseIntermediate("图鉴勋章 · 图鉴列表查询",
+                            "alipay.antdodo.rpc.h5.queryBookList", jo,
+                            "图鉴列表没查全，本轮到此为止", "查询图鉴列表");
+                    failed++;
                     break;
                 }
                 jo = jo.getJSONObject("data");
@@ -838,15 +1063,17 @@ public class AntDodo extends ModelTask {
                             String bookId = animalBookResult.getString("bookId");
                             String ecosystem = animalBookResult.getString("ecosystem");
                             jo = new JSONObject(AntDodoRpcCall.generateBookMedal(bookId));
-                            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                                Log.reportTask("合成勋章::" + bookId, false);
-                                reported++;
+                            if (!DodoLog.resultCodeOk(jo)) {
+                                diagnoseIntermediate("图鉴勋章 · 合成勋章",
+                                        "alipay.antdodo.rpc.h5.generateBookMedal", jo,
+                                        "这本图鉴的勋章本轮没合成", "bookId=" + bookId);
+                                failed++;
                                 break;
                             }
-                            Log.forest("神奇物种🦕合成勋章[" + ecosystem + "]");
-                            Log.reportTask("合成勋章::" + bookId, true);
+                            // 逐本明细只进运行，收尾合并计数；勋章服务端确认才计收益
+                            DodoLog.runtime("合成勋章[" + ecosystem + "]");
                             Log.addReward("图鉴勋章", 1);
-                            reported++;
+                            ok++;
                         }
                     } else if (medalGenerationStatus == MedalGenerationStatus.CAN_NOT_GENERATE) {
                         if (bookMedalOptions.getValue().contains("collectHistoryAnimal") && Objects.equals("END", jo.optString("bookStatus")) && usePropList.getValue().contains("COLLECT_HISTORY_ANIMAL_7_DAYS") && useProp.getValue()) {
@@ -857,13 +1084,27 @@ public class AntDodo extends ModelTask {
                     }
                 }
             } while (hasMore);
-            if (reported == 0) {
-                Log.taskSkipped("图鉴勋章", bookMedalOptions.getValue().contains("generateBookMedal")
-                        ? "没有集齐可合成勋章的图鉴" : "没勾选合成勋章");
+            if (ok + failed == 0) {
+                DodoLog.task("图鉴勋章", Log.Bucket.SKIPPED,
+                        bookMedalOptions.getValue().contains("generateBookMedal")
+                                ? "没有集齐可合成勋章的图鉴" : "没勾选合成勋章");
+            } else {
+                DodoLog.task("合成勋章", aggregateBucket(ok, failed, 0),
+                        tallyText("枚", ok, failed, 0, 0)
+                                + (ok > 0 ? "，图鉴勋章 +" + ok : ""));
             }
         } catch (Throwable t) {
             Log.err(TAG, "generateBookMedal err:", t);
-            reportException("图鉴勋章异常", t);
+            if (t instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            } else if (ok + failed == 0) {
+                reportException("图鉴勋章", t);
+            } else {
+                DodoLog.task("合成勋章", Log.Bucket.FAILED,
+                        tallyText("枚", ok, failed, 0, 0)
+                                + (ok > 0 ? "，图鉴勋章 +" + ok : "")
+                                + "；其后异常（" + t.getClass().getSimpleName() + "），剩余图鉴未确认");
+            }
         }
     }
 
@@ -871,18 +1112,22 @@ public class AntDodo extends ModelTask {
      * 刮开待刮卡：先取首页确认 showSpeciesV2（未推送该功能的账号直接跳过），再遍历 curCollection 逐个处理。
      */
     private void scratchAnimalCard() {
+        scratchOk = 0;
+        scratchFail = 0;
+        scratchEnergy = 0;
         int reported = 0;
         try {
             JSONObject jo = new JSONObject(AntDodoRpcCall.homePage());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("刮刮卡", Log.Bucket.FAILED);
+            if (!DodoLog.resultCodeOk(jo)) {
+                fail("刮刮卡", "刮刮卡", "刮刮卡 · 首页查询",
+                        "alipay.antdodo.rpc.h5.homePage", jo,
+                        "本轮不刮卡，下轮再试", "查询待刮卡");
                 return;
             }
             JSONObject data = jo.optJSONObject("data");
             //showSpeciesV2=false表示账号未推送刮卡功能, 直接跳过兼容旧版
             if (data == null || !data.optBoolean("showSpeciesV2", false)) {
-                Log.i(TAG, "scratchAnimalCard skip: showSpeciesV2=false, feature not pushed");
-                Log.taskSkipped("刮刮卡", "这个账号还没推送刮卡功能");
+                DodoLog.task("刮刮卡", Log.Bucket.SKIPPED, "这个账号还没推送刮卡功能");
                 return;
             }
             JSONArray curCollection = data.optJSONArray("curCollection");
@@ -896,12 +1141,25 @@ public class AntDodo extends ModelTask {
                 }
             }
             if (reported == 0) {
-                Log.taskSkipped("刮刮卡", "没有待刮的卡");
+                DodoLog.task("刮刮卡", Log.Bucket.SKIPPED, "没有待刮的卡");
+            } else {
+                // 逐卡明细只进运行，这里合并计数一次定论；能量服务端确认才计收益
+                DodoLog.task("刮刮卡", aggregateBucket(scratchOk, scratchFail, 0),
+                        tallyText("张", scratchOk, scratchFail, 0, 0)
+                                + (scratchOk > 0 ? "，能量 +" + scratchEnergy + "g" : ""));
             }
         } catch (Throwable t) {
-            Log.i(TAG, "scratchAnimalCard err:");
-            Log.printStackTrace(TAG, t);
-            reportException("刮刮卡异常", t);
+            Log.err(TAG, "scratchAnimalCard err:", t);
+            if (t instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            } else if (scratchOk + scratchFail == 0) {
+                reportException("刮刮卡", t);
+            } else {
+                DodoLog.task("刮刮卡", Log.Bucket.FAILED,
+                        tallyText("张", scratchOk, scratchFail, 0, 0)
+                                + (scratchOk > 0 ? "，能量 +" + scratchEnergy + "g" : "")
+                                + "；其后异常（" + t.getClass().getSimpleName() + "），剩余卡未确认");
+            }
         }
     }
 
@@ -910,7 +1168,7 @@ public class AntDodo extends ModelTask {
      * 节点内含 animal 与 collectDetail.cardList[]，仅刮 scratchable=true 且 scratched=false 的卡。
      * 旧版账号响应无 scratchable 字段，optBoolean 默认 false，不会发起任何刮卡调用。
      */
-    /** @return 本节点上报了几张卡（调用方据此判「没有待刮的卡」） */
+    /** @return 本节点上报了几张卡（调用方据此判「没有待刮的卡」并聚合定论） */
     private int scratchNewCard(JSONObject cardData) {
         int reported = 0;
         try {
@@ -935,26 +1193,30 @@ public class AntDodo extends ModelTask {
                     continue;
                 }
                 JSONObject res = new JSONObject(AntDodoRpcCall.scratchCard(animalId, bookId, cardInstanceId));
-                if (MessageUtil.checkResultCode(TAG, res)) {
+                if (DodoLog.resultCodeOk(res)) {
                     JSONObject resData = res.optJSONObject("data");
                     int energyGram = resData == null ? 0 : resData.optInt("energyGram");
-                    Log.forest("神奇物种🦕刮刮卡" + getAnimalInfo(animal) + "获得" + energyGram + "g能量");
-                    Log.reportTask("刮卡::" + cardInstanceId, true);
+                    DodoLog.runtime("刮刮卡" + getAnimalInfo(animal) + "获得" + energyGram + "g能量");
                     Log.addReward("能量g", energyGram);
+                    scratchOk++;
+                    scratchEnergy += energyGram;
                     reported++;
                     TimeUtil.sleep(500L);
                 } else {
-                    Log.reportTask("刮卡::" + cardInstanceId, false);
+                    diagnoseIntermediate("刮刮卡 · 刮卡",
+                            "alipay.antdodo.rpc.h5.scratchCard", res,
+                            "这张卡本轮没刮成", "animalId=" + animalId + "；bookId=" + bookId);
+                    scratchFail++;
                     reported++;
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "scratchNewCard err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "scratchNewCard err:", t);
             if (t instanceof TaskCancelledException) {
                 Log.markScopeInterrupted();
-            } else if (reported == 0) {
-                Log.reportTask("刮刮卡异常", Log.Bucket.FAILED);
+            } else {
+                // 异常并进刮刮卡聚合失败，不再另拆「刮刮卡异常」计数
+                scratchFail++;
                 reported++;
             }
         }
@@ -985,17 +1247,33 @@ public class AntDodo extends ModelTask {
             }
             String bookId = animal.getString("bookId");
             JSONObject jo = new JSONObject(AntDodoRpcCall.homePage());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!DodoLog.resultCodeOk(jo)) {
+                diagnoseIntermediate("赠送神奇卡 · 首页查询",
+                        "alipay.antdodo.rpc.h5.homePage", jo,
+                        "这张神奇卡本轮不顺手赠送", "bookId=" + bookId);
+                instantGiftFail++;
+                Log.reportTask("赠送神奇卡", aggregateBucket(instantGiftOk, instantGiftFail, 0));
                 return;
             }
             jo = jo.getJSONObject("data").getJSONObject("animalBook");
             if (!bookId.equals(jo.getString("bookId"))) {
                 return;
             }
-            // 抽到神奇卡顺手赠送：算在当前配置项里，一张卡一个键
-            Log.reportTask("赠送神奇卡::" + animal.optString("animalId"), giftToFriend(animal, targetUserId));
+            // 抽到神奇卡顺手赠送：算在当前配置项里，逐卡明细只进运行，聚合计数不拆键
+            if (giftToFriend(animal, targetUserId)) {
+                instantGiftOk++;
+            } else {
+                instantGiftFail++;
+            }
+            Log.reportTask("赠送神奇卡", aggregateBucket(instantGiftOk, instantGiftFail, 0));
         } catch (Throwable t) {
             Log.err(TAG, "checkAnimalAndGiftToFriend err:", t);
+            if (t instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            } else {
+                instantGiftFail++;
+                Log.reportTask("赠送神奇卡", aggregateBucket(instantGiftOk, instantGiftFail, 0));
+            }
         }
     }
 
@@ -1016,21 +1294,33 @@ public class AntDodo extends ModelTask {
     private void giftToFriend() {
         String targetUserId = getGiftToFriendTargetUserId();
         if (targetUserId == null) {
-            Log.taskSkipped("赠送好友", "没选要赠送的好友");
+            DodoLog.task("赠送好友", Log.Bucket.SKIPPED, "没选要赠送的好友");
             return;
         }
         giftToFriend(targetUserId);
     }
 
     private void giftToFriend(String targetUserId) {
+        giftOk = 0;
+        giftFail = 0;
         int reported = 0;
         try {
             boolean hasMore;
             int pageStart = 0;
             do {
                 JSONObject jo = new JSONObject(AntDodoRpcCall.queryBookList(9, pageStart));
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
-                    Log.reportTask("图鉴列表查询", Log.Bucket.FAILED);
+                if (!DodoLog.resultCodeOk(jo)) {
+                    // 查询键并进主任务：还没赠送过就是本项失败，已赠送的并进聚合
+                    if (giftOk + giftFail == 0) {
+                        fail("赠送好友", "赠送好友", "赠送好友 · 图鉴列表查询",
+                                "alipay.antdodo.rpc.h5.queryBookList", jo,
+                                "本轮不赠送卡片，下轮再试", "查询图鉴列表");
+                        return;
+                    }
+                    diagnoseIntermediate("赠送好友 · 图鉴列表查询",
+                            "alipay.antdodo.rpc.h5.queryBookList", jo,
+                            "图鉴列表没查全，本轮到此为止", "查询图鉴列表");
+                    giftFail++;
                     reported++;
                     break;
                 }
@@ -1049,26 +1339,45 @@ public class AntDodo extends ModelTask {
                 }
             } while (hasMore);
             if (reported == 0) {
-                Log.taskSkipped("赠送好友", "没有符合条件的卡片可赠送");
+                DodoLog.task("赠送好友", Log.Bucket.SKIPPED, "没有符合条件的卡片可赠送");
+            } else {
+                // 逐卡明细只进运行，这里合并计数一次定论
+                DodoLog.task("赠送好友", aggregateBucket(giftOk, giftFail, 0),
+                        tallyText("张", giftOk, giftFail, 0, 0));
             }
         } catch (Throwable t) {
             Log.err(TAG, "giftToFriend err:", t);
-            reportException("赠送好友异常", t);
+            if (t instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            } else if (giftOk + giftFail == 0) {
+                reportException("赠送好友", t);
+            } else {
+                DodoLog.task("赠送好友", Log.Bucket.FAILED,
+                        tallyText("张", giftOk, giftFail, 0, 0)
+                                + "；其后异常（" + t.getClass().getSimpleName() + "），剩余卡片未确认");
+            }
         }
     }
 
-    /** @return 这本图鉴上报了几张（查询失败算一条失败） */
+    /** @return 这本图鉴上报了几张（查询失败算一条失败，并进赠送聚合） */
     private int giftToFriend(String bookId, String targetUserId) {
         int reported = 0;
         try {
             JSONObject jo = new JSONObject(AntDodoRpcCall.queryBookInfo(bookId));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("图鉴详情::" + bookId, Log.Bucket.FAILED);
+            if (!DodoLog.resultCodeOk(jo)) {
+                diagnoseIntermediate("赠送好友 · 图鉴详情查询",
+                        "alipay.antdodo.rpc.h5.queryBookInfo", jo,
+                        "这本图鉴本轮不赠送", "bookId=" + bookId);
+                giftFail++;
                 return 1;
             }
             JSONArray animalForUserList = jo.getJSONObject("data").optJSONArray("animalForUserList");
             if (animalForUserList == null) {
-                Log.reportTask("图鉴详情::" + bookId, Log.Bucket.FAILED);
+                diagnoseIntermediateRaw("赠送好友 · 图鉴详情查询",
+                        "alipay.antdodo.rpc.h5.queryBookInfo", "MISSING_ANIMAL_LIST",
+                        "服务端没给图鉴动物列表", jo.toString(),
+                        "这本图鉴本轮不赠送", "bookId=" + bookId);
+                giftFail++;
                 return 1;
             }
             int star = FantasticLevelType.stars[giftToFriendFantasticLevelType.getValue()];
@@ -1083,13 +1392,11 @@ public class AntDodo extends ModelTask {
                 }
                 JSONObject animal = animalForUser.getJSONObject("animal");
                 for (int j = 0; j < count; j++) {
-                    // 同一种卡多张，键带张号，不然几张塌成一张
-                    String key = "赠送::" + animal.optString("animalId") + "#" + j;
                     if (!giftToFriend(animal, targetUserId)) {
-                        Log.reportTask(key, false);
+                        giftFail++;
                         return reported + 1;
                     }
-                    Log.reportTask(key, true);
+                    giftOk++;
                     reported++;
                     TimeUtil.sleep(500L);
                 }
@@ -1099,7 +1406,7 @@ public class AntDodo extends ModelTask {
             if (th instanceof TaskCancelledException) {
                 Log.markScopeInterrupted();
             } else {
-                Log.reportTask("图鉴详情::" + bookId, Log.Bucket.FAILED);
+                giftFail++;
                 reported++;
             }
         }
@@ -1112,14 +1419,22 @@ public class AntDodo extends ModelTask {
             if (targetUserId.equals(UserIdMap.getCurrentUid())) {
                 return false;
             }
-            ;
             JSONObject jo = new JSONObject(AntDodoRpcCall.social(animalId, targetUserId));
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                Log.forest("赠送卡片🦕[" + UserIdMap.getMaskName(targetUserId) + "]" + getAnimalInfo(animal));
+            if (DodoLog.resultCodeOk(jo)) {
+                // 逐卡明细只进运行，只记脱敏好友名
+                DodoLog.runtime("赠送卡片[" + UserIdMap.getMaskName(targetUserId) + "]"
+                        + getAnimalInfo(animal));
                 return true;
             }
+            diagnoseIntermediate("赠送卡片 · 赠送",
+                    "alipay.antdodo.rpc.h5.social", jo,
+                    "这张卡本轮没赠送成",
+                    "好友=" + UserIdMap.getMaskName(targetUserId) + "；animalId=" + animalId);
         } catch (Throwable th) {
             Log.err(TAG, "giftToFriend err:", th);
+            if (th instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            }
         }
         return false;
     }
