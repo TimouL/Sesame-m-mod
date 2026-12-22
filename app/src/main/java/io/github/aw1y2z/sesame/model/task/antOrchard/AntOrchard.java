@@ -111,6 +111,11 @@ public class AntOrchard extends ModelTask {
     private BooleanModelField supportAgriDraw;
     /** 限时挑战独立开关（2026-12-22 接线，照 gr）：实现 limitedTimeChallenge() 早已在仓但无开关无调用点。 */
     private BooleanModelField orchardLimitedTimeChallenge;
+    /** 兔子肥料开关（2026-12-22 照 gr 移植）：满 50g 收取，见 OrchardRabbitGain。 */
+    private BooleanModelField orchardRabbitGain;
+    /** 本轮 extraInfoGet 快照里的兔子存量（-1=快照缺失，收取时走淘宝 H5 补查）。 */
+    private static double rabbitAmount = -1;
+    private static int rabbitMaxAmount = -1;
     private static int fertilizerProgress = 0;
 
     /** 本次施肥响应的 canExchange（新鲜值，供浇后复查 afterSpreadCheck 用）。 */
@@ -510,6 +515,8 @@ public class AntOrchard extends ModelTask {
                 .setDescription("自动领取助农成就奖励（各阶段肥料）并刮刮乐，与「抽抽乐(阿肥寻宝记)」是两个不同活动。"));
         modelFields.addField(orchardLimitedTimeChallenge = new BooleanModelField("orchardLimitedTimeChallenge", "限时挑战 | 开启", false).execBypass()
                 .setDescription("农场限时挑战活动：子任务含施肥、游戏中心、浏览三类，做完领奖。施肥子任务受「农场施肥」开关门控，排在主施肥之后跑。"));
+        modelFields.addField(orchardRabbitGain = new BooleanModelField("orchardRabbitGain", "兔子肥料 | 满50g 收取", false).execBypass()
+                .setDescription("兔子每秒产 0.5g，满 50g 封顶。满了才收、没满跳过，6 点前不动，每天最多收 8 次。"));
         modelFields.addField(assistFriend = new BooleanModelField("assistFriend", "分享助力 | 开启", false).execBypass());
         modelFields.addField(assistFriendList = new SelectModelField("assistFriendList", "分享助力 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("assistFriend"));
         return modelFields;
@@ -565,6 +572,8 @@ public class AntOrchard extends ModelTask {
             teamJsonWrittenThisRound = false;
             treeReplantedThisRound = false;
             orchardIndexRespThisRound = null;
+            rabbitAmount = -1;
+            rabbitMaxAmount = -1;
             // 0.1905 P0-5：XR na [11]——runAssist 在 oa（checkOrchardOpen）之前跑，
             // 与农场是否开通无关。
             if (unitSelected(assistFriend) && switchOn(assistFriend)) {
@@ -597,6 +606,15 @@ public class AntOrchard extends ModelTask {
             // 额外信息获取（每日肥料包，无开关字段，走 extraExecUnits 的新 key）
             if (unitSelected("dailyFertilizerPacket")) {
                 Log.configItem("每日肥料包", "dailyFertilizerPacket", this::extraInfoGet);
+            }
+
+            // 兔子自产肥料：吃上面 extraInfoGet 的快照，满了才收；快照缺失
+            // （弹窗轮没选每日肥料包/支付宝 RPC 没下发）时收取内部走淘宝 H5 补查
+            if (unitSelected(orchardRabbitGain) && switchOn(orchardRabbitGain)) {
+                Log.configItem("兔子肥料", "orchardRabbitGain",
+                        () -> OrchardRabbitGain.collect(rabbitAmount, rabbitMaxAmount));
+            } else if (popupRound() && unitSelected(orchardRabbitGain)) {
+                Log.configItemSkipped("兔子肥料", "orchardRabbitGain", "需先开开关：兔子肥料 | 满50g 收取");
             }
 
             // 执行农场任务（三段共用一个 unit，跳过说明只在第一段记一次）
@@ -6625,6 +6643,24 @@ public class AntOrchard extends ModelTask {
             String result = AntOrchardRpcCall.extraInfoGet();
             JSONObject jo = new JSONObject(result);
             if (OrchardLog.resultCodeOk(jo)) {
+                // 兔子自产肥料快照：data.selfProduct（部分版本嵌在 extraData 下），
+                // 缺失保持 -1，收取时走淘宝 H5 补查（照 gr）
+                JSONObject data = jo.optJSONObject("data");
+                if (data != null) {
+                    JSONObject self = data.optJSONObject("selfProduct");
+                    if (self == null) {
+                        JSONObject extra = data.optJSONObject("extraData");
+                        self = extra == null ? null : extra.optJSONObject("selfProduct");
+                    }
+                    if (self != null) {
+                        try {
+                            rabbitAmount = Double.parseDouble(self.optString("amount", "-1"));
+                        } catch (Throwable ignored) {
+                            rabbitAmount = -1;
+                        }
+                        rabbitMaxAmount = self.optInt("maxAmount", -1);
+                    }
+                }
                 JSONObject fertilizerPacket = jo.getJSONObject("data").getJSONObject("extraData").getJSONObject("fertilizerPacket");
                 String status = fertilizerPacket.getString("status");
                 if ("todayFertilizerFinish".equals(status)) {

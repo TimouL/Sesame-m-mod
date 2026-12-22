@@ -313,6 +313,7 @@ private val ORCHARD_BLOCKS: Map<String, String> = mapOf(
     "OrchardChouChouLeTaskList" to "其他",
     "supportAgriDraw" to "其他",
     "orchardLimitedTimeChallenge" to "其他",
+    "orchardRabbitGain" to "其他",
     "assistFriend" to "其他",
     "assistFriendList" to "其他"
 )
