@@ -7,7 +7,6 @@ import java.util.Map;
 import io.github.aw1y2z.sesame.entity.KVNode;
 import io.github.aw1y2z.sesame.hook.Toast;
 import io.github.aw1y2z.sesame.util.Log;
-import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.Statistics;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.TimeUtil;
@@ -40,8 +39,9 @@ final class AntForestWater {
     }
 
     /**
-     * 按配置给好友浇水。计数按好友报：真浇上算成功（服务端回 SUCCESS 才算），
-     * 今日已浇满/服务端说达上限算跳过，查询失败和浇水被拒算失败。
+     * 按配置给好友浇水。逐好友明细只进运行，整项合并一个内部任务：
+     * 真浇上算成功（服务端回 SUCCESS 才算），今日已浇满/服务端说达上限算跳过，
+     * 查询失败和浇水被拒算失败。
      * 本方法有三个调用方（先浇好友、主流程浇水、活力值浇水任务的行为），
      * 上报落到调用方当前的作用域里，三个入口各记各的。
      */
@@ -49,12 +49,16 @@ final class AntForestWater {
         String taskUid = UserIdMap.getCurrentUid();
         int waterEnergy = AntForestV2.WaterFriendType.waterEnergy[host.waterFriendType.getValue()];
         if (waterEnergy == 0) {
-            Log.record("好友浇水🚿跳过：浇水动作设为不浇水");
-            Log.reportTask("浇水::动作", Log.Bucket.SKIPPED);
+            ForestLog.task("好友浇水", "好友浇水🚿", Log.Bucket.SKIPPED,
+                    "浇水动作设为不浇水");
             return;
         }
         Map<String, Integer> friendMap = host.waterFriendList.getValue();
         int eligible = 0;
+        int doneFriends = 0;
+        int failedFriends = 0;
+        int skippedFriends = 0;
+        int totalGrams = 0;
         for (Map.Entry<String, Integer> friendEntry : friendMap.entrySet()) {
             String uid = friendEntry.getKey();
             if (host.selfId.equals(uid)) {
@@ -73,14 +77,18 @@ final class AntForestWater {
             if (remainCount <= 0) {
                 // 今日已按配置浇满：跳过不算成功，先浇好友那段的成功不会被这里覆盖
                 // （两个入口是两个作用域）
-                Log.reportTask("浇水::" + uid, Log.Bucket.SKIPPED);
+                skippedFriends++;
+                ForestLog.runtime("好友浇水🚿[" + UserIdMap.getMaskName(uid) + "]今日已按配置浇满");
                 continue;
             }
             try {
                 JSONObject jo = new JSONObject(AntForestRpcCall.queryFriendHomePage(uid));
                 TimeUtil.sleep(100);
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
-                    Log.reportTask("浇水::" + uid, false);
+                if (!ForestLog.resultCodeOk(jo)) {
+                    failedFriends++;
+                    ForestLog.diagnose("好友浇水 · 查询好友主页", "queryFriendHomePage", jo,
+                            "继续下一位好友", ForestLog.expectedBusiness(jo),
+                            "好友=" + UserIdMap.getMaskName(uid));
                     continue;
                 }
                 String bizNo = jo.getString("bizNo");
@@ -88,18 +96,32 @@ final class AntForestWater {
                 if (result.wateredTimes > 0) {
                     Status.waterFriendToday(uid, result.wateredTimes, taskUid);
                 }
-                Log.reportTask("浇水::" + uid, result.bucket());
+                totalGrams += result.actualTimes * waterEnergy;
+                if (result.bucket() == Log.Bucket.SUCCESS) {
+                    doneFriends++;
+                } else if (result.bucket() == Log.Bucket.FAILED) {
+                    failedFriends++;
+                } else {
+                    skippedFriends++;
+                }
                 if (!result.isContinue) {
                     break;
                 }
             } catch (Throwable t) {
                 Log.err(TAG, "waterFriendEnergy err:", t);
-                Log.reportTask("浇水::" + uid, false);
+                failedFriends++;
             }
         }
         if (eligible == 0) {
-            Log.record("好友浇水🚿跳过：浇水好友列表里没有可浇的好友");
-            Log.reportTask("浇水::好友列表", Log.Bucket.SKIPPED);
+            ForestLog.task("好友浇水", "好友浇水🚿", Log.Bucket.SKIPPED,
+                    "浇水好友列表里没有可浇的好友");
+        } else {
+            ForestLog.task("好友浇水", "好友浇水🚿",
+                    doneFriends > 0 ? Log.Bucket.SUCCESS
+                            : failedFriends > 0 ? Log.Bucket.FAILED : Log.Bucket.SKIPPED,
+                    "浇成" + doneFriends + "位好友共" + totalGrams + "g"
+                            + (failedFriends > 0 ? "，失败" + failedFriends + "位" : "")
+                            + (skippedFriends > 0 ? "，跳过" + skippedFriends + "位" : ""));
         }
     }
 
@@ -149,7 +171,7 @@ final class AntForestWater {
                         Status.wateringFriendToday(userId);
                         Statistics.addData(Statistics.DataType.WATERINGCOUNT, 1);
                         int currentEnergy = jo.getJSONObject("userBaseInfo").getInt("currentEnergy");
-                        Log.forest("好友浇水🚿给[" + UserIdMap.getShowName(userId) + "]浇" + waterEnergy + "g#剩余能量[" + currentEnergy + "g]");
+                        ForestLog.runtime("好友浇水🚿给[" + UserIdMap.getMaskName(userId) + "]浇" + waterEnergy + "g#剩余能量[" + currentEnergy + "g]");
                         Toast.show("好友浇水🚿给[" + UserIdMap.getShowName(userId) + "]浇" + waterEnergy + "g");
                         result.wateredTimes++;
                         result.actualTimes++;
@@ -159,19 +181,21 @@ final class AntForestWater {
                         Log.addSpending("能量g", waterEnergy);
                         break;
                     case "WATERING_TIMES_LIMIT":
-                        Log.forest("好友浇水🚿今日给[" + UserIdMap.getMaskName(userId) + "]浇水已达上限");
+                        ForestLog.runtime("好友浇水🚿今日给[" + UserIdMap.getMaskName(userId) + "]浇水已达上限");
                         result.wateredTimes = 3;
                         result.limited = true;
                         break label;
                     case "WATERING_USER_LIMIT":
-                        Log.forest("好友浇水🚿给[" + UserIdMap.getMaskName(userId) + "]浇水，" + jo.getString("resultDesc"));
+                        ForestLog.runtime("好友浇水🚿给[" + UserIdMap.getMaskName(userId) + "]浇水，" + jo.getString("resultDesc"));
                         result.wateredTimes = 3;
                         result.limited = true;
                         break label;
                     default:
-                        // 未知失败不再重发：响应丢失但已生效时，用同一 bizNo 重发会重复扣能量
-                        Log.forest("好友浇水🚿" + jo.getString("resultDesc"));
-                        Log.i(TAG, "好友浇水响应: " + jo);
+                        // 未知失败不再重发：响应丢失但已生效时，用同一 bizNo 重发会重复扣能量；
+                        // 原始返回只进长诊断
+                        ForestLog.diagnose("好友浇水 · 浇水", "transferEnergy", jo,
+                                "停止给该好友浇水", ForestLog.expectedBusiness(jo),
+                                "好友=" + UserIdMap.getMaskName(userId));
                         break label;
                 }
             }
@@ -233,10 +257,10 @@ final class AntForestWater {
                 //重置浇水次数
                 Status.resetWaterFriendToday(uid, taskUid);
             }
-            Log.record("好友浇水🚿今日给好友浇水状态已重置！");
             Status.flagToday("Forest::doubleWaterFriendEnergy");
             // 只在真重置了才报；没浇满时这里什么都没做，定论由紧接着的浇水给
-            Log.reportTask("浇水::强制检查重复", true);
+            ForestLog.task("浇水::强制检查重复", "好友浇水🚿强制检查重复",
+                    Log.Bucket.SUCCESS, "今日给好友浇水状态已重置");
         }
     }
 }

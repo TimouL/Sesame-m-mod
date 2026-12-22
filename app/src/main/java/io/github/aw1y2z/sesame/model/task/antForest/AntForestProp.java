@@ -16,7 +16,6 @@ import java.util.concurrent.TimeUnit;
 
 import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.util.Log;
-import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.Statistics;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.TimeUtil;
@@ -100,7 +99,13 @@ final class AntForestProp {
     private void continuousUseAndExchangeCard(String propGroupType, String exchangeProp) {
         Log.Bucket bucket = continuousUseCardOutcome(propGroupType, exchangeProp);
         if (bucket != null) {
-            Log.reportTask("用卡::" + propGroupType, bucket);
+            String display = "doubleClick".equals(propGroupType) ? "双击卡"
+                    : "robExpandCard".equals(propGroupType) ? "翻倍卡"
+                    : "shield".equals(propGroupType) ? "保护罩"
+                    : "stealthCard".equals(propGroupType) ? "隐身卡" : "道具卡";
+            ForestLog.task("用卡::" + propGroupType, "连续用卡🎭" + display, bucket,
+                    bucket == Log.Bucket.SUCCESS ? "已使用"
+                            : bucket == Log.Bucket.FAILED ? "查询或使用失败" : "无需使用");
         }
     }
 
@@ -122,7 +127,7 @@ final class AntForestProp {
                     if (cardLimit > 0) {
                         int used = Status.getIntFlagToday("continuousUseCard::count::" + propGroupType);
                         if (used >= cardLimit) {
-                            Log.forest("连续兑换使用道具卡片🌟[" + propGroupType + "]今日已用满[" + used + "/" + cardLimit + "]#停止");
+                            ForestLog.runtime("连续兑换使用道具卡片🌟今日已用满[" + used + "/" + cardLimit + "]#停止");
                             return Log.Bucket.SKIPPED;
                         }
                     }
@@ -175,7 +180,7 @@ final class AntForestProp {
                         if (cardLimit > 0) {
                             int used = Status.getIntFlagToday("continuousUseCard::count::" + propGroupType);
                             if (used >= cardLimit) {
-                                Log.forest("连续兑换使用道具卡片🌟[" + propGroupType + "]今日已用满[" + used + "/" + cardLimit + "]#停止");
+                                ForestLog.runtime("连续兑换使用道具卡片🌟今日已用满[" + used + "/" + cardLimit + "]#停止");
                                 return usedThisRun > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED;
                             }
                         }
@@ -195,8 +200,8 @@ final class AntForestProp {
                                 }
                                 holdsNum--;
                                 TimeUtil.sleep(500);
-                                if (consumeOk = MessageUtil.checkResultCode(TAG, joResult)) {
-                                    Log.forest("使用道具🎭[" + propName + "]");
+                                if (consumeOk = ForestLog.resultCodeOk(joResult)) {
+                                    ForestLog.runtime("使用道具🎭[" + propName + "]");
                                 }
                                 break;
 
@@ -204,8 +209,8 @@ final class AntForestProp {
                                 joResult = new JSONObject(AntForestRpcCall.consumeProp(propGroupType, propId, propType));
                                 holdsNum--;
                                 TimeUtil.sleep(1000);
-                                if (consumeOk = MessageUtil.checkResultCode(TAG, joResult)) {
-                                    Log.forest("使用道具🎭[" + propName + "]");
+                                if (consumeOk = ForestLog.resultCodeOk(joResult)) {
+                                    ForestLog.runtime("使用道具🎭[" + propName + "]");
                                 }
                                 break;
                         }
@@ -215,13 +220,19 @@ final class AntForestProp {
                             Log.addSpending(propName + "张", 1);
                         } else {
                             consumeFailed = true;
+                            if (joResult != null) {
+                                ForestLog.diagnose("连续用卡 · 使用道具", "consumeProp",
+                                        joResult, "本张卡使用失败",
+                                        ForestLog.expectedBusiness(joResult),
+                                        "道具=" + propName);
+                            }
                         }
                         // 保护罩：续用到剩余保护时间≥"自动续用保护罩(小时)"阈值即停止，避免一次用光背包多张
                         if (propGroupType.equals("shield") && continuousUseCardCheak("shield") == -1) {
                             break cardLoop;
                         }
                         // 使用成功才计入当日次数（上限已在循环开头拦截，此处不会多发请求）
-                        if (cardLimit > 0 && MessageUtil.checkResultCode(TAG, joResult)) {
+                        if (cardLimit > 0 && consumeOk) {
                             Status.setIntFlagToday("continuousUseCard::count::" + propGroupType,
                                     Status.getIntFlagToday("continuousUseCard::count::" + propGroupType) + 1);
                         }
@@ -261,11 +272,15 @@ final class AntForestProp {
         lastCardCheckQueryFailed = false;
         try {
             JSONObject joMiscHomes = new JSONObject(AntForestRpcCall.queryMiscInfo());
-            if (!MessageUtil.checkResultCode(TAG, joMiscHomes)) {
+            if (!ForestLog.resultCodeOk(joMiscHomes)) {
+                ForestLog.diagnose("连续用卡 · 在用状态查询", "queryMiscInfo", joMiscHomes,
+                        "本轮不使用该卡", ForestLog.expectedBusiness(joMiscHomes),
+                        "阶段=在用状态查询");
                 lastCardCheckQueryFailed = true;
                 return -1;
             }
             if (!joMiscHomes.has("combineHandlerVOMap")) {
+                ForestLog.sample("连续用卡在用状态缺少字段", joMiscHomes.toString());
                 lastCardCheckQueryFailed = true;
                 return -1;
             }
@@ -341,7 +356,7 @@ final class AntForestProp {
     private long queryShieldEndTime() {
         try {
             JSONObject joHomePage = new JSONObject(AntForestRpcCall.queryHomePage());
-            if (!MessageUtil.checkResultCode(TAG, joHomePage)) {
+            if (!ForestLog.resultCodeOk(joHomePage)) {
                 return 0;
             }
             JSONArray ja = joHomePage.optJSONArray("loginUserUsingPropNew");
@@ -368,7 +383,7 @@ final class AntForestProp {
     private String useRobExpandCardFactor() {
         try {
             JSONObject joMiscHomes = new JSONObject(AntForestRpcCall.queryMiscInfo());
-            if (!MessageUtil.checkResultCode(TAG, joMiscHomes)) {
+            if (!ForestLog.resultCodeOk(joMiscHomes)) {
                 return null;
             }
             if (!joMiscHomes.has("combineHandlerVOMap")) {
@@ -577,12 +592,17 @@ final class AntForestProp {
     }
 
     private void giveProp(String targetUserId) {
+        int given = 0;
+        int failed = 0;
         try {
             do {
                 try {
                     JSONObject jo = new JSONObject(AntForestRpcCall.queryPropList(true));
-                    if (!MessageUtil.checkResultCode(TAG, jo)) {
-                        Log.reportTask("赠送::可送道具查询", false);
+                    if (!ForestLog.resultCodeOk(jo)) {
+                        ForestLog.fail("赠送::可送道具查询", "赠送道具查询",
+                                "赠送道具 · 可送道具查询", "queryPropList", jo,
+                                "本轮不赠送道具", ForestLog.expectedBusiness(jo),
+                                "好友=" + UserIdMap.getMaskName(targetUserId));
                         return;
                     }
                     JSONArray forestPropVOList = jo.optJSONArray("forestPropVOList");
@@ -593,15 +613,19 @@ final class AntForestProp {
                         String propName = jo.getJSONObject("propConfigVO").getString("propName");
                         String propId = jo.getJSONArray("propIdList").getString(0);
                         jo = new JSONObject(AntForestRpcCall.giveProp(giveConfigId, propId, targetUserId));
-                        if (MessageUtil.checkResultCode(TAG, jo)) {
-                            Log.forest("赠送道具🎭[" + UserIdMap.getMaskName(targetUserId) + "]#" + propName);
-                            Log.reportTask("赠送::" + propId, true);
+                        if (ForestLog.resultCodeOk(jo)) {
+                            given++;
+                            ForestLog.runtime("赠送道具🎭[" + UserIdMap.getMaskName(targetUserId) + "]#" + propName);
                             Log.addSpending(propName + "个", 1);
                             if (holdsNum > 1 || forestPropVOList.length() > 1) {
                                 continue;
                             }
                         } else {
-                            Log.reportTask("赠送::" + propId, false);
+                            failed++;
+                            ForestLog.diagnose("赠送道具 · 赠送", "giveProp", jo,
+                                    "本件道具赠送失败", ForestLog.expectedBusiness(jo),
+                                    "好友=" + UserIdMap.getMaskName(targetUserId)
+                                            + "；道具=" + propName);
                         }
                     } else if (Log.currentScopeEmpty()) {
                         // 查到了、确实没有可送的道具
@@ -612,9 +636,22 @@ final class AntForestProp {
                 }
                 break;
             } while (true);
+            if (given + failed > 0) {
+                // 逐件赠送明细只进运行，整项合并一个内部任务
+                ForestLog.task("赠送道具", "赠送道具🎭给[" + UserIdMap.getMaskName(targetUserId) + "]",
+                        given > 0 ? Log.Bucket.SUCCESS : Log.Bucket.FAILED,
+                        "赠出" + given + "件" + (failed > 0 ? "，失败" + failed + "件" : ""));
+            }
         } catch (Throwable th) {
             Log.err(TAG, "giveProp err:", th);
-            Log.reportTask("赠送::异常", false);
+            if (given + failed > 0) {
+                ForestLog.task("赠送道具", "赠送道具🎭给["
+                                + UserIdMap.getMaskName(targetUserId) + "]",
+                        given > 0 ? Log.Bucket.SUCCESS : Log.Bucket.FAILED,
+                        "赠出" + given + "件" + (failed > 0 ? "，失败" + failed + "件" : ""));
+            }
+            ForestLog.task("赠送::异常", "赠送道具", Log.Bucket.FAILED,
+                    "异常，详情见异常日志");
         }
     }
 
@@ -633,16 +670,16 @@ final class AntForestProp {
                     helped += jo.getInt("collectedEnergy");
                 }
                 if (helped > 0) {
-                    Log.forest("帮收能量🧺[" + UserIdMap.getMaskName(targetUserId) + "]#" + helped + "g");
+                    ForestLog.runtime("帮收能量🧺[" + UserIdMap.getMaskName(targetUserId) + "]#" + helped + "g");
                     host.totalHelpCollected += helped;
                     Statistics.addData(Statistics.DataType.HELPED, helped);
                 } else {
-                    Log.forest("帮[" + UserIdMap.getMaskName(targetUserId) + "]收取失败");
-                    Log.i(TAG, "帮收取失败详情: UserID=" + targetUserId + ", BubbleId=" + bubbleId);
+                    ForestLog.runtime("帮[" + UserIdMap.getMaskName(targetUserId) + "]收取失败（服务端未确认到账量）");
                 }
             } else {
-                Log.forest("[" + UserIdMap.getMaskName(targetUserId) + "]" + jo.getString("resultDesc"));
-                Log.i(TAG, "帮收取响应: " + s);
+                ForestLog.diagnose("帮收能量 · 收取", "forFriendCollectEnergy", jo,
+                        "本次帮收失败", ForestLog.expectedBusiness(jo),
+                        "好友=" + UserIdMap.getMaskName(targetUserId));
             }
         } catch (Throwable t) {
             Log.err(TAG, "forFriendCollectEnergy err:", t);
@@ -657,7 +694,10 @@ final class AntForestProp {
             String nextCursor = "";
             for (int page = 0; page < 10; page++) {
                 JSONObject jo = new JSONObject(AntForestRpcCall.queryPropList(false, nextCursor));
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
+                if (!ForestLog.resultCodeOk(jo)) {
+                    ForestLog.diagnose("背包查询", "queryPropList", jo,
+                            "背包按未查到处理", ForestLog.expectedBusiness(jo),
+                            "阶段=背包查询");
                     lastPropListQueryFailed = true;
                     break;
                 }
@@ -752,10 +792,12 @@ final class AntForestProp {
     private static Boolean consumeProp(String propGroup, String propId, String propType, String propName) {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.consumeProp(propGroup, propId, propType));
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                Log.forest("使用道具🎭[" + propName + "]");
+            if (ForestLog.resultCodeOk(jo)) {
+                ForestLog.result("使用道具🎭[" + propName + "]");
                 return true;
             }
+            ForestLog.diagnose("使用道具", "consumeProp", jo,
+                    "本张卡使用失败", ForestLog.expectedBusiness(jo), "道具=" + propName);
         } catch (Throwable th) {
             Log.err(TAG, "consumeProp err:", th);
         }

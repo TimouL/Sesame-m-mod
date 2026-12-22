@@ -195,7 +195,11 @@ public final class AntForestPatrol {
             String regionCode = getMonopolyRegionCode();
             if (!regionCode.isEmpty()) {
                 JSONObject jo = monopolyResponse(AntForestRpcCall.listMonopolyTasks(regionCode, MONOPOLY_TASK_SCENE_HSDWY));
-                if (MessageUtil.checkSuccess(TAG, jo)) {
+                if (!ForestLog.success(jo)) {
+                    ForestLog.diagnose("新版保护地 · 同步任务列表", "listMonopolyTasks", jo,
+                            "本轮不更新黑名单候选项", ForestLog.expectedBusiness(jo),
+                            "阶段=同步任务列表");
+                } else {
                     JSONArray taskInfoList = jo.optJSONArray("taskInfoList");
                     if (taskInfoList != null) {
                         for (int i = 0; i < taskInfoList.length(); i++) {
@@ -215,7 +219,7 @@ public final class AntForestPatrol {
                 }
             }
             MonopolyTaskListMap.save();
-            Log.record("同步任务🉑新版保护地任务列表");
+            ForestLog.runtime("同步任务🉑新版保护地任务列表");
         } catch (Throwable t) {
             Log.err(TAG, "initMonopolyTaskListMap err:", t);
         }
@@ -236,12 +240,14 @@ public final class AntForestPatrol {
             th:
             do {
                 if (++loopCount > MAX_PATROL_ROUNDS) {
-                    Log.i(TAG, "巡护⚖️循环超过上限，本轮停止");
+                    ForestLog.runtime("巡护⚖️循环超过上限，本轮停止");
                     break;
                 }
                 JSONObject jo = new JSONObject(AntForestRpcCall.queryUserPatrol());
                 TimeUtil.sleep(500);
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
+                if (!ForestLog.resultCodeOk(jo)) {
+                    ForestLog.diagnose("旧版保护地巡护 · 状态查询", "queryUserPatrol", jo,
+                            "本轮停止巡护", ForestLog.expectedBusiness(jo), "阶段=状态查询");
                     oldPatrolFailed = true;
                     return;
                 }
@@ -253,7 +259,7 @@ public final class AntForestPatrol {
                             + "/" + patrolState.optString("currentStatus") + "/"
                             + patrolState.optJSONObject("chance");
                     if (state.equals(lastState)) {
-                        Log.i(TAG, "巡护⚖️状态未推进，本轮停止");
+                        ForestLog.runtime("巡护⚖️状态未推进，本轮停止");
                         break;
                     }
                     lastState = state;
@@ -280,12 +286,14 @@ public final class AntForestPatrol {
                                 String patrolId = patrolConfig.getString("patrolId");
                                 resData = new JSONObject(AntForestRpcCall.switchUserPatrol(patrolId));
                                 TimeUtil.sleep(500);
-                                if (MessageUtil.checkResultCode(TAG, resData)) {
-                                    Log.i("巡护⚖️-切换地图至" + patrolId);
+                                if (ForestLog.resultCodeOk(resData)) {
+                                    ForestLog.runtime("巡护⚖️已切换地图");
                                     continue th;
                                 }
                                 // 切换失败还 continue 会无限重发同一张图：直接结束本轮巡护
-                                Log.i(TAG, "巡护⚖️切换地图失败，本轮停止");
+                                ForestLog.diagnose("旧版保护地巡护 · 切换地图",
+                                        "switchUserPatrol", resData, "本轮停止巡护",
+                                        ForestLog.expectedBusiness(resData), "阶段=切换地图");
                                 oldPatrolFailed = true;
                                 break th;
                             }
@@ -311,13 +319,16 @@ public final class AntForestPatrol {
                     } else if (leftStep >= 2000 && usedStep < 10000) {
                         jo = new JSONObject(AntForestRpcCall.exchangePatrolChance(leftStep));
                         TimeUtil.sleep(300);
-                        if (MessageUtil.checkResultCode(TAG, jo)) {
+                        if (ForestLog.resultCodeOk(jo)) {
                             int addedChance = jo.optInt("addedChance", 0);
-                            Log.forest("步数兑换⚖️[巡护次数*" + addedChance + "]");
+                            ForestLog.runtime("步数兑换⚖️[巡护次数*" + addedChance + "]");
                             oldPatrolActed = true;
                             Log.addReward("巡护次数", addedChance);
                             continue;
                         }
+                        ForestLog.diagnose("旧版保护地巡护 · 步数兑换",
+                                "exchangePatrolChance", jo, "本轮停止兑换",
+                                ForestLog.expectedBusiness(jo), "阶段=步数兑换");
                         oldPatrolFailed = true;
                     }
                 } else if ("GOING".equals(currentStatus)) {
@@ -330,10 +341,15 @@ public final class AntForestPatrol {
             oldPatrolFailed = true;
         } finally {
             // 走过步/换到次数算成功；没机会没步数是跳过；接口失败且什么都没做成才失败
-            Log.reportTask("旧版巡护", oldPatrolActed ? Log.Bucket.SUCCESS
-                    : oldPatrolFailed ? Log.Bucket.FAILED : Log.Bucket.SKIPPED);
+            Log.Bucket bucket = oldPatrolActed ? Log.Bucket.SUCCESS
+                    : oldPatrolFailed ? Log.Bucket.FAILED : Log.Bucket.SKIPPED;
+            ForestLog.task("旧版巡护", "旧版保护地巡护", bucket,
+                    bucket == Log.Bucket.SUCCESS ? "本轮已巡护"
+                            : bucket == Log.Bucket.FAILED ? "接口查询或巡护失败"
+                            : "无巡护机会或步数不足");
             if (oldPatrolActed && oldPatrolFailed) {
-                Log.reportTask("旧版巡护::后续步骤", false);
+                ForestLog.task("旧版巡护::后续步骤", "旧版保护地巡护后续步骤",
+                        Log.Bucket.FAILED, "后续步骤失败");
             }
         }
     }
@@ -348,14 +364,16 @@ public final class AntForestPatrol {
             String current = s;
             do {
                 if (++loopCount > MAX_PATROL_STEPS) {
-                    Log.i(TAG, "巡护⚖️前行次数超过上限，本轮停止");
+                    ForestLog.runtime("巡护⚖️前行次数超过上限，本轮停止");
                     return;
                 }
                 if (current == null) {
                     current = AntForestRpcCall.patrolKeepGoing(nodeIndex, patrolId, "image");
                 }
                 JSONObject jo = new JSONObject(current);
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
+                if (!ForestLog.resultCodeOk(jo)) {
+                    ForestLog.diagnose("旧版保护地巡护 · 前行", "patrolKeepGoing", jo,
+                            "本轮停止前行", ForestLog.expectedBusiness(jo), "阶段=前行");
                     oldPatrolFailed = true;
                     return;
                 }
@@ -368,7 +386,7 @@ public final class AntForestPatrol {
                 // 连续多轮节点不变：巡护没有推进，再发也是同一响应
                 if (currentNode == lastNode) {
                     if (++unchanged >= 3) {
-                        Log.i(TAG, "巡护⚖️节点连续未前进，本轮停止");
+                        ForestLog.runtime("巡护⚖️节点连续未前进，本轮停止");
                         return;
                     }
                 } else {
@@ -384,7 +402,7 @@ public final class AntForestPatrol {
                     if (animalProp != null) {
                         JSONObject animal = animalProp.optJSONObject("animal");
                         if (animal != null) {
-                            Log.forest("巡护森林🏇🏻[" + animal.getString("name") + "碎片]");
+                            ForestLog.runtime("巡护森林🏇🏻[" + animal.getString("name") + "碎片]");
                             // 碎片没给数量，收益不编
                         }
                     }
@@ -436,7 +454,8 @@ public final class AntForestPatrol {
                     regionName = displayInfo == null ? "" : displayInfo.optString("regionNameText", "");
                 }
                 if (regionName.isEmpty()) {
-                    regionName = regionCode;
+                    // 区域标识不进日志，取不到中文名就用通用名
+                    regionName = "当前保护地";
                 }
                 // 仅处理已开放的保护地；PREPARING 表示尚未到开放时间
                 if (regionCode.isEmpty() || "PREPARING".equals(region.optString("regionAvailability"))) {
@@ -445,18 +464,22 @@ public final class AntForestPatrol {
                 if (!regionCode.equals(activeRegion)) {
                     JSONObject sr = new JSONObject(AntForestRpcCall.switchMonopolyRegion(regionCode));
                     if (!"SUCCESS".equals(sr.optString("resultCode"))) {
-                        Log.record("新版保护地🌲[" + regionName + "]切换失败，跳过该保护地");
-                        Log.reportTask("保护地::切换区域::" + regionCode, false);
+                        ForestLog.fail("保护地::切换区域::" + regionCode,
+                                "新版保护地🌲[" + regionName + "]切换",
+                                "新版保护地 · 切换区域", "switchMonopolyRegion", sr,
+                                "跳过该保护地", ForestLog.expectedBusiness(sr),
+                                "区域=" + regionName);
                         continue;
                     }
                     activeRegion = regionCode;
                 }
-                Log.record("新版保护地🌲开始巡护[" + regionName + "]");
+                ForestLog.runtime("新版保护地🌲开始巡护[" + regionName + "]");
                 patrolMonopolyRegion();
             }
         } catch (Throwable t) {
             Log.err(TAG, "monopolyPatrol err:", t);
-            Log.reportTask("保护地::异常", false);
+            ForestLog.task("保护地::异常", "新版保护地", Log.Bucket.FAILED,
+                    "异常，详情见异常日志");
         }
     }
 
@@ -464,21 +487,25 @@ public final class AntForestPatrol {
     private static void patrolMonopolyRegion() {
         try {
             JSONObject state = new JSONObject(AntForestRpcCall.queryMonopolyEntryInfo());
-            if (!MessageUtil.checkResultCode(TAG, state)) {
-                Log.reportTask("保护地::入口查询", false);
+            if (!ForestLog.resultCodeOk(state)) {
+                ForestLog.fail("保护地::入口查询", "新版保护地入口查询",
+                        "新版保护地 · 入口查询", "queryMonopolyEntryInfo", state,
+                        "本轮跳过该区域", ForestLog.expectedBusiness(state), "阶段=入口查询");
                 return;
             }
             JSONObject regionInfo = state.optJSONObject("regionInfo");
             JSONObject mapInfo = state.optJSONObject("mapInfo");
             JSONObject userInfo = state.optJSONObject("userInfo");
             if (regionInfo == null || mapInfo == null || userInfo == null) {
-                Log.record("新版保护地🌲入口缺少区域、地图或用户状态，跳过本轮");
-                Log.reportTask("保护地::入口查询", false);
+                ForestLog.failRaw("保护地::入口查询", "新版保护地入口查询",
+                        "新版保护地 · 入口查询", "queryMonopolyEntryInfo",
+                        "MISSING_ENTRY_FIELDS", "入口缺少区域、地图或用户状态",
+                        state.toString(), "本轮跳过该区域", false, "阶段=入口查询");
                 return;
             }
             if (isMonopolyClosed(regionInfo) || isMonopolyClosed(mapInfo)) {
-                Log.record("新版保护地🌲当前区域或地图不在开放期，停止本轮");
-                Log.reportTask("保护地::" + regionInfo.optString("regionCode"), Log.Bucket.SKIPPED);
+                ForestLog.task("保护地::" + regionInfo.optString("regionCode"),
+                        "新版保护地🌲", Log.Bucket.SKIPPED, "当前区域或地图不在开放期");
                 return;
             }
             String regionCode = regionInfo.optString("regionCode");
@@ -509,13 +536,19 @@ public final class AntForestPatrol {
 
             // 首页道具：领取当日巡护机会（骰子）
             JSONObject props = new JSONObject(AntForestRpcCall.triggerMonopolyHomeProps());
-            if (!MessageUtil.checkResultCode(TAG, props)) {
-                Log.reportTask("保护地::领骰子::" + regionCode, false);
+            if (!ForestLog.resultCodeOk(props)) {
+                ForestLog.fail("保护地::领骰子::" + regionCode, "新版保护地领骰子",
+                        "新版保护地 · 领骰子", "triggerMonopolyHomeProps", props,
+                        "本轮停止该区域前进", ForestLog.expectedBusiness(props),
+                        "阶段=领骰子");
                 return;
             }
             state = new JSONObject(AntForestRpcCall.queryMonopolyEntryInfo());
-            if (!MessageUtil.checkResultCode(TAG, state)) {
-                Log.reportTask("保护地::入口查询::" + regionCode, false);
+            if (!ForestLog.resultCodeOk(state)) {
+                ForestLog.fail("保护地::入口查询::" + regionCode, "新版保护地入口查询",
+                        "新版保护地 · 入口查询", "queryMonopolyEntryInfo", state,
+                        "本轮停止该区域前进", ForestLog.expectedBusiness(state),
+                        "阶段=入口查询");
                 return;
             }
             if (pendingEvent == null) {
@@ -532,23 +565,27 @@ public final class AntForestPatrol {
                     JSONObject displayInfo = event.optJSONObject("displayInfo");
                     if (eventId.isEmpty() || actionKey == null || displayInfo == null
                             || !"SINGLE_ACTION_CONFIRM".equals(displayInfo.optString("flowType"))) {
-                        Log.record("新版保护地🌲事件缺少可执行决策，保留当前事件[" + eventId + "]");
-                        Log.reportTask("保护地::事件::" + regionCode + "::" + eventId, Log.Bucket.PENDING);
+                        ForestLog.sample("新版保护地事件缺少可执行决策", event.toString());
+                        ForestLog.task("保护地::事件::" + regionCode, "新版保护地🌲事件",
+                                Log.Bucket.PENDING, "事件缺少可执行决策，保留当前事件");
                         return;
                     }
                     if (confirmedEvents.contains(eventId)) {
-                        Log.record("新版保护地🌲事件[" + eventId + "]已提交确认，等待后续调度刷新");
+                        ForestLog.runtime("新版保护地🌲事件已提交确认，等待后续调度刷新");
                         // 本轮已经确认成功过，不用待处理把成功覆盖掉
                         return;
                     }
                     JSONObject confirmation = new JSONObject(AntForestRpcCall.confirmMonopolyEvent(eventId, actionKey));
-                    if (!MessageUtil.checkResultCode(TAG, confirmation)) {
-                        Log.reportTask("保护地::事件::" + regionCode + "::" + eventId, false);
+                    if (!ForestLog.resultCodeOk(confirmation)) {
+                        ForestLog.fail("保护地::事件::" + regionCode, "新版保护地事件确认",
+                                "新版保护地 · 事件确认", "confirmMonopolyEvent",
+                                confirmation, "本轮停止该区域前进",
+                                ForestLog.expectedBusiness(confirmation), "阶段=事件确认");
                         return;
                     }
                     confirmedEvents.add(eventId);
                     advanced = true;
-                    Log.reportTask("保护地::事件::" + regionCode + "::" + eventId, true);
+                    Log.reportTask("保护地::事件::" + regionCode, true);
                     // 事件标题取 displayInfo.titleText，缺省按类型给出中文，避免输出内部事件 ID
                     String eventTitle = displayInfo.optString("titleText", "");
                     if (eventTitle.isEmpty()) {
@@ -557,10 +594,13 @@ public final class AntForestPatrol {
                     if (eventTitle.isEmpty()) {
                         eventTitle = "CHARITY".equals(eventType) ? "公益事件" : ("SPECIAL".equals(eventType) ? "特殊事件" : "事件");
                     }
-                    Log.forest("新版保护地🌲" + eventTitle + ("confirm".equals(actionKey) ? "已确认" : "已跳过"));
+                    ForestLog.runtime("新版保护地🌲" + eventTitle + ("confirm".equals(actionKey) ? "已确认" : "已跳过"));
                     state = new JSONObject(AntForestRpcCall.queryMonopolyEntryInfo());
-                    if (!MessageUtil.checkResultCode(TAG, state)) {
-                        Log.reportTask("保护地::入口查询::" + regionCode, false);
+                    if (!ForestLog.resultCodeOk(state)) {
+                        ForestLog.fail("保护地::入口查询::" + regionCode, "新版保护地入口查询",
+                                "新版保护地 · 入口查询", "queryMonopolyEntryInfo", state,
+                                "本轮停止该区域前进", ForestLog.expectedBusiness(state),
+                                "阶段=入口查询");
                         return;
                     }
                     pendingEvent = state.optJSONObject("eventInfo");
@@ -569,8 +609,11 @@ public final class AntForestPatrol {
 
                 int diceCount = state.optInt("totalDiceCount", -1);
                 if (diceCount < 0) {
-                    Log.record("新版保护地🌲响应缺少可用骰子数量，跳过本轮");
-                    Log.reportTask("保护地::骰子数量::" + regionCode, false);
+                    ForestLog.failRaw("保护地::骰子数量::" + regionCode,
+                            "新版保护地骰子数量", "新版保护地 · 骰子数量",
+                            "queryMonopolyEntryInfo", "MISSING_DICE_COUNT",
+                            "响应缺少可用骰子数量", state.toString(),
+                            "本轮停止该区域前进", false, "阶段=骰子数量");
                     return;
                 }
                 if (diceCount == 0) {
@@ -578,16 +621,24 @@ public final class AntForestPatrol {
                         Log.configItem("新版保护地自动任务", "monopolyTasks", () -> monopolyTask(regionCode));
                         tasksMayHaveChanged = false;
                         state = new JSONObject(AntForestRpcCall.queryMonopolyEntryInfo());
-                        if (!MessageUtil.checkResultCode(TAG, state)) {
-                            Log.reportTask("保护地::入口查询::" + regionCode, false);
+                        if (!ForestLog.resultCodeOk(state)) {
+                            ForestLog.fail("保护地::入口查询::" + regionCode, "新版保护地入口查询",
+                                    "新版保护地 · 入口查询", "queryMonopolyEntryInfo", state,
+                                    "本轮停止该区域前进", ForestLog.expectedBusiness(state),
+                                    "阶段=入口查询");
                             return;
                         }
                         pendingEvent = state.optJSONObject("eventInfo");
                         continue;
                     }
-                    Log.record("新版保护地🌲当前无可用骰子，后续调度继续查询");
                     if (!advanced) {
-                        Log.reportTask("保护地::前进::" + regionCode, Log.Bucket.SKIPPED);
+                        ForestLog.task("保护地::前进::" + regionCode, "新版保护地🌲前进",
+                                Log.Bucket.SKIPPED, "当前无可用骰子，后续调度继续查询");
+                    } else {
+                        // 逐骰/逐事件明细只进运行，本区域前进合并一行汇总
+                        ForestLog.task("保护地::前进::" + regionCode, "新版保护地🌲前进",
+                                Log.Bucket.SUCCESS,
+                                diceSeq > 0 ? "掷骰" + diceSeq + "次" : "已确认事件");
                     }
                     return;
                 }
@@ -595,8 +646,11 @@ public final class AntForestPatrol {
                 JSONObject currentUserInfo = state.optJSONObject("userInfo");
                 int previousSteps = currentUserInfo == null ? -1 : currentUserInfo.optInt("stepCount", -1);
                 JSONObject roll = new JSONObject(AntForestRpcCall.rollMonopolyDice(guideRoll));
-                if (!MessageUtil.checkResultCode(TAG, roll)) {
-                    Log.reportTask("保护地::掷骰::" + regionCode + "::第" + (diceSeq + 1) + "骰", false);
+                if (!ForestLog.resultCodeOk(roll)) {
+                    ForestLog.fail("保护地::掷骰::" + regionCode, "新版保护地掷骰",
+                            "新版保护地 · 掷骰", "rollMonopolyDice", roll,
+                            "本轮停止该区域前进", ForestLog.expectedBusiness(roll),
+                            "第" + (diceSeq + 1) + "骰");
                     return;
                 }
                 guideRoll = false;
@@ -605,19 +659,21 @@ public final class AntForestPatrol {
                 int steps = rollUserInfo == null ? -1 : rollUserInfo.optInt("stepCount", -1);
                 // 骰子数、步数、事件三者都没变化，说明服务端没受理，留到下次调度重试
                 if (roll.optInt("totalDiceCount", -1) == diceCount && steps == previousSteps && pendingEvent == null) {
-                    Log.record("新版保护地🌲掷骰后未确认状态变化，保留后续调度");
-                    Log.reportTask("保护地::掷骰::" + regionCode + "::第" + (diceSeq + 1) + "骰",
-                            Log.Bucket.PENDING);
+                    ForestLog.task("保护地::掷骰::" + regionCode, "新版保护地🌲掷骰",
+                            Log.Bucket.PENDING, "掷骰后未确认状态变化，保留后续调度");
                     return;
                 }
                 tasksMayHaveChanged = true;
                 advanced = true;
-                Log.reportTask("保护地::掷骰::" + regionCode + "::第" + (++diceSeq) + "骰", true);
-                Log.forest("新版保护地🌲掷骰[" + roll.optInt("diceNumber") + "]剩余" + roll.optInt("totalDiceCount") + "次");
+                diceSeq++;
+                ForestLog.runtime("新版保护地🌲掷骰[" + roll.optInt("diceNumber") + "]剩余" + roll.optInt("totalDiceCount") + "次");
                 TimeUtil.sleep(500);
                 state = new JSONObject(AntForestRpcCall.queryMonopolyEntryInfo());
-                if (!MessageUtil.checkResultCode(TAG, state)) {
-                    Log.reportTask("保护地::入口查询::" + regionCode, false);
+                if (!ForestLog.resultCodeOk(state)) {
+                    ForestLog.fail("保护地::入口查询::" + regionCode, "新版保护地入口查询",
+                            "新版保护地 · 入口查询", "queryMonopolyEntryInfo", state,
+                            "本轮停止该区域前进", ForestLog.expectedBusiness(state),
+                            "阶段=入口查询");
                     return;
                 }
                 if (pendingEvent == null) {
@@ -626,7 +682,8 @@ public final class AntForestPatrol {
             }
         } catch (Throwable t) {
             Log.err(TAG, "patrolMonopolyRegion err:", t);
-            Log.reportTask("保护地::区域异常", false);
+            ForestLog.task("保护地::区域异常", "新版保护地区域前进", Log.Bucket.FAILED,
+                    "异常，详情见异常日志");
         }
     }
 
@@ -636,7 +693,10 @@ public final class AntForestPatrol {
             JSONObject mapPage = monopolyResponse(AntForestRpcCall.queryMonopolyMapPage());
             JSONArray mapList = mapPage.optJSONArray("currentRegionMapList");
             if (mapList == null) {
-                Log.reportTask("保护地证书::" + regionCode, false);
+                ForestLog.failRaw("保护地证书::" + regionCode, "新版保护地兑换证书",
+                        "新版保护地兑换证书 · 地图查询", "queryMonopolyMapPage",
+                        "MISSING_MAP_LIST", "响应缺少展区列表", mapPage.toString(),
+                        "本轮不兑换证书", false, "阶段=地图查询");
                 return;
             }
             String projectId = "";
@@ -662,8 +722,8 @@ public final class AntForestPatrol {
                 }
             }
             if (projectId.isEmpty()) {
-                Log.record("新版保护地🌲当前开放展区暂未提供证书兑换入口，跳过");
-                Log.reportTask("保护地证书::" + regionCode, Log.Bucket.SKIPPED);
+                ForestLog.task("保护地证书::" + regionCode, "新版保护地兑换证书",
+                        Log.Bucket.SKIPPED, "当前开放展区暂未提供证书兑换入口");
                 return;
             }
             String dayTag = "forest::monopolyCert::" + mapCode;
@@ -679,10 +739,11 @@ public final class AntForestPatrol {
                     : exchangeableTree.optInt("energy", query.optInt("energy", 0));
             int own = query.optInt("currentEnergy", 0);
             if (need <= 0 || own < need) {
-                Log.record("新版保护地🌲无法获取证书兑换所需能量(" + own + "/" + need + "g)，跳过");
                 // 没取到所需能量是查询失败；能量不够才是跳过
-                Log.reportTask("保护地证书::" + regionCode,
-                        need <= 0 ? Log.Bucket.FAILED : Log.Bucket.SKIPPED);
+                ForestLog.task("保护地证书::" + regionCode, "新版保护地兑换证书",
+                        need <= 0 ? Log.Bucket.FAILED : Log.Bucket.SKIPPED,
+                        need <= 0 ? "无法获取证书兑换所需能量"
+                                : "能量不足（" + own + "/" + need + "g）");
                 return;
             }
             JSONObject exchange = monopolyResponse(AntForestRpcCall.exchangeMonopolyTree(projectId));
@@ -693,17 +754,21 @@ public final class AntForestPatrol {
                 if (projectName.isEmpty()) {
                     projectName = exchange.optString("projectName", "").replace("<br/>", "·");
                 }
-                Log.forest("新版保护地🌲🎟️已兑换解锁证书[" + projectName + "]，消耗" + need + "g能量");
-                Log.reportTask("保护地证书::" + regionCode, true);
+                ForestLog.task("保护地证书::" + regionCode,
+                        "新版保护地🌲🎟️已兑换解锁证书[" + projectName + "]",
+                        Log.Bucket.SUCCESS, "消耗" + need + "g能量");
                 Log.addReward("保护地证书张", 1);
                 Log.addSpending("能量g", need);
             } else {
-                Log.record("新版保护地🌲兑换证书失败：" + exchange.optString("resultDesc"));
-                Log.reportTask("保护地证书::" + regionCode, false);
+                ForestLog.fail("保护地证书::" + regionCode, "新版保护地兑换证书",
+                        "新版保护地兑换证书 · 兑换", "exchangeMonopolyTree", exchange,
+                        "本轮兑换证书失败", ForestLog.expectedBusiness(exchange),
+                        "阶段=兑换证书");
             }
         } catch (Throwable t) {
             Log.err(TAG, "exchangeMonopolyCertificate err:", t);
-            Log.reportTask("保护地证书::异常::" + regionCode, false);
+            ForestLog.task("保护地证书::异常::" + regionCode, "新版保护地兑换证书",
+                    Log.Bucket.FAILED, "异常，详情见异常日志");
         }
     }
 
@@ -767,7 +832,7 @@ public final class AntForestPatrol {
     private static String getMonopolyRegionCode() {
         try {
             JSONObject state = new JSONObject(AntForestRpcCall.queryMonopolyEntryInfo());
-            if (!MessageUtil.checkResultCode(TAG, state)) {
+            if (!ForestLog.resultCodeOk(state)) {
                 return "";
             }
             JSONObject regionInfo = state.optJSONObject("regionInfo");
@@ -791,14 +856,20 @@ public final class AntForestPatrol {
             int sameSnapshot = 0;
             for (int round = 0; round < MAX_MONOPOLY_TASK_ROUNDS; round++) {
                 JSONObject jo = monopolyResponse(AntForestRpcCall.listMonopolyTasks(regionCode, sceneCode));
-                if (!MessageUtil.checkSuccess(TAG, jo)) {
-                    Log.reportTask("保护地任务::列表::" + regionCode, false);
+                if (!ForestLog.success(jo)) {
+                    ForestLog.fail("保护地任务::列表::" + regionCode,
+                            "新版保护地任务列表", "新版保护地任务 · 列表查询",
+                            "listMonopolyTasks", jo, "本轮跳过保护地任务",
+                            ForestLog.expectedBusiness(jo), "阶段=列表查询");
                     return changed;
                 }
                 JSONArray taskInfoList = jo.optJSONArray("taskInfoList");
                 if (taskInfoList == null) {
-                    Log.record("新版保护地🌲任务列表为空，跳过");
-                    Log.reportTask("保护地任务::列表::" + regionCode, false);
+                    ForestLog.failRaw("保护地任务::列表::" + regionCode,
+                            "新版保护地任务列表", "新版保护地任务 · 列表查询",
+                            "listMonopolyTasks", "MISSING_TASK_LIST",
+                            "任务列表缺少任务明细", jo.toString(),
+                            "本轮跳过保护地任务", false, "阶段=列表查询");
                     return changed;
                 }
                 if (taskInfoList.length() == 0 && round == 0) {
@@ -833,8 +904,11 @@ public final class AntForestPatrol {
                         changed |= received;
                         if (received) {
                             monopolyDoneThisRun.add(reportKey);
+                            Log.reportTask(reportKey, true);
+                        } else {
+                            ForestLog.task(reportKey, title, Log.Bucket.FAILED,
+                                    "任务奖励未领到");
                         }
-                        Log.reportTask(reportKey, received);
                     } else if ("TODO".equals(status) && "NORMAL".equals(base.optString("taskMode"))
                             && "VISIT_FLOAT_BALL".equals(base.optString("taskProdPlayType"))) {
                         // 只自动做"浏览浮球"这类纯等待任务，其余需要真实业务动作的任务不碰
@@ -844,7 +918,12 @@ public final class AntForestPatrol {
                         if (bucket == Log.Bucket.SUCCESS) {
                             monopolyDoneThisRun.add(reportKey);
                         }
-                        Log.reportTask(reportKey, bucket);
+                        if (bucket == Log.Bucket.FAILED) {
+                            ForestLog.task(reportKey, title, Log.Bucket.FAILED,
+                                    "任务未完成");
+                        } else {
+                            Log.reportTask(reportKey, bucket);
+                        }
                     } else if (!monopolyDoneThisRun.contains(reportKey)) {
                         // 已领到，或需要真实业务动作、本来就不自动做的任务
                         Log.reportTask(reportKey, Log.Bucket.SKIPPED);
@@ -858,7 +937,7 @@ public final class AntForestPatrol {
                 String snapshot = taskInfoList.toString();
                 if (snapshot.equals(lastSnapshot)) {
                     if (++sameSnapshot >= 2) {
-                        Log.i(TAG, "新版保护地🌲任务状态未推进，本轮停止");
+                        ForestLog.runtime("新版保护地🌲任务状态未推进，本轮停止");
                         return changed;
                     }
                 } else {
@@ -868,7 +947,8 @@ public final class AntForestPatrol {
             }
         } catch (Throwable t) {
             Log.err(TAG, "monopolyTask err:", t);
-            Log.reportTask("保护地任务::异常::" + regionCode, false);
+            ForestLog.task("保护地任务::异常::" + regionCode, "新版保护地任务",
+                    Log.Bucket.FAILED, "异常，详情见异常日志");
         }
         return changed;
     }
@@ -915,14 +995,14 @@ public final class AntForestPatrol {
                 seconds = new JSONObject(prodPlayParam).optLong("timeCount", 0L);
             }
             if (seconds <= 0 || seconds > MONOPOLY_MAX_TASK_SECONDS) {
-                Log.record("新版保护地🌲任务[" + title + "]下发时长异常(" + seconds + "s)，跳过");
+                ForestLog.runtime("新版保护地🌲任务[" + title + "]下发时长异常(" + seconds + "s)，跳过");
                 return Log.Bucket.FAILED;
             }
             TimeUtil.sleep(TimeUnit.SECONDS.toMillis(seconds));
             // 交易/履约类：不申报（伪申报会被服务端判风险），直接交自动黑名单
             if (TaskAlternative.isTransactionTask(taskType)) {
                 // 底线：交易/支付类一次即永久拉黑，绝不伪造
-                Log.forest("新版保护地🌲⏭️交易/履约类[" + title + "]#不申报，已永久拉黑");
+                ForestLog.runtime("新版保护地🌲⏭️交易/履约类[" + title + "]#不申报，已永久拉黑");
                 MessageUtil.MarkTaskBlackListPermanent("AntForestV2", "MonopolyTaskList", "新版保护地任务",
                         AntForestV2.blackTaskKey(title));
                 return Log.Bucket.SKIPPED;
@@ -935,14 +1015,17 @@ public final class AntForestPatrol {
                 // 本家值：保护地任务场景 + ANTFOREST
                 TaskAlternative.trigger(null, null, title, taskType, sceneCode,
                         TaskAlternative.DEFAULT_VERSION, sceneCode, "ANTFOREST",
-                        "新版保护地🌲", Log::forest);
+                        "新版保护地🌲", ForestLog::result);
                 // 伪申报发出去、成败要等下一遍列表：待处理，不冒充完成
                 return Log.Bucket.PENDING;
             }
-            if (MessageUtil.checkSuccess(TAG, jo)) {
-                Log.forest("新版保护地🌲任务完成[" + title + "]");
+            if (ForestLog.success(jo)) {
+                // 上报受理不等于列表已完成，下一轮列表确认后领奖
+                ForestLog.runtime("新版保护地🌲任务已上报[" + title + "]，待列表确认");
                 return Log.Bucket.SUCCESS;
             }
+            ForestLog.diagnose("新版保护地任务 · 上报完成", "finishMonopolyTask", jo,
+                    "本轮任务未完成", ForestLog.expectedBusiness(jo), "任务=" + title);
         } catch (Throwable t) {
             Log.err(TAG, "monopolyFinishTask err:", t);
         }
@@ -955,21 +1038,28 @@ public final class AntForestPatrol {
             // 领奖响应没有明确的能量到账量字段，只能用账户余额差值估算真实到账量
             int energyBefore = queryCurrentEnergy();
             JSONObject jo = monopolyResponse(AntForestRpcCall.receiveMonopolyTask(taskType, sceneCode));
-            boolean ok = MessageUtil.checkSuccess(TAG, jo);
+            boolean ok = ForestLog.success(jo);
             // 领奖收口：先按任务列表复核"已领到"，未确认才交自动拉黑（顺序由 TaskAward 固定）
             if (!ok && TaskAward.confirmReceivedOrBlackList("新版保护地🌲任务奖励",
                     k -> probeMonopolyStatus(regionCode, taskType, sceneCode), taskType, title,
                     () -> markMonopolyTaskBlackList(title, jo),
-                    msg -> Log.forest(msg))) {
-                recordMonopolyAward(title, energyBefore);
+                    msg -> ForestLog.result(msg))) {
+                if (!recordMonopolyAward(title, energyBefore)) {
+                    ForestLog.result("新版保护地🌲任务奖励[" + title
+                            + "]已按列表确认领取（到账量未确认，不计收益）");
+                }
                 return true;
             }
             if (ok) {
                 markMonopolyTaskBlackList(title, jo);
-                Log.forest("新版保护地🌲任务奖励[" + title + "]");
-                recordMonopolyAward(title, energyBefore);
+                if (!recordMonopolyAward(title, energyBefore)) {
+                    ForestLog.result("新版保护地🌲任务奖励[" + title
+                            + "]（到账量未确认，不计收益）");
+                }
                 return true;
             }
+            ForestLog.diagnose("新版保护地任务 · 领奖", "receiveMonopolyTask", jo,
+                    "本轮未领到奖励", ForestLog.expectedBusiness(jo), "任务=" + title);
         } catch (Throwable t) {
             Log.err(TAG, "monopolyReceiveTaskAward err:", t);
         }
@@ -981,23 +1071,24 @@ public final class AntForestPatrol {
      *
      * @param energyBefore 领奖前查询到的能量余额；{@code < 0} 表示查询失败，放弃记账
      */
-    private static void recordMonopolyAward(String title, int energyBefore) {
+    private static boolean recordMonopolyAward(String title, int energyBefore) {
         if (energyBefore < 0) {
-            return;
+            return false;
         }
         int energyAfter = queryCurrentEnergy();
         if (energyAfter < 0) {
-            return;
+            return false;
         }
         int gained = energyAfter - energyBefore;
         if (gained <= 0) {
-            return;
+            return false;
         }
-        Log.forest("新版保护地🌲任务奖励[" + title + "]到账[" + gained + "g能量]");
+        ForestLog.result("新版保护地🌲任务奖励[" + title + "]到账[" + gained + "g能量]");
         AntForestV2.addTotalCollected(gained);
         Statistics.addData(Statistics.DataType.COLLECTED, gained);
         // 领奖回包没有到账量，这是领奖前后余额差；期间有别的进账会算进来（见报告）
         Log.addReward("能量g", gained);
+        return true;
     }
 
     /**
@@ -1008,7 +1099,7 @@ public final class AntForestPatrol {
     private static int queryCurrentEnergy() {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.queryHomePage());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!ForestLog.resultCodeOk(jo)) {
                 return -1;
             }
             JSONObject userBaseInfo = jo.optJSONObject("userBaseInfo");
@@ -1026,7 +1117,7 @@ public final class AntForestPatrol {
     private static TaskAttemptPolicy.ProbeResult probeMonopolyStatus(String regionCode, String taskType, String sceneCode) {
         try {
             JSONObject jo = monopolyResponse(AntForestRpcCall.listMonopolyTasks(regionCode, sceneCode));
-            if (!MessageUtil.checkSuccess(TAG, jo)) {
+            if (!ForestLog.success(jo)) {
                 return TaskAttemptPolicy.ProbeResult.UNKNOWN;
             }
             JSONArray taskInfoList = jo.optJSONArray("taskInfoList");
@@ -1061,12 +1152,16 @@ public final class AntForestPatrol {
         try {
             String uid = UserIdMap.getCurrentUid();
             if (StringUtil.isEmpty(uid)) {
-                Log.reportTask("动物伙伴能量", false);
+                ForestLog.task("动物伙伴能量", "动物伙伴领取能量", Log.Bucket.FAILED,
+                        "未取到当前账号");
                 return;
             }
             JSONObject jo = monopolyResponse(AntForestRpcCall.queryUsingCreatureInfo(uid));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("动物伙伴能量", false);
+            if (!ForestLog.resultCodeOk(jo)) {
+                ForestLog.fail("动物伙伴能量", "动物伙伴领取能量",
+                        "动物伙伴领取能量 · 状态查询", "queryUsingCreatureInfo", jo,
+                        "本轮不领取派遣能量", ForestLog.expectedBusiness(jo),
+                        "阶段=状态查询");
                 return;
             }
             JSONObject creature = jo.optJSONObject("userCreatureVO");
@@ -1077,8 +1172,9 @@ public final class AntForestPatrol {
             }
             JSONObject energy = creature.optJSONObject("robEnergyVO");
             if (energy == null) {
-                Log.record("新版动物伙伴🦩缺少能量状态，跳过");
-                Log.reportTask("动物伙伴能量", false);
+                ForestLog.sample("动物伙伴缺少能量状态", creature.toString());
+                ForestLog.task("动物伙伴能量", "动物伙伴领取能量", Log.Bucket.FAILED,
+                        "缺少能量状态");
                 return;
             }
             if (energy.optBoolean("energyIsCollect")) {
@@ -1093,30 +1189,38 @@ public final class AntForestPatrol {
             String creatureCode = creature.optString("creatureCode");
             String shortDay = energy.optString("yesterdayShortDay");
             if (!energy.has("energyIsCollect") || creatureCode.isEmpty() || shortDay.isEmpty()) {
-                Log.record("新版动物伙伴🦩能量缺少领取标识，跳过");
-                Log.reportTask("动物伙伴能量", false);
+                ForestLog.sample("动物伙伴能量缺少领取字段", creature.toString());
+                ForestLog.task("动物伙伴能量", "动物伙伴领取能量", Log.Bucket.FAILED,
+                        "能量缺少领取字段");
                 return;
             }
             JSONObject collect = monopolyResponse(AntForestRpcCall.collectMonopolyCreatureEnergy(creatureCode, shortDay));
-            if (!MessageUtil.checkResultCode(TAG, collect)) {
-                Log.reportTask("动物伙伴能量", false);
+            if (!ForestLog.resultCodeOk(collect)) {
+                ForestLog.fail("动物伙伴能量", "动物伙伴领取能量",
+                        "动物伙伴领取能量 · 领取", "collectMonopolyCreatureEnergy",
+                        collect, "本轮未领到派遣能量",
+                        ForestLog.expectedBusiness(collect), "阶段=领取");
                 return;
             }
             int collected = collect.optInt("collectedEnergy", -1);
             if (collected < 0) {
-                Log.forest("新版动物伙伴🦩领取成功但缺少实际到账量，不计入统计");
-                Log.reportTask("动物伙伴能量", true);
+                ForestLog.task("动物伙伴能量", "新版动物伙伴🦩领取派遣能量",
+                        Log.Bucket.SUCCESS, "领取成功但缺少实际到账量，不计入统计");
                 return;
             }
             if (collected > 0) {
                 Statistics.addData(Statistics.DataType.COLLECTED, collected);
             }
-            Log.forest("新版动物伙伴🦩[" + creature.optString("creatureName", creatureCode) + "]派遣能量[" + collected + "g]");
-            Log.reportTask("动物伙伴能量", true);
+            String creatureName = creature.optString("creatureName", "");
+            ForestLog.task("动物伙伴能量",
+                    "新版动物伙伴🦩[" + (creatureName.isEmpty() ? "动物伙伴" : creatureName)
+                            + "]派遣能量",
+                    Log.Bucket.SUCCESS, collected + "g");
             Log.addReward("能量g", collected);
         } catch (Throwable t) {
             Log.err(TAG, "collectMonopolyAnimalEnergy err:", t);
-            Log.reportTask("动物伙伴能量", false);
+            ForestLog.task("动物伙伴能量", "动物伙伴领取能量", Log.Bucket.FAILED,
+                    "异常，详情见异常日志");
         }
     }
 
@@ -1137,22 +1241,25 @@ public final class AntForestPatrol {
         Integer rule = animalDispatchRule.getValue();
         boolean byEnergy = rule != null && rule == AnimalDispatchRule.QUANTITY;
         if (!canConsumeAnimalProp) {
-            Log.record("已经有动物伙伴在巡护森林");
-            Log.reportTask("动物伙伴派遣", Log.Bucket.SKIPPED);
+            ForestLog.task("动物伙伴派遣", "动物伙伴自动派遣", Log.Bucket.SKIPPED,
+                    "已经有动物伙伴在巡护森林");
             return;
         }
         JSONObject creature = null;
         boolean entryFailed = false;
         try {
             JSONObject entry = new JSONObject(AntForestRpcCall.queryMonopolyEntryInfo());
-            if (MessageUtil.checkResultCode(TAG, entry)) {
+            if (ForestLog.resultCodeOk(entry)) {
                 if (entry.optBoolean("usingMonopolyCreature")) {
-                    Log.record("新版动物伙伴🦩已有动物在巡护，保留当前伙伴");
-                    Log.reportTask("动物伙伴派遣", Log.Bucket.SKIPPED);
+                    ForestLog.task("动物伙伴派遣", "动物伙伴自动派遣", Log.Bucket.SKIPPED,
+                            "已有动物在巡护，保留当前伙伴");
                     return;
                 }
                 creature = findMonopolyCreature(entry, byEnergy);
             } else {
+                ForestLog.diagnose("动物伙伴派遣 · 入口查询", "queryMonopolyEntryInfo",
+                        entry, "改查旧版动物列表", ForestLog.expectedBusiness(entry),
+                        "阶段=入口查询");
                 entryFailed = true;
             }
         } catch (Throwable t) {
@@ -1195,16 +1302,20 @@ public final class AntForestPatrol {
                 }
             }
         }
-        Log.reportTask("动物伙伴派遣", dispatched ? Log.Bucket.SUCCESS
+        Log.Bucket bucket = dispatched ? Log.Bucket.SUCCESS
                 : tried || entryFailed || lastAnimalPropQueryFailed
-                ? Log.Bucket.FAILED : Log.Bucket.SKIPPED);
+                ? Log.Bucket.FAILED : Log.Bucket.SKIPPED;
+        ForestLog.task("动物伙伴派遣", "动物伙伴自动派遣", bucket,
+                bucket == Log.Bucket.SUCCESS ? "已派遣"
+                        : bucket == Log.Bucket.FAILED ? "查询或派遣失败"
+                        : "当前没有可派遣的动物");
     }
 
     /* 新版动物候选：默认顺序取第一只，按最多能量取 initialRobEnergy 最高（字段缺失时退回第一只） */
     private static JSONObject findMonopolyCreature(JSONObject entry, boolean byEnergy) {
         JSONArray creatureList = entry.optJSONArray("creatureList");
         if (creatureList == null) {
-            Log.record("新版动物伙伴🦩入口缺少动物列表，跳过");
+            ForestLog.runtime("新版动物伙伴🦩入口缺少动物列表，跳过");
             return null;
         }
         List<JSONObject> candidates = new ArrayList<>();
@@ -1220,7 +1331,7 @@ public final class AntForestPatrol {
             }
         }
         if (candidates.isEmpty()) {
-            Log.record("新版动物伙伴🦩当前没有可派遣的动物");
+            ForestLog.runtime("新版动物伙伴🦩当前没有可派遣的动物");
             return null;
         }
         if (!byEnergy || !allHasEnergy) {
@@ -1240,10 +1351,14 @@ public final class AntForestPatrol {
         try {
             String creatureCode = creature.getString("creatureCode");
             JSONObject jo = new JSONObject(AntForestRpcCall.assignMonopolyCreature(creatureCode));
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                Log.forest("新版动物伙伴🦩派遣[" + creature.optString("creatureName", creatureCode) + "]");
+            if (ForestLog.resultCodeOk(jo)) {
+                String creatureName = creature.optString("creatureName", "");
+                ForestLog.runtime("新版动物伙伴🦩派遣["
+                        + (creatureName.isEmpty() ? "动物伙伴" : creatureName) + "]");
                 return true;
             }
+            ForestLog.diagnose("动物伙伴派遣 · 派遣", "assignMonopolyCreature", jo,
+                    "改试旧版动物派遣", ForestLog.expectedBusiness(jo), "阶段=派遣");
         } catch (Throwable t) {
             Log.err(TAG, "assignMonopolyCreature err:", t);
         }
@@ -1278,7 +1393,10 @@ public final class AntForestPatrol {
             String nextCursor = null;
             for (int page = 0; page < 20; page++) {
                 JSONObject jo = new JSONObject(AntForestRpcCall.queryAnimalPropList(nextCursor));
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
+                if (!ForestLog.resultCodeOk(jo)) {
+                    ForestLog.diagnose("动物伙伴派遣 · 旧版动物列表查询",
+                            "queryAnimalPropList", jo, "旧版动物按未查到处理",
+                            ForestLog.expectedBusiness(jo), "阶段=旧版动物列表查询");
                     lastAnimalPropQueryFailed = true;
                     break;
                 }
@@ -1333,10 +1451,12 @@ public final class AntForestPatrol {
             String propType = animalProp.getJSONObject("main").getString("propType");
             String name = animalProp.getJSONObject("partner").getString("name");
             JSONObject jo = new JSONObject(AntForestRpcCall.consumeProp(propGroup, propType, false));
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                Log.forest("巡护派遣🐆[" + name + "]");
+            if (ForestLog.resultCodeOk(jo)) {
+                ForestLog.runtime("巡护派遣🐆[" + name + "]");
                 return true;
             }
+            ForestLog.diagnose("动物伙伴派遣 · 旧版派遣", "consumeProp", jo,
+                    "本轮派遣失败", ForestLog.expectedBusiness(jo), "动物=" + name);
         } catch (Throwable t) {
             Log.err(TAG, "consumeAnimalProp err:", t);
         }

@@ -7,7 +7,6 @@ import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
-import io.github.aw1y2z.sesame.util.StringUtil;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 
 /**
@@ -60,23 +59,23 @@ public class GreenPlantBrowse {
         try {
             if (Status.hasFlagToday(FLAG_DONE)
                     && !ExecContext.forceBypassesDone("marketBrowseTask")) {
-                Log.record("绿植浏览⏭️今日已做，跳过");
-                Log.reportTask("绿植浏览", Log.Bucket.SKIPPED);
+                ForestLog.task("绿植浏览", "绿植浏览", Log.Bucket.SKIPPED, "今日已做");
                 return;
             }
             boolean[] queryFailed = {false};
             JSONObject task = queryGuangTask(queryFailed);
             if (task == null) {
                 // 列表没查到和列表里没这个任务分开：前者是失败，后者才是跳过
-                Log.record(queryFailed[0] ? "绿植浏览⚠️任务列表查询失败" : "绿植浏览⏭️任务列表中无此任务，跳过");
-                Log.reportTask("绿植浏览", queryFailed[0] ? Log.Bucket.FAILED : Log.Bucket.SKIPPED);
+                ForestLog.task("绿植浏览", "绿植浏览",
+                        queryFailed[0] ? Log.Bucket.FAILED : Log.Bucket.SKIPPED,
+                        queryFailed[0] ? "任务列表查询失败" : "任务列表中无此任务");
                 return;
             }
             if (task.optBoolean("completed", false)) {
                 // 已领过：只是没打本地标记，补上即可
                 Status.flagToday(FLAG_DONE);
-                Log.record("绿植浏览⏭️服务端已是已完成，跳过");
-                Log.reportTask("绿植浏览", Log.Bucket.SKIPPED);
+                ForestLog.task("绿植浏览", "绿植浏览", Log.Bucket.SKIPPED,
+                        "服务端已是已完成");
                 return;
             }
             browseFeeds();
@@ -87,12 +86,12 @@ public class GreenPlantBrowse {
                 Log.reportTask("绿植浏览", true);
             } else {
                 // 不落标记：服务端这次没收，下一轮还能再试
-                Log.forest("绿植浏览⚠️领奖失败#下次重试");
-                Log.reportTask("绿植浏览", false);
+                ForestLog.task("绿植浏览", "绿植浏览", Log.Bucket.FAILED,
+                        "领奖失败，下次重试");
             }
         } catch (Throwable t) {
             Log.err(TAG, "run err:", t);
-            Log.reportTask("绿植浏览", false);
+            ForestLog.task("绿植浏览", "绿植浏览", Log.Bucket.FAILED, "异常，详情见异常日志");
         }
     }
 
@@ -103,6 +102,17 @@ public class GreenPlantBrowse {
         JSONArray list = jo == null ? null : jo.optJSONArray("taskList");
         // 没回包、或回包里连任务列表都没有：查询失败，不是「今日没下发」
         queryFailed[0] = list == null;
+        if (list == null) {
+            if (jo != null) {
+                ForestLog.diagnose("绿植浏览 · 任务列表查询", "queryPlantTaskList", jo,
+                        "本轮跳过绿植浏览", ForestLog.expectedBusiness(jo), "阶段=任务列表查询");
+            } else {
+                ForestLog.diagnose("绿植浏览 · 任务列表查询", "queryPlantTaskList",
+                        "EMPTY_RESPONSE", "任务列表无回包或解析失败", "",
+                        "本轮跳过绿植浏览", false, "阶段=任务列表查询",
+                        "返回任务列表", "无可用回包");
+            }
+        }
         for (int i = 0; list != null && i < list.length(); i++) {
             JSONObject task = list.optJSONObject(i);
             if (task != null && TASK_CODE.equals(task.optString("taskCode"))) {
@@ -136,14 +146,23 @@ public class GreenPlantBrowse {
         JSONObject jo = parse(rpc("com.alipay.ugshopping.biz.service.rpc.plant.PlantFacade.plantAward",
                 "[{\"awardType\":\"" + TASK_CODE + "\",\"source\":\"forestWater\"}]"));
         if (jo != null && (jo.optBoolean("success") || "SUCCESS".equals(jo.optString("resultCode")))) {
-            Log.forest("绿植浏览🛒完成#三项收益[能量15g|积分5|水滴" + jo.optString("awardResult", "?") + "]");
-            // 回包只给了 awardResult（水滴数）；15g 和 5 积分是写死的已知值、回包没确认，不进收益
+            // 回包只确认了 awardResult（水滴数）；能量与积分回包没确认，不写进结果也不进收益
+            ForestLog.result("绿植浏览🛒完成#水滴[" + jo.optString("awardResult", "?")
+                    + "]（能量与积分以服务端到账为准）");
             try {
                 Log.addReward("水滴", Long.parseLong(jo.optString("awardResult", "").trim()));
             } catch (Throwable ignored) {
                 // awardResult 不是纯数字时不猜
             }
             return true;
+        }
+        if (jo != null) {
+            ForestLog.diagnose("绿植浏览 · 领奖", "plantAward", jo,
+                    "下次重试", ForestLog.expectedBusiness(jo), "阶段=领奖");
+        } else {
+            ForestLog.diagnose("绿植浏览 · 领奖", "plantAward", "EMPTY_RESPONSE",
+                    "领奖无回包或解析失败", "", "下次重试", false, "阶段=领奖",
+                    "领奖成功", "无可用回包");
         }
         return false;
     }
@@ -160,7 +179,9 @@ public class GreenPlantBrowse {
         try {
             return new JSONObject(raw);
         } catch (Throwable t) {
-            Log.err(TAG, "响应解析失败:" + StringUtil.truncate(raw, 200), t);
+            // 原始返回只进调试样本（框架脱敏截断），异常日志只留堆栈
+            ForestLog.sample("绿植浏览响应解析失败", raw);
+            Log.err(TAG, "响应解析失败", t);
             return null;
         }
     }

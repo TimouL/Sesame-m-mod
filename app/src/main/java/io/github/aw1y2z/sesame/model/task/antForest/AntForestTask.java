@@ -130,7 +130,11 @@ final class AntForestTask {
 
             if (vitalityTask) {
                 JSONObject jo = new JSONObject(AntForestRpcCall.queryTaskList());
-                if (MessageUtil.checkResultCode(TAG, jo)) {
+                if (!ForestLog.resultCodeOk(jo)) {
+                    ForestLog.diagnose("同步任务 · 活力值任务列表", "queryTaskList", jo,
+                            "本轮不更新活力值任务候选", ForestLog.expectedBusiness(jo),
+                            "阶段=同步候选");
+                } else {
                     JSONArray forestTasksNew = jo.optJSONArray("forestTasksNew");
                     if (forestTasksNew != null && forestTasksNew.length() != 0) {
                         for (int i = 0; i < forestTasksNew.length(); i++) {
@@ -151,7 +155,11 @@ final class AntForestTask {
                 }
 
                 jo = new JSONObject(AntForestRpcCall.listTaskopengreen());
-                if (MessageUtil.checkResultCode(TAG, jo)) {
+                if (!ForestLog.resultCodeOk(jo)) {
+                    ForestLog.diagnose("同步任务 · 绿色行动任务列表", "listTaskopengreen", jo,
+                            "本轮不更新绿色行动任务候选", ForestLog.expectedBusiness(jo),
+                            "阶段=同步候选");
+                } else {
                     // 添加安全的空值判断
                     if (jo.has("taskInfoList")) {
                         JSONArray taskInfoList = jo.optJSONArray("taskInfoList");
@@ -171,7 +179,7 @@ final class AntForestTask {
 
                 //保存任务到配置文件
                 AntForestVitalityTaskListMap.save();
-                Log.record("同步任务🉑森林活力值任务列表");
+                ForestLog.runtime("同步任务🉑森林活力值任务列表");
 
                 //自动按模块初始化设定调整黑名单和白名单
                 if (autoVitalityTaskList) {
@@ -203,7 +211,11 @@ final class AntForestTask {
 
             if (forestHunt) {
                 JSONObject resData = new JSONObject(AntForestRpcCall.enterDrawActivityopengreen("", "ANTFOREST_NORMAL_DRAW", "task_entry"));
-                if (MessageUtil.checkSuccess(TAG, resData)) {
+                if (!ForestLog.success(resData)) {
+                    ForestLog.diagnose("同步任务 · 抽抽乐入口", "enterDrawActivityopengreen",
+                            resData, "本轮不更新抽抽乐任务候选",
+                            ForestLog.expectedBusiness(resData), "阶段=同步候选");
+                } else {
                     JSONArray drawSceneGroups = resData.optJSONArray("drawSceneGroups");
                     if (drawSceneGroups != null) {
                         for (int i = 0; i < drawSceneGroups.length(); i++) {
@@ -220,7 +232,13 @@ final class AntForestTask {
                                 continue;
                             }
                             JSONObject listTaskopengreen = new JSONObject(AntForestRpcCall.listTaskopengreen(sceneCode + "_TASK", "task_entry"));
-                            if (MessageUtil.checkSuccess(TAG, listTaskopengreen)) {
+                            if (!ForestLog.success(listTaskopengreen)) {
+                                ForestLog.diagnose("同步任务 · 抽抽乐任务列表",
+                                        "listTaskopengreen", listTaskopengreen,
+                                        "本轮不更新该场景抽抽乐候选",
+                                        ForestLog.expectedBusiness(listTaskopengreen),
+                                        "sceneCode=" + sceneCode);
+                            } else {
                                 JSONArray taskList = listTaskopengreen.optJSONArray("taskInfoList");
                                 if (taskList != null) {
                                     for (int j = 0; j < taskList.length(); j++) {
@@ -248,7 +266,7 @@ final class AntForestTask {
                     }
                 }
                 AntForestHuntTaskListMap.save();
-                Log.record("同步任务🉑森林抽抽乐任务列表");
+                ForestLog.runtime("同步任务🉑森林抽抽乐任务列表");
                 //自动按模块初始化设定调整黑名单和白名单
                 if (autoHuntTaskList) {
                     // 初始化黑白名单（使用集合统一操作）
@@ -272,22 +290,22 @@ final class AntForestTask {
     static void vantiepSign() {
         if (Status.hasFlagToday("forest::vantiepSign")
                 && !ExecContext.forceBypassesDone("forestSign")) {
-            Log.record("森林签到📆今日已签到");
-            Log.reportTask("森林签到", Log.Bucket.SKIPPED);
+            ForestLog.skip("森林签到", "森林签到", "今日已签到");
             return;
         }
         boolean reported = false;
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.queryTaskList());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("森林签到", false);
+            if (!ForestLog.resultCodeOk(jo)) {
+                ForestLog.fail("森林签到", "森林签到", "森林签到 · 查询签到",
+                        "queryTaskList", jo, "本轮跳过森林签到",
+                        ForestLog.expectedBusiness(jo), "阶段=查询签到");
                 return;
             }
             JSONArray forestSignVOList = jo.optJSONArray("forestSignVOList");
             if (forestSignVOList == null || forestSignVOList.length() == 0
                     || forestSignVOList.optJSONObject(0) == null) {
-                Log.record("森林签到📆跳过：服务端没下发签到数据");
-                Log.reportTask("森林签到", Log.Bucket.SKIPPED);
+                ForestLog.skip("森林签到", "森林签到", "服务端没下发签到数据");
                 return;
             }
             JSONObject forestSignVO = forestSignVOList.optJSONObject(0);
@@ -302,8 +320,7 @@ final class AntForestTask {
                 if (signKey.equals(currentSignKey) && signRecord.getBoolean("signed")) {
                     // 服务端回读：本期 currentSignKey 已签 → 落当日标记
                     Status.flagToday("forest::vantiepSign");
-                    Log.record("森林签到📆今日已签到");
-                    Log.reportTask("森林签到", Log.Bucket.SKIPPED);
+                    ForestLog.skip("森林签到", "森林签到", "今日已签到");
                     reported = true;
                     break;
                 }
@@ -311,18 +328,26 @@ final class AntForestTask {
                     JSONObject joSign = new JSONObject(AntForestRpcCall.antiepSign(signId, UserIdMap.getCurrentUid(), sceneCode));
                     TimeUtil.sleep(300); // 等待300毫秒
                     reported = true;
-                    if (!MessageUtil.checkSuccess(TAG + "森林签到失败:", joSign)) {
-                        Log.reportTask("森林签到", false);
+                    if (!ForestLog.success(joSign)) {
+                        ForestLog.fail("森林签到", "森林签到", "森林签到 · 签到",
+                                "antiepSign", joSign, "本轮未签到，下轮再看",
+                                ForestLog.expectedBusiness(joSign),
+                                "sceneCode=" + sceneCode);
                     } else {
-                        Log.reportTask("森林签到", true);
                         // awardCount 是服务端下发的本期奖励、签到回包已确认成功，收益按它记
                         Log.addReward("能量g", awardCount);
                         int continuousCount = joSign.getInt("continuousCount");
-                        Log.forest("森林签到📆拯救第" + continuousCount + "天#复活[" + awardCount + "g能量]");
+                        ForestLog.done("森林签到",
+                                "森林签到📆拯救第" + continuousCount + "天#复活[" + awardCount + "g能量]",
+                                "");
                         Statistics.addData(Statistics.DataType.COLLECTED, awardCount);
                         // 回读确认：重新拉列表，本期 currentSignKey 已签才落当日标记
                         JSONObject verify = new JSONObject(AntForestRpcCall.queryTaskList());
-                        if (MessageUtil.checkResultCode(TAG, verify)) {
+                        if (!ForestLog.resultCodeOk(verify)) {
+                            // 签到已确认成功，回读只是落当日标记：过程行记原因，不降级结果
+                            ForestLog.runtime("森林签到回读确认没查到列表状态："
+                                    + ForestLog.messageOf(verify) + "，当日标记等下轮再落");
+                        } else {
                             JSONArray verifyRecords = verify.getJSONArray("forestSignVOList")
                                     .getJSONObject(0).getJSONArray("signRecords");
                             for (int j = 0; j < verifyRecords.length(); j++) {
@@ -339,13 +364,13 @@ final class AntForestTask {
                 }
             }
             if (!reported) {
-                Log.record("森林签到📆跳过：签到记录里没匹配到本期");
-                Log.reportTask("森林签到", Log.Bucket.SKIPPED);
+                ForestLog.skip("森林签到", "森林签到", "签到记录里没匹配到本期");
             }
         } catch (Throwable t) {
             Log.err(TAG, "vitalitySign err:", t);
             if (!reported) {
-                Log.reportTask("森林签到", false);
+                ForestLog.task("森林签到", "森林签到", Log.Bucket.FAILED,
+                        "执行异常，详情见异常日志");
             }
         }
     }
@@ -355,16 +380,18 @@ final class AntForestTask {
         boolean reported = false;
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.queryCommonSign("ANTFOREST_GIFT7TH_SIGN_202506"));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("森林7日签到", false);
+            if (!ForestLog.resultCodeOk(jo)) {
+                ForestLog.fail("森林7日签到", "森林7日签到", "森林7日签到 · 查询签到",
+                        "queryCommonSign", jo, "本轮跳过森林7日签到",
+                        ForestLog.expectedBusiness(jo), "阶段=查询签到");
                 return;
             }
             if (!jo.has("forestSignVO")) {
                 if (!Status.hasFlagToday("forest::CommonSign")) {
                     Status.flagToday("forest::CommonSign");
-                    Log.i("森林签到📆尚未检测到[森林7日签到数据]若出现数据立马为大人领取");
+                    ForestLog.runtime("尚未检测到森林7日签到数据，出现数据立马领取");
                 }
-                Log.reportTask("森林7日签到", Log.Bucket.SKIPPED);
+                ForestLog.skip("森林7日签到", "森林7日签到", "服务端没下发7日签到数据");
                 return;
             }
             JSONObject forestSignVO = jo.getJSONObject("forestSignVO");
@@ -382,8 +409,7 @@ final class AntForestTask {
                 if (signKey.equals(currentSignKey) && signRecord.getBoolean("signed")) {
                     // 服务端回读：本期 currentSignKey 已签 → 落当日标记
                     Status.flagToday("forest::vantiepSign");
-                    Log.record("森林7日签到📆今日已签到");
-                    Log.reportTask("森林7日签到", Log.Bucket.SKIPPED);
+                    ForestLog.skip("森林7日签到", "森林7日签到", "今日已签到");
                     reported = true;
                     break;
                 }
@@ -391,12 +417,16 @@ final class AntForestTask {
                     JSONObject joSign = new JSONObject(AntForestRpcCall.antiepSign(signId, UserIdMap.getCurrentUid(), sceneCode));
                     TimeUtil.sleep(300); // 等待300毫秒
                     reported = true;
-                    if (!MessageUtil.checkSuccess(TAG + "森林7日签到:", joSign)) {
-                        Log.reportTask("森林7日签到", false);
+                    if (!ForestLog.success(joSign)) {
+                        ForestLog.fail("森林7日签到", "森林7日签到", "森林7日签到 · 签到",
+                                "antiepSign", joSign, "本轮未签到，下轮再看",
+                                ForestLog.expectedBusiness(joSign),
+                                "sceneCode=" + sceneCode);
                     } else {
-                        Log.reportTask("森林7日签到", true);
                         int continuousCount = joSign.getInt("continuousCount");
-                        Log.forest("森林签到📆第" + continuousCount + "天#7日签到[" + awardName + "*" + awardCount + "]");
+                        ForestLog.done("森林7日签到",
+                                "森林签到📆第" + continuousCount + "天#7日签到[" + awardName + "*" + awardCount + "]",
+                                "");
                         if (awardType.equals("ENERGY")) {
                             Statistics.addData(Statistics.DataType.COLLECTED, awardCount);
                             Log.addReward("能量g", awardCount);
@@ -407,13 +437,13 @@ final class AntForestTask {
                 }
             }
             if (!reported) {
-                Log.record("森林7日签到📆跳过：签到记录里没匹配到本期");
-                Log.reportTask("森林7日签到", Log.Bucket.SKIPPED);
+                ForestLog.skip("森林7日签到", "森林7日签到", "签到记录里没匹配到本期");
             }
         } catch (Throwable t) {
             Log.err(TAG, "vitalitySign err:", t);
             if (!reported) {
-                Log.reportTask("森林7日签到", false);
+                ForestLog.task("森林7日签到", "森林7日签到", Log.Bucket.FAILED,
+                        "执行异常，详情见异常日志");
             }
         }
     }
@@ -423,10 +453,17 @@ final class AntForestTask {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.vitalitySign());
             TimeUtil.sleep(300);
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            if (ForestLog.resultCodeOk(jo)) {
                 int continuousCount = jo.getInt("continuousCount");
                 int signAwardCount = jo.getInt("signAwardCount");
-                Log.forest("森林任务📆签到[" + continuousCount + "天]奖励[" + signAwardCount + "活力值]");
+                ForestLog.done("活力值签到",
+                        "森林任务📆签到[" + continuousCount + "天]奖励[" + signAwardCount + "活力值]",
+                        "");
+                Log.addReward("活力值", signAwardCount);
+            } else {
+                ForestLog.fail("活力值签到", "活力值签到", "活力值签到 · 签到",
+                        "vitalitySign", jo, "本轮未签到",
+                        ForestLog.expectedBusiness(jo), "阶段=签到");
             }
         } catch (Throwable t) {
             Log.err(TAG, "vitalitySign err:", t);
@@ -483,18 +520,23 @@ final class AntForestTask {
             int listPass = 0;
             while (doubleCheck && listPass++ < 5) {
                 JSONObject jo = new JSONObject(AntForestRpcCall.queryTaskList());
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
-                    Log.reportTask("森林任务::任务列表查询", false);
+                if (!ForestLog.resultCodeOk(jo)) {
+                    ForestLog.fail("森林任务::任务列表查询", "森林任务列表查询",
+                            "活力值任务 · 查询任务列表", "queryTaskList", jo,
+                            "本轮跳过活力值任务列表", ForestLog.expectedBusiness(jo),
+                            "阶段=查询任务列表");
                     doubleCheck = false;
                     continue;
                 }
                 // 添加安全的空值判断
                 if (!jo.has("forestTasksNew")) {
+                    ForestLog.runtime("活力值任务列表没下发任务数据，本轮无任务可做");
                     doubleCheck = false;
                     continue;
                 }
                 JSONArray forestTasksNew = jo.optJSONArray("forestTasksNew");
                 if (forestTasksNew == null || forestTasksNew.length() == 0) {
+                    ForestLog.runtime("活力值任务列表为空，本轮无任务可做");
                     doubleCheck = false;
                     continue;
                 }
@@ -516,16 +558,21 @@ final class AntForestTask {
             int pass = 0;
             while (doubleCheck && pass++ < 5) {
                 JSONObject jo = new JSONObject(AntForestRpcCall.listTaskopengreen());
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
-                    Log.reportTask("森林任务::绿色行动列表查询", false);
+                if (!ForestLog.resultCodeOk(jo)) {
+                    ForestLog.fail("森林任务::绿色行动列表查询", "绿色行动任务列表查询",
+                            "活力值任务 · 查询绿色行动列表", "listTaskopengreen", jo,
+                            "本轮跳过绿色行动任务列表", ForestLog.expectedBusiness(jo),
+                            "阶段=查询任务列表");
                     return;
                 }
                 // 添加安全的空值判断
                 if (!jo.has("taskInfoList")) {
+                    ForestLog.runtime("绿色行动任务列表没下发任务数据，本轮无任务可做");
                     return;
                 }
                 JSONArray taskInfoList = jo.optJSONArray("taskInfoList");
                 if (taskInfoList == null || taskInfoList.length() == 0) {
+                    ForestLog.runtime("绿色行动任务列表为空，本轮无任务可做");
                     return;
                 }
                 doubleCheck = doForsetTaskList(taskInfoList, canWaterFriend, waterFriendEnergy);
@@ -597,7 +644,7 @@ final class AntForestTask {
                             canWaterFriend, waterFriendEnergy);
                     // 做不了的当天只试一次、临时故障留待下一轮（见 TaskAttemptPolicy）
                     Outcome outcome = TaskAttemptPolicy.handle("forest::" + sceneCode + "/" + taskType, taskTitle, null,
-                            () -> attemptFinishTask(sceneCode, taskType, taskTitle, bizInfo), Log::forest,
+                            () -> attemptFinishTask(sceneCode, taskType, taskTitle, bizInfo), ForestLog::result,
                             new TaskAttemptPolicy.Site("AntForestVitalityTaskList", "森林任务", taskType, sceneCode,
                                     TaskAlternative.DEFAULT_VERSION, forge,
                                     (k) -> probeForestVitalityStatus(sceneCode, taskType))
@@ -629,7 +676,7 @@ final class AntForestTask {
         if (isTakeLookVitalityTask(taskType, taskTitle, bizInfo)) {
             return () -> {
                 if (bizInfo != null && !bizInfo.optString("taskJumpUrl").isEmpty()) {
-                    Log.forest("森林任务🧭[" + taskTitle + "]#外跳类，按'看一眼'上报");
+                    ForestLog.runtime("森林任务🧭[" + taskTitle + "]#外跳类，按'看一眼'上报");
                 }
                 AntForestRpcCall.takeLookEnd();
                 return probeVitalityDone(sceneCode, taskType);
@@ -691,7 +738,7 @@ final class AntForestTask {
                 return true;
             }
         }
-        Log.forest("森林任务⏳[" + taskType + "]#行为已发但列表未确认，下次运行重试");
+        ForestLog.runtime("森林任务[" + taskType + "]行为已发但列表未确认，下次运行重试");
         return false;
     }
 
@@ -713,22 +760,30 @@ final class AntForestTask {
         String key = "青春特权::" + route.firstTaskType;
         if (Status.hasFlagToday("vitalityTask::" + route.firstTaskType)
                 && !ExecContext.forceBypassesDone("youthPrivilege")) {
-            Log.record("青春特权道具[" + route.displayName + "]今日已领取");
-            Log.reportTask(key, Log.Bucket.SKIPPED);
+            ForestLog.skip(key, "青春特权道具[" + route.displayName + "]", "今日已领取");
             return;
         }
         try {
             String status = queryYouthForestTaskStatus(route);
             if (status.isEmpty()) {
-                Log.forest("青春特权道具[跳过]" + route.displayName + " 未匹配到对应任务类型");
-                Log.reportTask(key, Log.Bucket.SKIPPED);
+                ForestLog.skip(key, "青春特权道具[" + route.displayName + "]",
+                        "未匹配到对应任务类型");
                 return;
             }
             boolean isReceived = TaskStatus.RECEIVED.name().equals(status);
             boolean claimedNow = false;
+            JSONObject awardJo = null;
             if (!isReceived && TaskStatus.FINISHED.name().equals(status)) {
-                // 领奖 RPC 照常执行,但不再把响应 JSON dump 进 forest 日志(成败以随后查到的 已领取/未领取 状态为准)
-                AntForestRpcCall.receiveYouthPrivilegeTaskAward(route.source, route.awardTaskType);
+                // 领奖 RPC 照常执行，成败以随后查到的 已领取/未领取 状态为准；
+                // 响应只在领了没确认时交长诊断，不进专项/运行整包
+                String awardRaw = AntForestRpcCall.receiveYouthPrivilegeTaskAward(
+                        route.source, route.awardTaskType);
+                try {
+                    awardJo = new JSONObject(awardRaw);
+                } catch (Throwable ignored) {
+                    // 响应解析不了不改变原流程：成败仍以回读状态为准，诊断时按无响应记
+                    awardJo = null;
+                }
                 TimeUtil.sleep(1000);
                 status = queryYouthForestTaskStatus(route);
                 isReceived = TaskStatus.RECEIVED.name().equals(status);
@@ -736,17 +791,26 @@ final class AntForestTask {
             }
             if (isReceived) {
                 Status.flagToday("vitalityTask::" + route.firstTaskType);
-                Log.forest("青春特权道具[" + route.displayName + "]已领取");
                 // 本轮领到才算成功；进门就已是 RECEIVED 的是之前领的，记跳过
-                Log.reportTask(key, claimedNow ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
+                ForestLog.task(key, "青春特权道具[" + route.displayName + "]",
+                        claimedNow ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED,
+                        claimedNow ? "已领取" : "之前已领取");
+            } else if (claimedNow) {
+                // 领了但回读没确认是失败，领奖原始返回进长诊断
+                ForestLog.fail(key, "青春特权道具[" + route.displayName + "]",
+                        "青春特权道具 · 领取", "receiveTaskAward", awardJo,
+                        "回读状态=" + status + "，本轮未确认领取，下轮再看",
+                        ForestLog.expectedBusiness(awardJo),
+                        "道具=" + route.displayName + "；回读状态=" + status);
             } else {
-                Log.forest("青春特权道具[" + route.displayName + "]未领取 状态=" + status);
-                // 领了但回读没确认是失败；任务本身还没做完（TODO 等）是待处理，下轮再看
-                Log.reportTask(key, claimedNow ? Log.Bucket.FAILED : Log.Bucket.PENDING);
+                // 任务本身还没做完（TODO 等）是待处理，下轮再看
+                ForestLog.pending(key, "青春特权道具[" + route.displayName + "]",
+                        "未领取，状态=" + status);
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryYouthForestTask err:", t);
-            Log.reportTask(key, false);
+            ForestLog.task(key, "青春特权道具[" + route.displayName + "]",
+                    Log.Bucket.FAILED, "执行异常，详情见异常日志");
         }
     }
 
@@ -823,40 +887,51 @@ final class AntForestTask {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.receiveTaskAward(sceneCode, taskType));
             TimeUtil.sleep(500);
-            if (MessageUtil.checkSuccess(TAG, jo)) {
+            if (ForestLog.success(jo)) {
                 int incAwardCount = jo.optInt("incAwardCount");
                 String returnData = jo.optString("returnData").trim();
                 // 权益型任务（选教卡子任务、TEST_LEAF_* 等）的响应形如
                 // {"incAwardCount":1,"provideRightsSuccess":true,"returnData":"{}"}：**只有数量、没有单位**。
                 // 按"不含 Energy 就当活力值"贴标签会把无量纲的数字记成活力值，故只记权益发放。
                 if (returnData.isEmpty() || "{}".equals(returnData)) {
-                    Log.forest("森林任务🎖️领取[" + taskTitle + "]#权益已发放[数量" + incAwardCount
-                            + "]#响应未给单位");
+                    ForestLog.done(reportKey,
+                            "森林任务🎖️领取[" + taskTitle + "]#权益已发放[数量" + incAwardCount
+                                    + "]#响应未给单位", "");
                 } else if (returnData.toUpperCase().contains("ENERGY")) {
-                    Log.forest("森林任务🎖️领取[" + taskTitle + "]奖励#获得[" + incAwardCount + "g能量]");
+                    ForestLog.done(reportKey,
+                            "森林任务🎖️领取[" + taskTitle + "]奖励#获得[" + incAwardCount + "g能量]",
+                            "");
                     Statistics.addData(Statistics.DataType.COLLECTED, incAwardCount);
                     Log.addReward("能量g", incAwardCount);
                 } else {
-                    Log.forest("森林任务🎖️领取[" + taskTitle + "]奖励#获得[" + incAwardCount + "活力值]");
+                    ForestLog.done(reportKey,
+                            "森林任务🎖️领取[" + taskTitle + "]奖励#获得[" + incAwardCount + "活力值]",
+                            "");
                     Log.addReward("活力值", incAwardCount);
                 }
                 // 权益型（无单位）只报任务成功，收益不猜币种
-                Log.reportTask(reportKey, true);
                 return true;
             }
             // 领奖收口：先按任务列表复核"已领到"（该调用点不拉黑）
             TimeUtil.sleep(800);
             if (TaskAward.confirmReceivedOrBlackList("森林任务🎖️领取",
                     k -> probeForestVitalityStatus(sceneCode, taskType), taskTitle, taskTitle, null,
-                    msg -> Log.forest(msg))) {
+                    ForestLog::result)) {
                 // 列表确认已领到，但奖励量没拿到：任务算成功，收益不编
                 Log.reportTask(reportKey, true);
                 return true;
             }
+            // 领奖没确认、列表也没确认已领：失败定论与计数同键，原始返回进长诊断
+            ForestLog.fail(reportKey, "领取森林任务奖励[" + taskTitle + "]",
+                    "森林任务 · 领取奖励", "receiveTaskAward", jo,
+                    "本轮领奖未确认，下轮再核", ForestLog.expectedBusiness(jo),
+                    "taskType=" + taskType + "；sceneCode=" + sceneCode);
+            return false;
         } catch (Throwable t) {
             Log.err(TAG, "receiveTaskAward err:", t);
         }
-        Log.reportTask(reportKey, false);
+        ForestLog.task(reportKey, "领取森林任务奖励[" + taskTitle + "]",
+                Log.Bucket.FAILED, "执行异常，详情见异常日志");
         return false;
     }
 
@@ -874,7 +949,7 @@ final class AntForestTask {
                     continue;
                 }
                 MiniGameReporter.Result r = MiniGameReporter.reportMiniGameByJumpUrl(url, taskTitle, null);
-                Log.forest("森林任务🎮厂商上报[" + taskTitle + "]#"
+                ForestLog.runtime("森林任务🎮厂商上报[" + taskTitle + "]#"
                         + (r.ok ? "已上报 " + r.done + "/" + r.need : "未完成（" + r.reason + "），回落原流程"));
                 return r.ok;
             }
@@ -904,8 +979,8 @@ final class AntForestTask {
             //检查并标记黑名单任务
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntForestVitalityTaskList", AntForestV2.blackTaskKey(taskTitle), jo);
             TimeUtil.sleep(500);
-            if (MessageUtil.checkSuccess(TAG, jo)) {
-                Log.forest("森林任务🧾️完成[" + taskTitle + "]");
+            if (ForestLog.success(jo)) {
+                ForestLog.runtime("森林任务完成上报已确认[" + taskTitle + "]");
                 return Outcome.DONE;
             }
             if (MessageUtil.isRetryable(jo) || MessageUtil.isServerBusy(jo)) {
@@ -917,7 +992,8 @@ final class AntForestTask {
             if (TaskAlternative.hit(jo, sceneCode)) {
                 return Outcome.UNSUPPORTED;
             }
-            Log.forest("完成任务[" + taskTitle + "]失败");
+            ForestLog.runtime("森林任务完成上报未成功[" + taskTitle + "]："
+                    + ForestLog.messageOf(jo) + "，交任务策略定论");
             return Outcome.UNABLE;
         } catch (Throwable t) {
             Log.err(TAG, "finishTask err:", t);
@@ -929,7 +1005,7 @@ final class AntForestTask {
     private static TaskAttemptPolicy.ProbeResult probeForestVitalityStatus(String sceneCode, String taskType) {
         // 状态在 taskBaseInfo 子对象内
         return TaskAttemptPolicy.probeByList(TAG, AntForestRpcCall::listTaskopengreen, "taskInfoList",
-                jo -> MessageUtil.checkResultCode(TAG, jo),
+                ForestLog::resultCodeOk,
                 taskInfo -> {
                     JSONObject taskBaseInfo = taskInfo.optJSONObject("taskBaseInfo");
                     if (taskBaseInfo == null
@@ -990,7 +1066,7 @@ final class AntForestTask {
                         // 走统一策略：400000040 时由 TaskAttemptPolicy 代为 doFarmTask 伪申报，
                         // 裸调 finishTask 会把 UNSUPPORTED 吞成 false，兜底永不触发
                         TaskAttemptPolicy.handle("forest::child::" + sceneCode + "/" + taskType, taskTitle, null,
-                                () -> attemptFinishTask(sceneCode, taskType, taskTitle, bizInfo), Log::forest,
+                                () -> attemptFinishTask(sceneCode, taskType, taskTitle, bizInfo), ForestLog::result,
                                 new TaskAttemptPolicy.Site("AntForestVitalityTaskList", "森林任务",
                                         taskType, sceneCode, (k) -> probeForestVitalityStatus(sceneCode, taskType))
                                         .withScene("ANTFOREST"));

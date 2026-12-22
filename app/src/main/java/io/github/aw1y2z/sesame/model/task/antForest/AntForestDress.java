@@ -13,7 +13,6 @@ import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.data.modelFieldExt.EmptyModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.TextModelField;
 import io.github.aw1y2z.sesame.util.Log;
-import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 
 /**
@@ -70,11 +69,12 @@ public final class AntForestDress {
             if (current.length() == 0) {
                 // 主页没查到、或当前确实没装扮，接口分不出来；不保存空信息是原行为之外的事，
                 // 这里只报失败让它看得见，保存动作照旧
-                Log.reportTask("装扮::保存当前装扮", false);
+                ForestLog.task("装扮::保存当前装扮", "保存当前装扮", Log.Bucket.FAILED,
+                        "主页未查到装扮信息");
             } else {
-                Log.reportTask("装扮::保存当前装扮", true);
+                ForestLog.task("装扮::保存当前装扮", "保存当前装扮", Log.Bucket.SUCCESS, "");
             }
-            setDressDetail(current.toString());
+            setDressDetail(current.toString(), true);
         } else {
             checkDressDetail(detail);
         }
@@ -105,49 +105,62 @@ public final class AntForestDress {
         return dressDetail;
     }
 
-    private static void setDressDetail(String dressDetail) {
+    private static void setDressDetail(String dressDetail, boolean announce) {
         dressDetailList.setValue(dressDetail);
-        if (ConfigV2.save(UserIdMap.getCurrentUid(), false)) {
-            Log.forest("装扮保护🔐皮肤保存,芝麻粒将为你持续保护!");
+        if (ConfigV2.save(UserIdMap.getCurrentUid(), false) && announce) {
+            ForestLog.result("装扮保护🔐皮肤保存,芝麻粒将为你持续保护!");
         }
     }
 
     private static void removeDressDetail(String position) {
         JSONObject jo = getDressDetail();
         jo.remove(position);
-        setDressDetail(jo.toString());
+        setDressDetail(jo.toString(), false);
     }
 
     private static void checkDressDetail(String dressDetail) {
         String[] positions = {"tree__main", "bg__sky_0", "bg__sky_cloud", "bg__ground_a", "bg__ground_b", "bg__ground_c"};
         try {
             boolean isDressExchanged = false;
+            int failed = 0;
             JSONObject jo = new JSONObject(dressDetail);
             for (String position : positions) {
                 String batchType = "";
                 if (jo.has(position)) {
                     batchType = jo.getString(position);
                 }
-                // 每个部位一个内部任务：恢复了才成功，本来就对/没存这个部位是跳过，查不到或穿脱被拒是失败
+                // 逐部位明细只进运行，整项合并一个内部任务：恢复了才成功，
+                // 本来就对/没存这个部位是跳过，查不到或穿脱被拒是失败
                 Log.Bucket bucket = queryUserDressForBackpack(DRESS_MAP.get(position), batchType);
-                Log.reportTask("装扮::" + position, bucket);
+                ForestLog.runtime("装扮保护🔐部位[" + position + "]"
+                        + (bucket == Log.Bucket.SUCCESS ? "已恢复"
+                        : bucket == Log.Bucket.FAILED ? "恢复失败" : "无需恢复"));
                 if (bucket == Log.Bucket.SUCCESS) {
                     isDressExchanged = true;
+                } else if (bucket == Log.Bucket.FAILED) {
+                    failed++;
                 }
             }
             if (isDressExchanged) {
-                Log.forest("装扮保护🔐皮肤修改,芝麻粒已为你自动恢复!");
+                ForestLog.task("装扮保护", "装扮保护", Log.Bucket.SUCCESS,
+                        "皮肤修改,芝麻粒已为你自动恢复" + (failed > 0 ? "（另有" + failed + "个部位失败）" : ""));
+            } else {
+                ForestLog.task("装扮保护", "装扮保护",
+                        failed > 0 ? Log.Bucket.FAILED : Log.Bucket.SKIPPED,
+                        failed > 0 ? failed + "个部位恢复失败" : "装扮未被改动");
             }
         } catch (Throwable th) {
             Log.err(TAG, "checkDressDetail err:", th);
-            Log.reportTask("装扮::异常", false);
+            ForestLog.task("装扮::异常", "装扮保护", Log.Bucket.FAILED, "异常，详情见异常日志");
         }
     }
 
     private static Log.Bucket queryUserDressForBackpack(String positionType, String batchType) {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.listUserDressForBackpack(positionType));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!ForestLog.resultCodeOk(jo)) {
+                ForestLog.diagnose("装扮保护 · 查询背包", "listUserDressForBackpack", jo,
+                        "继续检查其余部位", ForestLog.expectedBusiness(jo), "阶段=查询背包");
                 return Log.Bucket.FAILED;
             }
             JSONArray userHoldDressVOList = jo.getJSONArray("userHoldDressVOList");
@@ -173,7 +186,7 @@ public final class AntForestDress {
 
             if (!batchType.isEmpty()) {
                 removeDressDetail(DRESS_MAP.get(positionType));
-                Log.forest("装扮保护🔐皮肤过期,芝麻粒已为你恢复默认!");
+                ForestLog.runtime("装扮保护🔐皮肤过期,芝麻粒已为你恢复默认!");
                 return takeOffFailed ? Log.Bucket.FAILED : Log.Bucket.SUCCESS;
             }
             // 没存这个部位：脱掉了别人换上的算成功，本来就空着算跳过
@@ -188,7 +201,12 @@ public final class AntForestDress {
     private static Boolean wearDress(String dressType) {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.wearDress(dressType));
-            return MessageUtil.checkResultCode(TAG, jo);
+            boolean ok = ForestLog.resultCodeOk(jo);
+            if (!ok) {
+                ForestLog.diagnose("装扮保护 · 穿戴", "wearDress", jo,
+                        "本部位恢复失败", ForestLog.expectedBusiness(jo), "阶段=穿戴");
+            }
+            return ok;
         } catch (Throwable th) {
             Log.err(TAG, "wearDress err:", th);
         }
@@ -198,7 +216,12 @@ public final class AntForestDress {
     private static Boolean takeOffDress(String dressType, String position) {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.takeOffDress(dressType, position));
-            return MessageUtil.checkResultCode(TAG, jo);
+            boolean ok = ForestLog.resultCodeOk(jo);
+            if (!ok) {
+                ForestLog.diagnose("装扮保护 · 脱下", "takeOffDress", jo,
+                        "本部位恢复失败", ForestLog.expectedBusiness(jo), "阶段=脱下");
+            }
+            return ok;
         } catch (Throwable th) {
             Log.err(TAG, "takeOffDress err:", th);
         }

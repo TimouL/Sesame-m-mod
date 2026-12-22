@@ -309,36 +309,38 @@ final class MultiplierCardPlanner {
             int usedToday = Status.getCountToday(countTag);
             int quota = config.dailyLimit - usedToday;
             if (quota <= 0) {
-                Log.record("倍卡规划🧮 今日已使用" + usedToday + "次，达到上限" + config.dailyLimit + "次");
-                Log.reportTask("翻倍卡::规划", Log.Bucket.SKIPPED);
+                ForestLog.task("翻倍卡::规划", "翻倍卡智能使用🧮", Log.Bucket.SKIPPED,
+                        "今日已使用" + usedToday + "次，达到上限" + config.dailyLimit + "次");
                 return;
             }
 
             CurrentState current = queryCurrentState();
             Inventory inventory = queryInventory();
             if (inventory.isEmpty()) {
-                Log.record("倍卡规划🧮 背包无可用翻倍卡，跳过");
                 // 背包没查到是失败，查到了确实没卡才是跳过
-                Log.reportTask("翻倍卡::规划", AntForestProp.lastPropListQueryFailed
-                        ? Log.Bucket.FAILED : Log.Bucket.SKIPPED);
+                ForestLog.task("翻倍卡::规划", "翻倍卡智能使用🧮",
+                        AntForestProp.lastPropListQueryFailed
+                                ? Log.Bucket.FAILED : Log.Bucket.SKIPPED,
+                        AntForestProp.lastPropListQueryFailed
+                                ? "背包查询失败" : "背包无可用翻倍卡");
                 return;
             }
 
             String currentText = current.rate <= 0
                     ? "未使用"
                     : formatFactor(current.rate) + "倍 剩余" + formatMinutes(current.minutes);
-            Log.record("倍卡规划🧮 今日已用" + usedToday + "/" + config.dailyLimit
+            ForestLog.runtime("倍卡规划🧮 今日已用" + usedToday + "/" + config.dailyLimit
                     + "次 当前[" + currentText + "] 库存[" + describeInventory(inventory) + "]");
 
             Plan plan = solve(current, inventory, config);
             if (!plan.found) {
-                Log.record("倍卡规划🧮 无可行路线(" + reasonText(plan.reason) + ")");
-                Log.reportTask("翻倍卡::规划", Log.Bucket.SKIPPED);
+                ForestLog.task("翻倍卡::规划", "翻倍卡智能使用🧮", Log.Bucket.SKIPPED,
+                        "无可行路线（" + reasonText(plan.reason) + "）");
                 return;
             }
             if (plan.route.isEmpty()) {
-                Log.record("倍卡规划🧮 当前[" + currentText + "]已达到规则上限，保持现状");
-                Log.reportTask("翻倍卡::规划", Log.Bucket.SKIPPED);
+                ForestLog.task("翻倍卡::规划", "翻倍卡智能使用🧮", Log.Bucket.SKIPPED,
+                        "当前[" + currentText + "]已达到规则上限，保持现状");
                 return;
             }
 
@@ -349,10 +351,10 @@ final class MultiplierCardPlanner {
                 }
                 routeText.append(cardLabel(step.cardMinutes, step.cardRate));
             }
-            Log.record("倍卡规划🧮 路线[" + routeText + "]#终点["
+            ForestLog.runtime("倍卡规划🧮 路线[" + routeText + "]#终点["
                     + formatMinutes(plan.finalMinutes) + formatFactor(plan.targetRate) + "倍]"
                     + (plan.complete ? "" : "(未搜完)"));
-            Log.record("倍卡规划🧮 搜索状态" + plan.visited);
+            ForestLog.runtime("倍卡规划🧮 搜索状态" + plan.visited);
 
             int executed = 0;
             // 中途为什么停的：一张没用成时它就是整项的定论，用成了几张又失败则另报一项失败
@@ -368,14 +370,14 @@ final class MultiplierCardPlanner {
                 }
                 CardStock fresh = queryInventory().find(step.cardMinutes, step.cardRate);
                 if (fresh == null || fresh.props.isEmpty()) {
-                    Log.record("倍卡规划🧮 库存已无[" + cardLabel(step.cardMinutes, step.cardRate) + "]，停止");
+                    ForestLog.runtime("倍卡规划🧮 库存已无[" + cardLabel(step.cardMinutes, step.cardRate) + "]，停止");
                     stopBucket = AntForestProp.lastPropListQueryFailed
                             ? Log.Bucket.FAILED : Log.Bucket.SKIPPED;
                     break;
                 }
                 PropItem item = fresh.props.get(0);
                 if (item.propId == null || item.propId.isEmpty()) {
-                    Log.record("倍卡规划🧮 卡片缺少propId，停止");
+                    ForestLog.runtime("倍卡规划🧮 卡片缺少道具标识，停止");
                     stopBucket = Log.Bucket.FAILED;
                     break;
                 }
@@ -390,13 +392,14 @@ final class MultiplierCardPlanner {
                     break;
                 }
                 if (MessageUtil.isSecurityVerify(result)) {
-                    Log.record("倍卡规划🧮 使用[" + item.propName + "]安全验证未完成，今日停止使用");
+                    ForestLog.runtime("倍卡规划🧮 使用[" + item.propName + "]安全验证未完成，今日停止使用");
                     stopBucket = Log.Bucket.PENDING;
                     break;
                 }
                 if (!isSuccess(result)) {
-                    Log.record("倍卡规划🧮 使用[" + item.propName + "]失败(" + failureText(result) + ")，停止今日规划");
-                    Log.error("倍卡规划🧮 使用[" + item.propName + "]失败(" + failureText(result) + ")，停止今日规划");
+                    ForestLog.diagnose("翻倍卡 · 使用", "consumeProp", result,
+                            "停止今日规划", ForestLog.expectedBusiness(result),
+                            "道具=" + item.propName);
                     stopBucket = Log.Bucket.FAILED;
                     break;
                 }
@@ -404,7 +407,7 @@ final class MultiplierCardPlanner {
                 String status = result.optString("usePropStatus");
                 if (USE_STATUS_NEED_REPLACE.equals(status) || USE_STATUS_NEED_PROLONG.equals(status)) {
                     long prolongMillis = result.optLong("prolongTimeSeconds") * 1000L;
-                    Log.record("倍卡规划🧮 使用[" + item.propName + "]"
+                    ForestLog.runtime("倍卡规划🧮 使用[" + item.propName + "]"
                             + (USE_STATUS_NEED_REPLACE.equals(status)
                             ? "将替换当前倍卡"
                             : "将续期" + formatMinutes(prolongMillis / 60000L))
@@ -419,15 +422,14 @@ final class MultiplierCardPlanner {
                         break;
                     }
                     if (MessageUtil.isSecurityVerify(result)) {
-                        Log.record("倍卡规划🧮 确认使用[" + item.propName + "]安全验证未完成，今日停止使用");
+                        ForestLog.runtime("倍卡规划🧮 确认使用[" + item.propName + "]安全验证未完成，今日停止使用");
                         stopBucket = Log.Bucket.PENDING;
                         break;
                     }
                     if (!isSuccess(result)) {
-                        Log.record("倍卡规划🧮 确认使用[" + item.propName + "]失败("
-                                + failureText(result) + ")，停止今日规划");
-                        Log.error("倍卡规划🧮 确认使用[" + item.propName + "]失败("
-                                + failureText(result) + ")，停止今日规划");
+                        ForestLog.diagnose("翻倍卡 · 确认使用", "consumeProp", result,
+                                "停止今日规划", ForestLog.expectedBusiness(result),
+                                "道具=" + item.propName);
                         stopBucket = Log.Bucket.FAILED;
                         break;
                     }
@@ -437,18 +439,18 @@ final class MultiplierCardPlanner {
                 if (!USE_STATUS_NORM.equals(status)
                         && !USE_STATUS_REPLACE.equals(status)
                         && !USE_STATUS_PROLONG.equals(status)) {
-                    Log.record("倍卡规划🧮 使用[" + item.propName
-                            + "]返回未识别状态[" + status + "]，放弃本次使用");
+                    ForestLog.diagnose("翻倍卡 · 使用", "consumeProp", result,
+                            "放弃本次使用", false, "道具=" + item.propName
+                                    + "；未识别状态=" + status);
                     stopBucket = Log.Bucket.FAILED;
                     break;
                 }
 
                 Status.incrCountToday(countTag);
                 executed++;
-                Log.reportTask("翻倍卡::" + item.propId, true);
                 Log.addSpending(item.propName + "张", 1);
                 String afterState = resultStateText(result);
-                Log.forest("使用道具🎭[" + item.propName + "]"
+                ForestLog.runtime("使用道具🎭[" + item.propName + "]"
                         + "#" + statusText(status)
                         + (afterState.isEmpty() ? "" : "#时长[" + beforeState + "]→[" + afterState + "]"));
                 if (!afterState.isEmpty()) {
@@ -458,20 +460,24 @@ final class MultiplierCardPlanner {
             }
 
             if (executed == 0) {
-                Log.record("倍卡规划🧮 本次未使用卡片");
-                Log.reportTask("翻倍卡::规划",
-                        stopBucket == null ? Log.Bucket.SKIPPED : stopBucket);
+                ForestLog.task("翻倍卡::规划", "翻倍卡智能使用🧮",
+                        stopBucket == null ? Log.Bucket.SKIPPED : stopBucket,
+                        "本次未使用卡片");
             } else {
                 if (stopBucket == Log.Bucket.FAILED || stopBucket == Log.Bucket.PENDING) {
-                    Log.reportTask("翻倍卡::后续卡片", stopBucket);
+                    ForestLog.task("翻倍卡::后续卡片", "翻倍卡后续卡片", stopBucket,
+                            stopBucket == Log.Bucket.PENDING
+                                    ? "安全验证未完成，今日停止使用" : "后续卡片使用失败");
                 }
-                Log.record("倍卡规划🧮 本次使用" + executed + "张，今日累计"
-                        + Status.getCountToday(countTag) + "/" + config.dailyLimit);
+                // 逐张明细只进运行，整项合并一个内部任务
+                ForestLog.task("翻倍卡::使用", "翻倍卡智能使用🧮", Log.Bucket.SUCCESS,
+                        "本次使用" + executed + "张，今日累计"
+                                + Status.getCountToday(countTag) + "/" + config.dailyLimit);
             }
         } catch (Throwable th) {
-            Log.error("planAndUse err:");
-            Log.printStackTrace(TAG, th);
-            Log.reportTask("翻倍卡::异常", false);
+            Log.err(TAG, "planAndUse err:", th);
+            ForestLog.task("翻倍卡::异常", "翻倍卡智能使用", Log.Bucket.FAILED,
+                    "异常，详情见异常日志");
         }
     }
 
@@ -490,8 +496,7 @@ final class MultiplierCardPlanner {
             return unwrap(new JSONObject(AntForestRpcCall.consumeProp(
                     "robExpandCard", item.propId, item.propType, secondConfirm)));
         } catch (Throwable th) {
-            Log.error("consumeProp err:");
-            Log.printStackTrace(TAG, th);
+            Log.err(TAG, "consumeProp err:", th);
             return null;
         }
     }
@@ -503,7 +508,7 @@ final class MultiplierCardPlanner {
     private static JSONObject consumeWithVerifyRetry(PropItem item, boolean secondConfirm) {
         JSONObject result = consumeProp(item, secondConfirm);
         for (int retry = 1; retry <= VERIFY_RETRY_TIMES && MessageUtil.isSecurityVerify(result); retry++) {
-            Log.record("倍卡规划🧮 使用[" + item.propName + "]需要安全验证，等待验证后重试("
+            ForestLog.runtime("倍卡规划🧮 使用[" + item.propName + "]需要安全验证，等待验证后重试("
                     + retry + "/" + VERIFY_RETRY_TIMES + ")");
             TimeUtil.sleep(VERIFY_WAIT_MILLIS);
             result = consumeProp(item, secondConfirm);
@@ -523,7 +528,7 @@ final class MultiplierCardPlanner {
             return false;
         }
         Status.setCountToday(countTag, config.dailyLimit);
-        Log.record("倍卡规划🧮 服务端返回[" + result.optString("resultDesc", "当日使用次数已达到上限")
+        ForestLog.runtime("倍卡规划🧮 服务端返回[" + result.optString("resultDesc", "当日使用次数已达到上限")
                 + "]，今日停止使用");
         return true;
     }
@@ -557,13 +562,6 @@ final class MultiplierCardPlanner {
         return (rate > 0 ? formatFactor(rate) + "倍 " : "") + "剩余" + remain;
     }
 
-    private static String failureText(JSONObject result) {
-        String text = result.optString("resultDesc", "");
-        if (text.isEmpty()) {
-            text = result.optString("errorMessage", "");
-        }
-        return text.isEmpty() ? result.toString() : text;
-    }
 
     private static CurrentState queryCurrentState() {
         try {
@@ -599,8 +597,7 @@ final class MultiplierCardPlanner {
                 return new CurrentState(rate, remainMillis / 60000L);
             }
         } catch (Throwable th) {
-            Log.error("queryCurrentState err:");
-            Log.printStackTrace(TAG, th);
+            Log.err(TAG, "queryCurrentState err:", th);
         }
         return new CurrentState(0, 0);
     }
@@ -647,8 +644,7 @@ final class MultiplierCardPlanner {
                 inventory.add(minutes, rate, holdsNum, new PropItem(propId, propType, propName, expireTime));
             }
         } catch (Throwable th) {
-            Log.error("queryInventory err:");
-            Log.printStackTrace(TAG, th);
+            Log.err(TAG, "queryInventory err:", th);
         }
         inventory.sortProps();
         return inventory;

@@ -5,7 +5,6 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import io.github.aw1y2z.sesame.util.Log;
-import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.Statistics;
 
 /**
@@ -28,16 +27,16 @@ public final class AntForestPvp {
         try {
             String Str = AntForestRpcCall.queryUserTag();
             JSONObject Jo = new JSONObject(Str);
-            if (!MessageUtil.checkResultCode(TAG, Jo)) {
-                Log.record("queryUserTag 查询1V1状态返回异常");
-                Log.reportTask("1V1::开启", false);
+            if (!ForestLog.resultCodeOk(Jo)) {
+                ForestLog.fail("1V1::开启", "1V1能量挑战开启", "1V1 · 状态查询", "queryUserTag",
+                        Jo, "本轮不参与1V1", ForestLog.expectedBusiness(Jo), "阶段=状态查询");
                 return false;
             }
             if (Jo.has("tagMap")) {
                 JSONObject tagMap = Jo.getJSONObject("tagMap");
                 if (!tagMap.has("energyPvp")) {
-                    Log.record("查询1V1无状态返回[无法参加]若出现标识立马为大人开启");
-                    Log.reportTask("1V1::开启", Log.Bucket.SKIPPED);
+                    ForestLog.task("1V1::开启", "1V1能量挑战开启", Log.Bucket.SKIPPED,
+                            "查询无状态返回，无法参加；若出现标识立马为大人开启");
                     return false;
                 }
                 String energyPvp = tagMap.getString("energyPvp");
@@ -49,18 +48,19 @@ public final class AntForestPvp {
             //自动开启挑战
             String updateStr = AntForestRpcCall.updateUserConfigEnergyPvp(true);
             JSONObject updateJo = new JSONObject(updateStr);
-            if (!MessageUtil.checkResultCode(TAG, updateJo)) {
-                Log.record("updateUserConfigEnergyPvp 返回异常");
-                Log.reportTask("1V1::开启", false);
+            if (!ForestLog.resultCodeOk(updateJo)) {
+                ForestLog.fail("1V1::开启", "1V1能量挑战开启", "1V1 · 开启",
+                        "updateUserConfigEnergyPvp", updateJo, "本轮不参与1V1",
+                        ForestLog.expectedBusiness(updateJo), "阶段=开启");
             } else {
-                Log.forest("比赛情况🆚1V1能量挑战成功开启");
-                Log.reportTask("1V1::开启", true);
+                ForestLog.task("1V1::开启", "比赛情况🆚1V1能量挑战开启", Log.Bucket.SUCCESS, "");
                 return true;
             }
             return false;
         } catch (Throwable th) {
             Log.err(TAG, "updateUserConfigEnergyPvp err:", th);
-            Log.reportTask("1V1::开启", false);
+            ForestLog.task("1V1::开启", "1V1能量挑战开启", Log.Bucket.FAILED,
+                    "异常，详情见异常日志");
         }
         return false;
     }
@@ -79,8 +79,9 @@ public final class AntForestPvp {
     private static void queryPvpHomeInfo(boolean[] claimed) {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.queryPvpHomeInfo());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("1V1::对局", false);
+            if (!ForestLog.resultCodeOk(jo)) {
+                ForestLog.fail("1V1::对局", "1V1对局查询", "1V1 · 对局查询", "queryPvpHomeInfo",
+                        jo, "本轮跳过对局查询", ForestLog.expectedBusiness(jo), "阶段=对局查询");
                 return;
             }
             if (!jo.has("currentEnergyPvpBattleRecord")) {
@@ -97,16 +98,23 @@ public final class AntForestPvp {
                 int defenderEnergy = currentEnergyPvpBattleRecord.optInt("defenderEnergy");
                 int defenderWinCount = currentEnergyPvpBattleRecord.optInt("defenderWinCount");
                 String battleStatus = currentEnergyPvpBattleRecord.optString("battleStatus");
-                Log.record("比赛情况🆚" + battleType + "赛" + battleStatus + "[" + attackerDisplayName + "]" + attackerWinCount + "胜(" + attackerEnergy + "g)VS[" + defenderDisplayName + "]" + attackerWinCount + "胜(" + defenderEnergy + "g)");
+                ForestLog.runtime("比赛情况🆚" + battleType + "赛" + battleStatus + "[" + attackerDisplayName + "]" + attackerWinCount + "胜(" + attackerEnergy + "g)VS[" + defenderDisplayName + "]" + defenderWinCount + "胜(" + defenderEnergy + "g)");
                 //领取奖励
                 if (currentEnergyPvpBattleRecord.optBoolean("hasReward")) {
                     jo = new JSONObject(AntForestRpcCall.receivePvpRewards());
-                    if (!MessageUtil.checkResultCode(TAG, jo)) {
-                        Log.reportTask("1V1::奖励", false);
+                    if (!ForestLog.resultCodeOk(jo)) {
+                        ForestLog.fail("1V1::奖励", "1V1奖励领取", "1V1 · 奖励领取",
+                                "receivePvpRewards", jo, "本轮未领到奖励",
+                                ForestLog.expectedBusiness(jo), "阶段=奖励领取");
                         return;
                     }
                     claimed[0] = receiveRewards(jo) > 0;
-                    Log.reportTask("1V1::奖励", claimed[0] ? Log.Bucket.SUCCESS : Log.Bucket.PENDING);
+                    if (claimed[0]) {
+                        Log.reportTask("1V1::奖励", Log.Bucket.SUCCESS);
+                    } else {
+                        ForestLog.task("1V1::奖励", "1V1奖励领取", Log.Bucket.PENDING,
+                                "服务端未下发奖励明细");
+                    }
                 } else {
                     // 有对局、还没奖励可领
                     Log.reportTask("1V1::对局", Log.Bucket.PENDING);
@@ -114,7 +122,8 @@ public final class AntForestPvp {
             }
         } catch (Throwable th) {
             Log.err(TAG, "queryPvpHomeInfo err:", th);
-            Log.reportTask("1V1::对局::异常", false);
+            ForestLog.task("1V1::对局::异常", "1V1对局查询", Log.Bucket.FAILED,
+                    "异常，详情见异常日志");
         }
 
     }
@@ -123,9 +132,16 @@ public final class AntForestPvp {
     private static void receivePvpRewards(boolean[] claimed) {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.checkRewardqueryMiscInfo());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!ForestLog.resultCodeOk(jo)) {
                 if (!claimed[0]) {
-                    Log.reportTask("1V1::奖励", false);
+                    ForestLog.fail("1V1::奖励", "1V1奖励查询", "1V1 · 奖励查询",
+                            "checkRewardqueryMiscInfo", jo, "本轮未领到奖励",
+                            ForestLog.expectedBusiness(jo), "阶段=奖励查询");
+                } else {
+                    // 本轮已领到，不拿补查失败覆盖成功，只留诊断材料
+                    ForestLog.diagnose("1V1 · 奖励补查", "checkRewardqueryMiscInfo", jo,
+                            "本轮已领到奖励，不再补领", ForestLog.expectedBusiness(jo),
+                            "阶段=奖励补查");
                 }
                 return;
             }
@@ -136,15 +152,19 @@ public final class AntForestPvp {
                     //领取奖励
                     if (energyPvpInfo.optBoolean("hasReward")) {
                         jo = new JSONObject(AntForestRpcCall.receivePvpRewards());
-                        if (!MessageUtil.checkResultCode(TAG, jo)) {
-                            Log.reportTask(claimed[0] ? "1V1::奖励::补领" : "1V1::奖励", false);
+                        if (!ForestLog.resultCodeOk(jo)) {
+                            ForestLog.fail(claimed[0] ? "1V1::奖励::补领" : "1V1::奖励",
+                                    "1V1奖励领取", "1V1 · 奖励领取", "receivePvpRewards", jo,
+                                    "本轮未领到奖励", ForestLog.expectedBusiness(jo),
+                                    "阶段=奖励领取");
                             return;
                         }
                         if (receiveRewards(jo) > 0) {
                             claimed[0] = true;
                             Log.reportTask("1V1::奖励", true);
                         } else if (!claimed[0]) {
-                            Log.reportTask("1V1::奖励", Log.Bucket.PENDING);
+                            ForestLog.task("1V1::奖励", "1V1奖励领取", Log.Bucket.PENDING,
+                                    "服务端未下发奖励明细");
                         }
                         return;
                     }
@@ -156,7 +176,8 @@ public final class AntForestPvp {
             }
         } catch (Throwable th) {
             Log.err(TAG, "receivePvpRewards err:", th);
-            Log.reportTask("1V1::奖励::异常", false);
+            ForestLog.task("1V1::奖励::异常", "1V1奖励领取", Log.Bucket.FAILED,
+                    "异常，详情见异常日志");
         }
     }
 
@@ -166,19 +187,24 @@ public final class AntForestPvp {
             return 0;
         }
         JSONArray receivedRewards = jo.getJSONArray("receivedRewards");
+        int totalEnergy = 0;
         for (int i = 0; i < receivedRewards.length(); i++) {
             JSONObject reward = receivedRewards.getJSONObject(i);
             String rewardName = reward.getString("rewardName");
             String rewardType = reward.getString("rewardType");
+            // 逐个奖励明细只进运行，最后合并一行专项汇总
+            ForestLog.runtime("领取奖励🎖️1V1[" + rewardName + "]");
             if ("energy".equals(rewardType)) {
                 int energy = reward.getInt("energy");
-                Log.forest("领取奖励🎖️1V1[" + rewardName + "]");
+                totalEnergy += energy;
                 Statistics.addData(Statistics.DataType.COLLECTED, energy);
                 Log.addReward("能量g", energy);
-            } else {
-                // 非能量奖励回包没给数量，只记任务成功，收益不编
-                Log.forest("领取奖励🎖️1V1[" + rewardName + "]");
             }
+            // 非能量奖励回包没给数量，只记任务成功，收益不编
+        }
+        if (receivedRewards.length() > 0) {
+            ForestLog.result("领取奖励🎖️1V1共" + receivedRewards.length() + "项"
+                    + (totalEnergy > 0 ? "#能量[" + totalEnergy + "g]" : ""));
         }
         return receivedRewards.length();
     }

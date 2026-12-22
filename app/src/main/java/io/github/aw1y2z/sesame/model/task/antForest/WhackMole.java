@@ -13,9 +13,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.Log;
-import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.Statistics;
-import io.github.aw1y2z.sesame.util.StringUtil;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 import io.github.aw1y2z.sesame.model.task.antForest.AntForestRpcCall;
 
@@ -123,7 +121,13 @@ public class WhackMole {
     public static Boolean closeWhackMole() {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.closeWhackMole());
-            return MessageUtil.checkSuccess(TAG, jo);
+            boolean ok = ForestLog.success(jo);
+            if (!ok) {
+                ForestLog.diagnose("6秒拼手速 · 关闭弹窗", "closeWhackMole", jo,
+                        "本轮未关闭拼手速弹窗", ForestLog.expectedBusiness(jo),
+                        "阶段=关闭弹窗");
+            }
+            return ok;
         }
         catch (Throwable t) {
             Log.printStackTrace(t);
@@ -157,7 +161,7 @@ public class WhackMole {
      */
     public static void startSuspend(Mode mode) {
         if (isRunning) {
-            Log.record("正在运行⏭️打地鼠游戏中，跳过重复启动");
+            ForestLog.runtime("正在运行⏭️打地鼠游戏中，跳过重复启动");
             return;
         }
         // 今日已完成，或失败次数已达上限
@@ -190,15 +194,17 @@ public class WhackMole {
             int failures = Status.getIntFlagToday(FAIL_FLAG) + 1;
             Status.setIntFlagToday(FAIL_FLAG, failures);
             if (failures >= MAX_FAILURES) {
-                Log.record("森林能量⏭️打地鼠今日已失败" + failures + "次，不再重试");
+                ForestLog.runtime("森林能量⏭️打地鼠今日已失败" + failures + "次，不再重试");
             }
         }
         // 派发时先报了待处理，这里用同一个键换成定论。激进模式「今日次数用完」也算
         // finished，但一克没拿到，那是跳过不是成功。轮已收口的迟到上报框架会转轮外汇总。
-        Log.reportTask("拼手速", !finished ? Log.Bucket.FAILED
-                : lastGained > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
+        ForestLog.task("拼手速", "6秒拼手速🎮",
+                !finished ? Log.Bucket.FAILED
+                        : lastGained > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED,
+                lastGained > 0 ? "结算确认能量[" + lastGained + "g]"
+                        : finished ? "今日次数已用完或无收益" : "本轮未完成");
         Log.addReward("能量g", lastGained);
-        Log.record("运行状态🎮打地鼠已重置");
     }
     
     // ================= [ 兼容模式：对应 old 系列 RPC ] =================
@@ -210,7 +216,9 @@ public class WhackMole {
             String startRespStr = AntForestRpcCall.oldstartWhackMole(SOURCE);
             JSONObject response = new JSONObject(startRespStr);
             if (!response.optBoolean("success")) {
-                Log.forest(response.optString("resultDesc", "开始失败"));
+                ForestLog.diagnose("6秒拼手速 · 兼容模式开局", "oldstartWhackMole",
+                        response, "本轮拼手速失败", ForestLog.expectedBusiness(response),
+                        "阶段=兼容模式开局");
                 return false;
             }
             JSONArray moleInfoArray = response.optJSONArray("moleInfo");
@@ -242,7 +250,7 @@ public class WhackMole {
                         int energy = whackResp.optInt("energyAmount", 0);
                         hitCount++;
                         hitEnergy += energy;
-                        Log.forest("森林能量⚡️[兼容打地鼠:" + moleId + "+" + energy + "g]");
+                        ForestLog.runtime("森林能量⚡️[兼容打地鼠击中+" + energy + "g]");
                         if (hitCount < bubbleMoleIds.size()) {
                             Thread.sleep(100 + random.nextInt(201)); // 100-300ms 随机延迟
                         }
@@ -273,11 +281,14 @@ public class WhackMole {
             // 执行结算
             String settleRespStr = AntForestRpcCall.oldsettlementWhackMole(token, remainingIds, SOURCE);
             JSONObject settleResp = new JSONObject(settleRespStr);
-            if (!MessageUtil.checkSuccess(TAG, settleResp)) {
+            if (!ForestLog.success(settleResp)) {
+                ForestLog.diagnose("6秒拼手速 · 兼容模式结算", "oldsettlementWhackMole",
+                        settleResp, "本轮拼手速失败",
+                        ForestLog.expectedBusiness(settleResp), "阶段=兼容模式结算");
                 return false;
             }
             int total = settleResp.optInt("totalEnergy", 0);
-            Log.forest("森林能量⚡️[兼容模式完成(打" + (remainingIds.size() + hitCount) + "个)总能量+" + total + "g]");
+            ForestLog.runtime("森林能量⚡️[兼容模式完成(打" + (remainingIds.size() + hitCount) + "个)总能量+" + total + "g]");
             // 结算的 totalEnergy 与逐次击打的 energyAmount 是同一笔能量，只记一次
             int gained = Math.max(total, hitEnergy);
             lastGained = gained;
@@ -287,7 +298,7 @@ public class WhackMole {
             }
             return true;
         } catch (Throwable t) {
-            Log.record("兼容模式出错:" + (t.getMessage() != null ? t.getMessage() : "未知错误"));
+            ForestLog.runtime("兼容模式出错:" + (t.getMessage() != null ? t.getMessage() : "未知错误"));
         }
         return false;
     }
@@ -322,17 +333,17 @@ public class WhackMole {
             int roundEnergy = settleStandardRound(session);
             totalEnergy += roundEnergy;
             playedRounds++;
-            Log.i(TAG + ".round", "第" + roundNum + "局：可打" + session.getMoleIds().size()
+            ForestLog.runtime("6秒拼手速第" + roundNum + "局：可打" + session.getMoleIds().size()
                     + "个，击中" + hitIds.size() + "个，结算+" + roundEnergy + "g");
             if (roundEnergy <= 0) {
                 // 结算没收益说明这一轮有问题（并非次数用尽），继续开新局只会白耗当天次数
-                Log.i(TAG + ".round", "第" + roundNum + "局无收益，剩余轮次不再尝试");
+                ForestLog.runtime("6秒拼手速第" + roundNum + "局无收益，剩余轮次不再尝试");
                 break;
             }
         }
         lastGained = totalEnergy;
         if (playedRounds > 0) {
-            Log.forest("森林能量⚡️[激进模式" + playedRounds + "局/打" + hitTotal + "个#总计" + totalEnergy + "g]");
+            ForestLog.runtime("森林能量⚡️[激进模式" + playedRounds + "局/打" + hitTotal + "个#总计" + totalEnergy + "g]");
             if (totalEnergy > 0) {
                 Statistics.addData(Statistics.DataType.COLLECTED, totalEnergy);
                 Statistics.save();
@@ -349,22 +360,27 @@ public class WhackMole {
         try {
             String startRespStr = AntForestRpcCall.startWhackMole();
             JSONObject startResp = new JSONObject(startRespStr);
-            if (!MessageUtil.checkSuccess(TAG, startResp)) {
+            if (!ForestLog.success(startResp)) {
+                ForestLog.diagnose("6秒拼手速 · 开局", "startWhackMole", startResp,
+                        "停止后续局次", ForestLog.expectedBusiness(startResp),
+                        "第" + round + "局");
                 return null;
             }
             if (!startResp.optBoolean("canPlayToday", true)) {
                 Status.flagToday(EXEC_FLAG);
-                Log.record("森林能量⏭️打地鼠今日次数已用完");
+                ForestLog.runtime("森林能量⏭️打地鼠今日次数已用完");
                 return null;
             }
             String token = startResp.optString("token", "");
             if (token.isEmpty()) {
-                Log.i(TAG + ".start", "第" + round + "局未返回 token");
+                ForestLog.sample("6秒拼手速开局缺少凭证", startRespStr);
+                ForestLog.runtime("6秒拼手速第" + round + "局未返回开局凭证");
                 return null;
             }
             JSONArray moleInfo = startResp.optJSONArray("moleInfo");
             if (moleInfo == null || moleInfo.length() == 0) {
-                Log.i(TAG + ".start", "第" + round + "局未返回 moleInfo");
+                ForestLog.sample("6秒拼手速开局缺少地鼠列表", startRespStr);
+                ForestLog.runtime("6秒拼手速第" + round + "局未返回地鼠列表");
                 return null;
             }
             // 时长与出现间隔以服务端配置为准，缺失时按 6 秒均分
@@ -398,7 +414,8 @@ public class WhackMole {
                 }
             }
             if (moleIds.isEmpty()) {
-                Log.i(TAG + ".start", "第" + round + "局未返回 moleInfo");
+                ForestLog.sample("6秒拼手速开局地鼠列表为空", startRespStr);
+                ForestLog.runtime("6秒拼手速第" + round + "局地鼠列表为空");
                 return null;
             }
             return new GameSession(token, round, moleIds, bubbleIds, settleIds,
@@ -451,8 +468,9 @@ public class WhackMole {
             }
         }
         if (hitIds.isEmpty() && firstFail != null) {
-            Log.i(TAG + ".whack", "第" + session.getRoundNumber() + "局全部未命中，首个响应: "
-                    + StringUtil.truncate(firstFail, 200));
+            // 首个失败响应只进调试样本（框架脱敏截断），运行只留人话
+            ForestLog.sample("6秒拼手速全部未命中首个响应", firstFail);
+            ForestLog.runtime("6秒拼手速第" + session.getRoundNumber() + "局全部未命中");
         }
         return hitIds;
     }
@@ -468,7 +486,7 @@ public class WhackMole {
             settleIds = session.getMoleIds();
         }
         if (settleIds.isEmpty()) {
-            Log.i(TAG + ".settlement", "第" + session.getRoundNumber() + "局没有可结算的地鼠，跳过结算");
+            ForestLog.runtime("6秒拼手速第" + session.getRoundNumber() + "局没有可结算的地鼠，跳过结算");
             return 0;
         }
         try {
@@ -478,12 +496,13 @@ public class WhackMole {
             }
             String respStr = AntForestRpcCall.settlementWhackMole(session.getToken(), ids, SOURCE);
             JSONObject resp = new JSONObject(respStr);
-            if (MessageUtil.checkSuccess(TAG, resp)) {
+            if (ForestLog.success(resp)) {
                 return resp.optInt("totalEnergy", 0);
             }
-            // 结算被拒时留原始响应，便于区分限流与 id 无效
-            Log.i(TAG + ".settlement", "第" + session.getRoundNumber() + "局结算未成功: "
-                    + StringUtil.truncate(respStr, 200));
+            // 结算被拒时原始返回只进长诊断，便于区分限流与参数无效
+            ForestLog.diagnose("6秒拼手速 · 结算", "settlementWhackMole", resp,
+                    "本局无收益", ForestLog.expectedBusiness(resp),
+                    "第" + session.getRoundNumber() + "局");
         } catch (Exception e) {
             Log.printStackTrace("结算第" + session.getRoundNumber() + "局失败:", e);
         }

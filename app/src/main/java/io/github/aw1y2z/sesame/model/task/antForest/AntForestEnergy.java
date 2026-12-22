@@ -5,9 +5,12 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 import io.github.aw1y2z.sesame.data.RuntimeInfo;
 import io.github.aw1y2z.sesame.data.task.ModelTask.ChildModelTask;
@@ -19,7 +22,6 @@ import io.github.aw1y2z.sesame.hook.Toast;
 import io.github.aw1y2z.sesame.model.normal.base.BaseModel;
 import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.util.Log;
-import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.NotificationUtil;
 import io.github.aw1y2z.sesame.util.RandomUtil;
 import io.github.aw1y2z.sesame.util.Statistics;
@@ -69,11 +71,268 @@ final class AntForestEnergy {
         rep(key, success ? Log.Bucket.SUCCESS : Log.Bucket.FAILED);
     }
 
+    /** ForestLog.task 的计数版：本线程报过数也要记，宿主靠它判断这圈报过没有。 */
+    private void taskCounted(String key, String display, Log.Bucket bucket, String detail) {
+        localReports.get()[0]++;
+        ForestLog.task(key, display, bucket, detail);
+    }
+
+    /**
+     * 查询/动作失败的统一出口：预期业务失败只进运行，非预期交长诊断
+     * （原始返回只进异常，运行只留摘要）。计数由调用方定论，这里不报任务。
+     */
+    private void failQuery(String stage, String api, JSONObject jo, String decision, String params) {
+        if (ForestLog.expectedBusiness(jo)) {
+            ForestLog.runtime(stage + "失败：" + ForestLog.messageOf(jo));
+        } else {
+            ForestLog.diagnose(stage, api, jo, decision, false, params);
+        }
+    }
+
+    // ===== 收取批次（2026-12-22 日志口径）=====
+    // 一次扫好友列表派发出的收取队列算一批，队列收完（重试/双击都定论）才出批汇总；
+    // 蹲点到点触发单独一批。专项只留批汇总一行，逐人逐球/重试/双击只进运行。
+    // 宿主一圈是「自己→好友分页→自己」几次调用，中间没有批次括号可挂：
+    // 同标签未收完的批会被后续扫描段续上，队列在段间恰好收完就会先出汇总、
+    // 后一段另起一批（边界以队列是否收完为准，见回报说明）。
+    private static final AtomicLong BATCH_SEQ = new AtomicLong();
+
+    private static final class CollectBatch {
+        final String label;
+        final long seq = BATCH_SEQ.incrementAndGet();
+        final String key;
+        int scanDepth;
+        int pendingUnits;
+        int units;
+        int grams;
+        boolean emitted;
+        final Set<String> successPersons = new HashSet<>();
+        final Set<String> failedPersons = new HashSet<>();
+        final Set<String> skippedPersons = new HashSet<>();
+        // 礼盒/复活在扫描里同步完成，按扫描段合并计数，段末出合并行
+        int giftGrams;
+        int giftOk;
+        int giftFail;
+        int protectGrams;
+        int protectVitality;
+        int protectOk;
+        int protectFail;
+        int segmentSeq;
+
+        CollectBatch(String label) {
+            this.label = label;
+            this.key = "收取批次::" + seq;
+        }
+    }
+
+    /** 一次派发的收取单元：重试/双击是同一单元的延续，定论只算一次。 */
+    private static final class CollectUnit {
+        final CollectBatch batch;
+        final String userId;
+        int grams;
+        boolean settled;
+
+        CollectUnit(CollectBatch batch, String userId) {
+            this.batch = batch;
+            this.userId = userId;
+        }
+    }
+
+    private final ThreadLocal<CollectBatch> scanBatch = new ThreadLocal<>();
+    private CollectBatch openCollectBatch;
+    private CollectBatch openPkBatch;
+
+    /** 开一段扫描：嵌套扫描并入当前批；同标签上一批队列还没收完就续上。 */
+    private CollectBatch openScan(String label) {
+        CollectBatch batch = scanBatch.get();
+        if (batch == null) {
+            synchronized (this) {
+                batch = "PK收取".equals(label) ? openPkBatch : openCollectBatch;
+                if (batch == null || batch.emitted) {
+                    batch = new CollectBatch(label);
+                    if ("PK收取".equals(label)) {
+                        openPkBatch = batch;
+                    } else {
+                        openCollectBatch = batch;
+                    }
+                }
+            }
+            scanBatch.set(batch);
+        }
+        synchronized (batch) {
+            batch.scanDepth++;
+        }
+        return batch;
+    }
+
+    /** 关一段扫描：最外层关时出礼盒/复活合并行，并尝试出批汇总。 */
+    private void closeScan(CollectBatch batch) {
+        boolean outermost;
+        synchronized (batch) {
+            outermost = --batch.scanDepth <= 0;
+        }
+        if (!outermost) {
+            return;
+        }
+        if (scanBatch.get() == batch) {
+            scanBatch.remove();
+        }
+        emitGiftProtect(batch);
+        boolean discard;
+        synchronized (batch) {
+            discard = batch.units == 0 && batch.failedPersons.isEmpty() && batch.pendingUnits == 0;
+            if (discard) {
+                // 这段什么都没派发也没失败：批作废，不留给下一段续（无可收由宿主/PK 定论）
+                batch.emitted = true;
+            }
+        }
+        if (discard) {
+            clearOpenBatch(batch);
+            return;
+        }
+        tryEmitBatch(batch);
+    }
+
+    private void clearOpenBatch(CollectBatch batch) {
+        synchronized (this) {
+            if (openCollectBatch == batch) {
+                openCollectBatch = null;
+            }
+            if (openPkBatch == batch) {
+                openPkBatch = null;
+            }
+        }
+    }
+
+    /**
+     * 批有动静就报待处理（同键覆盖，不双计）：配置项段先结束，完成行才不会说未上报；
+     * 续上上一段未收完的批时，本段宿主也要能看出这圈报过。
+     */
+    private void batchPending(CollectBatch batch) {
+        rep(batch.key, Log.Bucket.PENDING);
+    }
+
+    private CollectUnit batchBeginUnit(CollectBatch batch, String userId, String logName) {
+        synchronized (batch) {
+            batch.units++;
+            batch.pendingUnits++;
+        }
+        batchPending(batch);
+        return new CollectUnit(batch, userId);
+    }
+
+    /** 服务端确认收到的克数入批（未确认不计）；人数按人去重，标识只在内存里去重不进日志。 */
+    private void batchCollected(CollectUnit unit, int grams) {
+        if (grams <= 0) {
+            return;
+        }
+        synchronized (unit.batch) {
+            unit.grams += grams;
+            unit.batch.grams += grams;
+            unit.batch.successPersons.add(unit.userId);
+        }
+    }
+
+    private void batchSettle(CollectUnit unit, Log.Bucket bucket) {
+        CollectBatch batch = unit.batch;
+        synchronized (batch) {
+            if (unit.settled) {
+                return;
+            }
+            unit.settled = true;
+            batch.pendingUnits--;
+            if (bucket == Log.Bucket.FAILED) {
+                batch.failedPersons.add(unit.userId);
+            } else if (bucket == Log.Bucket.SKIPPED && unit.grams == 0) {
+                batch.skippedPersons.add(unit.userId);
+            }
+        }
+        tryEmitBatch(batch);
+    }
+
+    /** 主页查询失败也算这一批的失败人数（球还没派发就没了，不能当无可收）。 */
+    private void batchHomeFail(CollectBatch batch, String userId) {
+        if (batch == null) {
+            return;
+        }
+        synchronized (batch) {
+            batch.failedPersons.add(userId);
+        }
+        batchPending(batch);
+        tryEmitBatch(batch);
+    }
+
+    /** 队列收完且扫描已关才出批汇总：专项唯一一行，计数整批一个内部任务。 */
+    private void tryEmitBatch(CollectBatch batch) {
+        String summary;
+        Log.Bucket bucket;
+        synchronized (batch) {
+            if (batch.emitted || batch.scanDepth > 0 || batch.pendingUnits > 0
+                    || (batch.units == 0 && batch.failedPersons.isEmpty())) {
+                return;
+            }
+            batch.emitted = true;
+            boolean ok = batch.grams > 0;
+            boolean fail = !batch.failedPersons.isEmpty();
+            bucket = ok ? Log.Bucket.SUCCESS : fail ? Log.Bucket.FAILED : Log.Bucket.SKIPPED;
+            String word = ok && fail ? "部分完成" : ok ? "完成" : fail ? "失败" : "跳过";
+            summary = batch.label + word + "：收" + batch.grams + "g，"
+                    + batch.successPersons.size() + "人；失败" + batch.failedPersons.size() + "人"
+                    + (batch.skippedPersons.isEmpty() ? ""
+                    : "；跳过" + batch.skippedPersons.size() + "人");
+        }
+        clearOpenBatch(batch);
+        rep(batch.key, bucket);
+        ForestLog.result(summary);
+    }
+
+    /** 礼盒/复活合并行：扫描段末出，逐个明细已在运行日志里。 */
+    private void emitGiftProtect(CollectBatch batch) {
+        int giftGrams;
+        int giftOk;
+        int giftFail;
+        int protectGrams;
+        int protectVitality;
+        int protectOk;
+        int protectFail;
+        int segment;
+        synchronized (batch) {
+            giftGrams = batch.giftGrams;
+            giftOk = batch.giftOk;
+            giftFail = batch.giftFail;
+            protectGrams = batch.protectGrams;
+            protectVitality = batch.protectVitality;
+            protectOk = batch.protectOk;
+            protectFail = batch.protectFail;
+            batch.giftGrams = 0;
+            batch.giftOk = 0;
+            batch.giftFail = 0;
+            batch.protectGrams = 0;
+            batch.protectVitality = 0;
+            batch.protectOk = 0;
+            batch.protectFail = 0;
+            segment = ++batch.segmentSeq;
+        }
+        if (giftOk + giftFail > 0) {
+            taskCounted("礼盒批次::" + batch.seq + "::" + segment, "礼盒能量",
+                    giftOk > 0 ? Log.Bucket.SUCCESS : Log.Bucket.FAILED,
+                    "收" + giftGrams + "g，" + giftOk + "个；失败" + giftFail + "个");
+        }
+        if (protectOk + protectFail > 0) {
+            taskCounted("复活批次::" + batch.seq + "::" + segment, "复活能量",
+                    protectOk > 0 ? Log.Bucket.SUCCESS : Log.Bucket.FAILED,
+                    "复活" + protectGrams + "g，" + protectOk + "人，活力值+" + protectVitality
+                            + "；失败" + protectFail + "人");
+        }
+    }
+
     /** 能量总览：数量、活力值、榜单与今日得失 */
     void forestEnergyInfo() {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.queryHomePage());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!ForestLog.resultCodeOk(jo)) {
+                failQuery("森林榜单 · 自己主页", "alipay.antforest.forest.h5.queryHomePage",
+                        jo, "本轮不打榜单总览", "阶段=榜单总览");
                 return;
             }
             JSONArray bubbles = jo.getJSONArray("bubbles");
@@ -92,7 +351,9 @@ final class AntForestEnergy {
             int totalVitalityAmount = userVitalityInfo.optInt("totalVitalityAmount", 0);
 
             jo = new JSONObject(AntForestRpcCall.queryDynamicsIndex());
-            if (!MessageUtil.checkSuccess(TAG, jo)) {
+            if (!ForestLog.success(jo)) {
+                failQuery("森林榜单 · 今日得失", "alipay.antforest.forest.h5.queryDynamicsIndex",
+                        jo, "本轮不打榜单总览", "阶段=榜单总览");
                 return;
             }
             if (!jo.has("todayEnergySummary")) {
@@ -104,7 +365,9 @@ final class AntForestEnergy {
 
             //获取能量日榜top
             jo = new JSONObject(AntForestRpcCall.queryTopEnergyRanking("energyRank", "day"));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!ForestLog.resultCodeOk(jo)) {
+                failQuery("森林榜单 · 日榜", "alipay.antmember.forest.h5.queryTopEnergyRanking",
+                        jo, "本轮不打榜单总览", "榜单=energyRank/day");
                 return;
             }
             if (!jo.has("myself")) {
@@ -116,7 +379,9 @@ final class AntForestEnergy {
 
             //获取能量周榜top
             jo = new JSONObject(AntForestRpcCall.queryTopEnergyRanking("energyRank", "week"));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!ForestLog.resultCodeOk(jo)) {
+                failQuery("森林榜单 · 周榜", "alipay.antmember.forest.h5.queryTopEnergyRanking",
+                        jo, "本轮不打榜单总览", "榜单=energyRank/week");
                 return;
             }
             if (!jo.has("myself")) {
@@ -128,7 +393,9 @@ final class AntForestEnergy {
 
             //获取能量总榜top
             jo = new JSONObject(AntForestRpcCall.queryTopEnergyRanking("energyRank", "total"));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!ForestLog.resultCodeOk(jo)) {
+                failQuery("森林榜单 · 总榜", "alipay.antmember.forest.h5.queryTopEnergyRanking",
+                        jo, "本轮不打榜单总览", "榜单=energyRank/total");
                 return;
             }
             if (!jo.has("myself")) {
@@ -143,7 +410,9 @@ final class AntForestEnergy {
             String userId;
             int energySummation;
             jo = new JSONObject(AntForestRpcCall.queryTopEnergyRanking("robRank", "day"));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!ForestLog.resultCodeOk(jo)) {
+                failQuery("森林榜单 · 偷我日榜", "alipay.antmember.forest.h5.queryTopEnergyRanking",
+                        jo, "本轮不打榜单总览", "榜单=robRank/day");
                 return;
             }
             if (!jo.has("friendRanking")) {
@@ -157,13 +426,15 @@ final class AntForestEnergy {
                     break;
                 }
                 userId = friendRanking.optString("userId", null);
-                dayenergySummationtop3 = dayenergySummationtop3 + "[" + UserIdMap.getShowName(userId) + "]" + energySummation + "g;";
+                dayenergySummationtop3 = dayenergySummationtop3 + "[" + UserIdMap.getMaskName(userId) + "]" + energySummation + "g;";
             }
 
             //获取偷我周榜top
             String weekenergySummationtop3 = "偷我周榜top3:";
             jo = new JSONObject(AntForestRpcCall.queryTopEnergyRanking("robRank", "week"));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!ForestLog.resultCodeOk(jo)) {
+                failQuery("森林榜单 · 偷我周榜", "alipay.antmember.forest.h5.queryTopEnergyRanking",
+                        jo, "本轮不打榜单总览", "榜单=robRank/week");
                 return;
             }
             if (!jo.has("friendRanking")) {
@@ -177,37 +448,38 @@ final class AntForestEnergy {
                     break;
                 }
                 userId = friendRanking.optString("userId", null);
-                weekenergySummationtop3 = weekenergySummationtop3 + "[" + UserIdMap.getShowName(userId) + "]" + energySummation + "g;";
+                weekenergySummationtop3 = weekenergySummationtop3 + "[" + UserIdMap.getMaskName(userId) + "]" + energySummation + "g;";
             }
             String ForestInfo = "森林榜单🌳收取" + obtainTotal + "g;被收" + robbedTotal + "g;能量球" + bubblesNumber + "个;活力值" + totalVitalityAmount + ";当前能量" + currentEnergy + "g;证书" + totalCertCount + ";😡" + dayenergySummationtop3 + weekenergySummationtop3 + "😁日榜第" + dayrank + "名:" + dayenergySummation + "g;周榜第" + weekrank + "名:" + weekenergySummation + "g;总榜第" + totalrank + "名:" + totalenergySummation + "g;";
-            Log.record(ForestInfo);
+            ForestLog.runtime(ForestInfo);
 
         } catch (Throwable th) {
             Log.err(TAG, "forestEnergyInfo err:", th);
         }
     }
 
-    /** 1V1 能量挑战收取 */
+    /** 1V1 能量挑战收取：整段扫描（首屏+分页）是一批，队列收完出批汇总 */
     void collectPkEnergy() {
         int mark = localReportMark();
+        CollectBatch batch = openScan("PK收取");
         try {
             JSONObject pkObject = new JSONObject(AntForestRpcCall.queryTopEnergyChallengeRanking());
-            if (!MessageUtil.checkResultCode(TAG + "获取PK排行榜失败:", pkObject)) {
-                Log.error("获取PK排行榜失败: " + pkObject.optString("resultDesc"));
+            if (!ForestLog.resultCodeOk(pkObject)) {
+                failQuery("PK榜收取 · 排行榜查询",
+                        "alipay.antforest.forest.h5.queryTopEnergyChallengeRanking",
+                        pkObject, "本轮不收PK能量", "阶段=排行榜查询");
                 rep("PK::排行榜查询", false);
             } else {
                 if (!pkObject.getString("rankMemberStatus").equals("JOIN")) {
-                    Log.record("未加入PK排行榜");
-                    rep("PK::未加入排行榜", Log.Bucket.SKIPPED);
+                    taskCounted("PK::未加入排行榜", "PK榜收取", Log.Bucket.SKIPPED, "未加入PK排行榜");
                     return;
                 }
                 collectFriendsEnergy(pkObject, "PK");
                 //继续处理靠后的PK好友
                 JSONArray totalData = pkObject.optJSONArray("totalData");
                 if (totalData == null || totalData.length() == 0) {
-                    Log.record("PK好友排行榜为空，跳过");
                     if (!reportedSince(mark)) {
-                        rep("PK::无可收", Log.Bucket.SKIPPED);
+                        taskCounted("PK::无可收", "PK榜收取", Log.Bucket.SKIPPED, "PK好友排行榜为空");
                     }
                     return;
                 }
@@ -227,18 +499,17 @@ final class AntForestEnergy {
                 if (!pkIdList.isEmpty()) {
                     collectFriendsEnergy(pkIdList, "PK");
                 }
-                // 收取是异步派发的，这里只能说遍历完了；成败由每颗球自己的定论说，
+                // 收取是异步派发的，这里只能说遍历完了；成败由批汇总说，
                 // 不再像旧写法那样先记一条假的成功（那会把全军覆没的一轮也报成部分完成）
                 if (!reportedSince(mark)) {
-                    Log.record("收取PK能量🧾本轮没有可收的能量");
-                    rep("PK::无可收", Log.Bucket.SKIPPED);
-                } else {
-                    Log.forest("收取PK能量🧾完成！");
+                    taskCounted("PK::无可收", "PK榜收取", Log.Bucket.SKIPPED, "本轮没有可收的能量");
                 }
             }
         } catch (Exception e) {
             Log.printStackTrace(TAG, e);
             rep("PK::排行榜查询", false);
+        } finally {
+            closeScan(batch);
         }
     }
 
@@ -300,6 +571,7 @@ final class AntForestEnergy {
     }
 
     JSONObject collectSelfEnergy() {
+        CollectBatch batch = openScan("收取能量");
         try {
             JSONObject selfHomeObject = querySelfHome();
             if (selfHomeObject != null) {
@@ -308,67 +580,84 @@ final class AntForestEnergy {
                     if (propertiesObject != null) {
                         if (Objects.equals("Y", propertiesObject.optString("whackMole"))) {
                             if (WhackMole.closeWhackMole()) {
-                                Log.forest("6秒拼手速🧾关闭成功");
+                                ForestLog.result("6秒拼手速关闭成功");
                             } else {
-                                Log.forest("6秒拼手速⚠️关闭失败");
+                                ForestLog.result("6秒拼手速关闭失败");
                             }
                         }
                     }
                 }
                 String nextAction = selfHomeObject.optString("nextAction");
                 if ("WhackMole".equalsIgnoreCase(nextAction)) {
-                    Log.record("检测到6秒拼手速强制弹窗，先执行拼手速");
+                    ForestLog.runtime("检测到6秒拼手速强制弹窗，先执行拼手速");
                     AntForestGame.checkAndHandleWhackMole();
                 }
-                return collectUserEnergy(UserIdMap.getCurrentUid(), selfHomeObject, "ordinary");
+                return collectUserEnergy(UserIdMap.getCurrentUid(), selfHomeObject, "ordinary", batch);
             }
         } catch (Throwable t) {
             Log.printStackTrace(t);
+        } finally {
+            closeScan(batch);
         }
         return null;
     }
 
-    JSONObject collectFriendEnergy(String userId, String getType) {
+    JSONObject collectFriendEnergy(String userId, String getType, CollectBatch batch) {
         if (AntForestV2.hasErrorWait) {
             return null;
         }
         try {
             JSONObject userHomeObject = queryFriendHome(userId);
             if (userHomeObject != null) {
-                return collectUserEnergy(userId, userHomeObject, getType);
+                return collectUserEnergy(userId, userHomeObject, getType, batch);
             }
+            // 主页没查到（请求/解析异常，堆栈已进异常日志）：算这一批的失败人数，
+            // 不再像旧写法那样静默当没这个人
+            ForestLog.runtime("好友主页查询失败[" + UserIdMap.getMaskName(userId) + "]，本批记失败1人");
+            batchHomeFail(batch, userId);
         } catch (Throwable t) {
             Log.printStackTrace(t);
+            batchHomeFail(batch, userId);
         }
         return null;
     }
 
-    JSONObject collectUserEnergy(String userId, JSONObject userHomeObject, String getType) {
+    JSONObject collectUserEnergy(String userId, JSONObject userHomeObject, String getType,
+                                 CollectBatch batch) {
         try {
-            if (!MessageUtil.checkResultCode(TAG, userHomeObject)) {
-                rep("主页查询::" + userId, false);
+            if (!ForestLog.resultCodeOk(userHomeObject)) {
+                failQuery("收取能量 · 主页查询",
+                        Objects.equals(userId, host.selfId)
+                                ? "alipay.antforest.forest.h5.queryHomePage"
+                                : "alipay.antforest.forest.h5.queryFriendHomePage",
+                        userHomeObject, "跳过该好友本批收取",
+                        "好友=" + UserIdMap.getMaskName(userId));
+                batchHomeFail(batch, userId);
                 return userHomeObject;
             }
 
             long serverTime = userHomeObject.getLong("now");
             boolean isSelf = Objects.equals(userId, host.selfId);
             String userName;
+            String logName;
             boolean isCollectEnergy;
             //默认收炸弹能量
             boolean isBombCollectenergy = true;
             if (getType.equals("PK")) {
                 JSONObject userBaseInfo = userHomeObject.getJSONObject("userBaseInfo");
                 userName = userBaseInfo.optString("displayName") + "(PK森友)";
+                logName = UserIdMap.getMaskName(userId) + "(PK森友)";
                 isCollectEnergy = ExecContext.isUnitSelected("pkEnergy");
             } else {
                 userName = UserIdMap.getMaskName(userId);
+                logName = userName;
                 isCollectEnergy = ExecContext.isUnitSelected("collectEnergy")
                         && ExecContext.switchOn(host.collectEnergy, "collectEnergy")
                         && !host.dontCollectMap.contains(userId);
             }
 
             if (isSelf) {
-                Log.record("进入[" + userName + "]的蚂蚁森林");
+                ForestLog.runtime("进入[" + logName + "]的蚂蚁森林");
                 updateUsingPropsEndTime(userHomeObject);
             } else {
                 if (isCollectEnergy) {
@@ -377,7 +666,7 @@ final class AntForestEnergy {
                         JSONObject joProp = jaProps.getJSONObject(i);
                         if (Objects.equals("shield", joProp.getString("propGroup"))) {
                             if (joProp.getLong("endTime") > serverTime) {
-                                Log.record("[" + userName + "]能量罩保护到[" + TimeUtil.getCommonDateS(joProp.getLong("endTime")) + "]");
+                                ForestLog.runtime("[" + logName + "]能量罩保护到[" + TimeUtil.getCommonDateS(joProp.getLong("endTime")) + "]");
                                 isCollectEnergy = false;
                                 JSONArray jaBubbles = userHomeObject.getJSONArray("bubbles");
                                 for (int ii = 0; ii < jaBubbles.length(); ii++) {
@@ -396,11 +685,11 @@ final class AntForestEnergy {
                                                 if (host.hasChildTask(getBubbleTimerTid(userId, bubbleId))) {
                                                     break;
                                                 }
-                                                host.addChildTask(new BubbleTimerTask(userId, bubbleId, produceTime, userName));
-                                                Log.record("[" + userName + "]能量保护罩时间[" + TimeUtil.getCommonDate(joProp.getLong("endTime")) + "]#未覆盖能量球成熟时间[" + TimeUtil.getCommonDate(produceTime) + "]");
-                                                Log.record("添加蹲点收取🪂[" + userName + "]在[" + TimeUtil.getCommonDate(produceTime) + "]执行");
+                                                host.addChildTask(new BubbleTimerTask(userId, bubbleId, produceTime, userName, logName, getType));
+                                                ForestLog.runtime("[" + logName + "]能量保护罩时间[" + TimeUtil.getCommonDate(joProp.getLong("endTime")) + "]未覆盖能量球成熟时间[" + TimeUtil.getCommonDate(produceTime) + "]");
+                                                ForestLog.runtime("添加蹲点收取[" + logName + "]在[" + TimeUtil.getCommonDate(produceTime) + "]执行");
                                             } else {
-                                                Log.i("用户[" + userName + "]能量成熟时间: " + TimeUtil.getCommonDate(produceTime));
+                                                ForestLog.runtime("用户[" + logName + "]能量成熟时间: " + TimeUtil.getCommonDate(produceTime));
                                             }
                                             break;
                                     }
@@ -410,7 +699,7 @@ final class AntForestEnergy {
                         }
                         if (Objects.equals("energyBombCard", joProp.getString("propGroup"))) {
                             if (joProp.getLong("endTime") > serverTime) {
-                                Log.record("[" + userName + "]使用了炸弹卡");
+                                ForestLog.runtime("[" + logName + "]使用了炸弹卡");
                                 if (userHomeObject.has("bubbles")) {
                                     JSONArray jaBubbles = userHomeObject.getJSONArray("bubbles");
                                     for (int ii = 0; ii < jaBubbles.length(); ii++) {
@@ -420,7 +709,7 @@ final class AntForestEnergy {
                                         if (remainEnergy < host.CollectBombEnergyLimit.getValue()) {
                                             isBombCollectenergy = false;
                                         } else {
-                                            Log.record("[" + userName + "]炸弹能量[" + remainEnergy + "g]>设定值[" + host.CollectBombEnergyLimit.getValue() + "g]");
+                                            ForestLog.runtime("[" + logName + "]炸弹能量[" + remainEnergy + "g]>设定值[" + host.CollectBombEnergyLimit.getValue() + "g]");
                                             isBombCollectenergy = true;
                                             break;
                                         }
@@ -468,23 +757,23 @@ final class AntForestEnergy {
                                     break;
                                 }
                                 if (host.CollectSelfEnergyType.getValue() == AntForestV2.CollectSelfType.ALL) {
-                                    host.addChildTask(new BubbleTimerTask(userId, bubbleId, produceTime, userName));
-                                    Log.record("添加蹲点收取🪂[" + userName + "]在[" + TimeUtil.getCommonDate(produceTime) + "]执行");
+                                    host.addChildTask(new BubbleTimerTask(userId, bubbleId, produceTime, userName, logName, getType));
+                                    ForestLog.runtime("添加蹲点收取[" + logName + "]在[" + TimeUtil.getCommonDate(produceTime) + "]执行");
                                 } else if ((host.CollectSelfEnergyType.getValue() == AntForestV2.CollectSelfType.OVER_THRESHOLD) && (remainEnergy >= host.CollectSelfEnergyThreshold.getValue())) {
-                                    host.addChildTask(new BubbleTimerTask(userId, bubbleId, produceTime, userName));
-                                    Log.record("添加蹲点收取🪂[" + userName + "]在[" + TimeUtil.getCommonDate(produceTime) + "]执行");
+                                    host.addChildTask(new BubbleTimerTask(userId, bubbleId, produceTime, userName, logName, getType));
+                                    ForestLog.runtime("添加蹲点收取[" + logName + "]在[" + TimeUtil.getCommonDate(produceTime) + "]执行");
                                 } else if (((host.CollectSelfEnergyType.getValue() == AntForestV2.CollectSelfType.BELOW_THRESHOLD) && (remainEnergy <= host.CollectSelfEnergyThreshold.getValue()))) {
-                                    host.addChildTask(new BubbleTimerTask(userId, bubbleId, produceTime, userName));
-                                    Log.record("添加蹲点收取🪂[" + userName + "]在[" + TimeUtil.getCommonDate(produceTime) + "]执行");
+                                    host.addChildTask(new BubbleTimerTask(userId, bubbleId, produceTime, userName, logName, getType));
+                                    ForestLog.runtime("添加蹲点收取[" + logName + "]在[" + TimeUtil.getCommonDate(produceTime) + "]执行");
                                 }
                             } else {
-                                Log.i("用户[" + userName + "]能量成熟时间: " + TimeUtil.getCommonDate(produceTime));
+                                ForestLog.runtime("用户[" + logName + "]能量成熟时间: " + TimeUtil.getCommonDate(produceTime));
                             }
                             break;
                     }
                 }
                 if (isSelf && host.onlyCollectRevivedSelfEnergy.getValue() && skippedSelfBubbles > 0) {
-                    Log.record("小号模式：跳过自己能量球[" + skippedSelfBubbles + "]个，只收被复活能量");
+                    ForestLog.runtime("小号模式：跳过自己能量球[" + skippedSelfBubbles + "]个，只收被复活能量");
                 }
                 // 组队模式下走逐个收取，避免批量收取在合种场景下异常；
                 // 直接复用已查询的 userHomeObject 判定组队状态，不再额外请求首页。
@@ -494,21 +783,21 @@ final class AntForestEnergy {
                     while (iterator.hasNext()) {
                         batchBubbleIdList.add(iterator.next());
                         if (batchBubbleIdList.size() >= 6) {
-                            collectEnergy(new CollectEnergyEntity(userId, userHomeObject, AntForestRpcCall.getCollectBatchEnergyRpcEntity(userId, batchBubbleIdList)), userName);
+                            collectEnergy(new CollectEnergyEntity(userId, userHomeObject, AntForestRpcCall.getCollectBatchEnergyRpcEntity(userId, batchBubbleIdList)), userName, logName, batch);
                             batchBubbleIdList = new ArrayList<>();
                         }
                     }
                     int size = batchBubbleIdList.size();
                     if (size > 0) {
                         if (size == 1) {
-                            collectEnergy(new CollectEnergyEntity(userId, userHomeObject, AntForestRpcCall.getCollectEnergyRpcEntity(null, userId, batchBubbleIdList.get(0))), userName);
+                            collectEnergy(new CollectEnergyEntity(userId, userHomeObject, AntForestRpcCall.getCollectEnergyRpcEntity(null, userId, batchBubbleIdList.get(0))), userName, logName, batch);
                         } else {
-                            collectEnergy(new CollectEnergyEntity(userId, userHomeObject, AntForestRpcCall.getCollectBatchEnergyRpcEntity(userId, batchBubbleIdList)), userName);
+                            collectEnergy(new CollectEnergyEntity(userId, userHomeObject, AntForestRpcCall.getCollectBatchEnergyRpcEntity(userId, batchBubbleIdList)), userName, logName, batch);
                         }
                     }
                 } else {
                     for (Long bubbleId : bubbleIdList) {
-                        collectEnergy(new CollectEnergyEntity(userId, userHomeObject, AntForestRpcCall.getCollectEnergyRpcEntity(null, userId, bubbleId)), userName);
+                        collectEnergy(new CollectEnergyEntity(userId, userHomeObject, AntForestRpcCall.getCollectEnergyRpcEntity(null, userId, bubbleId)), userName, logName, batch);
                     }
                 }
             }
@@ -516,12 +805,13 @@ final class AntForestEnergy {
             return userHomeObject;
         } catch (Throwable t) {
             Log.err(TAG, "collectUserEnergy err:", t);
-            rep("主页查询::" + userId, false);
+            batchHomeFail(batch, userId);
         }
         return null;
     }
 
     void collectFriendsEnergy(List<String> idList, String getType) {
+        CollectBatch batch = openScan("PK".equals(getType) ? "PK收取" : "收取能量");
         try {
             if (AntForestV2.hasErrorWait) {
                 return;
@@ -529,17 +819,24 @@ final class AntForestEnergy {
             collectFriendsEnergy(new JSONObject(AntForestRpcCall.fillUserRobFlag(new JSONArray(idList).toString())), getType);
         } catch (Exception e) {
             Log.printStackTrace(e);
+            rep("查询::好友能量标记", false);
+        } finally {
+            closeScan(batch);
         }
     }
 
     void collectFriendsEnergy(JSONObject friendsObject, String getType) {
-        if (AntForestV2.hasErrorWait) {
-            return;
-        }
+        CollectBatch batch = openScan("PK".equals(getType) ? "PK收取" : "收取能量");
         try {
+            if (AntForestV2.hasErrorWait) {
+                return;
+            }
             JSONArray jaFriendRanking = friendsObject.optJSONArray("friendRanking");
             if (jaFriendRanking == null) {
                 // 回包里没有好友列表是查询没成，不等于好友都没能量
+                failQuery("收取能量 · 好友能量标记",
+                        "alipay.antforest.forest.h5.fillUserRobFlag",
+                        friendsObject, "本批不扫好友", "阶段=好友列表查询");
                 rep("查询::好友能量标记", false);
                 return;
             }
@@ -560,7 +857,7 @@ final class AntForestEnergy {
                             }
                         }
                         if (collectEnergy) {
-                            userHomeObject = collectFriendEnergy(userId, getType);
+                            userHomeObject = collectFriendEnergy(userId, getType, batch);
                         }
                     } else {
                         if (ExecContext.isUnitSelected("collectEnergy")
@@ -574,10 +871,8 @@ final class AntForestEnergy {
                                 }
                             }
                             if (collectEnergy) {
-                                userHomeObject = collectFriendEnergy(userId, getType);
-                            } /* else {
-                  Log.i("不收取[" + UserIdMap.getNameById(userId) + "], userId=" + userId);
-              }*/
+                                userHomeObject = collectFriendEnergy(userId, getType, batch);
+                            }
                         }
 
                         // 复活是消耗型：弹窗轮只认勾选，动作配置不绕；protectBubble 是次数用尽标记，永不绕
@@ -592,7 +887,7 @@ final class AntForestEnergy {
                                     userHomeObject = queryFriendHome(userId);
                                 }
                                 if (userHomeObject != null) {
-                                    protectFriendEnergy(userHomeObject);
+                                    protectFriendEnergy(userHomeObject, batch);
                                 }
                             }
                         }
@@ -603,7 +898,7 @@ final class AntForestEnergy {
                                 userHomeObject = queryFriendHome(userId);
                             }
                             if (userHomeObject != null) {
-                                collectGiftBox(userHomeObject);
+                                collectGiftBox(userHomeObject, batch);
                             }
                         }
                     }
@@ -613,10 +908,12 @@ final class AntForestEnergy {
             }
         } catch (Exception e) {
             Log.printStackTrace(e);
+        } finally {
+            closeScan(batch);
         }
     }
 
-    void collectGiftBox(JSONObject userHomeObject) {
+    void collectGiftBox(JSONObject userHomeObject, CollectBatch batch) {
         try {
             JSONObject giftBoxInfo = userHomeObject.optJSONObject("giftBoxInfo");
             JSONObject userEnergy = userHomeObject.optJSONObject("userEnergy");
@@ -630,17 +927,29 @@ final class AntForestEnergy {
                             String giftBoxId = giftBox.getString("giftBoxId");
                             String title = giftBox.getString("title");
                             JSONObject giftBoxResult = new JSONObject(AntForestRpcCall.collectFriendGiftBox(giftBoxId, userId));
-                            if (!MessageUtil.checkResultCode(TAG, giftBoxResult)) {
-                                rep("礼盒::" + giftBoxId, false);
+                            if (!ForestLog.resultCodeOk(giftBoxResult)) {
+                                failQuery("礼盒能量 · 领取",
+                                        "alipay.antforest.forest.h5.collectFriendGiftBox",
+                                        giftBoxResult, "跳过该礼盒",
+                                        "好友=" + UserIdMap.getMaskName(userId) + "；礼盒=" + title);
+                                synchronized (batch) {
+                                    batch.giftFail++;
+                                }
                                 continue;
                             }
                             int energy = giftBoxResult.optInt("energy", 0);
-                            Log.forest("礼盒能量🎁[" + UserIdMap.getMaskName(userId) + "-" + title + "]#" + energy + "g");
+                            ForestLog.runtime("礼盒能量[" + UserIdMap.getMaskName(userId) + "-" + title + "]#" + energy + "g");
                             Statistics.addData(Statistics.DataType.COLLECTED, energy);
-                            rep("礼盒::" + giftBoxId, true);
+                            synchronized (batch) {
+                                batch.giftOk++;
+                                batch.giftGrams += energy;
+                            }
                             Log.addReward("能量g", energy);
                         } catch (Throwable t) {
                             Log.printStackTrace(t);
+                            synchronized (batch) {
+                                batch.giftFail++;
+                            }
                             break;
                         } finally {
                             TimeUtil.sleep(500);
@@ -653,7 +962,7 @@ final class AntForestEnergy {
         }
     }
 
-    void protectFriendEnergy(JSONObject userHomeObject) {
+    void protectFriendEnergy(JSONObject userHomeObject, CollectBatch batch) {
         try {
             JSONArray wateringBubbles = userHomeObject.optJSONArray("wateringBubbles");
             JSONObject userEnergy = userHomeObject.optJSONObject("userEnergy");
@@ -676,23 +985,36 @@ final class AntForestEnergy {
                             continue;
                         }
                         JSONObject joProtect = new JSONObject(AntForestRpcCall.protectBubble(userId));
-                        if (!MessageUtil.checkResultCode(TAG, joProtect)) {
-                            rep("复活::" + userId, false);
+                        if (!ForestLog.resultCodeOk(joProtect)) {
+                            failQuery("复活能量 · 复活",
+                                    "alipay.antforest.forest.h5.protectBubble",
+                                    joProtect, "跳过该好友",
+                                    "好友=" + UserIdMap.getMaskName(userId));
+                            synchronized (batch) {
+                                batch.protectFail++;
+                            }
                             continue;
                         }
                         int vitalityAmount = joProtect.optInt("vitalityAmount", 0);
 
-                        String str = "复活能量🧾[" + UserIdMap.getMaskName(userId) + "-" + fullEnergy + "g]" + (vitalityAmount > 0 ? "#活力值+" + vitalityAmount : "");
-                        Log.forest(str);
+                        ForestLog.runtime("复活能量[" + UserIdMap.getMaskName(userId) + "-" + fullEnergy + "g]"
+                                + (vitalityAmount > 0 ? "#活力值+" + vitalityAmount : ""));
                         AntForestV2.totalHelpCollected += fullEnergy;
                         Statistics.addData(Statistics.DataType.HELPED, fullEnergy);
-                        rep("复活::" + userId, true);
+                        synchronized (batch) {
+                            batch.protectOk++;
+                            batch.protectGrams += fullEnergy;
+                            batch.protectVitality += vitalityAmount;
+                        }
                         // fullEnergy 是好友被复活的能量、不是自己的收益，自己拿到的只有活力值
                         Log.addReward("活力值", vitalityAmount);
 
                         break;
                     } catch (Throwable t) {
                         Log.printStackTrace(t);
+                        synchronized (batch) {
+                            batch.protectFail++;
+                        }
                         break;
                     } finally {
                         TimeUtil.sleep(500);
@@ -704,30 +1026,25 @@ final class AntForestEnergy {
         }
     }
 
-    void collectEnergy(CollectEnergyEntity collectEnergyEntity, String username) {
-        collectEnergy(collectEnergyEntity, false, username);
-    }
-
-    void collectEnergy(CollectEnergyEntity collectEnergyEntity, Boolean joinThread, String username) {
-        collectEnergy(collectEnergyEntity, joinThread, username, ExecContext.snapshot());
+    void collectEnergy(CollectEnergyEntity collectEnergyEntity, String username,
+                       String logName, CollectBatch batch) {
+        collectEnergy(collectEnergyEntity, false, username, logName,
+                ExecContext.snapshot(), batchBeginUnit(batch, collectEnergyEntity.getUserId(), logName));
     }
 
     void collectEnergy(CollectEnergyEntity collectEnergyEntity, Boolean joinThread, String username,
-                       ExecContext.Snapshot execSnapshot) {
-        // 一颗球（一批球）一个键：实体身份 + 第几次收。重试复用同一个实体、collectCount 不变，
-        // 所以重试几次都还是一个任务；双击会让 collectCount 加一，那是真多收一次，单独算。
-        // 派发时先记待处理——收取在子任务里异步跑，配置项那段先结束，记了待处理完成行才不会说未上报，
-        // 轮末等子任务跑完再由宿主补一段出累计。蹲点收取到点时原轮多半已封口，框架会把定论转轮外汇总。
-        String reportKey = "收取::" + collectEnergyEntity.getUserId()
-                + "::" + System.identityHashCode(collectEnergyEntity)
-                + "::" + collectEnergyEntity.getCollectCount();
+                       String logName, ExecContext.Snapshot execSnapshot, CollectUnit unit) {
+        // 一个派发单元（一颗球/一批球）一个批次名额：重试复用同一实体同一单元，
+        // 双击也是同一单元的延续，定论只算一次；批汇总在队列全部定论时出。
+        // 派发时批先报待处理——收取在子任务里异步跑，配置项那段先结束，
+        // 记了待处理完成行才不会说未上报，轮末宿主补一段出累计。
+        // 蹲点收取到点时原轮多半已封口，定论转轮外汇总，批汇总照出。
         if (AntForestV2.hasErrorWait) {
-            rep(reportKey, Log.Bucket.SKIPPED);
+            ForestLog.runtime("收取跳过[" + logName + "]：异常等待中");
+            batchSettle(unit, Log.Bucket.SKIPPED);
             return;
         }
-        rep(reportKey, Log.Bucket.PENDING);
         Runnable runnable = () -> {
-            boolean settled = false;
             try {
                 String userId = collectEnergyEntity.getUserId();
                 RpcEntity rpcEntity = collectEnergyEntity.getRpcEntity();
@@ -754,7 +1071,8 @@ final class AntForestEnergy {
                     host.collectEnergyLockLimit.setForce(startTime);
                 }
                 if (Status.hasFlagToday(AntForestV2.FLAG_FOREST_PUNISHED)) {
-                    rep(reportKey, Log.Bucket.SKIPPED);
+                    ForestLog.runtime("收取跳过[" + logName + "]：蚂蚁森林今日被封控静默");
+                    batchSettle(unit, Log.Bucket.SKIPPED);
                     return;
                 }
                 ApplicationHook.requestObject(rpcEntity, 0, 0);
@@ -769,18 +1087,28 @@ final class AntForestEnergy {
                             long waitTime = System.currentTimeMillis() + BaseModel.getWaitWhenException().getValue();
                             RuntimeInfo.getInstance().put(RuntimeInfo.RuntimeInfoKey.ForestPauseTime, waitTime);
                             NotificationUtil.updateStatusText("异常");
-                            Log.record("触发异常,等待至" + TimeUtil.getCommonDate(waitTime));
+                            ForestLog.runtime("触发异常,等待至" + TimeUtil.getCommonDate(waitTime));
                             AntForestV2.hasErrorWait = true;
-                            // 异常等待中本轮不再收，留待处理而不是记失败
+                            // 异常等待中本轮不再收，单元留待处理而不是记失败；
+                            // 这一批的汇总也随之不出（队列没收完），待处理如实挂着
                             return;
                         }
                         TimeUtil.sleep(600 + RandomUtil.delay());
                     }
                     if (tryCount < host.tryCountInt) {
+                        ForestLog.runtime("收取失败[" + logName + "]：请求异常"
+                                + (errorCode == null ? "" : "[" + errorCode + "]")
+                                + "，第" + tryCount + "次尝试后重试");
                         collectEnergyEntity.setNeedRetry();
-                        collectEnergy(collectEnergyEntity, false, username, execSnapshot);
+                        collectEnergy(collectEnergyEntity, false, username, logName, execSnapshot, unit);
                     } else {
-                        rep(reportKey, false);
+                        ForestLog.diagnose("收取能量 · 收取", "alipay.antmember.forest.h5.collectEnergy",
+                                errorCode == null ? "RPC_ERROR" : errorCode,
+                                "收取请求异常，重试" + tryCount + "次仍失败",
+                                String.valueOf(rpcEntity.getResponseString()),
+                                "本批记失败1人", false,
+                                "好友=" + logName + "；尝试=" + tryCount + "次", "", "");
+                        batchSettle(unit, Log.Bucket.FAILED);
                     }
                     return;
                 }
@@ -788,31 +1116,38 @@ final class AntForestEnergy {
                 String resultCode = jo.getString("resultCode");
                 if (!"SUCCESS".equalsIgnoreCase(resultCode)) {
                     if ("PARAM_ILLEGAL2".equals(resultCode)) {
-                        Log.forest("[" + username + "]" + "能量已被收取,取消重试 错误:" + jo.optString("resultDesc", ""));
+                        ForestLog.runtime("[" + logName + "]能量已被收取,取消重试 错误:"
+                                + jo.optString("resultDesc", ""));
                         // 球被别人抢先收走了，不是我们收失败
-                        rep(reportKey, Log.Bucket.SKIPPED);
+                        batchSettle(unit, Log.Bucket.SKIPPED);
                         return;
                     }
                     if ("USER_HAS_BEEN_PUNISHED".equals(resultCode)) {
                         // XR 天级封控静默：当天森林能量组停跑，次日自动恢复
                         Status.flagToday(AntForestV2.FLAG_FOREST_PUNISHED, UserIdMap.getCurrentUid());
-                        Log.forest("蚂蚁森林被封控，今日静默跳过能量任务");
-                        rep(reportKey, Log.Bucket.SKIPPED);
+                        ForestLog.runtime("蚂蚁森林被封控，今日静默跳过能量任务");
+                        batchSettle(unit, Log.Bucket.SKIPPED);
                         return;
                     }
                     String resultDesc = jo.optString("resultDesc", "");
                     if (resultDesc.contains("手速") || resultDesc.contains("太频繁") || resultDesc.contains("稍后再试")) {
                         boolean peak = TimeUtil.isEnergyPeakTime();
                         long coolDown = peak ? 4500L + RandomUtil.nextInt(0, 3000) : 2500L + RandomUtil.nextInt(0, 2000);
-                        Log.forest("[" + username + "]限流提示[" + resultDesc + "]#冷却" + (coolDown / 1000) + "秒后重试");
+                        ForestLog.runtime("[" + logName + "]限流提示[" + resultDesc + "]冷却"
+                                + (coolDown / 1000) + "秒后重试");
                         TimeUtil.sleep(coolDown);
                     }
-                    Log.forest("[" + username + "]" + resultDesc);
                     if (tryCount < host.tryCountInt) {
+                        ForestLog.runtime("收取失败[" + logName + "]：" + resultDesc
+                                + "，第" + tryCount + "次尝试后重试");
                         collectEnergyEntity.setNeedRetry();
-                        collectEnergy(collectEnergyEntity, false, username, execSnapshot);
+                        collectEnergy(collectEnergyEntity, false, username, logName, execSnapshot, unit);
                     } else {
-                        rep(reportKey, false);
+                        // 最终失败才进长诊断（原始返回只进异常）；预期业务失败只进运行
+                        failQuery("收取能量 · 收取", "alipay.antmember.forest.h5.collectEnergy",
+                                jo, "重试" + tryCount + "次仍失败，本批记失败1人",
+                                "好友=" + logName + "；尝试=" + tryCount + "次");
+                        batchSettle(unit, Log.Bucket.FAILED);
                     }
                     return;
                 }
@@ -831,80 +1166,69 @@ final class AntForestEnergy {
                     }
                     if (collected > 0) {
                         FriendWatch.friendWatch(userId, collected);
-                        String str;
+                        String bombSuffix = "";
                         if (jo.has("bombCardEffect")) {
                             JSONObject bombCardEffect = jo.getJSONObject("bombCardEffect");
-                            int explodeEnergy = bombCardEffect.optInt("explodeEnergy", 0);
-                            str = "一键收取🪂[" + username + "]#" + collected + "g被炸" + explodeEnergy + "g";
-                        } else {
-                            str = "一键收取🪂[" + username + "]#" + collected + "g";
+                            bombSuffix = "被炸" + bombCardEffect.optInt("explodeEnergy", 0) + "g";
                         }
+                        String str = "一键收取🪂[" + username + "]#" + collected + "g" + bombSuffix;
+                        String logStr = "一键收取[" + logName + "]#" + collected + "g" + bombSuffix;
                         if (needDouble) {
-                            Log.forest(str + "[双击]");
-                            Log.i("收取耗时[" + spendTime + "]ms[双击]");
+                            ForestLog.runtime(logStr + "[双击]，收取耗时" + spendTime + "ms");
                             Toast.show(str + "[双击]");
                         } else {
-                            Log.forest(str);
-                            Log.i("收取耗时[" + spendTime + "]ms");
+                            ForestLog.runtime(logStr + "，收取耗时" + spendTime + "ms");
                             Toast.show(str);
                         }
                         AntForestV2.totalCollected += collected;
                         Statistics.addData(Statistics.DataType.COLLECTED, collected);
-                        settled = true;
-                        rep(reportKey, true);
+                        batchCollected(unit, collected);
                         Log.addReward("能量g", collected);
                     } else {
-                        Log.forest("一键收取[" + username + "]的能量失败，好友：" + userId + "，气泡：" + newBubbleIdList);
-                        // 服务端回 SUCCESS 却给了 0g：这批球到手时已经没能量了，记跳过不记失败
-                        settled = true;
-                        rep(reportKey, Log.Bucket.SKIPPED);
+                        ForestLog.runtime("一键收取[" + logName + "]没有收到能量（服务端确认0g）");
                     }
                     if (!newBubbleIdList.isEmpty()) {
                         collectEnergyEntity.setRpcEntity(AntForestRpcCall.getCollectBatchEnergyRpcEntity(userId, newBubbleIdList));
                         collectEnergyEntity.setNeedDouble();
                         collectEnergyEntity.resetTryCount();
-                        collectEnergy(collectEnergyEntity, false, username, execSnapshot);
+                        collectEnergy(collectEnergyEntity, false, username, logName, execSnapshot, unit);
+                    } else {
+                        batchSettle(unit, collected > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
                     }
                 } else if (jaBubbleLength == 1) {
                     JSONObject bubble = jaBubbles.getJSONObject(0);
                     collected += bubble.getInt("collectedEnergy");
                     FriendWatch.friendWatch(userId, collected);
                     if (collected > 0) {
-                        String str;
+                        String bombSuffix = "";
                         if (jo.has("bombCardEffect")) {
                             JSONObject bombCardEffect = jo.getJSONObject("bombCardEffect");
-                            int explodeEnergy = bombCardEffect.optInt("explodeEnergy", 0);
-                            str = "收取能量🪂[" + username + "]#" + collected + "g被炸" + explodeEnergy + "g";
-                        } else {
-                            str = "收取能量🪂[" + username + "]#" + collected + "g";
+                            bombSuffix = "被炸" + bombCardEffect.optInt("explodeEnergy", 0) + "g";
                         }
-
+                        String str = "收取能量🪂[" + username + "]#" + collected + "g" + bombSuffix;
+                        String logStr = "收取能量[" + logName + "]#" + collected + "g" + bombSuffix;
                         if (needDouble) {
-                            Log.forest(str + "[双击]");
-                            Log.i("收取耗时[" + spendTime + "]ms[双击]");
+                            ForestLog.runtime(logStr + "[双击]，收取耗时" + spendTime + "ms");
                             Toast.show(str + "[双击]");
                         } else {
-                            Log.forest(str);
-                            Log.i("收取耗时[" + spendTime + "]ms");
+                            ForestLog.runtime(logStr + "，收取耗时" + spendTime + "ms");
                             Toast.show(str);
                         }
                         AntForestV2.totalCollected += collected;
                         Statistics.addData(Statistics.DataType.COLLECTED, collected);
-                        settled = true;
-                        rep(reportKey, true);
+                        batchCollected(unit, collected);
                         Log.addReward("能量g", collected);
                     } else {
-                        Log.forest("收取[" + username + "]的能量失败");
-                        Log.i(TAG, "收取失败详情: UserID=" + userId + ", BubbleId=" + bubble.getLong("id"));
-                        settled = true;
-                        rep(reportKey, Log.Bucket.SKIPPED);
+                        // 服务端回 SUCCESS 却给了 0g：这颗球到手时已经没能量了，记跳过不记失败
+                        ForestLog.runtime("收取[" + logName + "]没有收到能量（服务端确认0g）");
                     }
                     if (bubble.getBoolean("canBeRobbedAgain")) {
                         collectEnergyEntity.setNeedDouble();
                         collectEnergyEntity.resetTryCount();
-                        collectEnergy(collectEnergyEntity, false, username, execSnapshot);
+                        collectEnergy(collectEnergyEntity, false, username, logName, execSnapshot, unit);
                         return;
                     }
+                    batchSettle(unit, collected > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
                     JSONObject userHome = collectEnergyEntity.getUserHome();
                     if (userHome == null) {
                         return;
@@ -928,14 +1252,12 @@ final class AntForestEnergy {
                     }
                 } else {
                     // 回包一颗球都没有：同样是到手时已没得收
-                    settled = true;
-                    rep(reportKey, Log.Bucket.SKIPPED);
+                    ForestLog.runtime("收取[" + logName + "]回包没有能量球，记跳过");
+                    batchSettle(unit, Log.Bucket.SKIPPED);
                 }
             } catch (Exception e) {
                 Log.err(TAG, "collectEnergy err:", e);
-                if (!settled) {
-                    rep(reportKey, false);
-                }
+                batchSettle(unit, Log.Bucket.FAILED);
             } finally {
                 Statistics.save();
                 notifyMain();
@@ -945,7 +1267,7 @@ final class AntForestEnergy {
         if (joinThread) {
             runnable.run();
         } else {
-            host.addChildTask(new ChildModelTask("CE|" + collectEnergyEntity.getUserId() + "|" + runnable.hashCode(), "CE", runnable));
+            host.addChildTask(new ChildModelTask("CE|" + unit.batch.seq + "|" + runnable.hashCode(), "CE", runnable));
         }
     }
 
@@ -986,6 +1308,7 @@ final class AntForestEnergy {
             // 复用 querySelfHome：组队版个人数据在 teamHomeResult.mainMember 下，直读根对象取不到道具
             JSONObject joHomePage = querySelfHome();
             if (joHomePage == null) {
+                ForestLog.runtime("倍卡额外能量失败：自己主页没查到（堆栈见异常日志）");
                 rep("倍卡::主页查询", false);
                 return;
             }
@@ -996,8 +1319,7 @@ final class AntForestEnergy {
         }
         if (!reportedSince(mark)) {
             // 在用道具里没有翻倍卡（或卡的 extInfo 是空的）：本轮没得收
-            Log.record("额外能量🎄跳过：当前没有在用的翻倍卡");
-            rep("倍卡::无在用卡", Log.Bucket.SKIPPED);
+            taskCounted("倍卡::无在用卡", "倍卡额外能量", Log.Bucket.SKIPPED, "当前没有在用的翻倍卡");
         }
     }
 
@@ -1013,8 +1335,7 @@ final class AntForestEnergy {
                 ja = joHomePage.optJSONArray("usingUserProps");
             }
             if (ja == null) {
-                Log.i(TAG, "额外能量⏭️未在使用倍卡");
-                rep("倍卡::无在用卡", Log.Bucket.SKIPPED);
+                taskCounted("倍卡::无在用卡", "倍卡额外能量", Log.Bucket.SKIPPED, "未在使用倍卡");
                 return;
             }
             for (int i = 0; i < ja.length(); i++) {
@@ -1052,14 +1373,13 @@ final class AntForestEnergy {
             if (leftEnergy > threshold) {
                 collectRobExpandEnergy(propId, propType);
             } else {
-                // 被阈值拦下不是服务端行为，留过程日志便于区分"没进分支"与"服务端拒绝"
-                Log.i(TAG, "额外能量⏭️剩余[" + leftEnergy + "g]未超过阈值[" + threshold + "g]");
-                Log.record("额外能量🎄跳过：剩余[" + leftEnergy + "g]没超过阈值[" + threshold + "g]，先攒着");
-                rep("倍卡::" + propId, Log.Bucket.SKIPPED);
+                // 被阈值拦下不是服务端行为，结果行写明便于区分"没进分支"与"服务端拒绝"
+                taskCounted("倍卡::" + propId.hashCode(), "倍卡额外能量", Log.Bucket.SKIPPED,
+                        "剩余" + leftEnergy + "g没超过阈值" + threshold + "g，先攒着");
             }
         } catch (Throwable th) {
             Log.err(TAG, "collectRobExpandEnergy err:", th);
-            rep("倍卡::" + propId, false);
+            rep("倍卡::" + propId.hashCode(), false);
         }
     }
 
@@ -1068,19 +1388,23 @@ final class AntForestEnergy {
             JSONObject jo = new JSONObject(AntForestRpcCall.collectRobExpandEnergy(propId, propType));
             if ("SUCCESS".equalsIgnoreCase(jo.optString("resultCode"))) {
                 int collectEnergy = jo.optInt("collectEnergy");
-                Log.forest("额外能量🎄收取[" + collectEnergy + "g]");
                 AntForestV2.totalCollected += collectEnergy;
                 Statistics.addData(Statistics.DataType.COLLECTED, collectEnergy);
-                rep("倍卡::" + propId, collectEnergy > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
+                taskCounted("倍卡::" + propId.hashCode(), "倍卡额外能量",
+                        collectEnergy > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED,
+                        "收取" + collectEnergy + "g");
                 Log.addReward("能量g", collectEnergy);
                 return;
             }
-            // 额外能量不足整数部分是服务端正常提示，非异常：按结果类记录，不打原始响应
-            Log.forest("额外能量⏭️" + jo.optString("resultDesc"));
-            rep("倍卡::" + propId, Log.Bucket.SKIPPED);
+            // 额外能量不足整数部分是服务端正常提示：预期失败只进运行，结果行记跳过；
+            // 非预期才交长诊断，原始返回只进异常
+            failQuery("倍卡额外能量 · 收取", "alipay.antforest.forest.h5.collectRobExpandEnergy",
+                    jo, "本轮不收额外能量", "阶段=倍卡收取");
+            taskCounted("倍卡::" + propId.hashCode(), "倍卡额外能量", Log.Bucket.SKIPPED,
+                    jo.optString("resultDesc"));
         } catch (Throwable th) {
             Log.err(TAG, "collectRobExpandEnergy err:", th);
-            rep("倍卡::" + propId, false);
+            rep("倍卡::" + propId.hashCode(), false);
         }
     }
 
@@ -1091,8 +1415,11 @@ final class AntForestEnergy {
         boolean failed = false;
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.queryForestEnergy(scene));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                rep("医疗健康::" + scene, false);
+            if (!ForestLog.resultCodeOk(jo)) {
+                failQuery("医疗健康 · " + title + "查询", "alipay.iblib.channel.data",
+                        jo, "本轮不收" + title, "场景=" + scene);
+                taskCounted("医疗健康::" + scene, "医疗健康[" + title + "]",
+                        Log.Bucket.FAILED, ForestLog.messageOf(jo));
                 return;
             }
             jo = jo.getJSONObject("data").getJSONObject("response");
@@ -1108,6 +1435,10 @@ final class AntForestEnergy {
             int remainBubble = jo.optInt("remainBubble");
             for (int i = 0; i < remainBubble; i++) {
                 ja = produceForestEnergy(scene);
+                if (ja == null) {
+                    failed = true;
+                    break;
+                }
                 if (ja.length() == 0) {
                     break;
                 }
@@ -1125,13 +1456,15 @@ final class AntForestEnergy {
             failed = true;
         }
         if (total > 0) {
-            rep("医疗健康::" + scene, true);
+            taskCounted("医疗健康::" + scene, "医疗健康[" + title + "]",
+                    Log.Bucket.SUCCESS, "收取" + total + "g");
             Log.addReward("能量g", total);
         } else if (failed) {
-            rep("医疗健康::" + scene, false);
+            taskCounted("医疗健康::" + scene, "医疗健康[" + title + "]",
+                    Log.Bucket.FAILED, "产出或收割失败，详情见运行/异常日志");
         } else {
-            Log.record("医疗健康🧾[" + title + "]本轮没有可收的能量");
-            rep("医疗健康::" + scene, Log.Bucket.SKIPPED);
+            taskCounted("医疗健康::" + scene, "医疗健康[" + title + "]",
+                    Log.Bucket.SKIPPED, "本轮没有可收的能量");
         }
     }
 
@@ -1139,7 +1472,11 @@ final class AntForestEnergy {
         JSONArray energyGeneratedList = new JSONArray();
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.produceForestEnergy(scene));
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            if (!ForestLog.resultCodeOk(jo)) {
+                failQuery("医疗健康 · 产出", "alipay.iblib.channel.data",
+                        jo, "这一茬不产出", "场景=" + scene);
+                return null;
+            } else {
                 JSONObject response = jo.optJSONObject("data") == null
                         ? null : jo.getJSONObject("data").optJSONObject("response");
                 if (response != null) {
@@ -1150,12 +1487,13 @@ final class AntForestEnergy {
                     if (energyGeneratedList.length() > 0) {
                         String title = scene.equals("FEEDS") ? "绿色医疗" : "电子小票";
                         int cumulativeEnergy = response.optInt("cumulativeEnergy", 0);
-                        Log.forest("医疗健康🧾完成[" + title + "]#产生[" + cumulativeEnergy + "g能量]");
+                        ForestLog.runtime("医疗健康[" + title + "]产生" + cumulativeEnergy + "g能量");
                     }
                 }
             }
         } catch (Throwable th) {
             Log.err(TAG, "produceForestEnergy err:", th);
+            return null;
         }
         return energyGeneratedList;
     }
@@ -1164,14 +1502,16 @@ final class AntForestEnergy {
     int harvestForestEnergy(String scene, JSONArray bubbles) {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.harvestForestEnergy(scene, bubbles));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!ForestLog.resultCodeOk(jo)) {
+                failQuery("医疗健康 · 收割", "alipay.iblib.channel.data",
+                        jo, "这一茬没收成", "场景=" + scene);
                 return -1;
             }
             jo = jo.getJSONObject("data").getJSONObject("response");
             int collectedEnergy = jo.getInt("collectedEnergy");
             if (collectedEnergy > 0) {
                 String title = scene.equals("FEEDS") ? "绿色医疗" : "电子小票";
-                Log.forest("医疗健康🧾收取[" + title + "]#获得[" + collectedEnergy + "g能量]");
+                ForestLog.runtime("医疗健康[" + title + "]收取" + collectedEnergy + "g能量");
                 AntForestV2.totalCollected += collectedEnergy;
                 Statistics.addData(Statistics.DataType.COLLECTED, collectedEnergy);
                 return collectedEnergy;
@@ -1192,15 +1532,19 @@ final class AntForestEnergy {
 
         private final long produceTime;
         private final String userName;
+        private final String logName;
+        private final String getType;
         /** 创建蹲点时那一轮的选择快照：到点触发时原轮选择多半已清，不能现读 */
         private final ExecContext.Snapshot execSnapshot = ExecContext.snapshot();
 
-        BubbleTimerTask(String ui, long bi, long pt, String un) {
+        BubbleTimerTask(String ui, long bi, long pt, String un, String ln, String gt) {
             super(getBubbleTimerTid(ui, bi), pt - host.advanceTimeInt);
             userId = ui;
             bubbleId = bi;
             produceTime = pt;
             userName = un;
+            logName = ln;
+            getType = gt;
         }
 
         @Override
@@ -1209,27 +1553,40 @@ final class AntForestEnergy {
                 // 小号模式：开开关前已排好的蹲点任务，到时间也不再收自己的球
                 // （蹲点触发时直接调收取接口，不经过收球循环，循环里的拦截拦不住它）。
                 if (Objects.equals(userId, host.selfId) && host.onlyCollectRevivedSelfEnergy.getValue()) {
-                    Log.record("小号模式：跳过蹲点收取[" + userName + "]，只收被复活能量");
+                    ForestLog.runtime("小号模式：跳过蹲点收取[" + logName + "]，只收被复活能量");
                     return;
                 }
                 if (execSnapshot.isPopupRound() && !execSnapshot.isUnitSelected("collectEnergy")
                         && !execSnapshot.isUnitSelected("pkEnergy")) {
-                    Log.record("跳过蹲点收取[" + userName + "]：创建那轮没选收集能量/PK榜");
+                    ForestLog.runtime("跳过蹲点收取[" + logName + "]：创建那轮没选收集能量/PK榜");
                     return;
                 }
-                //String userName = UserIdMap.getMaskName(userId);
                 int averageInteger = AntForestV2.offsetTimeMath.getAverageInteger();
                 long readyTime = produceTime - host.advanceTimeInt + averageInteger - host.delayTimeMath.getAverageInteger() - System.currentTimeMillis() + 70;
                 if (readyTime > 0) {
                     try {
                         Thread.sleep(readyTime);
                     } catch (InterruptedException e) {
-                        Log.i("终止[" + userName + "]蹲点收取任务, 任务ID[" + getId() + "]");
+                        ForestLog.runtime("终止[" + logName + "]蹲点收取任务");
                         return;
                     }
                 }
-                Log.record("执行蹲点收取[" + userName + "]" + "时差[" + averageInteger + "]ms" + "提前[" + host.advanceTimeInt + "]ms");
-                collectEnergy(new CollectEnergyEntity(userId, null, AntForestRpcCall.getCollectEnergyRpcEntity(null, userId, bubbleId)), false, userName, execSnapshot);
+                ForestLog.runtime("执行蹲点收取[" + logName + "]时差[" + averageInteger + "]ms提前[" + host.advanceTimeInt + "]ms");
+                // 蹲点单独一批：自己包配置项段（原轮多半已封口，定论转轮外汇总），
+                // 队列（重试/双击）收完出蹲点批汇总，不并入扫描批
+                CollectBatch batch = new CollectBatch("蹲点收取");
+                synchronized (batch) {
+                    batch.scanDepth = 1;
+                }
+                boolean pk = "PK".equals(getType);
+                Log.configItem(pk ? "PK榜收取" : "收集能量", pk ? "pkEnergy" : "collectEnergy",
+                        () -> {
+                            collectEnergy(new CollectEnergyEntity(userId, null,
+                                            AntForestRpcCall.getCollectEnergyRpcEntity(null, userId, bubbleId)),
+                                    false, userName, logName, execSnapshot,
+                                    batchBeginUnit(batch, userId, logName));
+                            closeScan(batch);
+                        });
             };
         }
     }

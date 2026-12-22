@@ -93,7 +93,13 @@ public final class ReadForestTask {
         try {
             executeRound();
         } finally {
-            Log.reportTask("无纸阅读", readOutcome == null ? incomplete(Log.Bucket.FAILED) : readOutcome);
+            Log.Bucket bucket = readOutcome == null
+                    ? incomplete(Log.Bucket.FAILED) : readOutcome;
+            ForestLog.task("无纸阅读", "森林阅读📖", bucket,
+                    totalEnergy > 0 ? "本次共获得能量" + totalEnergy + "g"
+                            : bucket == Log.Bucket.SKIPPED ? "今日已完成或无可读内容"
+                            : bucket == Log.Bucket.PENDING ? "本轮提前结束，下轮继续"
+                            : "本轮未获得能量");
             Log.addReward("能量g", totalEnergy);
         }
     }
@@ -102,17 +108,17 @@ public final class ReadForestTask {
         try {
             Context context = ApplicationHook.getContext();
             if (context == null) {
-                Log.record(TAG + "未获取到应用上下文，自动阅读任务失败");
+                ForestLog.runtime("未获取到应用上下文，自动阅读任务失败");
                 readOutcome = Log.Bucket.FAILED;
                 return;
             }
             if (Status.hasFlagToday(DONE_FLAG)
                     && !io.github.aw1y2z.sesame.data.task.ExecContext.forceBypassesDone("readForest")) {
-                Log.i(TAG, "自动阅读任务今日已执行，跳过");
+                ForestLog.runtime("自动阅读任务今日已执行，跳过");
                 readOutcome = Log.Bucket.SKIPPED;
                 return;
             }
-            Log.record(TAG + "开始执行自动阅读任务(多本连读模式)");
+            ForestLog.runtime("开始执行自动阅读任务(多本连读模式)");
             totalEnergy = 0;
             consecutiveSlow = 0;
             // 优先复用缓存token(带token校验有效), 失效再用authCode重新登录
@@ -123,31 +129,35 @@ public final class ReadForestTask {
                 token = "";
                 String authCode = AuthCodeHelper.getAuthCode(APP_ID);
                 if (isEmpty(authCode)) {
-                    Log.record(TAG + "authCode为空，自动阅读任务失败");
+                    ForestLog.runtime("authCode为空，自动阅读任务失败");
                     readOutcome = Log.Bucket.FAILED;
                     return;
                 }
                 String loginResponse = ReadForestRpcCall.login(authCode, VERSION);
                 if (isEmpty(loginResponse)) {
-                    Log.record(TAG + "登录失败: 返回为空");
+                    ForestLog.runtime("登录失败: 返回为空");
                     readOutcome = Log.Bucket.FAILED;
                     return;
                 }
                 JSONObject loginJo = new JSONObject(loginResponse);
                 if (loginJo.optInt("code") != 2000) {
-                    Log.record(TAG + "登录失败: " + loginJo.optString("msg"));
+                    ForestLog.diagnose("无纸阅读 · 登录", "login",
+                            String.valueOf(loginJo.optInt("code")),
+                            loginJo.optString("msg", "登录失败"), loginResponse,
+                            "本轮结束阅读", false, "阶段=登录",
+                            "登录成功", "服务端拒绝登录");
                     readOutcome = Log.Bucket.FAILED;
                     return;
                 }
                 JSONObject loginData = loginJo.optJSONObject("data");
                 if (loginData == null) {
-                    Log.record(TAG + "登录失败: 缺少token");
+                    ForestLog.runtime("登录失败: 缺少token");
                     readOutcome = Log.Bucket.FAILED;
                     return;
                 }
                 token = loginData.optString("token");
                 if (isEmpty(token)) {
-                    Log.record(TAG + "登录失败: token为空");
+                    ForestLog.runtime("登录失败: token为空");
                     readOutcome = Log.Bucket.FAILED;
                     return;
                 }
@@ -161,14 +171,14 @@ public final class ReadForestTask {
             boolean indexFromCache = !isEmpty(indexResponse);
             boolean indexRefreshed = false;
             if (indexFromCache) {
-                Log.i(TAG, "复用今日书城缓存，省一次首页请求");
+                ForestLog.runtime("复用今日书城缓存，省一次首页请求");
             }
             while (true) {
                 if (isEmpty(indexResponse)) {
                     try {
                         indexResponse = fetchIndex(token);
                     } catch (java.net.SocketTimeoutException e) {
-                        Log.record(TAG + "书城请求超时，本轮阅读结束");
+                        ForestLog.runtime("书城请求超时，本轮阅读结束");
                         logSummary("书城请求超时");
                         readOutcome = incomplete(Log.Bucket.FAILED);
                         return;
@@ -185,7 +195,7 @@ public final class ReadForestTask {
                         indexRefreshed = true;
                         indexFromCache = false;
                         indexResponse = "";
-                        Log.record(TAG + "缓存书城未选出可读书籍，刷新首页重试");
+                        ForestLog.runtime("缓存书城未选出可读书籍，刷新首页重试");
                         continue;
                     }
                     logSummary("首页暂无更多未读免费书籍");
@@ -201,7 +211,7 @@ public final class ReadForestTask {
                     BookResult bookResult = autoReadBook(bookId, bookName, token, context, finishedBooks, roundStart);
                     if (bookResult == BookResult.FULL) {
                         Status.flagToday(DONE_FLAG, UserIdMap.getCurrentUid());
-                        Log.forest(TAG + "今日能量已满，本次共获得能量" + totalEnergy + "g");
+                        ForestLog.runtime("今日能量已满，本次共获得能量" + totalEnergy + "g");
                         // 进门就满额、这轮一克没赚的，算今日已完成而不是本轮成功
                         readOutcome = totalEnergy > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED;
                         return;
@@ -225,7 +235,7 @@ public final class ReadForestTask {
             // 外网抖动很常见，超时/OOM 之外的异常才需要堆栈：
             // 读超时只记一行，避免每次网络抖动都在运行日志刷 30 行堆栈
             if (isNetworkIssue(t)) {
-                Log.record(TAG + "网络超时，本轮阅读中断");
+                ForestLog.runtime("网络超时，本轮阅读中断");
             } else {
                 Log.err(TAG, "execute err:", t);
             }
@@ -309,7 +319,7 @@ public final class ReadForestTask {
                 progress = readEnergyProgress(token, bookId, chapterId);
                 if (!progress.hasData) {
                     cancelQuietly(nextChapter);
-                    Log.record(TAG + "[" + bookName + "]初始进度查询失败,跳过此书");
+                    ForestLog.runtime("[" + bookName + "]初始进度查询失败,跳过此书");
                     return BookResult.FAILED;
                 }
                 if (progress.current >= progress.total) {
@@ -342,10 +352,10 @@ public final class ReadForestTask {
                     nearFull = isNearFull(progress.current, progress.total);
                     if (gain > 0) {
                         totalEnergy += gain;
-                        Log.i(TAG, "[" + bookName + "]进度(" + progress.current + "/" + progress.total + ")获得能量" + gain + "g");
+                        ForestLog.runtime("[" + bookName + "]进度(" + progress.current + "/" + progress.total + ")获得能量" + gain + "g");
                         noGainChapters = 0;
                     } else if (!firstCheck) {
-                        Log.record(TAG + "[" + bookName + "]进度同步: " + progress.current + "/" + progress.total);
+                        ForestLog.runtime("[" + bookName + "]进度同步: " + progress.current + "/" + progress.total);
                         noGainChapters += chaptersSinceLastCheck;
                     }
                     if (progress.current >= progress.total) {
@@ -354,17 +364,17 @@ public final class ReadForestTask {
                     }
                     if (noGainChapters >= NO_GAIN_CHAPTER_LIMIT) {
                         cancelQuietly(nextChapter);
-                        Log.record(TAG + "[" + bookName + "]连续" + noGainChapters
+                        ForestLog.runtime("[" + bookName + "]连续" + noGainChapters
                                 + "章无能量增加，可能达到此书上限，跳过");
                         return BookResult.NO_GAIN;
                     }
                 } else {
                     // 查询进度失败(网络超时兜底):保持 lastEnergy 不变，下次成功查询时按差值自然补记
                     noDataChapters += (firstCheck ? 0 : interval);
-                    Log.record(TAG + "[" + bookName + "]进度查询失败,继续阅读下一章(能量累计到下次记录)");
+                    ForestLog.runtime("[" + bookName + "]进度查询失败,继续阅读下一章(能量累计到下次记录)");
                     if (noDataChapters >= NO_DATA_CHAPTER_LIMIT) {
                         cancelQuietly(nextChapter);
-                        Log.record(TAG + "[" + bookName + "]连续" + noDataChapters + "章进度查询失败,网络异常,跳过");
+                        ForestLog.runtime("[" + bookName + "]连续" + noDataChapters + "章进度查询失败,网络异常,跳过");
                         return BookResult.FAILED;
                     }
                 }
@@ -485,7 +495,7 @@ public final class ReadForestTask {
 
     /* 慢事件累计：单次只记一行并换书，连续多次说明服务端整体在拖，结束本轮等下轮 */
     private static void markSlow(String detail) {
-        Log.record(TAG + detail);
+        ForestLog.runtime(detail);
         consecutiveSlow++;
         if (consecutiveSlow >= SLOW_EVENT_LIMIT) {
             throw new ReadRoundSlowException("服务端响应过慢，连续" + consecutiveSlow + "次慢请求");
@@ -502,9 +512,9 @@ public final class ReadForestTask {
             try {
                 ReadForestRpcCall.updateReadingTime(bookId, chapterId, RANDOM.nextInt(668) + 333, token, VERSION);
             } catch (java.net.SocketTimeoutException ignored) {
-                Log.record(TAG + "[" + bookName + "]阅读时长上报超时，继续下一章");
+                ForestLog.runtime("[" + bookName + "]阅读时长上报超时，继续下一章");
             } catch (Throwable t) {
-                Log.record(TAG + "[" + bookName + "]阅读时长上报失败: " + t);
+                ForestLog.runtime("[" + bookName + "]阅读时长上报失败，继续下一章");
             }
         }));
         Future<?> recentlyReport = REPORT_POOL.submit(Log.wrap(() -> {
@@ -678,13 +688,10 @@ public final class ReadForestTask {
         return str == null || str.length() == 0;
     }
 
-    /** 结束时向 forest 输出一条汇总；逐章进度只走 runtime，避免刷屏 */
+    /** 结束原因只进运行；专项最终行与计数由 execute() 同键汇总，逐章进度只走运行 */
     private static void logSummary(String reason) {
-        if (totalEnergy > 0) {
-            Log.forest(TAG + reason + "，本次共获得能量" + totalEnergy + "g");
-        } else {
-            Log.record(TAG + reason);
-        }
+        ForestLog.runtime(reason + (totalEnergy > 0
+                ? "，本次共获得能量" + totalEnergy + "g" : ""));
     }
 
     /** 服务端过慢：本轮主动中断，不标记今日完成，下一轮调度继续重试 */

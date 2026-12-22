@@ -10,7 +10,6 @@ import java.util.Map;
 import java.util.Set;
 
 import io.github.aw1y2z.sesame.util.Log;
-import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 import io.github.aw1y2z.sesame.util.idMap.VitalityBenefitIdMap;
@@ -86,7 +85,10 @@ final class AntForestMall {
                 int cnt = 0;
                 for (int page = 0; page < VITALITY_ITEM_MAX_PAGES; page++) {
                     JSONObject jo = new JSONObject(AntForestRpcCall.itemList(labelType, page * AntForestRpcCall.VITALITY_ITEM_PAGE_SIZE));
-                    if (!MessageUtil.checkSuccess(TAG, jo)) {
+                    if (!ForestLog.success(jo)) {
+                        ForestLog.diagnose("活力值商店 · 拉取清单", "itemList", jo,
+                                "清单不完整，继续其余分类", ForestLog.expectedBusiness(jo),
+                                "分类=" + (labelType.isEmpty() ? "全部" : labelType));
                         complete = false;
                         break;
                     }
@@ -115,7 +117,7 @@ final class AntForestMall {
             Set<String> addedSkus = new LinkedHashSet<>(VitalityBenefitIdMap.getMap().keySet());
             addedSkus.removeAll(beforeSkus);
             if (!addedSkus.isEmpty()) {
-                Log.i("活力值商店列表：新增" + addedSkus.size() + "项，清单共" + VitalityBenefitIdMap.getMap().size() + "条");
+                ForestLog.runtime("活力值商店列表：新增" + addedSkus.size() + "项，清单共" + VitalityBenefitIdMap.getMap().size() + "条");
             }
             skuListComplete = got > 0 && complete;
             if (got > 0) {
@@ -146,7 +148,7 @@ final class AntForestMall {
         int tries = Status.getIntFlagToday(FLAG_VITALITY_SKU_RETRY) + 1;
         Status.setIntFlagToday(FLAG_VITALITY_SKU_RETRY, tries);
         if (tries >= VITALITY_SKU_RETRY_MAX) {
-            Log.i("活力值商店列表：连续" + tries + "次未取到，今日不再重试");
+            ForestLog.runtime("活力值商店列表：连续" + tries + "次未取到，今日不再重试");
         }
     }
 
@@ -174,7 +176,9 @@ final class AntForestMall {
     private static void getSkuInfoBySpuId(String spuId) {
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.itemDetail(spuId));
-            if (!MessageUtil.checkSuccess(TAG, jo)) {
+            if (!ForestLog.success(jo)) {
+                ForestLog.diagnose("活力值商店 · 查询商品详情", "itemDetail", jo,
+                        "本轮不更新该商品信息", ForestLog.expectedBusiness(jo), "阶段=查询商品详情");
                 return;
             }
             JSONObject spuItemInfoVo = jo.getJSONObject("spuItemInfoVO");
@@ -229,7 +233,7 @@ final class AntForestMall {
     /** 清单不可用时的过程日志：每天只提示一次，避免每轮刷屏（不计动作数，也不打 skuId 失效标记） */
     private static void warnSkuListUnavailableOnce() {
         if (!Status.hasFlagToday("forest::vitalitySkuListWarn")) {
-            Log.i(TAG, "活力兑换⏭️商品清单未取到，本轮跳过（不判定 skuId 失效）");
+            ForestLog.runtime("活力兑换⏭️商品清单未取到，本轮跳过（不判定权益失效）");
             Status.flagToday("forest::vitalitySkuListWarn");
         }
     }
@@ -266,7 +270,7 @@ final class AntForestMall {
             }
             // 清单完整且不含该 skuId：失效 skuId（权益下架/换号/服务端改 ID），打当日标记当天不再重试
             if (!Status.hasFlagToday("forest::exchangeSkuMissing::" + skuId)) {
-                Log.record("活力兑换🎐找不到要兑换的权益！" + skuId + "#今日不再重试");
+                ForestLog.runtime("活力兑换🎐找不到要兑换的权益（已下架或失效）#今日不再重试");
                 Status.flagToday("forest::exchangeSkuMissing::" + skuId);
             }
             return ExchangeOutcome.SKIPPED;
@@ -277,7 +281,7 @@ final class AntForestMall {
             for (int i = 0; i < itemStatusList.length(); i++) {
                 String itemStatus = itemStatusList.getString(i);
                 if (AntForestV2.ItemStatus.REACH_LIMIT.name().equals(itemStatus) || AntForestV2.ItemStatus.NO_ENOUGH_POINT.name().equals(itemStatus) || AntForestV2.ItemStatus.NO_ENOUGH_STOCK.name().equals(itemStatus)) {
-                    Log.record("活力兑换🎐[" + skuName + "]停止:" + AntForestV2.ItemStatus.valueOf(itemStatus).nickName());
+                    ForestLog.runtime("活力兑换🎐[" + skuName + "]停止:" + AntForestV2.ItemStatus.valueOf(itemStatus).nickName());
                     if (AntForestV2.ItemStatus.REACH_LIMIT.name().equals(itemStatus)) {
                         Status.flagToday("forest::exchangeLimit::" + skuId);
                     }
@@ -300,7 +304,7 @@ final class AntForestMall {
             if (exchangeBenefit(spuId, skuId)) {
                 Status.vitalityExchangeBenefitToday(skuId);
                 int exchangedCount = Status.getVitalityExchangeBenefitCountToday(skuId);
-                Log.forest("活力兑换🎐[" + skuName + "]#第" + exchangedCount + "次");
+                ForestLog.result("活力兑换🎐[" + skuName + "]#第" + exchangedCount + "次");
                 return true;
             }
         } catch (Throwable th) {
@@ -321,11 +325,16 @@ final class AntForestMall {
                     Status.setIntFlagToday(retryKey, tries);
                     if (tries >= VITALITY_EXCHANGE_RETRY_MAX) {
                         Status.flagToday("forest::exchangeLimit::" + skuId);
-                        Log.record("活力兑换🎐系统繁忙连续" + tries + "次，今日不再重试");
+                        ForestLog.runtime("活力兑换🎐系统繁忙连续" + tries + "次，今日不再重试");
                     }
                 }
             }
-            return MessageUtil.checkResultCode(TAG, jo);
+            boolean ok = ForestLog.resultCodeOk(jo);
+            if (!ok) {
+                ForestLog.diagnose("活力兑换 · 兑换", "exchangeBenefit", jo,
+                        "本次兑换失败", ForestLog.expectedBusiness(jo), "阶段=兑换");
+            }
+            return ok;
         } catch (Throwable th) {
             Log.err(TAG, "exchangeBenefit err:", th);
         }

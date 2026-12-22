@@ -9,7 +9,6 @@ import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.Toast;
 import io.github.aw1y2z.sesame.util.Log;
-import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.TaskCancelledException;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
@@ -94,9 +93,9 @@ public final class AntForestTeam {
         }
         if (updateUserConfiginTeam(false)) {
             Status.clearFlag(FLAG_TEAM_MODE_SWITCHED);
-            Log.record("检测到上次组队合种浇水未切回，已恢复个人模式");
+            ForestLog.runtime("检测到上次组队合种浇水未切回，已恢复个人模式");
         } else {
-            Log.record("上次组队合种浇水未切回个人模式，本次恢复失败，下次运行重试");
+            ForestLog.runtime("上次组队合种浇水未切回个人模式，本次恢复失败，下次运行重试");
         }
     }
 
@@ -105,11 +104,13 @@ public final class AntForestTeam {
         try {
             String updateStr = AntForestRpcCall.updateUserConfiginTeam(needReturn);
             JSONObject updateJo = new JSONObject(updateStr);
-            if (!MessageUtil.checkResultCode(TAG, updateJo)) {
-                Log.record("updateUserConfig 返回异常");
+            if (!ForestLog.resultCodeOk(updateJo)) {
+                ForestLog.diagnose("合种浇水 · 模式切换", "updateUserConfig", updateJo,
+                        "模式未切换", ForestLog.expectedBusiness(updateJo),
+                        "目标=" + (needReturn ? "组队模式" : "个人模式"));
                 return false;
             }
-            Log.record("模式切换成功：" + (needReturn ? "切到组队模式" : "切到个人模式"));
+            ForestLog.runtime("模式切换成功：" + (needReturn ? "切到组队模式" : "切到个人模式"));
             return true;
         } catch (Throwable th) {
             Log.err(TAG, "updateUserConfig err:", th);
@@ -139,14 +140,15 @@ public final class AntForestTeam {
             int userRemainingQuota = userDailyTarget - todayUsed;
 
             if (userRemainingQuota < 10) {
-                Log.record("组队合种今日已达标 (已浇" + todayUsed + "g / 目标" + userDailyTarget + "g)，跳过");
-                Log.reportTask("组队合种浇水", Log.Bucket.SKIPPED);
+                ForestLog.task("组队合种浇水", "组队合种浇水", Log.Bucket.SKIPPED,
+                        "今日已达标（已浇" + todayUsed + "g / 目标" + userDailyTarget + "g）");
                 return;
             }
 
             JSONObject homeJo = queryTeamHomePage();
             if (homeJo == null) {
-                Log.reportTask("组队合种浇水", false);
+                ForestLog.task("组队合种浇水", "组队合种浇水", Log.Bucket.FAILED,
+                        "首页查询失败");
                 return;
             }
 
@@ -157,68 +159,72 @@ public final class AntForestTeam {
             if (!isTeam(homeJo)) {
                 // 响应连基础字段都没有说明是异常返回，此时不要贸然修改账户设置
                 if (!homeJo.has("userBaseInfo") && !homeJo.has("nextAction") && !homeJo.has("now")) {
-                    Log.record("首页响应异常(无主页字段)，跳过组队合种浇水");
-                    Log.reportTask("组队合种浇水", false);
+                    ForestLog.sample("组队合种首页响应异常", homeJo.toString());
+                    ForestLog.task("组队合种浇水", "组队合种浇水", Log.Bucket.FAILED,
+                            "首页响应异常（无主页字段）");
                     return;
                 }
-                Log.record("当前为个人版，切换至组队版进行组队合种浇水");
+                ForestLog.runtime("当前为个人版，切换至组队版进行组队合种浇水");
                 if (!updateUserConfiginTeam(true)) {
-                    Log.record("切换到组队模式失败，跳过组队合种浇水");
                     // 切换失败也可能是根本不在队伍里，接口分不出来，按失败报并在报告里注明
-                    Log.reportTask("组队合种浇水", false);
+                    ForestLog.task("组队合种浇水", "组队合种浇水", Log.Bucket.FAILED,
+                            "切换到组队模式失败（可能未加入队伍）");
                     return;
                 }
                 switchedToTeam = true;
                 Status.flagToday(FLAG_TEAM_MODE_SWITCHED);
                 homeJo = queryTeamHomePage();
                 if (homeJo == null) {
-                    Log.reportTask("组队合种浇水", false);
+                    ForestLog.task("组队合种浇水", "组队合种浇水", Log.Bucket.FAILED,
+                            "切换后首页查询失败");
                     return;
                 }
                 if (!isTeam(homeJo)) {
-                    Log.record("切换后仍未进入组队版(可能未加入队伍)，跳过组队合种浇水");
-                    Log.reportTask("组队合种浇水", Log.Bucket.SKIPPED);
+                    ForestLog.task("组队合种浇水", "组队合种浇水", Log.Bucket.SKIPPED,
+                            "切换后仍未进入组队版（可能未加入队伍）");
                     return;
                 }
             }
 
             String teamId = getTeamId(homeJo);
             if (teamId.isEmpty()) {
-                Log.record("未获取到组队合种 TeamID");
-                Log.reportTask("组队合种浇水", false);
+                ForestLog.sample("组队合种未获取到队伍标识", homeJo.toString());
+                ForestLog.task("组队合种浇水", "组队合种浇水", Log.Bucket.FAILED,
+                        "未获取到组队合种队伍");
                 return;
             }
 
             JSONObject userBaseInfo = homeJo.optJSONObject("userBaseInfo");
             int currentEnergy = userBaseInfo == null ? 0 : userBaseInfo.optInt("currentEnergy", 0);
             if (currentEnergy < 10) {
-                Log.record("当前能量不足10g(" + currentEnergy + "g)，无法浇水");
-                Log.reportTask("组队合种浇水", Log.Bucket.SKIPPED);
+                ForestLog.task("组队合种浇水", "组队合种浇水", Log.Bucket.SKIPPED,
+                        "当前能量不足10g（" + currentEnergy + "g），无法浇水");
                 return;
             }
 
             // 获取服务端限制
             JSONObject miscJo = new JSONObject(AntForestRpcCall.queryMiscInfo("teamCanWaterCount", teamId));
-            if (!MessageUtil.checkResultCode(TAG, miscJo)) {
-                Log.record("queryMiscInfo 查询失败");
-                Log.reportTask("组队合种浇水", false);
+            if (!ForestLog.resultCodeOk(miscJo)) {
+                ForestLog.fail("组队合种浇水", "组队合种浇水", "组队合种浇水 · 额度查询",
+                        "queryMiscInfo", miscJo, "本轮跳过组队合种浇水",
+                        ForestLog.expectedBusiness(miscJo), "阶段=额度查询");
                 return;
             }
 
             int serverRemaining = getTeamCanWaterCount(miscJo);
-            Log.record("组队状态检查:目标剩余" + userRemainingQuota + "g|官方剩余" + serverRemaining + "g|背包能量" + currentEnergy + "g");
+            ForestLog.runtime("组队状态检查:目标剩余" + userRemainingQuota + "g|官方剩余" + serverRemaining + "g|背包能量" + currentEnergy + "g");
 
             if (serverRemaining < 10) {
-                Log.record("官方限制今日无可浇水额度，跳过");
-                Log.reportTask("组队合种浇水", Log.Bucket.SKIPPED);
+                ForestLog.task("组队合种浇水", "组队合种浇水", Log.Bucket.SKIPPED,
+                        "官方限制今日无可浇水额度");
                 return;
             }
 
             // 计算最终浇水量
             int finalWaterAmount = Math.min(userRemainingQuota, Math.min(serverRemaining, currentEnergy));
             if (finalWaterAmount < 10) {
-                Log.record("计算后浇水量(" + finalWaterAmount + "g)低于最小限制10g，不执行");
-                Log.reportTask("组队合种浇水", Log.Bucket.SKIPPED);
+                ForestLog.task("组队合种浇水", "组队合种浇水", Log.Bucket.SKIPPED,
+                        "计算后浇水量（" + finalWaterAmount + "g）低于最小限制10g");
                 return;
             }
 
@@ -237,49 +243,52 @@ public final class AntForestTeam {
                 if (ApplicationHook.isOffline() || waterErr instanceof TaskCancelledException) {
                     // 确定没发出去（离线 / 本轮代际已作废）：不记账，下一轮再试
                     accountWater = false;
-                    Log.record("组队合种浇水未发出(离线/本轮作废)，下次运行重试");
-                    Log.reportTask("组队合种浇水", Log.Bucket.PENDING);
+                    ForestLog.task("组队合种浇水", "组队合种浇水", Log.Bucket.PENDING,
+                            "浇水未发出（离线/本轮作废），下次运行重试");
                 } else {
                     // 超时 / 响应解析异常：请求可能已经到服务端，按已浇记账避免重复
                     Log.err(TAG, "teamWater err:", waterErr);
-                    Log.record("组队合种浇水结果不明(超时/解析异常)，按已浇记账避免重复");
                     // 结果不明不冒充成功，也不记花费：本地按已浇记账只是防重复
-                    Log.reportTask("组队合种浇水", Log.Bucket.PENDING);
+                    ForestLog.task("组队合种浇水", "组队合种浇水", Log.Bucket.PENDING,
+                            "浇水结果不明（超时/解析异常），按已浇记账避免重复");
                 }
-            } else if (MessageUtil.checkResultCode(TAG, waterJo) || MessageUtil.checkSuccess(TAG, waterJo)) {
-                Log.forest("组队合种🚿[合种浇水]#" + finalWaterAmount + "g");
+            } else if (ForestLog.resultCodeOk(waterJo) || ForestLog.success(waterJo)) {
                 Toast.show("组队合种🚿给合种浇水" + finalWaterAmount + "g");
-                Log.reportTask("组队合种浇水", true);
+                ForestLog.task("组队合种浇水", "组队合种🚿[合种浇水]", Log.Bucket.SUCCESS,
+                        finalWaterAmount + "g");
                 Log.addSpending("能量g", finalWaterAmount);
             } else if ("USER_HAS_BEEN_PUNISHED".equals(waterJo.optString("resultCode"))) {
                 Status.flagToday(AntForestV2.FLAG_FOREST_PUNISHED, UserIdMap.getCurrentUid());
                 accountWater = false;
-                Log.forest("蚂蚁森林被封控，今日静默跳过能量任务");
-                Log.reportTask("组队合种浇水", false);
+                ForestLog.fail("组队合种浇水", "组队合种浇水", "组队合种浇水 · 浇水",
+                        "teamWater", waterJo, "蚂蚁森林被封控，今日静默跳过能量任务",
+                        ForestLog.expectedBusiness(waterJo), "阶段=浇水");
             } else {
                 // 服务端明确未返回成功（今日已浇过 / 额度用尽 / 结构不符）：不记账，
-                // 避免没浇上却占掉当日额度；保留响应原文便于排查
+                // 避免没浇上却占掉当日额度；原始返回只进长诊断
                 accountWater = false;
-                Log.record("组队合种浇水未确认成功，本次不记账，下次运行重试：" + waterJo);
-                Log.reportTask("组队合种浇水", false);
+                ForestLog.fail("组队合种浇水", "组队合种浇水", "组队合种浇水 · 浇水",
+                        "teamWater", waterJo, "本次不记账，下次运行重试",
+                        ForestLog.expectedBusiness(waterJo), "阶段=浇水");
             }
             if (accountWater) {
                 Status.forestHuntHelpToday(FLAG_TEAM_WATER_DAILY_COUNT, todayUsed + finalWaterAmount, UserIdMap.getCurrentUid());
-                Log.record("组队合种今日浇水累计: " + (todayUsed + finalWaterAmount) + "g / " + userDailyTarget + "g");
+                ForestLog.runtime("组队合种今日浇水累计: " + (todayUsed + finalWaterAmount) + "g / " + userDailyTarget + "g");
             }
         } catch (Throwable t) {
             Log.err(TAG, "teamCooperateWater err:", t);
             // 浇水可能已经成功才抛的，异常单独一项，不把成功搬走
-            Log.reportTask("组队合种浇水::异常", false);
+            ForestLog.task("组队合种浇水::异常", "组队合种浇水", Log.Bucket.FAILED,
+                    "异常，详情见异常日志");
         } finally {
             // 任何分支（含异常和提前 return）都要切回个人模式，否则会一直停在组队模式影响其它功能。
             // 组队优先时由 run() 收尾统一切回，这里不切（否则会把本轮后续活动打回个人版）
             if (switchedToTeam && !teamPriority) {
                 if (updateUserConfiginTeam(false)) {
                     Status.clearFlag(FLAG_TEAM_MODE_SWITCHED);
-                    Log.record("已返回个人模式");
+                    ForestLog.runtime("已返回个人模式");
                 } else {
-                    Log.record("组队合种浇水后切回个人模式失败，下次运行重试");
+                    ForestLog.runtime("组队合种浇水后切回个人模式失败，下次运行重试");
                 }
             }
         }
@@ -289,8 +298,10 @@ public final class AntForestTeam {
     private static JSONObject queryTeamHomePage() {
         try {
             JSONObject homeJo = new JSONObject(AntForestRpcCall.queryHomePage());
-            if (!MessageUtil.checkResultCode(TAG, homeJo)) {
-                Log.record("queryHomePage 返回异常");
+            if (!ForestLog.resultCodeOk(homeJo)) {
+                ForestLog.diagnose("组队合种浇水 · 首页查询", "queryHomePage", homeJo,
+                        "本轮跳过组队合种浇水", ForestLog.expectedBusiness(homeJo),
+                        "阶段=首页查询");
                 return null;
             }
             return homeJo;
@@ -327,27 +338,30 @@ public final class AntForestTeam {
         }
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.loveteamHome());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("真爱合种浇水", false);
+            if (!ForestLog.resultCodeOk(jo)) {
+                ForestLog.fail("真爱合种浇水", "真爱合种浇水", "真爱合种浇水 · 主页查询",
+                        "loveteamHome", jo, "本轮跳过真爱合种浇水",
+                        ForestLog.expectedBusiness(jo), "阶段=主页查询");
                 return;
             }
             JSONObject userInfo = jo.optJSONObject("userInfo");
             String teamId = userInfo == null ? "" : userInfo.optString("teamId", "");
             if (teamId.isEmpty()) {
-                Log.record("真爱合种:未加入真爱合种或未取到队伍，跳过");
-                Log.reportTask("真爱合种浇水", Log.Bucket.SKIPPED);
+                ForestLog.task("真爱合种浇水", "真爱合种浇水", Log.Bucket.SKIPPED,
+                        "未加入真爱合种或未取到队伍");
                 return;
             }
             loveteamWater(teamId, getLoveteamName(jo, teamId), waterNum);
         } catch (Throwable th) {
             Log.err(TAG, "loveteam err:", th);
-            Log.reportTask("真爱合种浇水", false);
+            ForestLog.task("真爱合种浇水", "真爱合种浇水", Log.Bucket.FAILED,
+                    "异常，详情见异常日志");
         }
     }
 
     /**
      * 真爱合种名称：loveHome 返回体里没有稳定已知的名称字段，这里按可能的 key 依次探测，
-     * 都取不到时退回 teamId，保证日志始终有可读内容。
+     * 都取不到时退回通用名，队伍标识不进日志。
      */
     private static String getLoveteamName(JSONObject loveHome, String teamId) {
         JSONObject userInfo = loveHome.optJSONObject("userInfo");
@@ -360,7 +374,7 @@ public final class AntForestTeam {
             }
         }
         String name = loveHome.optString("teamName", "");
-        return name.isEmpty() ? teamId : name;
+        return name.isEmpty() ? "合种队伍" : name;
     }
 
     /**
@@ -375,27 +389,30 @@ public final class AntForestTeam {
         Status.flagToday(FLAG_LOVETEAM_WATER);
         try {
             JSONObject jo = new JSONObject(AntForestRpcCall.loveteamWater(teamId, waterNum));
-            if (MessageUtil.checkSuccess(TAG, jo) || MessageUtil.checkResultCode(TAG, jo)) {
-                Log.forest("真爱浇水🚿给[" + teamName + "]合种浇水" + waterNum + "g");
+            if (ForestLog.success(jo) || ForestLog.resultCodeOk(jo)) {
                 Toast.show("真爱浇水🚿给[" + teamName + "]合种浇水" + waterNum + "g");
-                Log.reportTask("真爱合种浇水", true);
+                ForestLog.task("真爱合种浇水", "真爱浇水🚿给[" + teamName + "]合种浇水",
+                        Log.Bucket.SUCCESS, waterNum + "g");
                 Log.addSpending("能量g", waterNum);
                 return;
             }
-            // 服务端明确未成功（今日已浇过 / 额度用尽 / 结构不符）：撤销当日标记，下次运行重试
+            // 服务端明确未成功（今日已浇过 / 额度用尽 / 结构不符）：撤销当日标记，下次运行重试；
+            // 原始返回只进长诊断
             Status.clearFlag(FLAG_LOVETEAM_WATER);
-            Log.record("真爱合种浇水未确认成功，本次不记账，下次运行重试：" + jo);
-            Log.reportTask("真爱合种浇水", false);
+            ForestLog.fail("真爱合种浇水", "真爱合种浇水", "真爱合种浇水 · 浇水",
+                    "loveteamWater", jo, "本次不记账，下次运行重试",
+                    ForestLog.expectedBusiness(jo), "阶段=浇水");
         } catch (Throwable th) {
             if (ApplicationHook.isOffline() || th instanceof TaskCancelledException) {
                 // 确定没发出去：撤销标记，下一轮再试
                 Status.clearFlag(FLAG_LOVETEAM_WATER);
-                Log.record("真爱合种浇水未发出(离线/本轮作废)，下次运行重试");
-                Log.reportTask("真爱合种浇水", Log.Bucket.PENDING);
+                ForestLog.task("真爱合种浇水", "真爱合种浇水", Log.Bucket.PENDING,
+                        "浇水未发出（离线/本轮作废），下次运行重试");
             } else {
                 // 可能已经发出去（超时 / 响应解析异常）：保留标记，避免每轮重浇
                 Log.err(TAG, "loveteamWater err:", th);
-                Log.reportTask("真爱合种浇水", Log.Bucket.PENDING);
+                ForestLog.task("真爱合种浇水", "真爱合种浇水", Log.Bucket.PENDING,
+                        "浇水结果不明，保留当日标记避免重复浇水");
             }
         }
     }

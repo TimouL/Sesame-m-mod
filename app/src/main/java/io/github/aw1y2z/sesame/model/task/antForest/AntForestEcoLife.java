@@ -13,7 +13,6 @@ import io.github.aw1y2z.sesame.data.TokenConfig;
 import io.github.aw1y2z.sesame.hook.Toast;
 import io.github.aw1y2z.sesame.util.JsonUtil;
 import io.github.aw1y2z.sesame.util.Log;
-import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.StringUtil;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 
@@ -35,23 +34,30 @@ final class AntForestEcoLife {
     void ecoLife() {
         try {
             JSONObject jo = new JSONObject(EcoLifeRpcCall.queryHomePage());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("绿色行动::主页查询", false);
+            if (!ForestLog.resultCodeOk(jo)) {
+                ForestLog.fail("绿色行动::主页查询", "绿色行动主页查询", "绿色行动 · 主页查询",
+                        "queryHomePage", jo, "本轮跳过绿色行动",
+                        ForestLog.expectedBusiness(jo), "阶段=主页查询");
                 return;
             }
             JSONObject data = jo.getJSONObject("data");
             if (!data.getBoolean("openStatus")) {
-                Log.forest("绿色任务☘未开通");
+                ForestLog.runtime("绿色任务☘未开通，尝试开通");
                 jo = new JSONObject(EcoLifeRpcCall.openEcolife());
-                if (!MessageUtil.checkResultCode(TAG, jo)
+                if (!ForestLog.resultCodeOk(jo)
                         || !String.valueOf(true).equals(JsonUtil.getValueByPath(jo, "data.opResult"))) {
-                    Log.reportTask("绿色行动::开通", false);
+                    ForestLog.fail("绿色行动::开通", "绿色行动开通", "绿色行动 · 开通",
+                            "openEcolife", jo, "本轮跳过绿色行动",
+                            ForestLog.expectedBusiness(jo), "阶段=开通");
                     return;
                 }
-                Log.forest("绿色任务🍀报告大人，开通成功(～￣▽￣)～可以愉快的玩耍了");
+                ForestLog.task("绿色行动::开通", "绿色任务🍀开通", Log.Bucket.SUCCESS,
+                        "报告大人，开通成功(～￣▽￣)～可以愉快的玩耍了");
                 jo = new JSONObject(EcoLifeRpcCall.queryHomePage());
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
-                    Log.reportTask("绿色行动::主页查询", false);
+                if (!ForestLog.resultCodeOk(jo)) {
+                    ForestLog.fail("绿色行动::主页查询", "绿色行动主页查询", "绿色行动 · 主页查询",
+                            "queryHomePage", jo, "本轮跳过绿色行动",
+                            ForestLog.expectedBusiness(jo), "阶段=开通后主页查询");
                     return;
                 }
                 data = jo.getJSONObject("data");
@@ -61,8 +67,8 @@ final class AntForestEcoLife {
             boolean dish = host.ecoLifeOptions.getValue().contains("dish");
             boolean tick = host.ecoLifeOptions.getValue().contains("tick");
             if (!dish && !tick) {
-                Log.record("绿色任务🍀跳过：绿色行动选项里光盘和打卡都没选");
-                Log.reportTask("绿色行动::选项", Log.Bucket.SKIPPED);
+                ForestLog.task("绿色行动::选项", "绿色任务🍀", Log.Bucket.SKIPPED,
+                        "绿色行动选项里光盘和打卡都没选");
                 return;
             }
             if (dish) {
@@ -74,13 +80,17 @@ final class AntForestEcoLife {
         } catch (Throwable th) {
             Log.err(TAG, "ecoLife err:", th);
             // 打卡和光盘各自兜自己的异常，能落到这里的只有主页解析这一段
-            Log.reportTask("绿色行动::主页查询", false);
+            ForestLog.task("绿色行动::主页查询", "绿色行动主页查询", Log.Bucket.FAILED,
+                    "异常，详情见异常日志");
         }
     }
 
     /** 绿色行动打卡：跳过已完成项与光盘行动（后者单独处理） */
     private void ecoLifeTick(JSONArray actionListVO, String dayPoint) {
         int seen = 0;
+        int done = 0;
+        int failed = 0;
+        int skipped = 0;
         try {
             String source = "source";
             for (int i = 0; i < actionListVO.length(); i++) {
@@ -97,28 +107,42 @@ final class AntForestEcoLife {
                     }
                     seen++;
                     if (actionItem.getBoolean("actionStatus")) {
-                        // 服务端说今天已打过：跳过，不冒充本轮打卡成功
-                        Log.reportTask("绿色打卡::" + actionId, Log.Bucket.SKIPPED);
+                        // 服务端说今天已打过：跳过，不冒充本轮打卡成功；逐项明细只进运行
+                        skipped++;
+                        ForestLog.runtime("绿色打卡🍀[" + actionItem.optString("actionName") + "]今日已打卡");
                         continue;
                     }
                     String actionName = actionItem.getString("actionName");
                     JSONObject jo = new JSONObject(EcoLifeRpcCall.tick(actionId, dayPoint, source));
-                    if (MessageUtil.checkResultCode(TAG, jo)) {
-                        Log.forest("绿色打卡🍀[" + actionName + "]");
-                        Log.reportTask("绿色打卡::" + actionId, true);
+                    if (ForestLog.resultCodeOk(jo)) {
+                        done++;
+                        ForestLog.runtime("绿色打卡🍀[" + actionName + "]打卡完成");
                     } else {
-                        Log.reportTask("绿色打卡::" + actionId, false);
+                        failed++;
+                        ForestLog.diagnose("绿色打卡 · " + actionName, "tick", jo,
+                                "继续其余行动项", ForestLog.expectedBusiness(jo),
+                                "行动=" + actionName);
                     }
                     TimeUtil.sleep(500);
                 }
             }
             if (seen == 0) {
-                Log.record("绿色打卡🍀跳过：服务端没下发可打卡的行动项");
-                Log.reportTask("绿色打卡::行动项", Log.Bucket.SKIPPED);
+                ForestLog.task("绿色打卡", "绿色打卡🍀", Log.Bucket.SKIPPED,
+                        "服务端没下发可打卡的行动项");
+            } else {
+                // 逐行动项合并一个内部任务
+                ForestLog.task("绿色打卡", "绿色打卡🍀",
+                        done > 0 ? Log.Bucket.SUCCESS
+                                : failed > 0 ? Log.Bucket.FAILED : Log.Bucket.SKIPPED,
+                        "完成" + done + "项"
+                                + (failed > 0 ? "，失败" + failed + "项" : "")
+                                + (skipped > 0 ? "，今日已打卡" + skipped + "项" : ""));
             }
         } catch (Throwable th) {
             Log.err(TAG, "ecoLifeTick err:", th);
-            Log.reportTask("绿色打卡::行动项", false);
+            ForestLog.task("绿色打卡", "绿色打卡🍀",
+                    done > 0 ? Log.Bucket.SUCCESS : Log.Bucket.FAILED,
+                    "异常，详情见异常日志");
         }
     }
 
@@ -129,8 +153,9 @@ final class AntForestEcoLife {
             String source = "renwuGD";
             // 检查今日任务状态
             JSONObject jo = new JSONObject(EcoLifeRpcCall.queryDish(source, dayPoint));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("光盘行动", false);
+            if (!ForestLog.resultCodeOk(jo)) {
+                ForestLog.fail("光盘行动", "光盘行动", "光盘行动 · 状态查询", "queryDish", jo,
+                        "本轮跳过光盘行动", ForestLog.expectedBusiness(jo), "阶段=状态查询");
                 return;
             }
             // 更新光盘照片
@@ -153,45 +178,49 @@ final class AntForestEcoLife {
                 }
             }
             if (Objects.equals("SUCCESS", jo.getJSONObject("data").getString("status"))) {
-                Log.record("光盘行动💿今日已打卡");
-                Log.reportTask("光盘行动", Log.Bucket.SKIPPED);
+                ForestLog.task("光盘行动", "光盘行动💿", Log.Bucket.SKIPPED, "今日已打卡");
                 return;
             }
 
             dishImage = TokenConfig.getRandomDishImage();
             if (dishImage == null) {
-                Log.forest("光盘行动💿请先完成一次光盘打卡");
-                Log.reportTask("光盘行动", Log.Bucket.SKIPPED);
+                ForestLog.task("光盘行动", "光盘行动💿", Log.Bucket.SKIPPED,
+                        "请先完成一次光盘打卡");
                 return;
             }
             // 上传餐前照片
             jo = new JSONObject(EcoLifeRpcCall.uploadBeforeMealsDishImage(dishImage.get("BEFORE_MEALS"), dayPoint));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("光盘行动", false);
+            if (!ForestLog.resultCodeOk(jo)) {
+                ForestLog.fail("光盘行动", "光盘行动", "光盘行动 · 上传餐前照片",
+                        "uploadBeforeMealsDishImage", jo, "本轮跳过光盘行动",
+                        ForestLog.expectedBusiness(jo), "阶段=上传餐前照片");
                 return;
             }
             // 上传餐后照片
             jo = new JSONObject(EcoLifeRpcCall.uploadAfterMealsDishImage(dishImage.get("AFTER_MEALS"), dayPoint));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("光盘行动", false);
+            if (!ForestLog.resultCodeOk(jo)) {
+                ForestLog.fail("光盘行动", "光盘行动", "光盘行动 · 上传餐后照片",
+                        "uploadAfterMealsDishImage", jo, "本轮跳过光盘行动",
+                        ForestLog.expectedBusiness(jo), "阶段=上传餐后照片");
                 return;
             }
             // 提交
             jo = new JSONObject(EcoLifeRpcCall.tick("photoguangpan", dayPoint, source));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("光盘行动", false);
+            if (!ForestLog.resultCodeOk(jo)) {
+                ForestLog.fail("光盘行动", "光盘行动", "光盘行动 · 提交打卡", "tick", jo,
+                        "本轮跳过光盘行动", ForestLog.expectedBusiness(jo), "阶段=提交打卡");
                 return;
             }
             // 回包只给 toastMsg 文案、没给可数的奖励量，收益不猜
             done = true;
-            Log.reportTask("光盘行动", true);
             String toastMsg = jo.getJSONObject("data").getString("toastMsg");
             Toast.show("光盘行动💿打卡完成#" + toastMsg);
-            Log.forest("光盘行动💿打卡完成#" + toastMsg + "");
+            ForestLog.task("光盘行动", "光盘行动💿打卡", Log.Bucket.SUCCESS, toastMsg);
         } catch (Throwable t) {
             Log.err(TAG, "photoGuangPan err:", t);
             if (!done) {
-                Log.reportTask("光盘行动", false);
+                ForestLog.task("光盘行动", "光盘行动💿", Log.Bucket.FAILED,
+                        "异常，详情见异常日志");
             }
         }
     }
