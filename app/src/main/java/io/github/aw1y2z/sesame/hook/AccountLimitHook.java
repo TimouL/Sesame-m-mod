@@ -64,6 +64,10 @@ public final class AccountLimitHook {
     private static final String[] KNOWN_COUNT_CLASSES = {
             "com.alipay.mobile.security.accountmanager.b.a",
             "com.alipay.mobile.security.accountmanager.b.b",
+            // k 段：10.8.6 ~ 12.12.26
+            "securityappbiz.obf.k.a",
+            "securityappbiz.obf.k.c",
+            // l 段：12.12.30+
             "securityappbiz.obf.l.a",
             "securityappbiz.obf.l.c",
             "com.alipay.mobile.security.accountmanager.adapter.BaseAdapterA",
@@ -73,6 +77,14 @@ public final class AccountLimitHook {
     };
     private static final String ACCOUNT_PACKAGE_PREFIX =
             "com.alipay.mobile.security.accountmanager";
+    /**
+     * dex 扫描前缀：混淆段的 getCount 类在 securityappbiz.obf 下
+     * （k 段 / l 段），只扫账号包会漏掉，故一并扫描。
+     */
+    private static final String[] ACCOUNT_SCAN_PREFIXES = {
+            ACCOUNT_PACKAGE_PREFIX,
+            "securityappbiz.obf"
+    };
     /** getCount 类上可能承载账号列表的字段。 */
     private static final String[] COUNT_LIST_FIELDS = {
             "d", "c", "queryAccountList"
@@ -273,7 +285,7 @@ public final class AccountLimitHook {
                 Enumeration<String> entries = dexFile.entries();
                 while (entries.hasMoreElements()) {
                     String name = entries.nextElement();
-                    if (!name.startsWith(ACCOUNT_PACKAGE_PREFIX)) {
+                    if (!matchesPrefix(name, ACCOUNT_SCAN_PREFIXES)) {
                         continue;
                     }
                     scanned++;
@@ -305,6 +317,15 @@ public final class AccountLimitHook {
         }
         Log.i(TAG, "账号包类扫描: " + scanned + "，候选: " + result.size());
         return result;
+    }
+
+    private static boolean matchesPrefix(String name, String[] prefixes) {
+        for (String prefix : prefixes) {
+            if (name.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean hasDexEntry(String path) throws Exception {
