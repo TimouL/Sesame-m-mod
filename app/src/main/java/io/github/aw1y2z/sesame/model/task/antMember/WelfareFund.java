@@ -5,6 +5,8 @@ import org.json.JSONObject;
 
 import java.util.Set;
 
+import io.github.aw1y2z.sesame.data.task.ExecContext;
+import io.github.aw1y2z.sesame.data.task.ExecUnitType;
 import io.github.aw1y2z.sesame.entity.AlipayWelfareFundTaskList;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
@@ -64,7 +66,9 @@ public class WelfareFund {
     }
 
     private static void signIn() {
-        if (Status.hasFlagToday(FLAG_SIGN)) {
+        // 签到已签标记：✓福利金强制选中时绕过、照发签到（服务端状态兜底）
+        if (Status.hasFlagToday(FLAG_SIGN)
+                && !ExecContext.forceBypasses("welfareFund", ExecUnitType.FORCE_BYPASS)) {
             MemberLog.task("福利金签到", Log.Bucket.SKIPPED, "今日已签到");
             return;
         }

@@ -6,6 +6,8 @@ import org.json.JSONObject;
 import java.util.Objects;
 import java.util.Set;
 
+import io.github.aw1y2z.sesame.data.task.ExecContext;
+import io.github.aw1y2z.sesame.data.task.ExecUnitType;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
 import io.github.aw1y2z.sesame.model.extensions.ExtensionsHandle;
@@ -62,6 +64,20 @@ public abstract class BaseAntMember extends ModelTask {
         return adOnly ? "会员广告任务" : "会员任务";
     }
 
+    /** 本路径对应的执行 unit key（会员任务/广告任务各一，强制绕已完成标记按它判定） */
+    private static String unitKeyFor(boolean adOnly) {
+        return adOnly ? "AntMemberAdTask" : "AntMemberTask";
+    }
+
+    /**
+     * 当日「无可做任务」已完成标记是否挡本轮：✓会员/广告任务强制选中时绕过、
+     * 照查列表（服务端状态兜底）；限流/失败/冷却标记不在此列、永不绕。
+     */
+    private static boolean doneFlagBlocks(String flag, String unitKey) {
+        return Status.hasFlagToday(flag)
+                && !ExecContext.forceBypasses(unitKey, ExecUnitType.FORCE_BYPASS);
+    }
+
     /** 广告任务判定：adTask=true 且无 targetBusiness。运行期过滤与候选项登记共用，避免两处判据漂移。 */
     static boolean isAdTask(JSONObject task) {
         if (task == null || !task.optBoolean("adTask")) {
@@ -103,7 +119,7 @@ public abstract class BaseAntMember extends ModelTask {
                     "今日任务列表获取失败（风控），跳过");
             return false;
         }
-        JSONObject jo = fetchSignPageTaskList(false);
+        JSONObject jo = fetchSignPageTaskList(false, unitKeyFor(adOnly));
         if (jo == null) {
             return false;
         }
@@ -118,7 +134,7 @@ public abstract class BaseAntMember extends ModelTask {
      * 不能因为另一个接口取数失败就整体跳过。
      */
     protected void runQueryAllStatusTaskList(boolean adOnly, Set<String> blacklist) {
-        JSONObject jo = fetchQueryAllStatusTaskList(false);
+        JSONObject jo = fetchQueryAllStatusTaskList(false, unitKeyFor(adOnly));
         if (jo == null) {
             return;
         }
@@ -131,7 +147,7 @@ public abstract class BaseAntMember extends ModelTask {
      *
      * @param force true=忽略缓存强制重新请求（用于 doubleCheck 后再查一遍）
      */
-    private JSONObject fetchSignPageTaskList(boolean force) {
+    private JSONObject fetchSignPageTaskList(boolean force, String unitKey) {
         String uid = UserIdMap.getCurrentUid();
         long now = System.currentTimeMillis();
         if (!force && isFetchCoolingDown()) {
@@ -145,8 +161,8 @@ public abstract class BaseAntMember extends ModelTask {
             MemberLog.runtime("今日任务列表获取失败（风控），跳过");
             return null;
         }
-        // 当日任务已完成(列表为空)：后续轮次跳过，不再请求
-        if (Status.hasFlagToday(FLAG_SIGN_PAGE_TASK_DONE)) {
+        // 当日任务已完成(列表为空)：后续轮次跳过，不再请求（强制选中该 unit 时绕过照查）
+        if (doneFlagBlocks(FLAG_SIGN_PAGE_TASK_DONE, unitKey)) {
             MemberLog.runtime("今日无可做任务列表，跳过");
             return null;
         }
@@ -282,7 +298,7 @@ public abstract class BaseAntMember extends ModelTask {
     /**
      * 取 queryAllStatusTaskList（两类共用一次）。
      */
-    private JSONObject fetchQueryAllStatusTaskList(boolean force) {
+    private JSONObject fetchQueryAllStatusTaskList(boolean force, String unitKey) {
         String uid = UserIdMap.getCurrentUid();
         long now = System.currentTimeMillis();
         // 不共用 signPageTaskList 的冷却窗口：那个窗口由它的失败写入，
@@ -294,8 +310,8 @@ public abstract class BaseAntMember extends ModelTask {
         if (!force && cachedQueryAll != null && Objects.equals(cacheUid, uid) && (now - queryAllCacheTime) < CACHE_TTL) {
             return cachedQueryAll;
         }
-        // 当日可领任务已完成(列表为空)：后续轮次跳过，不再请求
-        if (Status.hasFlagToday(FLAG_QUERY_ALL_TASK_DONE)) {
+        // 当日可领任务已完成(列表为空)：后续轮次跳过，不再请求（强制选中该 unit 时绕过照查）
+        if (doneFlagBlocks(FLAG_QUERY_ALL_TASK_DONE, unitKey)) {
             MemberLog.runtime("今日无可做任务列表，跳过");
             return null;
         }

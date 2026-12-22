@@ -13,6 +13,7 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.data.task.ExecContext;
+import io.github.aw1y2z.sesame.data.task.ExecUnitType;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.data.task.TaskAward;
@@ -118,28 +119,28 @@ public class AntMember extends BaseAntMember {
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
-        modelFields.addField(AntMemberTask = new BooleanModelField("AntMemberTask", "会员任务", false));
+        modelFields.addField(AntMemberTask = new BooleanModelField("AntMemberTask", "会员任务", false).execBypass());
         modelFields.addField(AutoAntMemberTaskList = new BooleanModelField("AutoAntMemberTaskList", "会员任务 | 自动黑名单", true).setDependsOn("AntMemberTask"));
         modelFields.addField(AntMemberTaskList = new SelectModelField("AntMemberTaskList", "会员任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntMemberTaskList::getList).setDependsOn("AutoAntMemberTaskList"));
-        modelFields.addField(enableAdTask = new BooleanModelField("AntMemberAdTask", "会员广告任务", false));
+        modelFields.addField(enableAdTask = new BooleanModelField("AntMemberAdTask", "会员广告任务", false).execBypass());
         modelFields.addField(AutoAntMemberAdTaskList = new BooleanModelField("AutoAntMemberAdTaskList", "会员广告任务 | 自动黑名单", true).setDependsOn("AntMemberAdTask"));
         modelFields.addField(AntMemberAdTaskList = new SelectModelField("AntMemberAdTaskList", "会员广告任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntMemberAdTaskList::getList).setDependsOn("AutoAntMemberAdTaskList"));
-        modelFields.addField(memberSign = new BooleanModelField("memberSign", "会员签到", false));
+        modelFields.addField(memberSign = new BooleanModelField("memberSign", "会员签到", false).execBypass());
         modelFields.addField(stockMarketGuessStrategy = new ChoiceModelField("stockMarketGuessStrategy", "天天猜大盘涨跌 | 策略", 0,
-                new String[]{"关闭", "跟随多数", "反向", "随机"})
+                new String[]{"关闭", "跟随多数", "反向", "随机"}).execNotListed()
                 .setDescription("每天用会员积分投注猜大盘涨跌，档位自动选能负担的最大档（XR 原样）；猜错积分不返还"));
-        modelFields.addField(memberPointExchangeBenefit = new BooleanModelField("memberPointExchangeBenefit", "会员积分 | 兑换权益", false));
+        modelFields.addField(memberPointExchangeBenefit = new BooleanModelField("memberPointExchangeBenefit", "会员积分 | 兑换权益", false).execNotListed());
         modelFields.addField(memberPointExchangeBenefitList = new SelectModelField("memberPointExchangeBenefitList", "会员积分 | 权益列表", new LinkedHashSet<>(), MemberBenefit::getList).setDependsOn("memberPointExchangeBenefit"));
-        modelFields.addField(enableGameCenter = new BooleanModelField("enableGameCenter", "游戏中心 | 得乐园豆", false));
+        modelFields.addField(enableGameCenter = new BooleanModelField("enableGameCenter", "游戏中心 | 得乐园豆", false).execBypass());
         //modelFields.addField(promise = new BooleanModelField("promise", "生活记录 | 坚持做", false));
         //modelFields.addField(promiseList = new SelectModelField("promiseList", "生活记录 | 坚持做列表", new LinkedHashSet<>(), PromiseSimpleTemplate::getList));
-        modelFields.addField(enableGoldTicketTask = new BooleanModelField("enableGoldTicketTask", "黄金票 | 开启", false));
+        modelFields.addField(enableGoldTicketTask = new BooleanModelField("enableGoldTicketTask", "黄金票 | 开启", false).execBypass());
         modelFields.addField(enableGoldTicketSign = new BooleanModelField("enableGoldTicketSign", "黄金票 | 签到", false).setDependsOn("enableGoldTicketTask"));
-        modelFields.addField(enableGoldTicketConsume = new BooleanModelField("enableGoldTicketConsume", "黄金票 | 提取", false).setDependsOn("enableGoldTicketTask"));
+        modelFields.addField(enableGoldTicketConsume = new BooleanModelField("enableGoldTicketConsume", "黄金票 | 提取", false).execNotListed().setDependsOn("enableGoldTicketTask"));
         modelFields.addField(enableGoldTicketBrowse = new BooleanModelField("enableGoldTicketBrowse", "黄金票 | 任务", false).setDependsOn("enableGoldTicketTask"));
         modelFields.addField(AutoGoldTicketTaskList = new BooleanModelField("AutoGoldTicketTaskList", "黄金票任务 | 自动黑名单", true).setDependsOn("enableGoldTicketBrowse"));
         modelFields.addField(GoldTicketTaskList = new SelectModelField("GoldTicketTaskList", "黄金票任务 | 黑名单列表", new LinkedHashSet<>(), AlipayGoldTicketTaskList::getList).setDependsOn("AutoGoldTicketTaskList"));
-        modelFields.addField(welfareFund = new BooleanModelField("welfareFund", "福利金 | 开启", false));
+        modelFields.addField(welfareFund = new BooleanModelField("welfareFund", "福利金 | 开启", false).execBypass());
         modelFields.addField(welfareFundSign = new BooleanModelField("welfareFundSign", "福利金 | 签到", true).setDependsOn("welfareFund"));
         modelFields.addField(welfareFundTask = new BooleanModelField("welfareFundTask", "福利金 | 任务", true).setDependsOn("welfareFund"));
         modelFields.addField(AutoWelfareFundTaskList = new BooleanModelField("AutoWelfareFundTaskList", "福利金任务 | 自动黑名单", true).setDependsOn("welfareFundTask"));
@@ -193,25 +194,60 @@ public class AntMember extends BaseAntMember {
                 }
                 return;
             }
+            // 每个分发点加选择门控：弹窗轮只跑勾选的 ✓ 项（强制绕其开关），
+            // 选了开关没开记跳过说明；✗ 股市竞猜/积分兑换许愿池弹窗轮任何选择
+            // 都不触发，仅非弹窗轮按原开关/策略跑。非弹窗轮 unitSelected 全真、
+            // switchOn 读原始值，行为与改造前一致。
+            boolean signEnabled = unitSelected(memberSign) && switchOn(memberSign);
+            boolean taskEnabled = unitSelected(AntMemberTask) && switchOn(AntMemberTask);
+            boolean adEnabled = unitSelected(enableAdTask) && switchOn(enableAdTask);
+            boolean goldEnabled = unitSelected(enableGoldTicketTask) && switchOn(enableGoldTicketTask);
+            boolean gameEnabled = unitSelected(enableGameCenter) && switchOn(enableGameCenter);
+            boolean welfareEnabled = unitSelected(welfareFund) && switchOn(welfareFund);
+            if (popupRound()) {
+                if (unitSelected(memberSign) && !signEnabled) {
+                    Log.configItemSkipped("会员签到", "memberSign", "需先开开关：会员签到");
+                }
+                if (unitSelected(AntMemberTask) && !taskEnabled) {
+                    Log.configItemSkipped("会员任务", "AntMemberTask", "需先开开关：会员任务");
+                }
+                if (unitSelected(enableAdTask) && !adEnabled) {
+                    Log.configItemSkipped("会员广告任务", "AntMemberAdTask", "需先开开关：会员广告任务");
+                }
+                if (unitSelected(enableGoldTicketTask) && !goldEnabled) {
+                    Log.configItemSkipped("黄金票", "enableGoldTicketTask", "需先开开关：黄金票 | 开启");
+                }
+                if (unitSelected(enableGameCenter) && !gameEnabled) {
+                    Log.configItemSkipped("游戏中心乐园豆", "enableGameCenter", "需先开开关：游戏中心 | 得乐园豆");
+                }
+                if (unitSelected(welfareFund) && !welfareEnabled) {
+                    Log.configItemSkipped("福利金", "welfareFund", "需先开开关：福利金 | 开启");
+                }
+            }
             // 映射是进程内存态，重启后为空，每轮先按账号载入（当天不会重复拉列表）
             AntMemberTaskListMap.load();
             AntMemberAdTaskListMap.load();
-            //初始任务列表
-            if (!Status.hasFlagToday("BlackList::initMember")) {
-                initMemberTaskListMap(AutoAntMemberTaskList.getValue(), AntMemberTask.getValue());
-                Status.flagToday("BlackList::initMember");
+            // 初始任务列表：基础设施，非弹窗轮照旧；弹窗轮只随会员任务勾选跑
+            // （广告候选由广告路径自身登记，不靠这里），选其他项不顺带同步、
+            // 不落当日标记，免得标记先落、后续轮次会员候选整天不再同步
+            if (!popupRound() || taskEnabled) {
+                if (!Status.hasFlagToday("BlackList::initMember")) {
+                    initMemberTaskListMap(AutoAntMemberTaskList.getValue(), taskEnabled);
+                    Status.flagToday("BlackList::initMember");
+                }
+                else if (AntMemberTaskListMap.getMap().isEmpty() && !Status.hasFlagToday("BlackList::initMemberRecover")) {
+                    // 当天已初始化过、映射却为空：补拉一次，否则配置页候选项会一直是空的
+                    Status.flagToday("BlackList::initMemberRecover");
+                    initMemberTaskListMap(AutoAntMemberTaskList.getValue(), taskEnabled);
+                }
             }
-            else if (AntMemberTaskListMap.getMap().isEmpty() && !Status.hasFlagToday("BlackList::initMemberRecover")) {
-                // 当天已初始化过、映射却为空：补拉一次，否则配置页候选项会一直是空的
-                Status.flagToday("BlackList::initMemberRecover");
-                initMemberTaskListMap(AutoAntMemberTaskList.getValue(), AntMemberTask.getValue());
-            }
-            
-            if (memberSign.getValue()) {
+
+            if (signEnabled) {
                 Log.configItem("会员签到", "memberSign", this::memberSign);
             }
 
-            if (stockMarketGuessStrategy.getValue() >= 1 && stockMarketGuessStrategy.getValue() <= 3) {
+            // ✗ 股市竞猜（积分投注）：整项不列，弹窗轮不进，仅非弹窗轮按策略跑
+            if (unlistedAllowed() && stockMarketGuessStrategy.getValue() >= 1 && stockMarketGuessStrategy.getValue() <= 3) {
                 if (Status.hasFlagToday("MemberTask::stockMarketGuess")) {
                     Log.configItemSkipped("股市竞猜", "stockMarketGuessStrategy", "今日已参与");
                 } else {
@@ -219,9 +255,10 @@ public class AntMember extends BaseAntMember {
                 }
             }
             
-            if (AntMemberTask.getValue()) {
+            if (taskEnabled) {
               Log.configItem("会员任务", "AntMemberTask", () -> {
-                if (!Status.hasFlagToday("MemberTask::queryPointCertDone")) {
+                // 领分凭证当日已处理标记：✓会员任务强制选中时绕过、照查待领列表
+                if (!doneToday("MemberTask::queryPointCertDone", AntMemberTask)) {
                     if (queryPointCert(1, 8)) {
                         Status.flagToday("MemberTask::queryPointCertDone");
                     }
@@ -232,7 +269,7 @@ public class AntMember extends BaseAntMember {
                 runQueryAllStatusTaskList(false, AntMemberTaskList.getValue());
               });
             }
-            if (enableAdTask.getValue()) {
+            if (adEnabled) {
               Log.configItem("会员广告任务", "AntMemberAdTask", () -> {
                 if (AutoAntMemberAdTaskList.getValue()) {
                     Set<String> blackList = MessageUtil.presetBlackList("AntMember", "AntMemberAdTaskList");
@@ -253,19 +290,23 @@ public class AntMember extends BaseAntMember {
               });
             }
             
-            // 许愿池每日检查：checkTime 到点 + 领分后各一次；开关关不置标记，
-            // 强制执行立即处理不消费每日标记。checkTime 定时线程与秒杀排程每轮重排校准。
-            if (memberPointExchangeBenefit.getValue() || ExecContext.isForce()) {
+            // ✗ 会员积分兑换/许愿池：整项不列，弹窗轮一律不进（删原 || isForce
+            // 强制触发），只留非弹窗轮按兑换开关跑、checkTime 定时线程与
+            // 许愿池页手动提交。排程重排校准同样只在非弹窗轮做，弹窗选其他
+            // 项不顺带碰许愿池（已排线程自会重排，手动提交也会重排）。
+            if (unlistedAllowed() && memberPointExchangeBenefit.isRawOn()) {
                 Log.configItem("会员兑换许愿池", "memberPointExchangeBenefit",
-                        () -> AntMemberExchange.dailyWishPoolCheck(ExecContext.isForce()));
+                        () -> AntMemberExchange.dailyWishPoolCheck());
             }
-            AntMemberExchange.scheduleWishPoolDailyCheck();
-            AntMemberExchange.scheduleWishPoolSecKill();
+            if (unlistedAllowed()) {
+                AntMemberExchange.scheduleWishPoolDailyCheck();
+                AntMemberExchange.scheduleWishPoolSecKill();
+            }
             // 我的快递福利加已搬进魔盒「我的快递」入口（2026-12-11），不在会员组跑了
-            if (enableGoldTicketTask.getValue()) {
+            if (goldEnabled) {
                 Log.configItem("黄金票", "enableGoldTicketTask", this::goldTicket);
             }
-            if (enableGameCenter.getValue()) {
+            if (gameEnabled) {
               Log.configItem("游戏中心乐园豆", "enableGameCenter", () -> {
                 //检查并执行签到
                 checkAndDoSignIn();
@@ -278,8 +319,10 @@ public class AntMember extends BaseAntMember {
                 queryPointBallList();
               });
             }
-            if (welfareFund.getValue()) {
-                Log.configItem("福利金", "welfareFund", () -> WelfareFund.run(welfareFundSign.getValue(), welfareFundTask.getValue(),
+            if (welfareEnabled) {
+                // 福利金内部签到/任务开关随 ✓福利金强制选中一并绕（传 unit key 判定）
+                Log.configItem("福利金", "welfareFund", () -> WelfareFund.run(
+                        switchOn(welfareFundSign, "welfareFund"), switchOn(welfareFundTask, "welfareFund"),
                         AutoWelfareFundTaskList.getValue(), WelfareFundTaskList.getValue()));
             }
         }
@@ -388,7 +431,8 @@ public class AntMember extends BaseAntMember {
     
     private void memberSign() {
         try {
-            if (Status.hasFlagToday("member::sign")) {
+            // 签到已签标记：✓会员签到强制选中时绕过、照查日历（服务端状态兜底）
+            if (doneToday("member::sign", memberSign)) {
                 MemberLog.task("会员签到", Log.Bucket.SKIPPED, "今日已签到");
             } else {
                 JSONObject jo = new JSONObject(AntMemberRpcCall.queryMemberSigninCalendar());
@@ -627,18 +671,21 @@ public class AntMember extends BaseAntMember {
     
     private void goldTicket() {
         try {
-            boolean doSignIn = enableGoldTicketSign.getValue();
-            boolean doTask = enableGoldTicketBrowse.getValue();
-            boolean doConsume = enableGoldTicketConsume.getValue();
+            // 内部签到/任务开关随 ✓黄金票强制选中一并绕；提取是核销换钱，
+            // 随黄金票跑但强制不绕其开关（execNotListed 标注、只读原始值）
+            boolean doSignIn = switchOn(enableGoldTicketSign, "enableGoldTicketTask");
+            boolean doTask = switchOn(enableGoldTicketBrowse, "enableGoldTicketTask");
+            boolean doConsume = enableGoldTicketConsume.isRawOn();
             if (!doSignIn && !doTask && !doConsume) {
                 MemberLog.task("黄金票", Log.Bucket.SKIPPED, "签到/提取/任务子开关均未开启");
                 return;
             }
             // 收取随签到：待收的票是签到等行为攒下的，归在「签到」这一路
-            boolean needCollect = doSignIn && !Status.hasFlagToday("goldTicket::collect");
-            boolean needSignIn = doSignIn && !Status.hasFlagToday("goldTicket::sign");
-            boolean needHomeCheck = doTask && !Status.hasFlagToday("goldTicket::home");
-            boolean needWelfare = doTask && !Status.hasFlagToday("goldTicket::welfare");
+            // 签到/任务已处理标记随 ✓黄金票强制选中绕过；提取标记永不绕
+            boolean needCollect = doSignIn && !doneToday("goldTicket::collect", "enableGoldTicketTask");
+            boolean needSignIn = doSignIn && !doneToday("goldTicket::sign", "enableGoldTicketTask");
+            boolean needHomeCheck = doTask && !doneToday("goldTicket::home", "enableGoldTicketTask");
+            boolean needWelfare = doTask && !doneToday("goldTicket::welfare", "enableGoldTicketTask");
             boolean needConsume = doConsume && !Status.hasFlagToday("goldTicket::consume");
             if (!needCollect && !needSignIn && !needHomeCheck && !needWelfare && !needConsume) {
                 MemberLog.task("黄金票", Log.Bucket.SKIPPED, "今日已处理");
@@ -1894,7 +1941,9 @@ public class AntMember extends BaseAntMember {
      * 检查并执行签到
      */
     public static void checkAndDoSignIn() {
-        if (Status.hasFlagToday("gameCenterSignIn")) {
+        // 游戏中心签到已签标记：✓游戏中心强制选中时绕过、照查签到状态
+        if (Status.hasFlagToday("gameCenterSignIn")
+                && !ExecContext.forceBypasses("enableGameCenter", ExecUnitType.FORCE_BYPASS)) {
             MemberLog.task("游戏中心签到", Log.Bucket.SKIPPED, "今日已签到");
             return;
         }

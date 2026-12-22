@@ -38,7 +38,7 @@ public class AntMemberExchange {
         try {
             AntMember member = Model.getModel(AntMember.class);
             return member != null && member.getMemberPointExchangeBenefit() != null
-                    && member.getMemberPointExchangeBenefit().getValue();
+                    && member.getMemberPointExchangeBenefit().isRawOn();
         } catch (Throwable t) {
             return true;
         }
@@ -1280,9 +1280,9 @@ public class AntMemberExchange {
                 if (benefitId == null || benefitId.isEmpty() || paidCompleted.contains(benefitId)) {
                     continue;
                 }
-                // 强制执行跳过当日已兑换记录（服务端限购仍由回包判定）；定时/普通执行照旧防重复
-                if (!io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
-                        && !Status.canMemberPointExchangeBenefitToday(benefitId)) {
+                // 当日已兑换记录永不绕：兑换整项不列，弹窗强制不进本链，
+                // 也不许借其他模块强制轮的全局 force 串进来跳过防重复
+                if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
                     continue;
                 }
                 String name = MemberBenefitIdMap.getRealName(benefitId);
@@ -1815,19 +1815,15 @@ public class AntMemberExchange {
      *         false=整池暂停/池空/无启用件/余额拿不到，绝不置每日标记，开关打开后当天还能补跑
      */
     public static synchronized boolean processWishPool(int executeInterval) {
-        return processWishPool(executeInterval, false);
-    }
-
-    public static synchronized boolean processWishPool(int executeInterval, boolean ignorePause) {
         beginExchangeRound();
         try {
-            if (!WishPool.enabled() && !ignorePause) {
+            if (!WishPool.enabled()) {
                 // 整池暂停（关着）：不进专项/兑换日志，只留运行过程行
                 MemberLog.runtime("许愿池已暂停，整池不处理");
                 return false;
             }
-            if (!io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
-                    && Status.hasFlagToday(FLAG_RISK_STOP)) {
+            // 风控停池标记永不绕（兑换整项不列，强制不进；防全局 force 串入）
+            if (Status.hasFlagToday(FLAG_RISK_STOP)) {
                 MemberLog.exchangeNotice("许愿池跳过：今日遇风控已停池，不再自动试");
                 return true;
             }
@@ -1873,8 +1869,7 @@ public class AntMemberExchange {
                 String benefitId = e.optString("benefitId");
                 String name = e.optString("name", benefitId);
                 if (paidCompleted.contains(benefitId)) continue;
-                if (!io.github.aw1y2z.sesame.data.task.ExecContext.isForce()
-                        && !Status.canMemberPointExchangeBenefitToday(benefitId)) {
+                if (!Status.canMemberPointExchangeBenefitToday(benefitId)) {
                     WishPool.setState(benefitId, "今日已完成");
                     continue;
                 }
@@ -2000,17 +1995,18 @@ public class AntMemberExchange {
      * 每日许愿池检查入口（AntMember 每轮 + checkTime 定时线程都走这里）：
      * 到 checkTime 查一次、每天领分后（会员签到/积分凭证领取阶段完成）另查一次。
      * 兑换开关关或整池暂停时不拉库、不处理、<b>不置任何每日标记</b>，
-     * 当天把开关打开后下轮/定时线程还能补跑。强制执行立即处理且不消费每日标记。
+     * 当天把开关打开后下轮/定时线程还能补跑。兑换整项不列：弹窗/强制轮
+     * 不进本入口（AntMember 分发处 unlistedAllowed 守卫），无 force 参数。
      */
-    public static void dailyWishPoolCheck(boolean force) {
+    public static void dailyWishPoolCheck() {
         try {
             AntMember member = Model.getModel(AntMember.class);
-            boolean switchOn = member != null && member.getMemberPointExchangeBenefit().getValue();
-            if (!switchOn && !force) {
+            boolean switchOn = member != null && member.getMemberPointExchangeBenefit().isRawOn();
+            if (!switchOn) {
                 // 开关关着不记行（不处理、不置每日标记，打开后当天还能补跑）
                 return;
             }
-            if (!WishPool.enabled() && !force) {
+            if (!WishPool.enabled()) {
                 return;
             }
             // 选中即入池（顺序即优先级）：没到检查时间也先入池，秒杀排程才看得到；
@@ -2027,12 +2023,12 @@ public class AntMemberExchange {
             boolean pointsPhaseDone = Status.hasFlagToday("member::sign")
                     || Status.hasFlagToday("MemberTask::queryPointCertDone");
             boolean pointsDue = pointsPhaseDone && !Status.hasFlagToday(FLAG_AFTER_POINTS_DONE);
-            if (!force && !checkDue && !pointsDue) {
+            if (!checkDue && !pointsDue) {
                 return;
             }
             fetchDynamicBenefits();
-            boolean processed = processWishPool(300, force);
-            if (processed && !force) {
+            boolean processed = processWishPool(300);
+            if (processed) {
                 if (checkDue) Status.flagToday(FLAG_CHECK_TIME_DONE);
                 if (pointsDue) Status.flagToday(FLAG_AFTER_POINTS_DONE);
             }
@@ -2096,7 +2092,7 @@ public class AntMemberExchange {
                     MemberLog.runtime("许愿池每日检查跳过：已切号");
                     return;
                 }
-                dailyWishPoolCheck(false);
+                dailyWishPoolCheck();
                 scheduleWishPoolDailyCheck();
             } catch (Throwable t) {
                 Log.err(TAG, "许愿池每日检查线程 err:", t);
