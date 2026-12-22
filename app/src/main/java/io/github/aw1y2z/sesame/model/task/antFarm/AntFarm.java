@@ -3039,7 +3039,7 @@ public class AntFarm extends ModelTask {
                     groupId = null;
                 }
             }
-            if (feedFriendAnimal(friendFarmId, groupId)) {
+            if (feedFriendAnimalRpc(friendFarmId, groupId)) {
                 String s = StringUtil.isEmpty(groupId) ? "帮喂小鸡🥣帮喂好友" : "亲密家庭🏠帮喂成员";
                 s = s + "[" + maskName + "]" + "的小鸡#剩余[" + foodStock + "g饲料]";
                 FarmLog.runtime(s);
@@ -3055,7 +3055,7 @@ public class AntFarm extends ModelTask {
         }
     }
 
-    private Boolean feedFriendAnimal(String friendFarmId, String groupId) {
+    private Boolean feedFriendAnimalRpc(String friendFarmId, String groupId) {
         try {
             JSONObject jo = new JSONObject(AntFarmRpcCall.feedFriendAnimal(friendFarmId, groupId));
             if (!FarmLog.memoOk(jo)) {
