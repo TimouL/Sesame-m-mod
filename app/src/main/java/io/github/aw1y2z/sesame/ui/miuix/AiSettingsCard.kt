@@ -414,7 +414,7 @@ fun AiCustomCard(userId: String? = null) {
                 saveStatus.contains("失败") -> MiuixTheme.colorScheme.error
                 else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
             },
-            modifier = Modifier.padding(horizontal = 16.dp, top = 12.dp, bottom = 6.dp)
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)
         )
         AiPrimaryButton(text = if (dirty) "保存修改" else "保存", primary = dirty) {
             if (dirty) save() else saveStatus = "没有未保存的修改"
