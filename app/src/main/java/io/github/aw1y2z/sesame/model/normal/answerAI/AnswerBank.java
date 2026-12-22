@@ -19,7 +19,7 @@ import java.util.Set;
 /**
 * 本地题库（2026-12-15 AI答四级保障定稿）：独立 answer_bank.json，原子写、损坏自愈、5000 上限。
 * 键 = 题目哈希 + 选项集指纹（不含场景）；来源可空只记录筛选，答题不限制来源。
-* 答对登记正确、答错登记排除；本地「正确」答错立即改无正确答案并记排除；全排除清排除重学。
+* 答对登记正确、答错登记排除（二选一答错直接推导另一项为正确）；本地「正确」答错立即改无正确答案并记排除；全排除清排除重学。
 * 主分身存储隔离（各自 /sdcard），root 到位后合并同步，没 root 用导入导出。
 */
 public final class AnswerBank {
@@ -213,6 +213,7 @@ e.put("expireAt", System.currentTimeMillis() + 7L * 24 * 3600 * 1000);
 }
 JSONArray ex = e.optJSONArray("excluded");
 if (ex == null) ex = new JSONArray();
+String derivedCorrect = null;
 if (correct) {
 e.put("correct", answer);
 JSONArray kept = new JSONArray();
@@ -228,6 +229,14 @@ for (int i = 0; i < ex.length(); i++) if (answer.equals(ex.optString(i))) exists
 if (!exists) ex.put(answer);
 e.put("excluded", ex);
 e.put("wrong", e.optInt("wrong") + 1);
+// 二选一推导（2026-12-22）：只有两个互异选项且答错一个，另一个必正确，直接落库。
+// 守卫：答错项须是选项原文（多选拼接答案不推导）；另一项归一后须与答错项不同
+// （同义重复选项不推导）；另一项已被排除属证据冲突，不推导、不覆盖排除记录。
+String other = binaryOther(options, answer);
+if (other != null && !jsonArrayContains(ex, other)) {
+e.put("correct", other);
+derivedCorrect = other;
+}
 }
 // 种子条目随回传转正/作废：答对才算确认，答错立即删种子不再直答
 String seedKey = hash(normalize(question)) + ":seed";
@@ -239,14 +248,34 @@ seed.put("updatedAt", System.currentTimeMillis());
 } else {
 root.remove(seedKey);
 }
-} else if (seed != null && correct && !seed.optString("correct", "").isEmpty()) {
-// 已确认答案与种子冲突：以本机答对为准，种子丢弃
+} else if (seed != null && derivedCorrect != null
+&& derivedCorrect.equals(seed.optString("correct", ""))) {
+// 二选一推导与种子一致：种子转正
+seed.put("confirmed", true);
+seed.put("updatedAt", System.currentTimeMillis());
+} else if (seed != null && (correct || derivedCorrect != null)
+&& !seed.optString("correct", "").isEmpty()) {
+// 已确认/推导答案与种子冲突：以本机证据为准，种子丢弃
 root.remove(seedKey);
 }
 save();
 } catch (Throwable t) {
 Log.record("本地题库学习失败，不影响答题");
 }
+}
+
+/** 二选一另一项：选项恰两个、答错项为选项原文、两项归一互异才返回另一项，否则 null */
+private static String binaryOther(List<String> options, String answer) {
+if (options == null || options.size() != 2 || !options.contains(answer)) return null;
+String other = options.get(0).equals(answer) ? options.get(1) : options.get(0);
+if (other == null || other.isEmpty() || other.equals(answer)) return null;
+if (normalizeOption(other).equals(normalizeOption(answer))) return null;
+return other;
+}
+
+private static boolean jsonArrayContains(JSONArray ja, String v) {
+for (int i = 0; i < ja.length(); i++) if (v.equals(ja.optString(i))) return true;
+return false;
 }
 
 /** 服务端预览正确答案登记（最高可信） */
