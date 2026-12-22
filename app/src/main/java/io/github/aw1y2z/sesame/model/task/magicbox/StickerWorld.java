@@ -16,6 +16,7 @@ import java.util.TreeMap;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
+import io.github.aw1y2z.sesame.util.TaskCancelledException;
 
 /**
 * 贴纸世界（2026-12-11 原样移植自 XR Sticker.js，19 个函数）。
@@ -27,14 +28,80 @@ import io.github.aw1y2z.sesame.util.Status;
 * 收尾复查无待处理才写当日完成标记。③ 可升级贴纸逐个升级；
 * ④ 每日领取产币（XR 只查当日标记不写，照原样）。
 *
-* <p>适配：日志走 Log.magicBox；XR requestString/requestStringAll 宿主把裸
+* <p>适配：XR requestString/requestStringAll 宿主把裸
 * JSON 片段包成 [{...}] 再发，mod 不包，这里补上；requestStringNew 那处体
 * 已是 [null] 数组形态，直接发不包；TaskRecord 当日标记对应
 * Status.hasFlagToday/flagToday。
+*
+* <p>日志合规（2026-12-22）：只有入口总开关、无内开关，调度层用同一开关码
+* stickerWorldPlay 包一层配置项「贴纸领取与合成」登记（作用域键含层级，
+* 入口层与配置项层同码不冲突；开关语义不变，关着整段不记）。
+* 专项只留带面包屑的一行最终结果（{@link MagicBoxLog}）：领贴纸/贴纸升级
+* 逐张一计数一行（计数键带本轮序号，贴纸标识不进日志），积木合成整段
+* 一计数一行、状态机每步只进运行，失败材料（阶段/接口/错误码/原始返回）
+* 暂存到整段定论时交诊断；过程只进运行，原始返回只进诊断/样本。
+* 假成功只改日志口径：领贴纸/升级/每日产币回包非空不等于服务端确认，
+* 只认顶层 success/isSuccess 为真才报完成并计收益，未确认记待处理、
+* 不计收益，逻辑分支与当日标记照原样不动（每日产币标记 XR 只查不写，
+* 照原样）。各接口确认字段形态未实证，success/isSuccess 之外的确认形态
+* 暂记待处理，待实包复核。积木动作接口缺 success 字段按 XR 原样视为
+* 成功（逻辑未动），整段完成以刷新主页后无待处理状态为准；章节奖励
+* 回包带明确金额才计收益，金额缺失不猜。预期状态（没有可领/可升级、
+* 今日已处理）记跳过不进异常；服务端业务拒绝文案未实证，失败暂全按
+* 非预期交诊断。请求层异常照旧吞成 null（取消异常也被吞，属原逻辑
+* 未动），堆栈走 Log.err，上层按无响应/异常出最终行。
 */
 public class StickerWorld {
 
 private JSONObject home;
+
+/** 积木合成整段定论前暂存的失败材料：定论行与诊断同出一处，不双行。 */
+private static class Fail {
+String stage;
+String api;
+String code;
+String message;
+String raw;
+String params;
+}
+
+private Fail lastFail;
+private String stopDetail = "";
+
+/** 异常的人话说明，直接写进最终行；完整堆栈照旧走 Log.err。 */
+private static String describe(Throwable t) {
+String msg = t.getMessage();
+String text = t.getClass().getSimpleName()
++ (msg == null || msg.trim().isEmpty()? "": "：" + msg.trim());
+return text.length() > 140? text.substring(0, 140) + "…": text;
+}
+
+private static String displayName(String name) {
+return name == null || name.isEmpty()? "未命名贴纸": name;
+}
+
+private void recordFail(String stage, String api, String code, String message,
+String raw, String params, String detail) {
+Fail fail = new Fail();
+fail.stage = stage;
+fail.api = api;
+fail.code = code;
+fail.message = message;
+fail.raw = raw;
+fail.params = params;
+lastFail = fail;
+stopDetail = detail;
+}
+
+/** 整段定论行已出后交诊断材料（原始返回只经这里进异常），交完即清防重复。 */
+private void diagnoseLastFail(String decision) {
+if (lastFail == null) {
+return;
+}
+MagicBoxLog.diagnose(lastFail.stage, lastFail.api, lastFail.code,
+lastFail.message, lastFail.raw, decision, false, lastFail.params, "", "");
+lastFail = null;
+}
 
 private String requestString(String api, String bodyFragment) {
 return ApplicationHook.requestString(api, "[{" + bodyFragment + "}]");
@@ -55,39 +122,67 @@ return a == null? new JSONArray(): a;
 
 private static String nameOf(JSONObject block) {
 String name = block.optString("blockName", "");
-return name.isEmpty()? block.optString("blockConfigId", ""): name;
+// 名称缺失不拿配置标识顶替进日志
+return name.isEmpty()? "未命名贴纸": name;
 }
 
-/** XR q()：success 为 false 记失败并返回 null，否则返回整包。 */
+/** XR q()：success 为 false 记失败并返回 null，否则返回整包。失败只进运行，材料暂存待整段定论交诊断。 */
 private JSONObject q(String api, String body, String label) {
 try {
 JSONObject jo = parse(requestString(api, body));
 if (jo!= null &&!jo.has("success") || jo!= null && jo.optBoolean("success", true)) {
 return jo;
 }
-String msg = jo == null? "": jo.optString("message", "");
-if (msg.isEmpty() && jo!= null) {
-msg = jo.optString("resultMsg", "");
+if (jo!= null) {
+MagicBoxLog.success(jo);
 }
-Log.magicBox("贴纸世界" + label + "失败[" + msg + "]");
+String msg = MagicBoxLog.messageOf(jo);
+recordFail("积木合成 · " + label, api,
+jo == null? "EMPTY_RESPONSE": MagicBoxLog.codeOf(jo), msg,
+jo == null? "": jo.toString(),
+"动作=" + label + "；标识参数不记录",
+label + "失败（" + msg + "）");
+MagicBoxLog.runtime(label + "失败：" + msg);
 return null;
 } catch (Throwable t) {
 Log.err("StickerWorld", label + " err:", t);
+recordFail("积木合成 · " + label, api, "EXCEPTION", describe(t), "",
+"动作=" + label + "；标识参数不记录",
+label + "异常（" + describe(t) + "）");
 return null;
 }
 }
 
-/** XR u()：刷新积木主页，失败记日志返回 null。 */
+/** XR u()：刷新积木主页，失败记运行并暂存诊断材料，返回 null。label 带时点，如「收集待收后」。 */
 private JSONObject refreshHome(String label) {
+JSONObject jo = null;
 JSONObject data = null;
+Throwable error = null;
 try {
-JSONObject jo = parse(requestString("alipay.memberasset.block.queryBlockHome", ""));
+jo = parse(requestString("alipay.memberasset.block.queryBlockHome", ""));
 data = jo == null? null: jo.optJSONObject("data");
 } catch (Throwable t) {
+error = t;
 Log.err("StickerWorld", "query home err:", t);
 }
 if (data == null) {
-Log.magicBox("贴纸世界" + label + "后刷新主页失败，停止本轮以避免重复操作");
+String detail = label + "刷新主页失败，停止本轮以避免重复操作";
+if (error!= null) {
+recordFail("积木合成 · 刷新主页", "alipay.memberasset.block.queryBlockHome",
+"EXCEPTION", describe(error), "", "阶段=" + label,
+detail + "（" + describe(error) + "）");
+} else {
+if (jo!= null && jo.has("success") &&!jo.optBoolean("success", true)) {
+MagicBoxLog.success(jo);
+}
+String msg = jo == null? MagicBoxLog.messageOf(null)
+: "主页回包没 data（" + MagicBoxLog.messageOf(jo) + "）";
+recordFail("积木合成 · 刷新主页", "alipay.memberasset.block.queryBlockHome",
+jo == null? "EMPTY_RESPONSE": MagicBoxLog.codeOf(jo), msg,
+jo == null? "": jo.toString(), "阶段=" + label,
+detail + "（" + msg + "）");
+}
+MagicBoxLog.runtime(detail);
 }
 return data;
 }
@@ -229,10 +324,24 @@ if (jo!= null && jo.optBoolean("success", true)) {
 JSONObject data = jo.optJSONObject("data");
 tasks = data == null? new JSONArray(): arr(data, "chapterTasks");
 } else {
+if (jo!= null) {
+MagicBoxLog.success(jo);
+}
+String msg = MagicBoxLog.messageOf(jo);
+recordFail("积木合成 · 查章节任务进度",
+"alipay.memberasset.block.queryTaskProgress",
+jo == null? "EMPTY_RESPONSE": MagicBoxLog.codeOf(jo), msg,
+jo == null? "": jo.toString(), "赛季标识不记录",
+"查章节任务进度失败（" + msg + "）");
+MagicBoxLog.runtime("查章节任务进度失败：" + msg);
 tasks = null;
 }
 } catch (Throwable t) {
 Log.err("StickerWorld", "query task progress err:", t);
+recordFail("积木合成 · 查章节任务进度",
+"alipay.memberasset.block.queryTaskProgress",
+"EXCEPTION", describe(t), "", "赛季标识不记录",
+"查章节任务进度异常（" + describe(t) + "）");
 tasks = null;
 }
 if (tasks == null) {
@@ -326,8 +435,8 @@ JSONObject result = q("alipay.memberasset.block.collectBlock",
 if (result == null) {
 return new Step(home, false, false, true);
 }
-Log.magicBox("贴纸世界放置" + label + "贴纸[" + nameOf(block) + "](" + pos[0] + "," + pos[1] + ")");
-JSONObject newHome = refreshHome("收集" + label);
+MagicBoxLog.runtime("放置" + label + "贴纸[" + nameOf(block) + "](" + pos[0] + "," + pos[1] + ")");
+JSONObject newHome = refreshHome("收集" + label + "后");
 return new Step(newHome == null? home: newHome, newHome!= null, false, newHome == null);
 }
 
@@ -339,8 +448,8 @@ JSONObject result = q("alipay.memberasset.block.reclaimBlock",
 if (result == null) {
 return new Step(home, false, false, true);
 }
-Log.magicBox("贴纸世界" + label + "回收贴纸[" + nameOf(block) + "]到仓库");
-JSONObject newHome = refreshHome("回收贴纸");
+MagicBoxLog.runtime(label + "回收贴纸[" + nameOf(block) + "]到仓库");
+JSONObject newHome = refreshHome("回收贴纸后");
 return new Step(newHome == null? home: newHome, newHome!= null, false, newHome == null);
 }
 
@@ -354,7 +463,7 @@ if (check.chapterTask!= null) {
 JSONObject chapter = check.chapterTask;
 String chapterName = chapter.optString("chapterName", "");
 if (chapterName.isEmpty()) {
-chapterName = chapter.optString("chapterId", "");
+chapterName = "未命名章节";
 }
 JSONObject result = q("alipay.memberasset.block.advanceChapter",
 "\"chapterId\": \"" + chapter.optString("chapterId", "") + "\"",
@@ -366,17 +475,20 @@ List<String> rewards = new ArrayList<>();
 for (JSONObject reward: toList(arr(result, "rewards"))) {
 String type = reward.optString("rewardType", "");
 if (type.isEmpty()) {
-type = reward.optString("rewardId", "");
-}
-if (type.isEmpty()) {
-type = "reward";
+// 奖励标识不进日志/收益名，类型缺失统一记章节奖励
+type = "章节奖励";
 }
 int amount = reward.optInt("rewardAmount", 0) == 0? 1: reward.optInt("rewardAmount", 0);
 rewards.add(type + "x" + amount);
+// 章节奖励回包带明确金额才计收益，金额缺失时上面展示的 x1 不进收益
+if (reward.optInt("rewardAmount", 0) > 0) {
+Log.addReward(type,
+reward.optInt("rewardAmount", 0));
 }
-Log.magicBox("贴纸世界领取章节奖励[" + chapterName + "]"
+}
+MagicBoxLog.runtime("领取章节奖励[" + chapterName + "]"
 + (rewards.isEmpty()? "": "[" + String.join(",", rewards) + "]"));
-JSONObject newHome = refreshHome("领取章节奖励");
+JSONObject newHome = refreshHome("领取章节奖励后");
 return new Step(newHome == null? home: newHome, newHome!= null, false, newHome == null);
 }
 JSONObject[] pair = findMergePair(toList(arr(home, "placedBlocks")));
@@ -395,8 +507,8 @@ return new Step(home, false, false, true);
 }
 int newLevel = result.optInt("newLevel", 0) == 0
 ? level(pair[0]) + 1: result.optInt("newLevel", 0);
-Log.magicBox("贴纸世界合成贴纸[" + nameOf(pair[0]) + "]lv." + newLevel);
-JSONObject newHome = refreshHome("合成贴纸");
+MagicBoxLog.runtime("合成贴纸[" + nameOf(pair[0]) + "]lv." + newLevel);
+JSONObject newHome = refreshHome("合成贴纸后");
 return new Step(newHome == null? home: newHome, newHome!= null, false, newHome == null);
 }
 JSONObject pending = null;
@@ -415,7 +527,8 @@ JSONObject candidate = reclaimCandidate(home);
 if (candidate!= null) {
 return reclaimBlock(home, candidate, "为放置待收贴纸腾位，");
 }
-Log.magicBox("贴纸世界画布无空位且无可回收普通贴纸，待收贴纸暂不放置");
+stopDetail = "画布无空位且无可回收普通贴纸，待收贴纸暂不放置";
+MagicBoxLog.runtime(stopDetail);
 return new Step(home, false, false, true);
 }
 JSONObject storageCandidate = storageMergeCandidate(home);
@@ -428,7 +541,8 @@ JSONObject candidate = reclaimCandidate(home);
 if (candidate!= null) {
 return reclaimBlock(home, candidate, "为合成仓库贴纸腾位，");
 }
-Log.magicBox("贴纸世界画布无空位且无可回收普通贴纸，仓库待合成贴纸暂不放置");
+stopDetail = "画布无空位且无可回收普通贴纸，仓库待合成贴纸暂不放置";
+MagicBoxLog.runtime(stopDetail);
 return new Step(home, false, false, true);
 }
 if (!reclaimTaskPending(home)) {
@@ -438,7 +552,8 @@ JSONObject candidate = reclaimCandidate(home);
 if (candidate!= null) {
 return reclaimBlock(home, candidate, "完成回收任务，");
 }
-Log.magicBox("贴纸世界回收任务未完成，但没有可回收普通贴纸");
+stopDetail = "回收任务未完成，但没有可回收普通贴纸";
+MagicBoxLog.runtime(stopDetail);
 return new Step(home, false, false, true);
 }
 
@@ -450,12 +565,21 @@ String.valueOf(cal.get(java.util.Calendar.YEAR))};
 
 private void receiveStickers() {
 String[] my = monthYear();
+String queryParams = "年月=" + my[1] + "-" + my[0];
 JSONObject jo = parse(requestString(
 "alipay.memberasset.sticker.queryStickerCanReceive",
 "\"month\": \"" + my[0] + "\",\"year\": \"" + my[1] + "\""));
 if (jo == null) {
-Log.reportTask("领贴纸查询", false);
+MagicBoxLog.failRaw("领贴纸查询", "领贴纸查询", "领贴纸 · 查可领贴纸",
+"alipay.memberasset.sticker.queryStickerCanReceive",
+"EMPTY_RESPONSE", "查可领贴纸无响应（网络或服务端未返回）", "",
+"本轮跳过领贴纸，下轮再查", false, queryParams);
 return;
+}
+// 查询明确失败也不改原流程（照旧读列表），只影响最后无可领时的定论口径
+boolean queryRejected = jo.has("success") &&!jo.optBoolean("success", true);
+if (queryRejected) {
+MagicBoxLog.success(jo);
 }
 int reported = 0;
 JSONArray pages = arr(jo, "canReceivePageList");
@@ -475,6 +599,8 @@ cfgIds.add(cfgId);
 if (ids.isEmpty()) {
 continue;
 }
+// 逐张一计数一行，计数键带本轮序号防同名互覆，贴纸标识不进日志
+int firstSeq = reported + 1;
 reported += ids.size();
 JSONObject result = parse(requestString(
 "alipay.memberasset.sticker.receiveSticker",
@@ -482,30 +608,57 @@ JSONObject result = parse(requestString(
 + "\",\"year\": \"" + page.optString("year", "")
 + "\",\"stickerCfgIds\":" + new JSONArray(cfgIds)
 + ",\"stickerIds\":" + new JSONArray(ids)));
-if (result!= null) {
-Log.magicBox("贴纸世界领取成功[" + String.join(",", names) + "]");
-for (String id: ids) {
-Log.reportTask("领贴纸::" + id, true);
+String pageParams = "年月=" + page.optString("year", "") + "-"
++ page.optString("month", "") + "；贴纸=" + ids.size()
++ "张；标识参数不记录";
+if (result == null) {
+for (int i = 0; i < ids.size(); i++) {
+MagicBoxLog.task("领贴纸::" + (firstSeq + i), "领贴纸",
+Log.Bucket.FAILED, "[" + displayName(names.get(i))
++ "]领取无响应，服务端未确认");
+}
+MagicBoxLog.diagnose("领贴纸 · 领取贴纸",
+"alipay.memberasset.sticker.receiveSticker",
+"EMPTY_RESPONSE", "领取贴纸无响应（网络或服务端未返回）", "",
+"本轮不再重试，下轮再查可领列表", false, pageParams, "", "");
+} else if (MagicBoxLog.success(result)) {
+for (int i = 0; i < ids.size(); i++) {
+MagicBoxLog.task("领贴纸::" + (firstSeq + i), "领贴纸",
+Log.Bucket.SUCCESS, "获得[" + displayName(names.get(i)) + "]");
+Log.addReward(names.get(i).isEmpty()? "贴纸": names.get(i), 1);
 }
 } else {
-for (String id: ids) {
-Log.reportTask("领贴纸::" + id, false);
+for (int i = 0; i < ids.size(); i++) {
+MagicBoxLog.task("领贴纸::" + (firstSeq + i), "领贴纸",
+Log.Bucket.PENDING, "[" + displayName(names.get(i))
++ "]领取有响应但服务端未确认成功（"
++ MagicBoxLog.messageOf(result) + "），不算完成");
 }
+MagicBoxLog.sample("领贴纸未确认", result.toString());
 }
 }
 if (reported == 0) {
-Log.reportTask("领贴纸（没有可领的）", Log.Bucket.SKIPPED);
+if (queryRejected) {
+MagicBoxLog.fail("领贴纸查询", "领贴纸查询", "领贴纸 · 查可领贴纸",
+"alipay.memberasset.sticker.queryStickerCanReceive", jo,
+"本轮跳过领贴纸，下轮再查", false, queryParams);
+} else {
+MagicBoxLog.task("领贴纸", Log.Bucket.SKIPPED, "没有可领的贴纸");
+}
 }
 }
 
 private void blockWorld() {
 if (Status.hasFlagToday("stickerBlockWorld")) {
-Log.reportTask("积木合成", Log.Bucket.SKIPPED);
+MagicBoxLog.task("积木合成", Log.Bucket.SKIPPED,
+"今日已处理（当日标记已存在），不再跑状态机");
 return;
 }
-home = refreshHome("initialization");
+home = refreshHome("积木合成开始时");
 if (home == null) {
-Log.reportTask("积木合成", false);
+MagicBoxLog.task("积木合成", Log.Bucket.FAILED,
+stopDetail + "；不写入完成标记，下轮再试");
+diagnoseLastFail("本轮停止积木合成，不写入完成标记，下轮再试");
 return;
 }
 int changes = 0;
@@ -525,17 +678,24 @@ break;
 changes++;
 }
 if (stopped) {
-Log.reportTask("积木合成", changes > 0 ? Log.Bucket.PENDING : Log.Bucket.FAILED);
+MagicBoxLog.task("积木合成",
+changes > 0? Log.Bucket.PENDING: Log.Bucket.FAILED,
+(changes > 0? "已完成" + changes + "个状态变更后停止：": "")
++ stopDetail + "；不写入完成标记，下轮再试");
+diagnoseLastFail("本轮停止积木合成，不写入完成标记，下轮再试");
 return;
 }
 if (changes >= 100) {
-Log.magicBox("贴纸世界达到100次动作保护上限，停止本轮");
-Log.reportTask("积木合成", Log.Bucket.PENDING);
+MagicBoxLog.task("积木合成", Log.Bucket.PENDING,
+"达到100次动作保护上限，停止本轮；不写入完成标记，下轮再试");
 return;
 }
-JSONObject finalHome = refreshHome("finalization");
+JSONObject finalHome = refreshHome("积木合成收尾时");
 if (finalHome == null) {
-Log.reportTask("积木合成", false);
+MagicBoxLog.task("积木合成", Log.Bucket.FAILED,
+(changes > 0? "已完成" + changes + "个状态变更，但": "")
++ stopDetail + "；不写入完成标记，下轮再试");
+diagnoseLastFail("本轮停止积木合成，不写入完成标记，下轮再试");
 return;
 }
 ChapterCheck check = checkChapter(finalHome);
@@ -545,26 +705,43 @@ boolean pending = check.queryFailed || check.chapterTask!= null
 || storageMergeCandidate(finalHome)!= null
 || (reclaimTaskPending(finalHome) && reclaimCandidate(finalHome)!= null);
 if (pending) {
-Log.magicBox("贴纸世界仍有待处理状态，本轮不写入完成标记");
-Log.reportTask("积木合成", Log.Bucket.PENDING);
+MagicBoxLog.task("积木合成", Log.Bucket.PENDING,
+(changes > 0? "已完成" + changes + "个状态变更，但": "")
++ (check.queryFailed? stopDetail: "仍有待处理状态")
++ "，本轮不写入完成标记，下轮再试");
+diagnoseLastFail("本轮不写入完成标记，下轮再试");
 return;
 }
 Status.flagToday("stickerBlockWorld");
-Log.reportTask("积木合成", changes > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
 if (changes > 0) {
-Log.magicBox("贴纸世界本轮完成" + changes + "个状态变更");
+MagicBoxLog.task("积木合成", Log.Bucket.SUCCESS,
+"本轮完成" + changes + "个状态变更，已写入当日完成标记");
+} else {
+MagicBoxLog.task("积木合成", Log.Bucket.SKIPPED,
+"无待处理状态，已写入当日完成标记");
 }
 }
 
 private void upgradeStickers() {
 String[] my = monthYear();
 String monthYearBody = "\"month\": \"" + my[0] + "\",\"year\": \"" + my[1] + "\"";
+String queryParams = "年月=" + my[1] + "-" + my[0]
++ "；scene=billIncomingExpenditurePage";
 JSONObject jo = parse(requestString(
 "alipay.memberasset.sticker.queryHomePage",
 monthYearBody + ",\"scene\": \"billIncomingExpenditurePage\""));
 JSONObject common = jo == null? null: jo.optJSONObject("commonStickerRes");
 if (common == null) {
-Log.reportTask("贴纸升级查询", false);
+if (jo!= null && jo.has("success") &&!jo.optBoolean("success", true)) {
+MagicBoxLog.success(jo);
+}
+MagicBoxLog.failRaw("贴纸升级查询", "贴纸升级查询", "贴纸升级 · 查贴纸主页",
+"alipay.memberasset.sticker.queryHomePage",
+jo == null? "EMPTY_RESPONSE": MagicBoxLog.codeOf(jo),
+jo == null? "查贴纸主页无响应（网络或服务端未返回）"
+: "贴纸主页回包没 commonStickerRes（" + MagicBoxLog.messageOf(jo) + "）",
+jo == null? "": jo.toString(),
+"本轮跳过贴纸升级，下轮再查", false, queryParams);
 return;
 }
 int reported = 0;
@@ -576,6 +753,13 @@ continue;
 }
 reported++;
 JSONObject current = sticker.optJSONObject("currentLevel");
+String name = sticker.optString("name", "");
+String levelName = upgradable.optString("levelName", "");
+// 逐张一计数一行，计数键带本轮序号，贴纸标识与等级代码不进日志
+String key = "升级::" + reported;
+String params = "年月=" + my[1] + "-" + my[0] + "；贴纸=["
++ displayName(name) + "]；目标等级=" + levelName
++ "；标识与等级代码不记录";
 JSONObject result = parse(requestString(
 "alipay.memberasset.sticker.upgradeSticker",
 "\"stickerConfigId\": \"" + sticker.optString("stickerConfigId", "")
@@ -584,60 +768,96 @@ JSONObject result = parse(requestString(
 + (current == null? "": current.optString("levelCode", ""))
 + "\",\"upgradableLevelCode\": \""
 + upgradable.optString("levelCode", "") + "\""));
-if (result!= null) {
-Log.magicBox("贴纸世界升级成功[" + sticker.optString("name", "") + "]"
-+ upgradable.optString("levelName", ""));
-Log.reportTask("升级::" + sticker.optString("stickerConfigId", ""), true);
+if (result == null) {
+MagicBoxLog.failRaw(key, "贴纸升级", "贴纸升级 · 升级贴纸",
+"alipay.memberasset.sticker.upgradeSticker",
+"EMPTY_RESPONSE", "[" + displayName(name)
++ "]升级无响应，服务端未确认", "",
+"本轮不再重试，下轮再查", false, params);
+} else if (MagicBoxLog.success(result)) {
+MagicBoxLog.task(key, "贴纸升级", Log.Bucket.SUCCESS,
+"[" + displayName(name) + "]" + levelName);
 } else {
-Log.reportTask("升级::" + sticker.optString("stickerConfigId", ""), false);
+MagicBoxLog.task(key, "贴纸升级", Log.Bucket.PENDING,
+"[" + displayName(name) + "]升级有响应但服务端未确认成功（"
++ MagicBoxLog.messageOf(result) + "），不算完成");
+MagicBoxLog.sample("贴纸升级未确认", result.toString());
 }
 }
 if (reported == 0) {
-Log.reportTask("贴纸升级（没有可升级的）", Log.Bucket.SKIPPED);
+MagicBoxLog.task("贴纸升级", Log.Bucket.SKIPPED, "没有可升级的贴纸");
 }
 }
 
 private void collectDailyCoin() {
 if (Status.hasFlagToday("collectDailyProductCoin")) {
-Log.reportTask("每日产币", Log.Bucket.SKIPPED);
+MagicBoxLog.task("每日产币", Log.Bucket.SKIPPED,
+"今日已处理（当日标记已存在），不再领取");
 return;
 }
 JSONObject jo = parse(ApplicationHook.requestString(
 "alipay.memberasset.block.collectDailyProductCoin", "[null]"));
-if (jo!= null) {
-Log.magicBox("贴纸世界领取成功+" + jo.optString("gainedCoinAmt", "")
-+ ",当前余额" + jo.optString("coinBalance", ""));
-Log.reportTask("每日产币", true);
+if (jo == null) {
+MagicBoxLog.failRaw("每日产币", "每日产币", "每日产币 · 领取产币",
+"alipay.memberasset.block.collectDailyProductCoin",
+"EMPTY_RESPONSE", "领取产币无响应，服务端未确认", "",
+"本轮结束，下轮再试", false, "无参数");
+} else if (MagicBoxLog.success(jo)) {
+String gained = jo.optString("gainedCoinAmt", "");
+String balance = jo.optString("coinBalance", "");
+MagicBoxLog.task("每日产币", Log.Bucket.SUCCESS,
+"领取成功" + (gained.isEmpty()? "": "+" + gained)
++ (balance.isEmpty()? "": "，当前余额" + balance));
 try {
-Log.addReward("贴纸币", Long.parseLong(jo.optString("gainedCoinAmt", "0").trim()));
+Log.addReward("贴纸币", Long.parseLong(gained.trim()));
 } catch (Throwable ignored) { /* 金额不是整数就不进收益，不猜 */ }
 } else {
-Log.reportTask("每日产币", false);
+MagicBoxLog.task("每日产币", Log.Bucket.PENDING,
+"领取有响应但服务端未确认成功（" + MagicBoxLog.messageOf(jo)
++ "），不算完成、不计收益");
+MagicBoxLog.sample("每日产币未确认", jo.toString());
 }
 }
 
 public void run() {
+// 开始/完成行由框架出（入口层 + 配置项层），四段各出自己的最终行
 try {
 receiveStickers();
 } catch (Throwable t) {
+if (!(t instanceof TaskCancelledException)) {
+MagicBoxLog.task("领贴纸", Log.Bucket.FAILED,
+"执行异常（" + describe(t) + "），本轮结果未确认");
+}
 Log.err("StickerWorld", "receiveStickers err:", t);
 MagicBox.reportCatch("领贴纸", t);
 }
 try {
 blockWorld();
 } catch (Throwable t) {
+if (!(t instanceof TaskCancelledException)) {
+MagicBoxLog.task("积木合成", Log.Bucket.FAILED,
+"执行异常（" + describe(t) + "），本轮结果未确认");
+}
 Log.err("StickerWorld", "blockWorld err:", t);
 MagicBox.reportCatch("积木合成", t);
 }
 try {
 upgradeStickers();
 } catch (Throwable t) {
+if (!(t instanceof TaskCancelledException)) {
+MagicBoxLog.task("贴纸升级", Log.Bucket.FAILED,
+"执行异常（" + describe(t) + "），本轮结果未确认");
+}
 Log.err("StickerWorld", "upgradeStickers err:", t);
 MagicBox.reportCatch("贴纸升级", t);
 }
 try {
 collectDailyCoin();
 } catch (Throwable t) {
+if (!(t instanceof TaskCancelledException)) {
+MagicBoxLog.task("每日产币", Log.Bucket.FAILED,
+"执行异常（" + describe(t) + "），本轮结果未确认");
+}
 Log.err("StickerWorld", "collectDailyCoin err:", t);
 MagicBox.reportCatch("每日产币", t);
 }

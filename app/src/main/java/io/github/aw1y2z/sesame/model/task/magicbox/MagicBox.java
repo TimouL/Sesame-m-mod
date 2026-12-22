@@ -386,8 +386,11 @@ public class MagicBox extends ModelTask {
                         item("余额宝养鱼", "yebFishPlay", () -> new YebFish().run());
                     }
                 });
+        // 贴纸世界只有入口总开关、无内开关：日志上用同一开关码包一层配置项登记
+        // （作用域键含层级，入口层与配置项层同码不冲突），开关语义不变，
+        // 关着整段不登记、不记行
         entry("贴纸世界", "stickerWorldPlay", ExecContext.switchOn(stickerWorldPlay.getValue(), "stickerWorldPlay"),
-                () -> new StickerWorld().run());
+                () -> item("贴纸领取与合成", "stickerWorldPlay", () -> new StickerWorld().run()));
         entry("3小时公益", "threeHoursPlay", ExecContext.switchOn(threeHoursPlay.getValue(), "threeHoursPlay"),
                 () -> new ThreeHours(threeHoursTtsUrl.getValue()).run());
         entry("网商银行", "wsyhPlay",
