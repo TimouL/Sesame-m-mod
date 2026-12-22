@@ -175,7 +175,8 @@ public class AntFarm extends ModelTask {
         if (c == null || c[0] + c[1] + c[2] == 0) {
             return;
         }
-        Log.Bucket bucket = c[0] > 0 ? Log.Bucket.SUCCESS
+        Log.Bucket bucket = c[0] > 0 && c[1] > 0 ? Log.Bucket.PARTIAL
+                : c[0] > 0 ? Log.Bucket.SUCCESS
                 : c[1] > 0 ? Log.Bucket.FAILED : Log.Bucket.SKIPPED;
         String detail = "成功" + c[0] + unit
                 + (c[1] > 0 ? "、失败" + c[1] + unit : "")

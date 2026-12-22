@@ -41,7 +41,6 @@ public final class AntGameLog {
     public static void resultByTaskList(String listTitle, String text) {
         String line = prefix() + clean(text);
         MessageUtil.logByTaskList(listTitle, line);
-        Log.i(line);
     }
 
     /**

@@ -69,7 +69,7 @@ public class CarGodCard {
                         "今天已查过：账号没被准入/没开通车神卡，今天不再查");
                 return;
             }
-            while (true) {
+            for (int round = 0; round < 10; round++) {
                 String resp = requestString(QUERY_API,
                         "\"args\":{\"productCode\":\"CAR_MASTER_CARD\"}");
                 JSONObject jo = resp == null || resp.isEmpty() ? null : new JSONObject(resp);
@@ -168,7 +168,7 @@ public class CarGodCard {
                     // 键只作计数、不进日志正文；触发结果确认了才计 1 件收益
                     MagicBoxLog.task("权益::" + claimed, "权益领取",
                             Log.Bucket.SUCCESS, line);
-                    Log.addReward(name, 1);
+                    Log.addReward("权益件", 1);
                 }
                 if (claimed == 0) {
                     // 触发回了空结果/全是空条目：下一轮查不到权益时不能记成跳过

@@ -94,7 +94,7 @@ public class ProtectEcology extends ModelTask {
             String okText = okVerb + " " + ok + " " + okUnit
                     + (amountVerb != null && amount > 0 ? "，" + amountVerb + amount + "g" : "");
             if (failed > 0) {
-                ProtectEcologyLog.task(key, display, Log.Bucket.FAILED,
+                ProtectEcologyLog.task(key, display, ok > 0 ? Log.Bucket.PARTIAL : Log.Bucket.FAILED,
                         (ok > 0 ? "部分完成：" + okText + "，" : "")
                                 + "失败 " + failed + " 处"
                                 + (firstFail == null ? "" : "（" + firstFail + "）")

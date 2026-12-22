@@ -176,7 +176,7 @@ String prizeName = item.optString("prizeName", "");
 MagicBoxLog.task(key, "养鱼签到", Log.Bucket.SUCCESS,
 "签到" + item.optString("prizeDayText", "") + "+"
 + prizeName + item.optString("prizeAmountText", ""));
-Log.addReward(prizeName.isEmpty() ? "养鱼签到奖品" : prizeName, 1);
+Log.addReward("奖品件", 1);
 } else {
 // 回包非空未确认不报完成、不计收益（逻辑照原样继续下一条）
 MagicBoxLog.task(key, "养鱼签到", Log.Bucket.PENDING,
@@ -520,7 +520,7 @@ String prizeName = prize.optString("prizeValue", "")
 + prize.optString("title", "");
 MagicBoxLog.task(key, "兑换奖品", Log.Bucket.SUCCESS,
 "兑换[" + prizeName + "]-" + amount + "金泡泡");
-Log.addReward(prizeName.isEmpty() ? "金泡泡兑换奖品" : prizeName, 1);
+Log.addReward("奖品件", 1);
 Log.addSpending("金泡泡", amount);
 } else {
 // 回包非空未确认不报完成、不计收益/花费（逻辑照原样继续下一条）

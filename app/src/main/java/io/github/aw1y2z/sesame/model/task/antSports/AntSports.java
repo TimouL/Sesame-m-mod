@@ -180,6 +180,12 @@ public class AntSports extends ModelTask {
 
     /** 循环合并计数定论桶：有失败记失败（部分完成写进明细），只有待处理记待处理。 */
     private static Log.Bucket aggregateBucket(int success, int failed, int pending) {
+        if (success > 0 && (failed > 0 || pending > 0)) {
+            return Log.Bucket.PARTIAL;
+        }
+        if (success > 0 && (failed > 0 || pending > 0)) {
+            return Log.Bucket.PARTIAL;
+        }
         if (failed > 0) {
             return Log.Bucket.FAILED;
         }

@@ -131,7 +131,8 @@ final class PuzzleHistory {
 
             int displacement;
             String source;
-            if (diff != null) {
+            if (diff != null && (algorithm == null || !algorithm.success
+                    || Math.abs(algorithm.displacement - diff[4]) <= nearTolerance)) {
                 displacement = diff[4];
                 source = "history-diff";
             } else if (algorithm != null && algorithm.success) {

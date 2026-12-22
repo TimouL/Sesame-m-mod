@@ -2600,7 +2600,7 @@ public class ApplicationHook extends XposedModule {
         }
         handler.post(() -> {
             if (reLoginCount.get() < 5) {
-                execDelayedHandler(reLoginCount.getAndIncrement() * 5000L);
+                execDelayedHandler((reLoginCount.getAndIncrement() + 1) * 10000L);
             } else {
                 execDelayedHandler(Math.max(BaseModel.getCheckInterval().getValue(), 180_000));
             }

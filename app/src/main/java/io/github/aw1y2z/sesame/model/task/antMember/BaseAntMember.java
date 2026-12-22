@@ -623,7 +623,7 @@ public abstract class BaseAntMember extends ModelTask {
                         "获得" + (perPoint > 0 ? String.valueOf(perPoint * doneCount) : awardParamPoint)
                                 + "积分" + (doneCount > 1 ? "（共" + doneCount + "次）" : ""));
             } else if (doneCount > 0) {
-                MemberLog.task(browseKey, browseDisplay, Log.Bucket.FAILED,
+                MemberLog.task(browseKey, browseDisplay, Log.Bucket.PARTIAL,
                         "部分完成：成功" + doneCount + "次、失败" + failCount + "次（"
                                 + lastFailStage + "失败：" + MemberLog.messageOf(lastFailJo) + "）");
                 if (!MemberLog.expectedBusiness(lastFailJo)) {

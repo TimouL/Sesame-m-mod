@@ -144,7 +144,7 @@ public final class GoldenBeansGameCenter {
             }
             return false;
         } catch (Throwable th) {
-            GoldenBeansLog.task("金豆乐园开宝箱", Log.Bucket.FAILED,
+            GoldenBeansLog.task("金豆乐园开宝箱", openedRounds > 0 ? Log.Bucket.PARTIAL : Log.Bucket.FAILED,
                     (openedRounds > 0 ? "部分完成：已开" + openedRounds + "轮后异常（" : "开宝箱异常（")
                             + th.getClass().getSimpleName() + "），本轮结果未确认");
             Log.err(GoldenBeansSupport.TAG, "金豆乐园 err:", th);

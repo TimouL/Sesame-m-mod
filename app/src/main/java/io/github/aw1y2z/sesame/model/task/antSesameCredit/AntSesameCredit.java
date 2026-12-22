@@ -3652,7 +3652,7 @@ public class AntSesameCredit extends ModelTask {
             if (done > 0) {
                 Log.addReward("炼金金币", goldGot);
             }
-            SesameCreditLog.task("芝麻炼金", Log.Bucket.FAILED,
+            SesameCreditLog.task("芝麻炼金", done > 0 ? Log.Bucket.PARTIAL : Log.Bucket.FAILED,
                     (done > 0 ? "部分完成：已炼金" + done + "次获得" + goldGot + "金币后异常："
                             : "炼金异常：")
                             + t.getClass().getSimpleName() + "，本轮结果未确认");

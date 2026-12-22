@@ -111,8 +111,8 @@ public final class AlipayVersionProfile {
 
     /** 列表入口缺失或适配器未命中时，用 AccountService 原始列表兜底。 */
     public boolean useAccountServiceFallback() {
-        // 服务层接口全程稳定，所有版本都保留兜底；只在本地没有新鲜完整列表时触发。
-        return true;
+        return accountSegment == AccountSegment.ENTRY_GAP
+                || accountSegment == AccountSegment.UNKNOWN;
     }
 
     public String[] accountScanPrefixes() {

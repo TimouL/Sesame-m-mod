@@ -277,7 +277,7 @@ public class HuaHuaKa {
                     for (int i = 0; i < prizes.size(); i++) {
                         MagicBoxLog.task("领奖" + (i + 1) + "::" + prizes.get(i),
                                 "领奖", Log.Bucket.SUCCESS, "获得[" + prizes.get(i) + "]");
-                        Log.addReward(prizes.get(i), 1);
+                        Log.addReward("奖品件", 1);
                     }
                     if (prizes.size() < taskCenIds.size()) {
                         // 奖品比可做任务少：差的那几条没确认。原来它们直接消失，
@@ -459,7 +459,7 @@ public class HuaHuaKa {
                 MagicBoxLog.sample("花花卡发奖记录未确认", queryResp);
             } else {
                 MagicBoxLog.task("合卡", Log.Bucket.SUCCESS, "获得[" + prizeName + "]");
-                Log.addReward(prizeName, 1);
+                Log.addReward("奖品件", 1);
             }
             return MergeOutcome.OK;
         } catch (Throwable t) {
@@ -607,7 +607,7 @@ public class HuaHuaKa {
                             } else {
                                 MagicBoxLog.task("翻卡位置" + lineIndex, "翻卡",
                                         Log.Bucket.SUCCESS, "获得[" + prizeName + "]");
-                                Log.addReward(prizeName, 1);
+                                Log.addReward("奖品件", 1);
                             }
                             String refreshResp = requestString(
                                     "com.alipay.pcreditbfweb.promo.hhk.index.refreshFragments",

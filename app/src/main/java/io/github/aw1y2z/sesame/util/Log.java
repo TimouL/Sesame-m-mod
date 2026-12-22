@@ -794,7 +794,7 @@ public class Log {
     }
 
     /** 内部任务的四个桶；结果词（完成/部分完成/失败/跳过/待处理/中断/未上报）由作用域推导，模块不自己拼。 */
-    public enum Bucket { SUCCESS, FAILED, SKIPPED, PENDING }
+    public enum Bucket { SUCCESS, FAILED, SKIPPED, PENDING, PARTIAL }
 
     private enum ScopeKind { GROUP, ENTRY, CONFIG, ORPHAN }
 
@@ -879,7 +879,7 @@ public class Log {
         /** 内部任务层计数 {成功,失败,跳过,待处理}，含全部下层。 */
         public int[] counts() {
             synchronized (lock) {
-                int[] c = new int[4];
+                int[] c = new int[5];
                 collectCounts(c);
                 return c;
             }
@@ -934,11 +934,12 @@ public class Log {
         public String resultWord() {
             synchronized (lock) {
                 if (skipReason != null) return "跳过";
-                int[] c = new int[4];
+                int[] c = new int[5];
                 collectCounts(c);
                 boolean pending = c[3] > 0 || anyUnresolved();
                 if (anyInterrupted()) return "中断";
                 if (anyException() || allErrors() > 0) return c[0] > 0 ? "部分完成" : "失败";
+                if (c[4] > 0) return "部分完成";
                 if (c[1] > 0) return c[0] > 0 ? "部分完成" : "失败";
                 if (pending) return c[0] > 0 ? "部分完成" : "待处理";
                 if (c[0] > 0 || !collectAmounts(false).isEmpty()) return "完成";
@@ -989,12 +990,13 @@ public class Log {
         /** 「成功2、失败0、跳过1、待处理0[；错误1][；收益 体力6000][；花费 积分500]」；收益为零也打印（规范第 2 条）。 */
         String summaryText() {
             synchronized (lock) {
-                int[] c = new int[4];
+                int[] c = new int[5];
                 collectCounts(c);
                 StringBuilder sb = new StringBuilder("成功").append(c[0])
                         .append("、失败").append(c[1])
                         .append("、跳过").append(c[2])
-                        .append("、待处理").append(c[3]);
+                        .append("、待处理").append(c[3])
+                        .append("、部分完成").append(c[4]);
                 int err = allErrors();
                 if (err > 0) sb.append("；错误").append(err);
                 sb.append("；收益 ").append(amountText(collectAmounts(false)));
@@ -1811,7 +1813,7 @@ public class Log {
             // 预期业务失败不进异常，也不在这里计数：任务落哪个桶由调用方定论处上报
             // （400000040 当日关腿是跳过、达上限是跳过），这里硬记一个失败会跟定论双计、
             // 还把跳过说成失败。调用方没上报的，配置项会明说未上报，不会假完成。
-            moduleSummary((where.isEmpty() ? "" : where + " ") + "失败：" + message);
+            moduleSummary((where.isEmpty() ? "" : where + " ") + "跳过：" + message);
             return;
         }
         // 非预期：只记错误降级结果词，不进任务计数。厂商失败走这里已经标了错误，

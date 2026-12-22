@@ -929,8 +929,12 @@ public class AntOrchard extends ModelTask {
                             }
                             Boolean dispatched = finishOrchardTaskFused(task, title, taskId);
                             if (dispatched == null) {
-                                OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.SKIPPED,
-                                        "本轮不分发（熔断/核对窗/交易类等，原因见运行过程行）");
+                                if (roundLoggedKeys.add("finalskip:" + taskId)) {
+                                    OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.SKIPPED,
+                                            "本轮不分发（熔断/核对窗/交易类等，原因见运行过程行）");
+                                } else {
+                                    Log.reportTask(taskId, Log.Bucket.SKIPPED);
+                                }
                                 continue;
                             }
                             boolean ok = dispatched;
@@ -2097,9 +2101,12 @@ public class AntOrchard extends ModelTask {
             // 熔断外壳与主清单/Ca 共用（ZHTC0 内层恒 false，满 FUSE_LIMIT 轮当日停）
             Boolean dispatched = finishOrchardTaskFused(task, title, taskId);
             if (dispatched == null) {
-                // 熔断了，或还在游戏核对窗里（熔断外壳已在运行日志记原因）
-                OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.SKIPPED,
-                        "当日熔断或还在游戏核对窗里，本轮不分发");
+                if (roundLoggedKeys.add("finalskip:" + taskId)) {
+                    OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.SKIPPED,
+                            "当日熔断或还在游戏核对窗里，本轮不分发");
+                } else {
+                    Log.reportTask(taskId, Log.Bucket.SKIPPED);
+                }
                 return;
             }
             boolean ok = dispatched;
@@ -5574,9 +5581,12 @@ public class AntOrchard extends ModelTask {
         int blacklistedBefore = roundBlacklisted;
         Boolean dispatched = finishOrchardTaskFused(task, title, taskId);
         if (dispatched == null) {
-            // 熔断了，或游戏上报还在 20 分钟核对窗里：本轮不分发（原因在运行日志）
-            OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.SKIPPED,
-                    "当日熔断或还在游戏核对窗里，本轮不分发");
+            if (roundLoggedKeys.add("finalskip:" + taskId)) {
+                OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.SKIPPED,
+                        "当日熔断或还在游戏核对窗里，本轮不分发");
+            } else {
+                Log.reportTask(taskId, Log.Bucket.SKIPPED);
+            }
             return false;
         }
         boolean ok = dispatched;
@@ -6888,7 +6898,7 @@ public class AntOrchard extends ModelTask {
                     + (alreadyDone > 0 ? "，今天已助力过 " + alreadyDone + " 人" : "")
                     + (noCode > 0 ? "，取不到分享码 " + noCode + " 人" : "");
             if (assistFail > 0) {
-                OrchardLog.task("农场助力", Log.Bucket.FAILED,
+                OrchardLog.task("农场助力", assistSuccess > 0 ? Log.Bucket.PARTIAL : Log.Bucket.FAILED,
                         (assistSuccess > 0 ? "部分完成：" : "") + detail);
             } else if (assistSuccess > 0) {
                 OrchardLog.task("农场助力", Log.Bucket.SUCCESS, detail);
@@ -7710,6 +7720,7 @@ public class AntOrchard extends ModelTask {
                             OrchardLog.task("农场限时挑战施肥", Log.Bucket.SKIPPED,
                                     "需先开开关：农场施肥 | 开启，本轮跳过施肥子任务");
                         } else if (need > 0) {
+                            need = Math.min(need, 20);
                             OrchardLog.runtime("施肥任务需补充 " + need + " 次");
                             for (int j = 0; j < need; j++) {
                                 // 修复：传递正确的wua参数
@@ -7767,6 +7778,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
         } catch (Throwable t) {
+            OrchardLog.task("农场限时挑战", Log.Bucket.FAILED, "限时挑战处理异常，下轮再试");
             Log.err(TAG, "limitedTimeChallenge err:", t);
         }
     }

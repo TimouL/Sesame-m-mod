@@ -54,7 +54,7 @@ public final class ProtectEcologyLog {
     private static String word(Log.Bucket bucket) {
         return bucket == Log.Bucket.SUCCESS ? "完成"
                 : bucket == Log.Bucket.FAILED ? "失败"
-                : bucket == Log.Bucket.SKIPPED ? "跳过" : "待处理";
+                : bucket == Log.Bucket.SKIPPED ? "跳过" : bucket == Log.Bucket.PARTIAL ? "部分完成" : "待处理";
     }
 
     /**

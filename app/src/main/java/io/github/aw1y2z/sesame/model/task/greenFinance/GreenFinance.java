@@ -182,7 +182,7 @@ public class GreenFinance extends ModelTask {
             if (batches == 0) {
                 GreenFinanceLog.task("收集金币", Log.Bucket.SKIPPED, "没有可收集的金币叶子");
             } else if (failed > 0) {
-                GreenFinanceLog.task("收集金币", Log.Bucket.FAILED,
+                GreenFinanceLog.task("收集金币", ok > 0 ? Log.Bucket.PARTIAL : Log.Bucket.FAILED,
                         (ok > 0 ? "部分完成：已收集" + totalPoint + "绿色金币，" : "")
                                 + "失败" + failed + "批"
                                 + (firstFail == null ? "" : "（" + firstFail + "）"));
@@ -350,11 +350,7 @@ public class GreenFinance extends ModelTask {
         String[] types = {"lsxd", "lscg", "lswl", "lsbg", "wdxd"};
         String[] names = {"绿色行动", "绿色采购", "绿色物流", "绿色办公", "绿色销售"};
         List<Integer> runnable = new ArrayList<>();
-        boolean anyRawOn = false;
         for (int i = 0; i < fields.length; i++) {
-            if (fields[i].isRawOn()) {
-                anyRawOn = true;
-            }
             if (!unitSelected(fields[i])) {
                 continue;
             }
@@ -375,19 +371,18 @@ public class GreenFinance extends ModelTask {
             }
             runnable.add(i);
         }
-        if (!runnable.isEmpty()) {
-            Log.configItem("绿色打卡", "behaviorTick", () -> {
-                for (int i : runnable) {
-                    tickIfEnabled(fields[i], types[i], names[i]);
+        for (int i : runnable) {
+            final int idx = i;
+            Log.configItem("绿色打卡[" + names[idx] + "]", fields[idx].getCode(),
+                    () -> tickIfEnabled(fields[idx], types[idx], names[idx]));
+        }
+        if (runnable.isEmpty() && !popupRound() && !after0836) {
+            for (int i = 0; i < fields.length; i++) {
+                if (fields[i].isRawOn()) {
+                    Log.configItemSkipped("绿色打卡[" + names[i] + "]", fields[i].getCode(),
+                            "还没到08:36，到点再打卡");
                 }
-                if (Log.currentScopeEmpty()) {
-                    // 本轮要打的今日都已打卡：整项没活只出一条跳过定论，不逐类刷专项
-                    GreenFinanceLog.task("绿色打卡", Log.Bucket.SKIPPED,
-                            "开启的打卡今日都已打卡");
-                }
-            });
-        } else if (!popupRound() && !after0836 && anyRawOn) {
-            Log.configItemSkipped("绿色打卡", "behaviorTick", "还没到08:36，到点再打卡");
+            }
         }
     }
 
@@ -667,7 +662,7 @@ public class GreenFinance extends ModelTask {
                         "回读没确认，本类别下轮再查", "firstBehaviorType=" + type);
             }
             if (failed > 0) {
-                GreenFinanceLog.task(key, display, Log.Bucket.FAILED,
+                GreenFinanceLog.task(key, display, ok > 0 ? Log.Bucket.PARTIAL : Log.Bucket.FAILED,
                         (ok > 0 ? "部分完成：成功" + ok + "项，" : "")
                                 + "失败" + failed + "项"
                                 + (firstFail == null ? "" : "（" + firstFail + "）")
@@ -686,7 +681,7 @@ public class GreenFinance extends ModelTask {
             if (ok == 0 && already == 0 && failed == 0) {
                 reportException(key, display, th);
             } else {
-                GreenFinanceLog.task(key, display, Log.Bucket.FAILED,
+                GreenFinanceLog.task(key, display, ok > 0 ? Log.Bucket.PARTIAL : Log.Bucket.FAILED,
                         (ok > 0 ? "部分完成：成功" + ok + "项，" : "")
                                 + "异常（" + th.getClass().getSimpleName() + "），本类别结果未确认"
                                 + (already > 0 ? "；今日已打" + already + "项" : ""));
@@ -782,7 +777,7 @@ public class GreenFinance extends ModelTask {
                     String message = diagnoseIntermediate("绿色捐助 · 捐助", API_DONATION,
                             jsonObject, "本轮停止捐助，下轮再查",
                             "项目=" + name + "；金额=" + am);
-                    GreenFinanceLog.task(key, Log.Bucket.FAILED,
+                    GreenFinanceLog.task(key, ok > 0 ? Log.Bucket.PARTIAL : Log.Bucket.FAILED,
                             (ok > 0 ? "部分完成：已捐助" + ok + "个项目共" + totalDonated + "金币，" : "")
                                     + "捐助[" + name + "]失败（" + message + "）");
                     return;
@@ -818,7 +813,7 @@ public class GreenFinance extends ModelTask {
             if (ok == 0) {
                 reportException(key, key, th);
             } else {
-                GreenFinanceLog.task(key, Log.Bucket.FAILED,
+                GreenFinanceLog.task(key, Log.Bucket.PARTIAL,
                         "部分完成：已捐助" + ok + "个项目共" + totalDonated + "金币，"
                                 + "异常（" + th.getClass().getSimpleName() + "），本轮结果未确认");
             }

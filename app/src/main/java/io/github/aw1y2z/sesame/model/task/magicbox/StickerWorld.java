@@ -626,7 +626,7 @@ MagicBoxLog.diagnose("领贴纸 · 领取贴纸",
 for (int i = 0; i < ids.size(); i++) {
 MagicBoxLog.task("领贴纸::" + (firstSeq + i), "领贴纸",
 Log.Bucket.SUCCESS, "获得[" + displayName(names.get(i)) + "]");
-Log.addReward(names.get(i).isEmpty()? "贴纸": names.get(i), 1);
+Log.addReward("贴纸件", 1);
 }
 } else {
 for (int i = 0; i < ids.size(); i++) {

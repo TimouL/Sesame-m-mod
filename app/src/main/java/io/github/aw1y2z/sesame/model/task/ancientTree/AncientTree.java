@@ -50,7 +50,7 @@ public class AncientTree extends ModelTask {
                         "成功保护 " + ok + " 棵"
                                 + (energyDetail == null ? "" : "；" + energyDetail));
             } else {
-                AncientTreeLog.task("保护古树", Log.Bucket.FAILED,
+                AncientTreeLog.task("保护古树", ok > 0 ? Log.Bucket.PARTIAL : Log.Bucket.FAILED,
                         (ok > 0 ? "部分完成：成功保护 " + ok + " 棵，" : "")
                                 + "失败 " + failed + " 处"
                                 + (firstFail == null ? "" : "（" + firstFail + "）"));

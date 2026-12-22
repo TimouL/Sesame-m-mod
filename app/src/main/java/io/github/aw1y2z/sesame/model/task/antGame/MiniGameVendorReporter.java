@@ -8269,16 +8269,15 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         if (result.code >= 200 && result.code <= 207
                 && !result.decResp.startsWith("DECRYPT_ERR")) {
             if (result.decResp.isEmpty()) {
-                ok = true;
+                ok = false;
             } else {
                 try {
                     JSONObject rj = new JSONObject(result.decResp);
                     int res = rj.optInt("res", Integer.MIN_VALUE);
                     int code = rj.optInt("code", Integer.MIN_VALUE);
-                    ok = res == 1 || code == 200 || code == 0
-                            || (res == Integer.MIN_VALUE && code == Integer.MIN_VALUE);
+                    ok = res == 1 || code == 200 || code == 0;
                 } catch (Throwable ignored) {
-                    ok = true;
+                    ok = false;
                 }
             }
         }

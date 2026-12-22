@@ -119,8 +119,16 @@ public final class OrchardRabbitGain {
      * @param maxAmount 本轮快照里的 {@code selfProduct.maxAmount}
      */
     public static void collect(double amount, int maxAmount) {
-        // 支付宝 RPC 不给 selfProduct：缺失时用淘宝通道补一次；补查也失败就直接试收，
-        // 靠回包 colletedAmount 判定，避免整天都不收。
+        if (Calendar.getInstance().get(Calendar.HOUR_OF_DAY) < START_HOUR) {
+            OrchardLog.task("兔子肥料", Log.Bucket.SKIPPED, START_HOUR + " 点前不收");
+            return;
+        }
+        int used0 = Status.getCountToday(TAG_COUNT);
+        if (used0 >= MAX_PER_DAY) {
+            OrchardLog.task("兔子肥料", Log.Bucket.SKIPPED,
+                    "今日已收 " + used0 + " 次，达每日上限");
+            return;
+        }
         if (amount < 0 || maxAmount <= 0) {
             double[] snap = fetchSnapshot();
             if (snap != null) {
@@ -160,8 +168,8 @@ public final class OrchardRabbitGain {
             boolean okRet = jo.optJSONArray("ret") != null
                     && jo.optJSONArray("ret").optString(0, "").startsWith("SUCCESS");
             // 回包字段拼写就是 colletedAmount（服务端固定写法）
-            if (okRet && (collected > 0 || "0".equals(left) || "0.00".equals(left))) {
-                int got = collected > 0 ? (int) collected : (int) amount;
+            if (okRet && collected > 0) {
+                int got = (int) collected;
                 Status.setCountToday(TAG_COUNT, used + 1);
                 OrchardLog.task("兔子肥料", Log.Bucket.SUCCESS,
                         "收取 " + got + "g（今日第 " + (used + 1) + " 次）");

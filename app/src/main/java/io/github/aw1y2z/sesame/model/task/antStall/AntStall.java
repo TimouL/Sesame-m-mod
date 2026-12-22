@@ -73,8 +73,11 @@ public class AntStall extends ModelTask {
         return message;
     }
 
-    /** 循环合并计数定论桶：有失败记失败（部分完成写进明细），只有待处理记待处理。 */
+    /** 循环合并计数定论桶：成功与失败/待处理并存记部分完成，只有失败记失败，只有待处理记待处理。 */
     private static Log.Bucket aggregateBucket(int success, int failed, int pending) {
+        if (success > 0 && (failed > 0 || pending > 0)) {
+            return Log.Bucket.PARTIAL;
+        }
         if (failed > 0) {
             return Log.Bucket.FAILED;
         }
@@ -82,6 +85,11 @@ public class AntStall extends ModelTask {
             return Log.Bucket.PENDING;
         }
         return success > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED;
+    }
+
+    /** 聚合后异常/中断的定论桶：已有成功记部分完成，一个没成记失败（与明细的「部分完成」前缀一致）。 */
+    private static Log.Bucket partialOrFailed(int success) {
+        return success > 0 ? Log.Bucket.PARTIAL : Log.Bucket.FAILED;
     }
 
     /** 循环聚合明细的计数段：成功/失败/跳过/待处理只写非零的。 */
@@ -1034,8 +1042,8 @@ public class AntStall extends ModelTask {
         catch (Throwable t) {
             Log.err(TAG, "closeShop err:", t);
             if (tally[0] + tally[1] + tally[2] > 0) {
-                StallLog.task("收摊", Log.Bucket.FAILED,
-                        "部分完成：" + tallyText("个摊", tally[0], tally[1], tally[2], 0)
+                StallLog.task("收摊", partialOrFailed(tally[0]),
+                        (tally[0] > 0 ? "部分完成：" : "") + tallyText("个摊", tally[0], tally[1], tally[2], 0)
                                 + "后异常（" + t.getClass().getSimpleName() + "）");
             } else {
                 reportException("收摊", t);
@@ -1067,8 +1075,8 @@ public class AntStall extends ModelTask {
         catch (Throwable t) {
             Log.err(TAG, "openShop err:", t);
             if (tally[0] + tally[1] > 0) {
-                StallLog.task("摆摊", Log.Bucket.FAILED,
-                        "部分完成：" + tallyText("个好友", tally[0], tally[1], 0, 0)
+                StallLog.task("摆摊", partialOrFailed(tally[0]),
+                        (tally[0] > 0 ? "部分完成：" : "") + tallyText("个好友", tally[0], tally[1], 0, 0)
                                 + "后异常（" + t.getClass().getSimpleName() + "）");
             } else {
                 reportException("摆摊", t);
@@ -1114,8 +1122,8 @@ public class AntStall extends ModelTask {
         catch (Throwable t) {
             Log.err(TAG, "rankCoinDonate err:", t);
             if (tally[0] + tally[1] > 0) {
-                StallLog.task("摆摊", Log.Bucket.FAILED,
-                        "部分完成：" + tallyText("个好友", tally[0], tally[1], 0, 0)
+                StallLog.task("摆摊", partialOrFailed(tally[0]),
+                        (tally[0] > 0 ? "部分完成：" : "") + tallyText("个好友", tally[0], tally[1], 0, 0)
                                 + "后异常（" + t.getClass().getSimpleName() + "）");
             } else {
                 reportException("摆摊", t);
@@ -1710,7 +1718,7 @@ public class AntStall extends ModelTask {
                     if (tally[0] + tally[1] == 0) {
                         StallLog.task("助力好友", Log.Bucket.SKIPPED, "今天助力他人次数已达上限");
                     } else {
-                        StallLog.task("助力好友", aggregateBucket(tally[0], tally[1], 0),
+                        StallLog.task("助力好友", partialOrFailed(tally[0]),
                                 (tally[0] > 0 ? "部分完成：" : "")
                                         + tallyText("个好友", tally[0], tally[1], 0, 0)
                                         + "，今天助力他人次数已达上限");
@@ -1742,8 +1750,8 @@ public class AntStall extends ModelTask {
         catch (Throwable t) {
             Log.err(TAG, "assistFriend err:", t);
             if (tally[0] + tally[1] > 0) {
-                StallLog.task("助力好友", Log.Bucket.FAILED,
-                        "部分完成：" + tallyText("个好友", tally[0], tally[1], 0, 0)
+                StallLog.task("助力好友", partialOrFailed(tally[0]),
+                        (tally[0] > 0 ? "部分完成：" : "") + tallyText("个好友", tally[0], tally[1], 0, 0)
                                 + "后异常（" + t.getClass().getSimpleName() + "）");
             } else {
                 reportException("助力好友", t);
@@ -1794,8 +1802,8 @@ public class AntStall extends ModelTask {
         catch (Throwable t) {
             Log.err(TAG, "projectList err:", t);
             if (tally[0] + tally[1] + tally[2] > 0) {
-                StallLog.task("捐赠", Log.Bucket.FAILED,
-                        "部分完成：" + tallyText("个项目", tally[0], tally[1], tally[2], 0)
+                StallLog.task("捐赠", partialOrFailed(tally[0]),
+                        (tally[0] > 0 ? "部分完成：" : "") + tallyText("个项目", tally[0], tally[1], tally[2], 0)
                                 + "后异常（" + t.getClass().getSimpleName() + "）");
             } else {
                 reportException("捐赠", t);
@@ -2107,8 +2115,8 @@ public class AntStall extends ModelTask {
         catch (Throwable t) {
             Log.err(TAG, "throwManure err:", t);
             if (tally[0] + tally[1] > 0) {
-                StallLog.task("丢肥料", Log.Bucket.FAILED,
-                        "部分完成：" + tallyText("批", tally[0], tally[1], 0, 0)
+                StallLog.task("丢肥料", partialOrFailed(tally[0]),
+                        (tally[0] > 0 ? "部分完成：" : "") + tallyText("批", tally[0], tally[1], 0, 0)
                                 + "后异常（" + t.getClass().getSimpleName() + "）");
             } else {
                 reportException("丢肥料", t);
@@ -2122,7 +2130,8 @@ public class AntStall extends ModelTask {
                     limitHit ? "今天丢肥料次数已达上限" : "没有可丢肥料的好友动态");
             return;
         }
-        StallLog.task("丢肥料", aggregateBucket(tally[0], tally[1], 0),
+        StallLog.task("丢肥料", limitHit && tally[0] > 0 ? Log.Bucket.PARTIAL
+                        : aggregateBucket(tally[0], tally[1], 0),
                 (tally[0] > 0 && (tally[1] > 0 || limitHit) ? "部分完成：" : "")
                         + tallyText("批", tally[0], tally[1], 0, 0)
                         + (income[0] > 0 ? "，共讨回 " + income[0] + " 木兰币" : "")
@@ -2150,8 +2159,8 @@ public class AntStall extends ModelTask {
                         diagnoseIntermediate("贴罚单 · 下一个好友查询",
                                 "com.alipay.antstall.friend.nextTicketFriend", jo,
                                 "本轮贴罚单到此为止，下轮再试", "查下一个可贴罚单好友");
-                        StallLog.task("贴罚单", Log.Bucket.FAILED,
-                                "部分完成：" + tallyText("张罚单", tally[0], tally[1], 0, 0)
+                        StallLog.task("贴罚单", partialOrFailed(tally[0]),
+                                (tally[0] > 0 ? "部分完成：" : "") + tallyText("张罚单", tally[0], tally[1], 0, 0)
                                         + "后查下一个好友失败（" + StallLog.messageOf(jo) + "）");
                     } else {
                         fail("贴罚单", "贴罚单", "贴罚单 · 下一个好友查询",
@@ -2177,8 +2186,8 @@ public class AntStall extends ModelTask {
                             jo.toString(), "本轮贴罚单到此为止，下轮再试", false,
                             "canPasteTicketCount=" + jo.optInt("canPasteTicketCount"), "", "");
                     if (tally[0] + tally[1] > 0) {
-                        StallLog.task("贴罚单", Log.Bucket.FAILED,
-                                "部分完成：" + tallyText("张罚单", tally[0], tally[1], 0, 0)
+                        StallLog.task("贴罚单", partialOrFailed(tally[0]),
+                                (tally[0] > 0 ? "部分完成：" : "") + tallyText("张罚单", tally[0], tally[1], 0, 0)
                                         + "后服务端没给下一个好友");
                     } else {
                         StallLog.task("贴罚单", Log.Bucket.FAILED,
@@ -2198,8 +2207,8 @@ public class AntStall extends ModelTask {
         catch (Throwable th) {
             Log.err(TAG, "pasteTicket err:", th);
             if (tally[0] + tally[1] > 0) {
-                StallLog.task("贴罚单", Log.Bucket.FAILED,
-                        "部分完成：" + tallyText("张罚单", tally[0], tally[1], 0, 0)
+                StallLog.task("贴罚单", partialOrFailed(tally[0]),
+                        (tally[0] > 0 ? "部分完成：" : "") + tallyText("张罚单", tally[0], tally[1], 0, 0)
                                 + "后异常（" + th.getClass().getSimpleName() + "）");
             } else {
                 reportException("贴罚单", th);
@@ -2208,7 +2217,8 @@ public class AntStall extends ModelTask {
     }
 
     private static void emitPasteTicketAggregate(int[] tally, double[] tallyAmount, boolean capped) {
-        Log.Bucket bucket = tally[1] > 0 ? Log.Bucket.FAILED
+        Log.Bucket bucket = tally[0] > 0 && tally[1] > 0 ? Log.Bucket.PARTIAL
+                : tally[1] > 0 ? Log.Bucket.FAILED
                 : capped ? Log.Bucket.PENDING : Log.Bucket.SUCCESS;
         StallLog.task("贴罚单", bucket,
                 (tally[0] > 0 && bucket != Log.Bucket.SUCCESS ? "部分完成：" : "")

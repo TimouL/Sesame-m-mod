@@ -1251,7 +1251,8 @@ public class MessageUtil {
      */
     private static final String[] MISBLACKLISTED_ORCHARD_TITLES = {
             "逛一逛农场限时福利活动", "奇幻果园完成4个居民订单",
-            "镇邪人招募1次镇邪人", "向末日开炮涨2万历史最高战力", "向末日开炮升级建筑3次"};
+            "镇邪人招募1次镇邪人", "向末日开炮涨2万历史最高战力", "向末日开炮升级建筑3次",
+            "无尽火线升级建筑3次", "烈焰觉醒击败100次小怪", "去支付大促抽10亿红包"};
 
     public static void sweepMisblacklistedOrchardOnce() {
         try {
@@ -1259,7 +1260,7 @@ public class MessageUtil {
             if (uid == null || uid.isEmpty()) {
                 return;
             }
-            String marker = "misblacklist-unban-20261222|" + uid + "|done";
+            String marker = "misblacklist-unban-20261223|" + uid + "|done";
             synchronized (AutoBlackListMap.class) {
                 AutoBlackListMap.load();
                 if (AutoBlackListMap.get(marker) != null) {

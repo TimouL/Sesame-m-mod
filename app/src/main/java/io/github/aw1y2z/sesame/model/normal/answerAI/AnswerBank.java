@@ -233,7 +233,9 @@ e.put("wrong", e.optInt("wrong") + 1);
 // 守卫：答错项须是选项原文（多选拼接答案不推导）；另一项归一后须与答错项不同
 // （同义重复选项不推导）；另一项已被排除属证据冲突，不推导、不覆盖排除记录。
 String other = binaryOther(options, answer);
-if (other != null && !jsonArrayContains(ex, other)) {
+String existingCorrect = e.optString("correct", "");
+if (other != null && !jsonArrayContains(ex, other)
+&& (existingCorrect.isEmpty() || existingCorrect.equals(other))) {
 e.put("correct", other);
 derivedCorrect = other;
 }

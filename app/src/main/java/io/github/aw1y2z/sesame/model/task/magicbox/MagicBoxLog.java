@@ -37,7 +37,7 @@ public final class MagicBoxLog {
         Log.reportTask(key, bucket);
         String word = bucket == Log.Bucket.SUCCESS ? "完成"
                 : bucket == Log.Bucket.FAILED ? "失败"
-                : bucket == Log.Bucket.SKIPPED ? "跳过" : "待处理";
+                : bucket == Log.Bucket.SKIPPED ? "跳过" : bucket == Log.Bucket.PARTIAL ? "部分完成" : "待处理";
         result(display + " " + word
                 + (StringUtil.isEmpty(detail) ? "" : "：" + clean(detail)));
     }
@@ -116,7 +116,7 @@ public final class MagicBoxLog {
                             JSONObject jo, String decision, boolean expected, String params) {
         String message = messageOf(jo);
         if (expected) {
-            Log.reportTask(key, Log.Bucket.FAILED);
+            Log.reportTask(key, Log.Bucket.SKIPPED);
         } else {
             task(key, display, Log.Bucket.FAILED, message);
         }
@@ -127,7 +127,7 @@ public final class MagicBoxLog {
                                String errorCode, String message, String rawText,
                                String decision, boolean expected, String params) {
         if (expected) {
-            Log.reportTask(key, Log.Bucket.FAILED);
+            Log.reportTask(key, Log.Bucket.SKIPPED);
         } else {
             task(key, display, Log.Bucket.FAILED, message);
         }

@@ -635,7 +635,7 @@ public abstract class ModelTask extends Model {
         } catch (Throwable t) {
             Log.printStackTrace(t);
             units.clear();
-            migrated = false;
+            migrated = true; // fail-closed: 异常不回落整模块
         }
         if (units.isEmpty() && !migrated) {
             return Collections.singletonList(new ExecUnit(getClass().getSimpleName(), getName(), ""));

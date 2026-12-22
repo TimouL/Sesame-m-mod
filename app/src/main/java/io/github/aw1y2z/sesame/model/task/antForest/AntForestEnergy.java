@@ -274,7 +274,7 @@ final class AntForestEnergy {
             batch.emitted = true;
             boolean ok = batch.grams > 0;
             boolean fail = !batch.failedPersons.isEmpty();
-            bucket = ok ? Log.Bucket.SUCCESS : fail ? Log.Bucket.FAILED : Log.Bucket.SKIPPED;
+            bucket = ok && fail ? Log.Bucket.PARTIAL : ok ? Log.Bucket.SUCCESS : fail ? Log.Bucket.FAILED : Log.Bucket.SKIPPED;
             String word = ok && fail ? "部分完成" : ok ? "完成" : fail ? "失败" : "跳过";
             summary = batch.label + word + "：收" + batch.grams + "g，"
                     + batch.successPersons.size() + "人；失败" + batch.failedPersons.size() + "人"
@@ -1089,8 +1089,7 @@ final class AntForestEnergy {
                             NotificationUtil.updateStatusText("异常");
                             ForestLog.runtime("触发异常,等待至" + TimeUtil.getCommonDate(waitTime));
                             AntForestV2.hasErrorWait = true;
-                            // 异常等待中本轮不再收，单元留待处理而不是记失败；
-                            // 这一批的汇总也随之不出（队列没收完），待处理如实挂着
+                            batchSettle(unit, Log.Bucket.PENDING);
                             return;
                         }
                         TimeUtil.sleep(600 + RandomUtil.delay());

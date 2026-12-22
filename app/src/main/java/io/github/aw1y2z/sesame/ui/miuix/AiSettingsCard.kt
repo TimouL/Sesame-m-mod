@@ -189,7 +189,7 @@ fun AiCustomCard(userId: String? = null) {
         aiField("customAIMaxTokens")?.setObjectValue(maxTokens.roundToInt())
         // 立即落盘：只写内存靠退出保存会被宿主重载冲掉（地址恢复默认的根因）
         val ok = userId != null && ConfigV2.save(userId, true)
-        savedSnapshot = listOf(url, model, token, maxTokens.roundToInt().toString())
+        if (ok) savedSnapshot = listOf(url, model, token, maxTokens.roundToInt().toString())
         saveStatus = if (ok) "已保存" else "保存失败：未获取到账号或写盘失败"
     }
     Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {

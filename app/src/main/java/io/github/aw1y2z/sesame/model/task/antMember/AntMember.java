@@ -1627,7 +1627,7 @@ public class AntMember extends BaseAntMember {
     private Outcome attemptDoTask(JSONObject taskObj, String taskId, String subTitle, String actionType, int prizeAmount) {
         try {
             if (tryVendorReport(taskObj, subTitle)) {
-                return Outcome.DONE;
+                return Outcome.TRIGGERED;
             }
             JSONObject doTaskjo = new JSONObject(AntMemberRpcCall.doTaskSend(taskId));
             if (MemberLog.success(doTaskjo)) {

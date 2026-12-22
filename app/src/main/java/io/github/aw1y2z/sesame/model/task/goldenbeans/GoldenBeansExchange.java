@@ -253,7 +253,7 @@ public final class GoldenBeansExchange {
                             + (afterInfo != null ? afterInfo.optInt("currentManure", -1) : -1));
         } catch (Throwable th) {
             if (exchanged) {
-                GoldenBeansLog.task("芝麻粒换豆", Log.Bucket.FAILED,
+                GoldenBeansLog.task("芝麻粒换豆", Log.Bucket.PARTIAL,
                         "部分完成：已请求" + requestedBeans + "豆，获得" + exchangedBeans
                                 + "豆；回查异常（" + th.getClass().getSimpleName() + "）");
             } else {

@@ -973,7 +973,7 @@ final class AntForestTask {
     static Outcome attemptFinishTask(String sceneCode, String taskType, String taskTitle, JSONObject bizInfo) {
         try {
             if (bizInfo != null && tryVendorReport(bizInfo, taskTitle)) {
-                return Outcome.DONE;
+                return Outcome.TRIGGERED;
             }
             JSONObject jo = new JSONObject(AntForestRpcCall.finishTask(sceneCode, taskType));
             //检查并标记黑名单任务

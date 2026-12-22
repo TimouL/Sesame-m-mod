@@ -562,7 +562,10 @@ public final class AccountLimitHook {
         List<?> full = sLastFullList;
         if (full == null || full.isEmpty()
                 || System.currentTimeMillis() - sLastFullListTime > 60_000L) {
-            full = loadServiceFullList(adapter);
+            List<?> serviceFull = loadServiceFullList(adapter);
+            if (serviceFull != null && !serviceFull.isEmpty()) {
+                full = serviceFull;
+            }
             if (full == null || full.isEmpty()) {
                 Log.i(TAG, "[AccountCompat] event=adapter_skip reason=no_fresh_full_list class="
                         + adapter.getClass().getName());
