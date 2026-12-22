@@ -5,6 +5,7 @@ import org.json.JSONObject;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
+import io.github.aw1y2z.sesame.util.TaskCancelledException;
 
 /**
 * 余额宝体验金（2026-12-11 原样移植自 XR YebExpGold.js，1 个函数三段）。
@@ -15,33 +16,23 @@ import io.github.aw1y2z.sesame.util.Log;
 * 记「完成任务[标题]+金额单位」；③ 激活：yebTrialAsset 查 trialInfoList，
 * status 非 A（未激活）的逐个 yebTrial.active 激活，记收益日期。
 *
-* <p>适配：日志走 Log.magicBox；XR requestString 宿主把裸 JSON 片段包成
-* [{...}] 再发，mod 不包，这里补上；requestStringNew 那处体已是 [null]
-* 数组形态，直接发不包。XR 的 isRealName 门禁在 mod 里没有对应物。
+* <p>适配：XR requestString 宿主把裸 JSON 片段包成 [{...}] 再发，mod 不包，
+* 这里补上；requestStringNew 那处体已是 [null] 数组形态，直接发不包。
+* XR 的 isRealName 门禁在 mod 里没有对应物。
+*
+* <p>日志合规（2026-12-22）：专项只留带面包屑的一行最终结果
+* （{@link MagicBoxLog}），过程只进运行，原始返回只进诊断/样本，失败出专项
+* 最终行并带诊断字段（taskId/appletId/trialId 等标识不进日志）。
+* 签到/任务完成只认奖品订单、激活只认回包金额，确认了才按整数金额计
+* 「体验金」收益（小数/读不出金额不计，原文进结果行）；未确认记待处理。
+* 计数键带序号防 taskId 空串/重复互覆。预期状态（已签到、无待激活列表）
+* 记跳过不进异常；服务端业务拒绝文案未实证，失败暂全按非预期交诊断。
 */
 public class YebExpGold {
 
 /** XR requestString 宿主把裸 JSON 片段包成 [{...}] 再发；mod 不包，这里补上。 */
 private String requestString(String api, String bodyFragment) {
 return ApplicationHook.requestString(api, "[{" + bodyFragment + "}]");
-}
-
-/** 服务端文案（只取码和文案几个关键字段，不打整包）：失败行要能看出服务端说了什么。 */
-private static String reason(JSONObject jo) {
-if (jo == null) {
-return "没回包";
-}
-StringBuilder sb = new StringBuilder();
-for (String k: new String[]{"resultCode", "errorCode", "code"}) {
-String v = jo.optString(k, "");
-if (!v.isEmpty()) { sb.append(k).append("=").append(v).append(" "); break; }
-}
-for (String k: new String[]{"resultDesc", "resultView", "msg", "message", "memo", "errorMsg"}) {
-String v = jo.optString(k, "").replaceAll("\\s+", " ").trim();
-if (!v.isEmpty()) { sb.append(v.length() > 120? v.substring(0, 120) + "…": v); break; }
-}
-String r = sb.toString().trim();
-return r.isEmpty()? "回包没带文案（success=" + jo.opt("success") + "）": "服务端回 " + r;
 }
 
 private static JSONObject parse(String resp) {
@@ -52,17 +43,46 @@ return null;
 }
 }
 
+/** 异常的人话说明，直接写进失败最终行；完整堆栈照旧走 Log.err。 */
+private static String describe(Throwable t) {
+String msg = t.getMessage();
+String text = t.getClass().getSimpleName()
++ (msg == null || msg.trim().isEmpty() ? "" : "：" + msg.trim());
+return text.length() > 140 ? text.substring(0, 140) + "…" : text;
+}
+
+/**
+* 体验金收益：奖品订单/激活金额经服务端确认才计。金额是整数才按「体验金」
+* 计（单位原文进结果行明细），小数或读不出不计、不冒充现金。
+*/
+private static void addExpGoldReward(String amountText) {
+try {
+double value = Double.parseDouble(amountText.trim());
+if (value > 0 && value == Math.floor(value) && value <= 1e12) {
+Log.addReward("体验金", (long) value);
+}
+} catch (Throwable ignored) { /* 金额读不出不计收益，结果行已带原文 */ }
+}
+
 public void run() {
 // 开始/结束由框架配置项行管
 try {
 signInAndTasks();
 } catch (Throwable t) {
+if (!(t instanceof TaskCancelledException)) {
+MagicBoxLog.task("体验金主页", Log.Bucket.FAILED,
+"执行异常（" + describe(t) + "），本轮结果未确认");
+}
 Log.err("YebExpGold", "signInAndTasks err:", t);
 MagicBox.reportCatch("体验金主页", t);
 }
 try {
 activateTrials();
 } catch (Throwable t) {
+if (!(t instanceof TaskCancelledException)) {
+MagicBoxLog.task("体验金激活", Log.Bucket.FAILED,
+"执行异常（" + describe(t) + "），本轮结果未确认");
+}
 Log.err("YebExpGold", "activateTrials err:", t);
 MagicBox.reportCatch("体验金激活", t);
 }
@@ -81,7 +101,20 @@ JSONObject jo = parse(requestString(
 "com.alipay.yebscenebff.needle.yebExpGold.queryMain", body));
 JSONObject a = jo == null? null: jo.optJSONObject("resultData");
 if (a == null) {
-Log.taskResult("体验金主页", false, jo == null? "主页查询没回包": "主页回包没 resultData，" + reason(jo));
+if (jo == null) {
+MagicBoxLog.failRaw("体验金主页", "体验金主页", "体验金 · 查主页",
+"com.alipay.yebscenebff.needle.yebExpGold.queryMain",
+"EMPTY_RESPONSE", "主页查询无响应（网络或服务端未返回）", "",
+"本轮不签到不做任务，下轮再查", false,
+"strategyCode=YEB_TRIAL_ASSET_TASK_BLOCK_REC；daysOfQuerySignInData=21");
+} else {
+MagicBoxLog.failRaw("体验金主页", "体验金主页", "体验金 · 查主页",
+"com.alipay.yebscenebff.needle.yebExpGold.queryMain",
+MagicBoxLog.codeOf(jo),
+"主页回包没 resultData（" + MagicBoxLog.messageOf(jo) + "）",
+jo.toString(), "本轮不签到不做任务，下轮再查", false,
+"strategyCode=YEB_TRIAL_ASSET_TASK_BLOCK_REC；daysOfQuerySignInData=21");
+}
 return;
 }
 signIn(a);
@@ -94,7 +127,11 @@ JSONObject signInData = a.optJSONObject("signInData");
 JSONArray list = signInData == null? null: signInData.optJSONArray("list");
 if (list == null) {
 // 主页有数据却没签到日历：结构异常，记失败不记跳过
-Log.taskResult("体验金签到", false, "主页有数据却没签到日历");
+MagicBoxLog.failRaw("体验金签到", "体验金签到", "体验金 · 读签到日历",
+"com.alipay.yebscenebff.needle.yebExpGold.queryMain",
+"NO_SIGN_CALENDAR", "主页有数据却没签到日历，判不了签没签",
+a.toString(), "本轮不签到，下轮再查", false,
+"daysOfQuerySignInData=21");
 return;
 }
 boolean needSign = false;
@@ -106,8 +143,7 @@ continue;
 JSONObject signInfo = item.optJSONObject("signInfo");
 String signStatus = signInfo == null? "": signInfo.optString("signStatus", "");
 if ("SIGNED".equals(signStatus)) {
-Log.magicBox("余额宝体验金💰今日已签到");
-Log.reportTask("体验金签到", Log.Bucket.SKIPPED);
+MagicBoxLog.task("体验金签到", Log.Bucket.SKIPPED, "今日已签到");
 return;
 }
 needSign = true;
@@ -115,14 +151,21 @@ break;
 }
 if (!needSign) {
 // 日历里没有「今天」这一项，判不了签没签
-Log.taskResult("体验金签到", false, "签到日历里没有「今天」，判不了签没签");
+MagicBoxLog.failRaw("体验金签到", "体验金签到", "体验金 · 读签到日历",
+"com.alipay.yebscenebff.needle.yebExpGold.queryMain",
+"NO_TODAY_ITEM", "签到日历里没有「今天」，判不了签没签",
+a.toString(), "本轮不签到，下轮再查", false,
+"daysOfQuerySignInData=21");
 return;
 }
 JSONObject jo = parse(requestString(
 "com.alipay.yebscenebff.needle.yebExpGold.signIn",
 "\"signInPlayId\":\"PLAY102253251\""));
 if (jo == null) {
-Log.taskResult("体验金签到", false, "签到调用没回包");
+MagicBoxLog.failRaw("体验金签到", "体验金签到", "体验金 · 签到",
+"com.alipay.yebscenebff.needle.yebExpGold.signIn",
+"EMPTY_RESPONSE", "签到调用无响应，服务端未确认", "",
+"本轮不确认，下轮再查日历", false, "signInPlayId=PLAY102253251");
 return;
 }
 JSONObject resultData = jo.optJSONObject("resultData");
@@ -137,12 +180,19 @@ line += "[" + customMemo.optString("PRIZE_AMOUNT", "")
 }
 // 签到响应回来不等于领到：有奖品订单才算成功，没订单别再打「签到成功」
 if (customMemo != null) {
-Log.magicBox("余额宝体验金💰" + line);
-Log.reportTask("体验金签到", true);
+MagicBoxLog.task("体验金签到", Log.Bucket.SUCCESS, line);
+addExpGoldReward(customMemo.optString("PRIZE_AMOUNT", ""));
 } else {
-Log.taskPending("体验金签到", "服务端没回奖品订单，签没签上没确认，" + reason(jo));
+MagicBoxLog.task("体验金签到", Log.Bucket.PENDING,
+"服务端没回奖品订单，签没签上未确认（" + MagicBoxLog.messageOf(jo)
++ "），不算签到");
+MagicBoxLog.sample("体验金签到未回奖品订单", jo.toString());
 }
 } catch (Throwable t) {
+if (!(t instanceof TaskCancelledException)) {
+MagicBoxLog.task("体验金签到", Log.Bucket.FAILED,
+"执行异常（" + describe(t) + "），本轮结果未确认");
+}
 Log.err("YebExpGold", "signIn err:", t);
 MagicBox.reportCatch("体验金签到", t);
 }
@@ -154,10 +204,14 @@ JSONObject taskListRes = taskData == null? null: taskData.optJSONObject("taskLis
 JSONObject resultData = taskListRes == null? null: taskListRes.optJSONObject("resultData");
 JSONArray taskList = resultData == null? null: resultData.optJSONArray("taskList");
 if (taskList == null) {
-Log.taskResult("体验金任务查询", false, "主页回包里没任务列表");
+MagicBoxLog.failRaw("体验金任务查询", "体验金任务查询", "体验金 · 读任务列表",
+"com.alipay.yebscenebff.needle.yebExpGold.queryMain",
+"NO_TASK_LIST", "主页回包里没任务列表",
+a.toString(), "本轮不做任务，下轮再查", false,
+"strategyCode=YEB_TRIAL_ASSET_TASK_BLOCK_REC");
 return;
 }
-Log.magicBox("余额宝体验金💰任务列表[" + taskList.length() + "个]");
+MagicBoxLog.runtime("任务列表[" + taskList.length() + "个]");
 int reported = 0;
 for (int i = 0; i < taskList.length(); i++) {
 JSONObject task = taskList.optJSONObject(i);
@@ -165,8 +219,11 @@ if (task == null) {
 continue;
 }
 reported++;
-try {
+// 计数键带序号：taskId 空串/重复时逐条计数不互相覆盖，键不进日志正文
+String key = "体验金任务::" + i;
 String title = task.optString("title", "");
+String display = "任务[" + (title.isEmpty() ? "未命名任务" : title) + "]";
+try {
 String params = "\"params\":{\"appletId\":\"" + task.optString("appletId", "")
 + "\",\"taskId\":\"" + task.optString("taskId", "")
 + "\",\"version\":2},\"path\":\"task.";
@@ -179,7 +236,11 @@ String triggerResp = requestString(
 goComplete = triggerResp!= null &&!triggerResp.isEmpty();
 }
 if (!goComplete) {
-Log.taskResult(task.optString("taskId", title), false, "任务[" + title + "]报名触发没回包");
+MagicBoxLog.failRaw(key, display, "体验金 · 任务报名触发",
+"com.alipay.yebscenebff.promosdk.index.forward",
+"EMPTY_RESPONSE", "报名触发无响应，服务端未确认", "",
+"本轮不做这个任务，下轮再试", false,
+"path=task.trigger；version=2（appletId/taskId 不记录）");
 continue;
 }
 JSONObject jo = parse(requestString(
@@ -191,22 +252,31 @@ JSONObject displayInfo = first == null? null
 : first.optJSONObject("prizeCustomDisplayInfoDTO");
 JSONObject extInfo = displayInfo == null? null: displayInfo.optJSONObject("extInfo");
 if (extInfo!= null) {
-Log.magicBox("余额宝体验金💰完成任务[" + title + "]+"
-+ extInfo.optString("PRIZE_AMOUNT", "")
+MagicBoxLog.task(key, display, Log.Bucket.SUCCESS,
+"+" + extInfo.optString("PRIZE_AMOUNT", "")
 + extInfo.optString("PRIZE_UNIT", ""));
-Log.reportTask(task.optString("taskId", title), true);
+addExpGoldReward(extInfo.optString("PRIZE_AMOUNT", ""));
+} else if (jo == null) {
+MagicBoxLog.task(key, display, Log.Bucket.PENDING,
+"完成调用无响应，未领到奖（状态 "
++ task.optString("simplifiedStatus", "") + "），不算完成");
 } else {
-Log.magicBox("余额宝体验金💰任务[" + title + "]未领到奖#status="
-+ task.optString("simplifiedStatus", ""));
-Log.reportTask(task.optString("taskId", title), Log.Bucket.PENDING);
+MagicBoxLog.task(key, display, Log.Bucket.PENDING,
+"未领到奖（状态 " + task.optString("simplifiedStatus", "")
++ "，" + MagicBoxLog.messageOf(jo) + "），不算完成");
+MagicBoxLog.sample("体验金任务未领到奖", jo.toString());
 }
 } catch (Throwable t) {
+if (!(t instanceof TaskCancelledException)) {
+MagicBoxLog.task(key, display, Log.Bucket.FAILED,
+"执行异常（" + describe(t) + "），本轮结果未确认");
+}
 Log.err("YebExpGold", "doTask err:", t);
-MagicBox.reportCatch(task.optString("taskId", "体验金任务"), t);
+MagicBox.reportCatch(key, t);
 }
 }
 if (reported == 0) {
-Log.reportTask("体验金任务（本轮列表为空）", Log.Bucket.SKIPPED);
+MagicBoxLog.task("体验金任务", Log.Bucket.SKIPPED, "本轮任务列表为空");
 }
 }
 
@@ -218,16 +288,24 @@ JSONObject jo = parse(ApplicationHook.requestString(
 // 都是 success:true 没这个字段（签到的体验金走新玩法账户，不进旧式券列表），
 // XR 静默结束。以前三种压成一个失败，每轮固定失败1。
 if (jo == null) {
-Log.taskResult("体验金激活查询", false, "激活查询没回包");
+MagicBoxLog.failRaw("体验金激活查询", "体验金激活查询", "体验金 · 查待激活列表",
+"alipay.yebprod.promo.yebTrialAsset",
+"EMPTY_RESPONSE", "激活查询无响应（网络或服务端未返回）", "",
+"本轮不激活，下轮再查", false, "请求体=[null]");
 return;
 }
 if (!jo.optBoolean("success", false)) {
-Log.taskResult("体验金激活查询", false, reason(jo));
+// 分支判定照原样只认 success 字段；success() 在这里只为记风控信号
+MagicBoxLog.success(jo);
+MagicBoxLog.fail("体验金激活查询", "体验金激活查询", "体验金 · 查待激活列表",
+"alipay.yebprod.promo.yebTrialAsset", jo,
+"本轮不激活，下轮再查", false, "请求体=[null]");
 return;
 }
 JSONArray trialInfoList = jo.optJSONArray("trialInfoList");
 if (trialInfoList == null) {
-Log.taskSkipped("体验金激活", "服务端没下发待激活列表（没有旧式体验金券）");
+MagicBoxLog.task("体验金激活", Log.Bucket.SKIPPED,
+"服务端没下发待激活列表（没有旧式体验金券）");
 return;
 }
 int reported = 0;
@@ -238,9 +316,15 @@ continue;
 }
 String trialId = item.optString("trialId", "");
 reported++;
+// 计数键带序号：trialId 缺失/重复时逐条计数不互相覆盖，标识不进日志
+String key = "激活::" + reported;
 if (trialId.isEmpty()) {
 // 未激活却没 trialId，激活不了：数据异常记失败
-Log.taskResult("激活::缺trialId", false, "待激活项没 trialId，激活不了");
+MagicBoxLog.failRaw(key, "激活体验金", "体验金 · 读待激活项",
+"alipay.yebprod.promo.yebTrialAsset",
+"NO_TRIAL_ID", "待激活项没 trialId，激活不了",
+item.toString(), "本轮跳过这一项，下轮再查", false,
+"status=" + item.optString("status", ""));
 continue;
 }
 try {
@@ -250,25 +334,40 @@ JSONObject p = parse(requestString(
 JSONObject amount = p == null? null: p.optJSONObject("amount");
 String amountText = amount == null? "": amount.optString("amount", "");
 if (p == null) {
-Log.taskResult("激活::" + trialId, false, "激活调用没回包");
+MagicBoxLog.failRaw(key, "激活体验金", "体验金 · 激活",
+"alipay.yebprod.promo.yebTrial.active",
+"EMPTY_RESPONSE", "激活调用无响应，服务端未确认", "",
+"本轮不确认，下轮再查", false,
+"type=YEB_TRIAL（couponId 不记录）");
 } else if (amountText.isEmpty()) {
 // 回包非空不等于激活成：XR 直接取 p.amount.amount，缺了抛错等于校验过；
 // 这里显式校验，拒绝包别记成「使用[元]」的假成功
-Log.taskResult("激活::" + trialId, false, "服务端没确认激活（回包没金额），" + reason(p));
+MagicBoxLog.failRaw(key, "激活体验金", "体验金 · 激活",
+"alipay.yebprod.promo.yebTrial.active",
+MagicBoxLog.codeOf(p),
+"服务端没确认激活（回包没金额，" + MagicBoxLog.messageOf(p) + "）",
+p.toString(), "本轮不确认，下轮再查", false,
+"type=YEB_TRIAL（couponId 不记录）");
 } else {
-Log.magicBox("余额宝体验金💰使用[" + amountText
-+ "元]开始计算收益[" + p.optString("confirmDate", "")
-+ "]第一笔收益到账[" + p.optString("profitDate", "") + "]");
-Log.reportTask("激活::" + trialId, true);
+MagicBoxLog.task(key, "激活体验金", Log.Bucket.SUCCESS,
+"使用[" + amountText + "元]开始计算收益["
++ p.optString("confirmDate", "") + "]第一笔收益到账["
++ p.optString("profitDate", "") + "]");
+addExpGoldReward(amountText);
 }
 } catch (Throwable t) {
+if (!(t instanceof TaskCancelledException)) {
+MagicBoxLog.task(key, "激活体验金", Log.Bucket.FAILED,
+"执行异常（" + describe(t) + "），本轮结果未确认");
+}
 Log.err("YebExpGold", "activate err:", t);
-MagicBox.reportCatch("激活::" + trialId, t);
+MagicBox.reportCatch(key, t);
 }
 }
 if (reported == 0) {
 // 列表空或全部已激活（status=A）
-Log.taskSkipped("体验金激活", "没有待激活的（列表空或全部已激活）");
+MagicBoxLog.task("体验金激活", Log.Bucket.SKIPPED,
+"没有待激活的（列表空或全部已激活）");
 }
 }
 }
