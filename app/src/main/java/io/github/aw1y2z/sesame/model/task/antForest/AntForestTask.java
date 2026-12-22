@@ -22,6 +22,7 @@ import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy.Outcome;
 import io.github.aw1y2z.sesame.data.task.TaskAward;
 import io.github.aw1y2z.sesame.entity.AlipayAntForestVitalityTaskList;
 import io.github.aw1y2z.sesame.model.base.TaskAlternative;
+import io.github.aw1y2z.sesame.model.task.antGame.MiniGameReporter;
 import io.github.aw1y2z.sesame.model.task.antFarm.AntFarm.TaskStatus;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
@@ -589,7 +590,7 @@ final class AntForestTask {
                             canWaterFriend, waterFriendEnergy);
                     // 做不了的当天只试一次、临时故障留待下一轮（见 TaskAttemptPolicy）
                     Outcome outcome = TaskAttemptPolicy.handle("forest::" + sceneCode + "/" + taskType, taskTitle, null,
-                            () -> attemptFinishTask(sceneCode, taskType, taskTitle), Log::forest,
+                            () -> attemptFinishTask(sceneCode, taskType, taskTitle, bizInfo), Log::forest,
                             new TaskAttemptPolicy.Site("AntForestVitalityTaskList", "森林任务", taskType, sceneCode,
                                     TaskAlternative.DEFAULT_VERSION, forge,
                                     (k) -> probeForestVitalityStatus(sceneCode, taskType))
@@ -849,9 +850,46 @@ final class AntForestTask {
         return false;
     }
 
+    /** 厂商上报前置：见 attemptFinishTask 带 bizInfo 形态的说明。 */
+    private static boolean tryVendorReport(JSONObject bizInfo, String taskTitle) {
+        try {
+            String[] urlKeys = {"taskJumpUrl", "jumpUrl", "targetUrl", "link", "url"};
+            for (String key : urlKeys) {
+                String url = bizInfo.optString(key, "").trim();
+                if (url.isEmpty()) {
+                    continue;
+                }
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("appId=(\\d+)").matcher(url);
+                if (!m.find() || !MiniGameReporter.supports(m.group(1))) {
+                    continue;
+                }
+                MiniGameReporter.Result r = MiniGameReporter.reportMiniGameByJumpUrl(url, taskTitle, null);
+                Log.forest("森林任务🎮厂商上报[" + taskTitle + "]#"
+                        + (r.ok ? "已上报 " + r.done + "/" + r.need : "未完成（" + r.reason + "），回落原流程"));
+                return r.ok;
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "tryVendorReport err:", t);
+        }
+        return false;
+    }
+
     /** 森林任务完成上报：拉黑与否仍交给自动拉黑机制（400000040 已降级为连续确认）。供乐园任务复用，故放开可见性。 */
     static Outcome attemptFinishTask(String sceneCode, String taskType, String taskTitle) {
+        return attemptFinishTask(sceneCode, taskType, taskTitle, null);
+    }
+
+    /**
+     * 带 bizInfo 的形态（2026-12-22 接入厂商上报）：bizInfo.taskJumpUrl 字段实证存在
+     * （isTakeLookVitalityTask 在读），但其中是否带游戏 appId 未证实。故只认
+     * 「链接抠到 appId + supports 命中」才上报，成功 DONE 交探针复核；
+     * 抠不到/无通道/上报失败回落原 finishTask+伪申报，不拉黑。
+     */
+    static Outcome attemptFinishTask(String sceneCode, String taskType, String taskTitle, JSONObject bizInfo) {
         try {
+            if (bizInfo != null && tryVendorReport(bizInfo, taskTitle)) {
+                return Outcome.DONE;
+            }
             JSONObject jo = new JSONObject(AntForestRpcCall.finishTask(sceneCode, taskType));
             //检查并标记黑名单任务
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntForestVitalityTaskList", AntForestV2.blackTaskKey(taskTitle), jo);
@@ -942,7 +980,7 @@ final class AntForestTask {
                         // 走统一策略：400000040 时由 TaskAttemptPolicy 代为 doFarmTask 伪申报，
                         // 裸调 finishTask 会把 UNSUPPORTED 吞成 false，兜底永不触发
                         TaskAttemptPolicy.handle("forest::child::" + sceneCode + "/" + taskType, taskTitle, null,
-                                () -> attemptFinishTask(sceneCode, taskType, taskTitle), Log::forest,
+                                () -> attemptFinishTask(sceneCode, taskType, taskTitle, bizInfo), Log::forest,
                                 new TaskAttemptPolicy.Site("AntForestVitalityTaskList", "森林任务",
                                         taskType, sceneCode, (k) -> probeForestVitalityStatus(sceneCode, taskType))
                                         .withScene("ANTFOREST"));

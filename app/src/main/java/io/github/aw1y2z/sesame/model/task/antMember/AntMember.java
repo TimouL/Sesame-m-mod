@@ -1440,9 +1440,52 @@ public class AntMember extends BaseAntMember {
         }
     }
 
-    /** 游戏中心任务上报：doTaskSend 常被 400000040 拒绝，改用兜底方案；做不了的不写任务黑名单 */
+    /**
+     * 厂商上报前置（2026-12-22 接入）：任务对象带 jumpUrl 类字段且其中 appId 在厂商表里，
+     * 先走共享上报器，成功交探针复核。appId 来源未证实：现有代码只读过
+     * actionType/taskId/subTitle/taskStatus/prizeAmount/bizKey/sceneCode/needSignUp，
+     * 抓包样本里 modular 列表为空、无任务对象实样。故只认「字段真有值 + supports 命中」
+     * 才上报，抠不到/无通道/上报失败一律回落原 doTask+伪申报，不拉黑。
+     */
+    private boolean tryVendorReport(JSONObject taskObj, String subTitle) {
+        try {
+            String[] urlKeys = {"jumpUrl", "taskJumpUrl", "targetUrl", "link", "url"};
+            for (String key : urlKeys) {
+                String url = taskObj.optString(key, "").trim();
+                if (url.isEmpty()) {
+                    continue;
+                }
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("appId=(\\d+)").matcher(url);
+                if (!m.find() || !MiniGameReporter.supports(m.group(1))) {
+                    continue;
+                }
+                MiniGameReporter.Result r = MiniGameReporter.reportMiniGameByJumpUrl(url, subTitle, null);
+                Log.other("游戏中心🎮厂商上报[" + subTitle + "]#"
+                        + (r.ok ? "已上报 " + r.done + "/" + r.need : "未完成（" + r.reason + "），回落原流程"));
+                return r.ok;
+            }
+            String appId = taskObj.optString("appId", "").trim();
+            if (appId.isEmpty()) {
+                appId = taskObj.optString("gameId", "").trim();
+            }
+            if (!appId.isEmpty() && appId.matches("\\d+") && MiniGameReporter.supports(appId)) {
+                MiniGameReporter.Result r = MiniGameReporter.reportMiniGame(appId, subTitle, subTitle);
+                Log.other("游戏中心🎮厂商上报[" + subTitle + "]#"
+                        + (r.ok ? "已上报 " + r.done + "/" + r.need : "未完成（" + r.reason + "），回落原流程"));
+                return r.ok;
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "tryVendorReport err:", t);
+        }
+        return false;
+    }
+
+    /** 游戏中心任务上报：先试厂商上报（见 tryVendorReport），再 doTaskSend；doTaskSend 常被 400000040 拒绝，改用兜底方案；做不了的不写任务黑名单 */
     private Outcome attemptDoTask(JSONObject taskObj, String taskId, String subTitle, String actionType, int prizeAmount) {
         try {
+            if (tryVendorReport(taskObj, subTitle)) {
+                return Outcome.DONE;
+            }
             JSONObject doTaskjo = new JSONObject(AntMemberRpcCall.doTaskSend(taskId));
             if (MessageUtil.checkSuccess(TAG, doTaskjo)) {
                 Log.other("游戏中心🎮完成任务[" + subTitle + "]#待领[" + prizeAmount + "玩乐豆]");
