@@ -312,6 +312,7 @@ private val ORCHARD_BLOCKS: Map<String, String> = mapOf(
     "AutoOrchardChouChouLeTaskList" to "其他",
     "OrchardChouChouLeTaskList" to "其他",
     "supportAgriDraw" to "其他",
+    "orchardLimitedTimeChallenge" to "其他",
     "assistFriend" to "其他",
     "assistFriendList" to "其他"
 )

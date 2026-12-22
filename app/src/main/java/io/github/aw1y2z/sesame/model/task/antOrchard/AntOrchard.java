@@ -109,6 +109,8 @@ public class AntOrchard extends ModelTask {
     private SelectModelField OrchardChouChouLeTaskList;
     /** 助农刮刮乐独立开关（0.1971，Sesame-F 移植的最小集）：与抽抽乐开关解耦，单独跑助农专线。 */
     private BooleanModelField supportAgriDraw;
+    /** 限时挑战独立开关（2026-12-22 接线，照 gr）：实现 limitedTimeChallenge() 早已在仓但无开关无调用点。 */
+    private BooleanModelField orchardLimitedTimeChallenge;
     private static int fertilizerProgress = 0;
 
     /** 本次施肥响应的 canExchange（新鲜值，供浇后复查 afterSpreadCheck 用）。 */
@@ -506,6 +508,8 @@ public class AntOrchard extends ModelTask {
         // 不搬 Sesame-F 的 NORMAL 体 enter/draw/batch 与单抽逻辑。
         modelFields.addField(supportAgriDraw = new BooleanModelField("supportAgriDraw", "助农刮刮乐 | 开启", false).execBypass()
                 .setDescription("自动领取助农成就奖励（各阶段肥料）并刮刮乐，与「抽抽乐(阿肥寻宝记)」是两个不同活动。"));
+        modelFields.addField(orchardLimitedTimeChallenge = new BooleanModelField("orchardLimitedTimeChallenge", "限时挑战 | 开启", false).execBypass()
+                .setDescription("农场限时挑战活动：子任务含施肥、游戏中心、浏览三类，做完领奖。施肥子任务受「农场施肥」开关门控，排在主施肥之后跑。"));
         modelFields.addField(assistFriend = new BooleanModelField("assistFriend", "分享助力 | 开启", false).execBypass());
         modelFields.addField(assistFriendList = new SelectModelField("assistFriendList", "分享助力 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("assistFriend"));
         return modelFields;
@@ -649,6 +653,13 @@ public class AntOrchard extends ModelTask {
                 }
             } else if (popupRound() && unitSelected(orchardSpreadManure)) {
                 Log.configItemSkipped("农场施肥", "orchardSpreadManure", "需先开开关：农场施肥 | 开启");
+            }
+
+            // 限时挑战（2026-12-22 接线）：子任务含施肥，排在主施肥之后用剩下的次数（照 gr 顺序）
+            if (unitSelected(orchardLimitedTimeChallenge) && switchOn(orchardLimitedTimeChallenge)) {
+                Log.configItem("限时挑战", "orchardLimitedTimeChallenge", this::limitedTimeChallenge);
+            } else if (popupRound() && unitSelected(orchardLimitedTimeChallenge)) {
+                Log.configItemSkipped("限时挑战", "orchardLimitedTimeChallenge", "需先开开关：限时挑战 | 开启");
             }
 
             // 农场抽抽乐
@@ -7657,7 +7668,12 @@ public class AntOrchard extends ModelTask {
                         int taskRequire = child.optInt("taskRequire", 0);
                         int taskProgress = child.optInt("taskProgress", 0);
                         int need = taskRequire - taskProgress;
-                        if (need > 0) {
+                        if (need > 0 && !switchOn(orchardSpreadManure)) {
+                            // 施肥是消耗类：限时挑战开关/强制选中不替用户决定施肥，
+                            // 「农场施肥」开关关着就跳过该子任务（照 gr 门控）
+                            OrchardLog.task("农场限时挑战施肥", Log.Bucket.SKIPPED,
+                                    "需先开开关：农场施肥 | 开启，本轮跳过施肥子任务");
+                        } else if (need > 0) {
                             OrchardLog.runtime("施肥任务需补充 " + need + " 次");
                             for (int j = 0; j < need; j++) {
                                 // 修复：传递正确的wua参数
