@@ -370,16 +370,17 @@ public final class TaskAlternative {
                 String title = item.getValue();
                 String status = statuses.get(key);
                 if ("TODO".equals(status) && noBlacklistKeys != null && noBlacklistKeys.contains(key)) {
-                    cfg.sink.log(cfg.logPrefix + "⏭️未完成[" + title
-                            + "]#失败分类为缺参/无响应/无通道，不拉黑，当天熔断");
-                    Log.reportTask(key, Log.Bucket.SKIPPED);
+                    // 缺参/无响应/无通道：没发成或没确认，待处理（不拉黑，当天熔断由调用方计）
+                    cfg.sink.log("[" + title + "] 待处理：核对仍未完成"
+                            + "（失败分类为缺参/无响应/无通道，不拉黑，当天熔断）");
+                    Log.reportTask(key, Log.Bucket.PENDING);
                 } else if ("TODO".equals(status)) {
-                    cfg.sink.log(cfg.logPrefix + "⚠️未完成[" + title + "]，已交给自动拉黑机制");
-                    Log.i(cfg.logPrefix + "⚠️未完成[" + title + "]，已交给自动拉黑机制");
+                    // 服务端清单仍 TODO：失败定论，不冒充跳过；专项最终行由 sink 出
+                    cfg.sink.log("[" + title + "] 失败：核对仍未完成，已交给自动拉黑机制");
                     MessageUtil.MarkTaskBlackList(cfg.moduleName, cfg.taskListField, cfg.listDisplay,
                             cfg.blacklistByTitle ? title : key);
                     blacklisted++;
-                    Log.reportTask(key, Log.Bucket.SKIPPED);
+                    Log.reportTask(key, Log.Bucket.FAILED);
                 } else if ("FINISHED".equals(status) || "RECEIVED".equals(status)) {
                     markVerifiedToday(key);
                     confirmed++;
@@ -387,7 +388,7 @@ public final class TaskAlternative {
                 } else {
                     absent++;
                     Log.reportTask(key, Log.Bucket.PENDING);
-                    cfg.sink.log(cfg.logPrefix + "⏭️[" + title + "]#核对时不在任务列表里"
+                    cfg.sink.log("[" + title + "] 待处理：核对时不在任务列表里"
                             + (status == null ? "" : "（状态 " + status + "）")
                             + "，不算完成也不拉黑，下轮清单里还在再做");
                 }

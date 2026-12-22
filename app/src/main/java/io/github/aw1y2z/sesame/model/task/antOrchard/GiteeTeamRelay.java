@@ -68,13 +68,13 @@ public class GiteeTeamRelay {
             }
             String resp = httpGet(url);
             if (resp == null || resp.isEmpty()) {
-                Log.farm("合种中转⏭️读失败#Gitee 无响应或文件不存在");
+                OrchardLog.runtime("合种中转读取未成：中转无响应或文件不存在");
                 return null;
             }
             JSONObject jo = new JSONObject(resp);
             String content = jo.optString("content", "");
             if (content.isEmpty()) {
-                Log.farm("合种中转⏭️读失败#文件为空或不存在");
+                OrchardLog.runtime("合种中转读取未成：文件为空或不存在");
                 return null;
             }
             String jsonText = new String(Base64.decode(
@@ -83,7 +83,7 @@ public class GiteeTeamRelay {
             if (team.optString(KEY_TEAM_ID, "").isEmpty()
                     || team.optString(KEY_INVITER_ID, "").isEmpty()
                     || team.optString(KEY_INVITE_CODE, "").isEmpty()) {
-                Log.farm("合种中转⏭️读失败#JSON 缺 teamId/inviterId/inviteCode");
+                OrchardLog.runtime("合种中转读取未成：中转数据不完整");
                 return null;
             }
             return team;
@@ -128,11 +128,11 @@ public class GiteeTeamRelay {
                 code = httpPost(url, body.toString());
             }
             if (code >= 200 && code <= 299) {
-                Log.farm("合种中转✅已上传邀请码#队伍[" + teamName + "]");
+                OrchardLog.runtime("合种中转已上传邀请码，队伍[" + teamName + "]（邀请码不进日志）");
                 return true;
             }
             String err = lastHttpError == null ? "" : lastHttpError;
-            Log.farm("合种中转⏭️写失败#HTTP " + code + (err.isEmpty() ? "" : "#" + err));
+            OrchardLog.runtime("合种中转写入未成：HTTP " + code + (err.isEmpty() ? "" : "，" + err));
             return false;
         } catch (Throwable t) {
             Log.err(TAG, "writeTeamJson err:", t);

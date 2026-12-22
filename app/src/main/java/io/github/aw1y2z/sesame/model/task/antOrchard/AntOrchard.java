@@ -511,7 +511,7 @@ public class AntOrchard extends ModelTask {
         // 假设TaskCommon.IS_ENERGY_TIME存在
         // 如果没有这个字段，可以注释掉或创建
         if (TaskCommon.IS_ENERGY_TIME) {
-            Log.i("任务暂停⏸️芭芭农场:当前为只收能量时间");
+            OrchardLog.runtime("芭芭农场跳过：当前为只收能量时间");
             return false;
         }
         return true;
@@ -595,7 +595,7 @@ public class AntOrchard extends ModelTask {
             // 执行施肥逻辑（XR oa/va：收获失败即停轮，不浇水；任务已跑完，不跳过任务）
             if (orchardSpreadManure.getValue()) {
                 if (harvestFailedThisRound) {
-                    Log.farm("农场收获⏭️本轮停轮#收获失败，不施肥");
+                    OrchardLog.runtime("农场收获失败，本轮停轮不施肥（施肥项跳过见下行）");
                     Log.configItemSkipped("农场施肥", "orchardSpreadManure",
                             "本轮收获失败停轮，不施肥");
                 } else {
@@ -684,7 +684,8 @@ public class AntOrchard extends ModelTask {
      */
     private static boolean logFarmOncePerRound(String key, String line) {
         if (roundLoggedKeys.add(key)) {
-            Log.farm(line);
+            // 调用方都是过程行（领奖异常/handleTask 失败，最终行由定论处出）：只进运行
+            OrchardLog.runtime(line);
             return true;
         }
         roundRepeatSkipCount++;
@@ -698,7 +699,7 @@ public class AntOrchard extends ModelTask {
      */
     private static boolean logSkipOncePerRound(String key, String line) {
         if (roundLoggedKeys.add(key)) {
-            Log.record(line);
+            OrchardLog.runtime(line);
             return true;
         }
         roundRepeatSkipCount++;
@@ -709,12 +710,12 @@ public class AntOrchard extends ModelTask {
      * 0.1944 日志降噪：每日首轮记一次（Status 每日标记，按账号持久化；key 需带 LOG_ 前缀防串）。
      * 当日首次打日志返回 true，之后返回 false（调用方静默）。进程重启后不重复记。
      */
-    private static boolean logFarmOncePerDay(String key, String line) {
+    private static boolean logRuntimeOncePerDay(String key, String line) {
         if (Status.hasFlagToday(key)) {
             return false;
         }
         Status.flagToday(key);
-        Log.farm(line);
+        OrchardLog.runtime(line);
         return true;
     }
 
@@ -744,7 +745,7 @@ public class AntOrchard extends ModelTask {
     private static void logRoundSummary() {
         int pending = Math.max(0, roundTasks - roundSuccess - roundBlacklisted);
         int repeatErrors = MessageUtil.getFailureRepeatCount("AntOrchard");
-        Log.farm("农场📊本轮汇总#任务" + roundTasks + "#成功" + roundSuccess
+        OrchardLog.runtime("农场本轮自有计数汇总（过程核对，专项汇总见分组完成行）：任务" + roundTasks + "#成功" + roundSuccess
                 + "#拉黑" + roundBlacklisted + "#待定" + pending
                 + "#肥料" + roundManure + "g#抽奖" + roundDraws + "次"
                 + (roundRepeatSkipCount > 0 ? "#重复跳过" + roundRepeatSkipCount : "")
@@ -835,13 +836,14 @@ public class AntOrchard extends ModelTask {
                             }
                             String title = resolveXlightTaskTitle(task);
                             if (AntOrchardTaskList.getValue().contains(title)) {
-                                Log.record("⏭️[" + title + "]#黑名单任务，Ca taskInfo 分支不做");
-                                Log.reportTask(taskId, Log.Bucket.SKIPPED);
+                                OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.SKIPPED,
+                                        "黑名单任务，活动肥料清单分支不做");
                                 continue;
                             }
                             Boolean dispatched = finishOrchardTaskFused(task, title, taskId);
                             if (dispatched == null) {
-                                Log.reportTask(taskId, Log.Bucket.SKIPPED);
+                                OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.SKIPPED,
+                                        "本轮不分发（熔断/核对窗/交易类等，原因见运行过程行）");
                                 continue;
                             }
                             boolean ok = dispatched;
@@ -858,19 +860,18 @@ public class AntOrchard extends ModelTask {
                                 int awardCount = task.has("confAwardCount")
                                         ? task.optInt("confAwardCount", 0) : task.optInt("awardCount", 0);
                                 TaskAlternative.markVerifiedToday(taskId);
-                                if (awardCount > 0) {
-                                    Log.farm("✅[" + title + "]+" + awardCount + "g");
-                                    roundManure += awardCount;
-                                } else {
-                                    JSONObject tdc = task.optJSONObject("taskDisplayConfig");
-                                    String desc = tdc != null ? tdc.optString("desc", "") : "";
-                                    Log.farm("✅[" + title + desc + "]");
-                                }
-                                roundSuccess++;
-                                Log.reportTask(taskId, true);
-                                Log.addReward("肥料g", awardCount);
+                                // 分发成功不等于领奖确认（本分支不内联领奖）：面额只作
+                                // 待确认说明，不计收益，记待处理等清单/下轮定论
+                                JSONObject tdc = task.optJSONObject("taskDisplayConfig");
+                                String desc = tdc != null ? tdc.optString("desc", "") : "";
+                                OrchardLog.task(taskId, "[" + title + desc + "]",
+                                        Log.Bucket.PENDING,
+                                        "已触发，领奖未确认"
+                                                + (awardCount > 0
+                                                ? "（任务面额" + awardCount + "g，未确认不计收益）" : ""));
                             } else {
-                                Log.reportTask(taskId, Log.Bucket.PENDING);
+                                OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.PENDING,
+                                        "分发未完成，下轮再试");
                             }
                         } else {
                             // Ca 广告分支：取 spaceCodeFeeds，调 lb(K, "", K)。
@@ -886,8 +887,8 @@ public class AntOrchard extends ModelTask {
                             // 0.1944 D 类：今天首轮记 1 次，之后静默（Status 每日标记，按账号）。
                             if (TaskAlternative.isXlightFailed(spaceCode)) {
                                 sawGatedAd = true;
-                                logFarmOncePerDay("LOG_CA_SKIP_" + spaceCode,
-                                        "活动肥料⏭️" + spaceCode + " Ca 级失败列表已记，今天跳过");
+                                logRuntimeOncePerDay("LOG_CA_SKIP_" + spaceCode,
+                                        "活动肥料广告位 " + spaceCode + " 在当日失败列表里，今天跳过（过程）");
                                 continue;
                             }
                             final String finishSceneCode = spaceCode.contains("70000")
@@ -949,7 +950,7 @@ public class AntOrchard extends ModelTask {
         // 0.1944：0 广告时不打汇总行（0 条无信息），与丰收扩展行合并省 1–2 行/空轮。
         // 0.1977：删掉“本轮广告 N 条”汇总行（计数不准、没必要）。
         if (totalGrams > 0) {
-            StringBuilder sb = new StringBuilder("活动肥料🎖️");
+            StringBuilder sb = new StringBuilder("活动肥料广告 完成：");
             boolean first = true;
             for (Map.Entry<Integer, Integer> e : denomCount.entrySet()) {
                 if (!first) {
@@ -962,7 +963,7 @@ public class AntOrchard extends ModelTask {
             if (exhaustedToday) {
                 sb.append("，今天额度已到头");
             }
-            Log.farm(sb.toString());
+            OrchardLog.result(sb.toString());
             // 0.1885：活动肥料按方法调用计 1 个任务（不按卡数计），肥料进本轮汇总。
             roundManure += totalGrams;
             roundTasks++;
@@ -974,11 +975,11 @@ public class AntOrchard extends ModelTask {
             Log.addReward("肥料g", totalGrams);
         } else if (exhaustedToday) {
             // 602 当天只会撞到一次（撞到就关门），这行天然一天一行
-            Log.farm("活动肥料⏭️今天额度已到头（finish 602 发奖失败），今天不再试");
-            Log.reportTask("活动肥料广告", Log.Bucket.SKIPPED);
+            OrchardLog.task("活动肥料广告", Log.Bucket.SKIPPED,
+                    "今天额度已到头（finish 602 发奖失败，预期业务失败），今天不再试");
         } else if (stopReason != null) {
-            Log.farm("活动肥料⏭️本轮未领到肥料（" + stopReason + "）");
-            Log.reportTask("活动肥料广告", Log.Bucket.PENDING);
+            OrchardLog.task("活动肥料广告", Log.Bucket.PENDING,
+                    "本轮未领到肥料（" + stopReason + "），下轮再试");
         } else if (Log.currentScopeEmpty()) {
             // 最常见的空轮：额度早就领满了，广告位全在当日门/失败列表里，
             // taskInfo 也没有。原来这一轮配置项是「未上报」，看不出是领满了还是没接计数
@@ -1316,39 +1317,35 @@ public class AntOrchard extends ModelTask {
                 int grams = XlightRpcCall.parseExpandFinish(finishResp);
                 if (grams <= 0) {
                     stopReason = "finish 未返回奖励";
-                    // 会话建起来了、finish 没给奖励：这一格是待处理，不是没发生过
-                    Log.reportTask("丰收扩展::" + created.playingBizId, Log.Bucket.PENDING);
+                    // 会话建起来了、finish 没给奖励：待处理；循环合并计数，
+                    // 不按 playingBizId 拆（最终行在段尾统一出）
                     break;
                 }
                 count++;
                 totalGrams += grams;
-                // 一次会话一个任务（playingBizId 是服务端给的个体键）。
-                // 原来整段只报一个「丰收扩展」，一天 5 次也只算 1，
-                // 跟自有 round 计数「按方法调用计 1」是同一个旧口径，框架里不沿用
-                Log.reportTask("丰收扩展::" + created.playingBizId, true);
+                // 循环合并计数：多次会话是同一个内部任务，段尾一行最终结果
+                //（成功次数/克数写进详情），不按 playingBizId 拆计数
                 TimeUtil.sleep(1000);
             }
         } catch (Throwable t) {
             Log.err(TAG, "xlightFertilizerExpand err:", t);
         }
         if (totalGrams > 0) {
-            Log.farm("活动肥料🎖️丰收扩展 ×" + count + "，共 " + totalGrams + "g");
+            OrchardLog.task("丰收扩展", Log.Bucket.SUCCESS,
+                    "完成" + count + "次，共" + totalGrams + "g"
+                            + (stopReason != null ? "（后停：" + stopReason + "）" : ""));
             // 0.1885：同 xlightFertilizer，按方法调用计 1 个任务。
             roundManure += totalGrams;
             roundTasks++;
             roundSuccess++;
             Log.addReward("肥料g", totalGrams);
         } else if (stopReason != null) {
-            // 一次都没领到：已达每日上限是跳过（今天做完了），
-            // create/finish 出问题才是待处理（下轮还要再试）。
-            // finish 没奖励那格上面已按会话报过，这里不重复报整段
-            if (Log.currentScopeEmpty()) {
-                Log.reportTask("丰收扩展", "已达每日上限".equals(stopReason)
-                        ? Log.Bucket.SKIPPED : Log.Bucket.PENDING);
-            }
-            // 0.1944：每日首轮记 1 次，之后静默（stopReason 按日不变，如「已达每日上限」）。
-            logFarmOncePerDay("LOG_HARVEST_" + stopReason,
-                    "丰收扩展⏭️本轮未领到肥料（" + stopReason + "）");
+            // 一次都没领到：已达每日上限是跳过（今天做完了，预期业务失败），
+            // create/finish 出问题是待处理（下轮还要再试）。失败必有专项最终行，
+            // 不再按日静默（计数与最终行同键，只报一次）
+            OrchardLog.task("丰收扩展", "已达每日上限".equals(stopReason)
+                            ? Log.Bucket.SKIPPED : Log.Bucket.PENDING,
+                    "本轮未领到肥料（" + stopReason + "）");
         }
     }
 
@@ -1378,7 +1375,7 @@ public class AntOrchard extends ModelTask {
             if (TaskAlternative.verifiedToday(absentKey)) {
                 // 今天早些时候已经确认活动不存在：跳过，但得报，
                 // 不然一整天的抽抽乐配置项都是「未上报」
-                Log.reportTask("抽抽乐::" + sceneCode, Log.Bucket.SKIPPED);
+                OrchardLog.task("抽抽乐::" + sceneCode, "农场抽抽乐", Log.Bucket.SKIPPED, "今天已确认活动不存在，不再查");
                 return;
             }
             String res = AntOrchardRpcCall.enterDrawActivityantorchard("", sceneCode, "antorchard");
@@ -1386,15 +1383,16 @@ public class AntOrchard extends ModelTask {
             // 活动不存在 → 记标记，今天不再查
             if (resData.optString("resultMessage", "").contains("活动不存在")) {
                 TaskAlternative.markVerifiedToday(absentKey);
-                Log.farm("农场抽抽乐⏭️活动不存在，已标记今天不再查");
-                Log.reportTask("抽抽乐::" + sceneCode, Log.Bucket.SKIPPED);
+                OrchardLog.task("抽抽乐::" + sceneCode, "农场抽抽乐", Log.Bucket.SKIPPED,
+                        "活动不存在，已标记今天不再查");
                 return;
             }
             // 该接口只回 code=100000000 + desc=处理成功，没有 success 字段，checkSuccess 会误判失败
-            if (!"100000000".equals(resData.optString("code")) && !MessageUtil.checkSuccess(TAG, resData)) {
-                Log.farm("农场抽抽乐⏭️[" + sceneCode + "]进活动没成功（"
-                        + MessageUtil.readableReason(resData) + "），下轮再试");
-                Log.reportTask("抽抽乐::" + sceneCode, Log.Bucket.PENDING);
+            if (!"100000000".equals(resData.optString("code")) && !OrchardLog.success(resData)) {
+                // 服务端明确没认进活动：失败最终行 + 诊断（原始返回只进诊断）
+                OrchardLog.fail("抽抽乐::" + sceneCode, "农场抽抽乐进活动",
+                        "抽抽乐进活动", "enterDrawActivityantorchard", resData,
+                        "本轮停这个场景，下轮再试", false, "sceneCode=" + sceneCode);
                 return;
             }
             // 当前响应把 drawActivity 直接放在顶层（对象，非数组）；旧结构才是 drawSceneGroups/drawScene
@@ -1456,11 +1454,11 @@ public class AntOrchard extends ModelTask {
             if (endTime > 0) {
                 long endMs = endTime > 1_000_000_000_000L ? endTime : endTime * 1000L;
                 if (endMs < System.currentTimeMillis()) {
-                    Log.reportTask("抽奖::" + groupSceneCode, Log.Bucket.SKIPPED);
+                    OrchardLog.task("抽奖::" + groupSceneCode, "农场抽抽乐[" + name + "]", Log.Bucket.SKIPPED, "活动已结束");
                     return;
                 }
             }
-            Log.farm("农场抽抽乐🎲开始[" + name + "]");
+            OrchardLog.runtime("农场抽抽乐开始处理[" + name + "]（过程）");
             if ("ORCHARD_GOODS_DRAW".equals(groupSceneCode)) {
                 orchardSupportAgriStages();
             } else {
@@ -1526,7 +1524,21 @@ public class AntOrchard extends ModelTask {
             }
             orchardSupportAgriStages(jo);
             orchardChouChouLeScene(activityId, "助农刮刮乐", "ORCHARD_GOODS_DRAW");
-            if (Log.currentScopeEmpty()) {
+            if (assistSuccess > 0 || assistFail > 0 || assistLimit) {
+            // 计数不按人拆：整轮一个「农场助力」任务，逐人结果只进运行过程行
+            String detail = "成功 " + assistSuccess + " 人、失败 " + assistFail + " 人"
+                    + (assistLimit ? "，今日助力他人次数已到上限" : "")
+                    + (alreadyDone > 0 ? "，今天已助力过 " + alreadyDone + " 人" : "")
+                    + (noCode > 0 ? "，取不到分享码 " + noCode + " 人" : "");
+            if (assistFail > 0) {
+                OrchardLog.task("农场助力", Log.Bucket.FAILED,
+                        (assistSuccess > 0 ? "部分完成：" : "") + detail);
+            } else if (assistSuccess > 0) {
+                OrchardLog.task("农场助力", Log.Bucket.SUCCESS, detail);
+            } else {
+                OrchardLog.task("农场助力", Log.Bucket.SKIPPED, detail);
+            }
+        } else if (Log.currentScopeEmpty()) {
                 Log.taskSkipped("助农刮刮乐", "没有可领的阶段奖励，抽奖也没机会");
             }
         } catch (Throwable t) {
@@ -1561,17 +1573,18 @@ public class AntOrchard extends ModelTask {
                 }
                 String claimRes = AntOrchardRpcCall.claimSupportAgriReward(stageId);
                 if (claimRes == null || claimRes.isEmpty()) {
-                    Log.reportTask("助农阶段::" + stageId, Log.Bucket.PENDING);
-                    Log.farm("农场抽抽乐⏭️助农阶段奖励[" + stageId + "]领奖无响应，下轮再试");
+                    OrchardLog.task("助农阶段::" + stageId, "助农阶段奖励", Log.Bucket.PENDING,
+                            "领奖无响应，下轮再试");
                     continue;
                 }
                 // 响应形状未抓包实证：success:false 明确失败时跳过，其余按成功记（XR 只判 falsy）
                 try {
                     JSONObject claimJo = new JSONObject(claimRes);
                     if (claimJo.has("success") && !claimJo.optBoolean("success", true)) {
-                        Log.reportTask("助农阶段::" + stageId, Log.Bucket.PENDING);
-                        Log.farm("农场抽抽乐⏭️助农阶段奖励[" + stageId + "]没领到（"
-                                + MessageUtil.readableReason(claimJo) + "），下轮再试");
+                        // success:false 是服务端明确拒绝：失败最终行 + 诊断，不冒充跳过
+                        OrchardLog.fail("助农阶段::" + stageId, "助农阶段奖励领奖",
+                                "助农阶段领奖", "claimSupportAgriReward", claimJo,
+                                "本轮停这一阶段，下轮再试", false, "stageId=" + stageId);
                         continue;
                     }
                 } catch (Throwable ignored) {
@@ -1584,11 +1597,11 @@ public class AntOrchard extends ModelTask {
                 if (amount <= 0) {
                     amount = stage.optInt("rewardManureAmount", 0);
                 }
-                Log.farm("农场抽抽乐🎖️领取[" + medalName + "]+" + amount + "g");
+                OrchardLog.task("助农阶段::" + stageId, "助农阶段奖励[" + medalName + "]",
+                        Log.Bucket.SUCCESS, "+" + amount + "g（克数取阶段面额，领奖响应未带克数）");
                 if (amount > 0) {
                     roundManure += amount;
                 }
-                Log.reportTask("助农阶段::" + stageId, true);
                 Log.addReward("肥料g", amount);
             }
         } catch (Throwable t) {
@@ -1611,7 +1624,7 @@ public class AntOrchard extends ModelTask {
         try {
             String listRes = AntOrchardRpcCall.listTaskantorchard(taskSceneCode, "antorchard");
             JSONObject listTask = new JSONObject(listRes);
-            if (!MessageUtil.checkSuccess(TAG, listTask)) {
+            if (!OrchardLog.success(listTask)) {
                 return;
             }
             JSONArray taskList = listTask.optJSONArray("taskInfoList");
@@ -1633,9 +1646,13 @@ public class AntOrchard extends ModelTask {
                 // 黑名单任务跳过（用户定：mod 黑名单保留；XR 的 zb 无此检查）。
                 // 0.1944 C 类：首遍记 1 次，后几遍静默（已进 unsupported-tasks.json，信息不丢）。
                 if (OrchardChouChouLeTaskList.getValue().contains(taskName)) {
-                    logSkipOncePerRound("lotteryblacklist:" + taskName,
-                            "⏭️[" + taskName + "]#在黑名单里");
-                    Log.reportTask(taskSceneCode + "::" + taskName, Log.Bucket.SKIPPED);
+                    if (logSkipOncePerRound("lotteryblacklist:" + taskName,
+                            "抽抽乐第二清单[" + taskName + "]在黑名单里（过程）")) {
+                        OrchardLog.task(taskSceneCode + "::" + taskName,
+                                "抽抽乐第二清单[" + taskName + "]", Log.Bucket.SKIPPED, "在黑名单里");
+                    } else {
+                        Log.reportTask(taskSceneCode + "::" + taskName, Log.Bucket.SKIPPED);
+                    }
                     continue;
                 }
                 JSONObject taskRights = taskInfo.optJSONObject("taskRights");
@@ -1649,16 +1666,19 @@ public class AntOrchard extends ModelTask {
                         // 但计数得有这一条，不然「任务全做不下来、抽奖没机会」
                         // 的一轮汇总里只剩一个抽奖跳过，看着像没活
                         if (m == 0) {
-                            Log.reportTask(taskSceneCode + "::" + taskName, Log.Bucket.PENDING);
+                            OrchardLog.task(taskSceneCode + "::" + taskName,
+                                    "抽抽乐第二清单[" + taskName + "]", Log.Bucket.PENDING,
+                                    "未完成，抽奖机会未确认");
                         }
                         break;
                     }
-                    Log.farm("农场抽抽乐🎖️完成[" + taskName + "]+" + awardCount + "次");
                     anyDone = true;
                     roundTasks++;
                     roundSuccess++;
                     // 同任务多遍/多次同键，框架只算一个任务（自有 round 计数会重复加，不当基准）
-                    Log.reportTask(taskSceneCode + "::" + taskName, true);
+                    OrchardLog.task(taskSceneCode + "::" + taskName,
+                            "抽抽乐第二清单[" + taskName + "]", Log.Bucket.SUCCESS,
+                            "+" + awardCount + "次抽奖机会");
                 }
             }
             if (anyDone && recursions > 0) {
@@ -1721,23 +1741,25 @@ public class AntOrchard extends ModelTask {
             // ① drawSync：XR 只判响应 falsy；mod 判空串/解析失败（不用 checkSuccess，见 spec §3）
             String syncRes = AntOrchardRpcCall.drawSyncantorchard(activityId, sceneCode);
             if (syncRes == null || syncRes.isEmpty()) {
-                Log.farm("农场抽抽乐🎰️[" + drawScenename + "]同步抽奖次数失败");
-                Log.reportTask("抽奖::" + sceneCode, Log.Bucket.PENDING);
+                OrchardLog.task("抽奖::" + sceneCode, "农场抽抽乐[" + drawScenename + "]",
+                        Log.Bucket.PENDING, "同步抽奖次数无响应，下轮再试");
                 return;
             }
             JSONObject syncJo;
             try {
                 syncJo = new JSONObject(syncRes);
             } catch (Throwable ignored) {
-                Log.farm("农场抽抽乐🎰️[" + drawScenename + "]同步抽奖次数失败");
-                Log.reportTask("抽奖::" + sceneCode, Log.Bucket.PENDING);
+                OrchardLog.failRaw("抽奖::" + sceneCode, "农场抽抽乐[" + drawScenename + "]",
+                        "抽抽乐同步次数", "drawSyncantorchard", "PARSE_FAILED",
+                        "同步抽奖次数响应解析失败", syncRes,
+                        "本轮停抽奖，下轮再试", false, "sceneCode=" + sceneCode);
                 return;
             }
             // ② times = min(10, blance||0)
             int times = Math.min(10, drawBlance(syncJo));
             if (times <= 0) {
-                Log.farm("农场抽抽乐🎰️[" + drawScenename + "]本轮无抽奖机会");
-                Log.reportTask("抽奖::" + sceneCode, Log.Bucket.SKIPPED);
+                OrchardLog.task("抽奖::" + sceneCode, "农场抽抽乐[" + drawScenename + "]",
+                        Log.Bucket.SKIPPED, "本轮无抽奖机会");
                 return;
             }
             // ③ 批量抽奖循环（XR 的 while(times>0)；30 批是 mod 安全上限，见 spec §4）
@@ -1746,22 +1768,41 @@ public class AntOrchard extends ModelTask {
                 batches++;
                 String batchRes = AntOrchardRpcCall.batchDrawantorchard(sceneCode, activityId, times, userId);
                 if (batchRes == null || batchRes.isEmpty()) {
-                    Log.farm("农场抽抽乐🎰️[" + drawScenename + "]批量抽奖无响应，停");
-                    if (batches == 1) Log.reportTask("抽奖::" + sceneCode, Log.Bucket.PENDING);
+                    if (batches == 1) {
+                        OrchardLog.task("抽奖::" + sceneCode, "农场抽抽乐[" + drawScenename + "]",
+                                Log.Bucket.PENDING, "批量抽奖无响应，本轮停，下轮再抽");
+                    } else {
+                        OrchardLog.runtime("农场抽抽乐[" + drawScenename
+                                + "]批量抽奖无响应，本轮停（前面批次已完成，过程）");
+                    }
                     return; // XR：batchDraw 响应 falsy 即停
                 }
                 JSONObject batchJo;
                 try {
                     batchJo = new JSONObject(batchRes);
                 } catch (Throwable ignored) {
-                    Log.farm("农场抽抽乐🎰️[" + drawScenename + "]批量抽奖响应解析失败，停");
-                    if (batches == 1) Log.reportTask("抽奖::" + sceneCode, Log.Bucket.PENDING);
+                    if (batches == 1) {
+                        OrchardLog.failRaw("抽奖::" + sceneCode, "农场抽抽乐[" + drawScenename + "]",
+                                "抽抽乐批量抽奖", "batchDrawantorchard", "PARSE_FAILED",
+                                "批量抽奖响应解析失败", batchRes,
+                                "本轮停抽奖，下轮再抽", false, "sceneCode=" + sceneCode);
+                    } else {
+                        OrchardLog.runtime("农场抽抽乐[" + drawScenename
+                                + "]批量抽奖响应解析失败，本轮停（前面批次已完成，过程）");
+                    }
                     return; // 解析失败即停（XR：响应 falsy 即停的等价处理）
                 }
                 JSONArray drawResultList = batchJo.optJSONArray("drawResultList");
                 if (drawResultList == null) {
-                    Log.farm("农场抽抽乐🎰️[" + drawScenename + "]批量抽奖无结果列表，停");
-                    if (batches == 1) Log.reportTask("抽奖::" + sceneCode, Log.Bucket.PENDING);
+                    if (batches == 1) {
+                        OrchardLog.failRaw("抽奖::" + sceneCode, "农场抽抽乐[" + drawScenename + "]",
+                                "抽抽乐批量抽奖", "batchDrawantorchard", "NO_RESULT_LIST",
+                                "批量抽奖响应无结果列表", batchRes,
+                                "本轮停抽奖，下轮再抽", false, "sceneCode=" + sceneCode);
+                    } else {
+                        OrchardLog.runtime("农场抽抽乐[" + drawScenename
+                                + "]批量抽奖无结果列表，本轮停（前面批次已完成，过程）");
+                    }
                     return; // 无结果列表即停（XR：for_of undefined 会抛；mod 停循环保本轮，见 spec §4）
                 }
                 // ③a 逐项聚合（每批新建聚合表；LinkedHashMap 保首次出现顺序，与 JS Object.entries 同形）
@@ -1793,13 +1834,17 @@ public class AntOrchard extends ModelTask {
                     }
                     summary.append(e.getKey()).append("*").append(e.getValue());
                 }
-                Log.farm("农场抽抽乐🎰️[" + drawScenename + "]抽奖" + times + "次[" + summary + "]");
-                Log.reportTask("抽奖::" + sceneCode, true);
+                // 循环合并计数：每批只进运行过程，段尾一行最终结果
+                OrchardLog.runtime("农场抽抽乐[" + drawScenename + "]本批抽奖" + times
+                        + "次[" + summary + "]（过程）");
                 // ④ 从本批 batchDraw 响应重算 times
                 times = Math.min(10, drawBlance(batchJo));
             }
-            if (batches >= 30 && times > 0) {
-                Log.farm("农场抽抽乐🎰️[" + drawScenename + "]抽奖已达30批上限，剩余机会下轮再抽");
+            if (batches > 0) {
+                OrchardLog.task("抽奖::" + sceneCode, "农场抽抽乐[" + drawScenename + "]",
+                        Log.Bucket.SUCCESS, "抽奖" + batches + "批"
+                                + (batches >= 30 && times > 0
+                                ? "，已达30批上限，剩余机会下轮再抽" : "，机会已抽完"));
             }
         } catch (Throwable t) {
             Log.err(TAG, "orchardChouChouLeScene err:", t);
@@ -1812,13 +1857,15 @@ public class AntOrchard extends ModelTask {
     private boolean checkOrchardOpen() {
         try {
             JSONObject jo = new JSONObject(AntOrchardRpcCall.orchardIndex());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!OrchardLog.resultCodeOk(jo)) {
+                OrchardLog.fail("农场首页", "农场首页查询", "农场首页查询",
+                        "orchardIndex", jo, "本轮停农场，下轮再试", false, "阶段=checkOrchardOpen");
                 return false;
             }
 
             if (!jo.optBoolean("userOpenOrchard")) {
                 getEnableField().setValue(false);
-                Log.record("请先开启芭芭农场！");
+                OrchardLog.task("农场首页", Log.Bucket.SKIPPED, "芭芭农场未开启，请先在支付宝里开启");
                 return false;
             }
             // 0.1922 P0-15：Ia [80] 读本轮响应取 currentPlantScene + yebSceneStatus。
@@ -1887,6 +1934,8 @@ public class AntOrchard extends ModelTask {
             // 0.1904 P0-4 / U-1：XR xa [69] 是 `if (resp) 记完成行`——有响应对象即
             // 成功，不读 success/code。旧 checkSuccess 更严，错误码响应会被误判失败。
             if (resp == null || resp.isEmpty()) {
+                OrchardLog.task("农场广告::" + title, "农场广告[" + title + "]",
+                        Log.Bucket.PENDING, "finish 无响应，下轮再试");
                 return;
             }
             JSONObject respJo = new JSONObject(resp);
@@ -1896,11 +1945,19 @@ public class AntOrchard extends ModelTask {
             if (rewardInfo != null) {
                 reward = rewardInfo.optInt("rewardAmount", 0);
             }
-            Log.farm("农场广告🎖️完成[" + title + "]+" + reward + "g");
-            roundManure += reward;
-            roundSuccess++;
-            Log.reportTask("农场广告::" + title, true);
-            Log.addReward("肥料g", reward);
+            if (reward > 0) {
+                // 克数取 finish 响应 rewardAmount：服务端确认的数才计收益
+                OrchardLog.task("农场广告::" + title, "农场广告[" + title + "]",
+                        Log.Bucket.SUCCESS, "+" + reward + "g");
+                roundManure += reward;
+                roundSuccess++;
+                Log.addReward("肥料g", reward);
+            } else {
+                // 有响应但没带奖励克数：成功未确认，不计收益记待处理，原始回包走调试样本
+                OrchardLog.sample("农场广告[" + title + "] finish", resp);
+                OrchardLog.task("农场广告::" + title, "农场广告[" + title + "]",
+                        Log.Bucket.PENDING, "finish 已触发但响应未带奖励克数，收益未确认不计");
+            }
         } catch (Throwable t) {
             Log.err(TAG, "orchardAdTaskFinish err:", t);
         }
@@ -1926,7 +1983,7 @@ public class AntOrchard extends ModelTask {
                 return;
             }
             JSONObject jo = new JSONObject(resp);
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!OrchardLog.resultCodeOk(jo)) {
                 return;
             }
             JSONObject task = jo.optJSONObject("marketingPopupTask");
@@ -1959,8 +2016,9 @@ public class AntOrchard extends ModelTask {
             // 熔断外壳与主清单/Ca 共用（ZHTC0 内层恒 false，满 FUSE_LIMIT 轮当日停）
             Boolean dispatched = finishOrchardTaskFused(task, title, taskId);
             if (dispatched == null) {
-                // 熔断了，或还在游戏核对窗里（熔断外壳已记一行原因）
-                Log.reportTask(taskId, Log.Bucket.SKIPPED);
+                // 熔断了，或还在游戏核对窗里（熔断外壳已在运行日志记原因）
+                OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.SKIPPED,
+                        "当日熔断或还在游戏核对窗里，本轮不分发");
                 return;
             }
             boolean ok = dispatched;
@@ -1971,14 +2029,15 @@ public class AntOrchard extends ModelTask {
             gameReportedThisRound.remove(taskId);
             removePendingGameReport(taskId);
             if (!ok) {
-                Log.reportTask(taskId, Log.Bucket.PENDING);
+                OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.PENDING,
+                        "懒加载任务分发未完成，下轮再定");
                 return;
             }
             TimeUtil.sleep(500);
             String resp2 = AntOrchardRpcCall.orchardLazyIndex();
             if (resp2 == null || resp2.isEmpty()) {
-                Log.farm("⏭️[" + title + "]#懒加载任务已触发，重拉核对失败，下轮再定");
-                Log.reportTask(taskId, Log.Bucket.PENDING);
+                OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.PENDING,
+                        "懒加载任务已触发，重拉核对无响应，下轮再定");
                 return;
             }
             JSONObject jo2 = new JSONObject(resp2);
@@ -1986,8 +2045,8 @@ public class AntOrchard extends ModelTask {
             if (task2 != null && "FINISHED".equals(task2.optString("taskStatus", ""))) {
                 claimLazyIndexAward(task2, title, taskId);
             } else {
-                Log.farm("⏭️[" + title + "]#懒加载任务已触发，下轮重拉再定");
-                Log.reportTask(taskId, Log.Bucket.PENDING);
+                OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.PENDING,
+                        "懒加载任务已触发、还没翻完成，下轮重拉再定");
             }
         } catch (Throwable t) {
             Log.err(TAG, "orchardLazyIndexTask err:", t);
@@ -2009,19 +2068,22 @@ public class AntOrchard extends ModelTask {
             roundTasks++;
             String resp = AntOrchardRpcCall.triggerTbTask(taskId, task.optString("taskPlantType", ""));
             JSONObject jo = resp == null || resp.isEmpty() ? null : new JSONObject(resp);
-            if (jo != null && MessageUtil.checkResultCode(TAG, jo)) {
-                Log.farm("✅[" + title + "]+" + awardCount + "g");
+            if (jo != null && OrchardLog.resultCodeOk(jo)) {
+                OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.SUCCESS,
+                        "+" + awardCount + "g（克数取任务面额，领奖响应已确认成功）");
                 roundManure += awardCount;
                 roundSuccess++;
-                Log.reportTask(taskId, true);
                 Log.addReward("肥料g", awardCount);
                 Status.flagToday("orchard::tbAward::" + taskId, userId);
                 // 上面已经报过成功和收益了：任务同键不双计，收益是累加的，
                 // 再报一遍肥料就翻倍（原来这里就重复了一份）
+            } else if (jo == null) {
+                OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.PENDING,
+                        "懒加载任务已完成、领奖无响应，下轮再领");
             } else {
-                Log.reportTask(taskId, Log.Bucket.PENDING);
-                Log.farm("⏭️[" + title + "]#懒加载任务已完成、领奖未成功（"
-                        + MessageUtil.readableReason(jo) + "），下轮再领");
+                OrchardLog.fail(taskId, "[" + title + "]领奖", "懒加载任务领奖",
+                        "triggerTbTask", jo, "本轮停领奖，下轮再领", false,
+                        "taskId=" + taskId);
             }
         } catch (Throwable t) {
             Log.err(TAG, "claimLazyIndexAward err:", t);
@@ -2041,7 +2103,7 @@ public class AntOrchard extends ModelTask {
                 return;
             }
             JSONObject jo = new JSONObject(resp);
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!OrchardLog.resultCodeOk(jo)) {
                 return;
             }
             JSONArray list = jo.optJSONArray("indexDeliveryList");
@@ -2082,13 +2144,13 @@ public class AntOrchard extends ModelTask {
                 roundTasks++;
                 String via = finishTaskGaHa(sceneCode, btnText, taskId);
                 if (via != null) {
-                    Log.farm("✅[" + btnText + "]+" + awardCount + "g");
-                    roundManure += awardCount;
-                    roundSuccess++;
-                    Log.reportTask(taskId, true);
-                    Log.addReward("肥料g", awardCount);
+                    // finish 有响应不等于领奖确认（无领奖步、面额取清单）：记待处理不计收益
+                    OrchardLog.task(taskId, "[" + btnText + "]", Log.Bucket.PENDING,
+                            "已触发 finish，领奖未确认（任务面额" + awardCount
+                                    + "g，未确认不计收益）");
                 } else {
-                    Log.reportTask(taskId, Log.Bucket.PENDING);
+                    OrchardLog.task(taskId, "[" + btnText + "]", Log.Bucket.PENDING,
+                            "finish 无响应，下轮再试");
                 }
             }
         } catch (Throwable t) {
@@ -2116,7 +2178,7 @@ public class AntOrchard extends ModelTask {
                 return;
             }
             JSONObject jo = new JSONObject(resp);
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!OrchardLog.resultCodeOk(jo)) {
                 return;
             }
             JSONArray list = jo.optJSONArray("feedsInfoList");
@@ -2173,14 +2235,15 @@ public class AntOrchard extends ModelTask {
                 roundTasks++;
                 String via = finishTaskGaHa(sceneCode, gameName, taskId);
                 if (via != null) {
-                    Log.farm("✅[" + gameName + "]+" + manureAmount + "g");
-                    roundManure += manureAmount;
-                    roundSuccess++;
+                    // 同 Ga：finish 有响应不等于领奖确认，面额未确认不计收益；
+                    // anySuccess 只管递归重拉的行为，照旧置真
                     anySuccess = true;
-                    Log.reportTask(taskId, true);
-                    Log.addReward("肥料g", manureAmount);
+                    OrchardLog.task(taskId, "[" + gameName + "]", Log.Bucket.PENDING,
+                            "已触发 finish，领奖未确认（任务面额" + manureAmount
+                                    + "g，未确认不计收益）");
                 } else {
-                    Log.reportTask(taskId, Log.Bucket.PENDING);
+                    OrchardLog.task(taskId, "[" + gameName + "]", Log.Bucket.PENDING,
+                            "finish 无响应，下轮再试");
                 }
             }
             if (anySuccess) {
@@ -2208,7 +2271,7 @@ public class AntOrchard extends ModelTask {
             if (resp != null && !resp.isEmpty()) {
                 return "finishTask";
             }
-            Log.record("⏭️[" + taskTitle + "]#finishTask无响应，下轮再试");
+            OrchardLog.runtime("[" + taskTitle + "] finishTask 无响应（过程，最终行由调用方出）");
         } catch (Throwable t) {
             Log.err(TAG, "finishTaskGaHa err:", t);
         }
@@ -2272,8 +2335,9 @@ public class AntOrchard extends ModelTask {
                 }
             }
             // 0.1944：多遍合 1 行（原每遍 1 行「第N遍#任务M#进展有/无」；任务数 -1（从未取到列表）时按 0 显示）。
-            Log.farm("农场乐园#共" + passes + "遍#任务" + Math.max(0, lastOrchardGameTaskCount)
-                    + "#进展" + (anyProgressed ? "有" : "无"));
+            OrchardLog.runtime("农场乐园本轮共" + passes + "遍，任务"
+                    + Math.max(0, lastOrchardGameTaskCount) + "个，进展"
+                    + (anyProgressed ? "有" : "无") + "（过程汇总）");
             if (!playAnyReported) {
                 // 跑了几遍却一条任务都没报：不是计数没接，是真没活——
                 // 原因按这一趟实际看到的写，别留「未上报」让人猜
@@ -2307,9 +2371,10 @@ public class AntOrchard extends ModelTask {
             }
             return false;
         }
-        if (!MessageUtil.checkSuccess(TAG, jo)) {
-            Log.taskResult("乐园查询", false, "服务端没给成功响应，下轮再试");
+        if (!OrchardLog.success(jo)) {
             playAnyReported = true;
+            OrchardLog.fail("乐园查询", "农场乐园查询", "乐园查询", "queryOptionalPlay",
+                    jo, "本轮停乐园，下轮再试", false, "阶段=queryOptionalPlayPass");
             return false;
         }
         JSONObject playInfo = jo.optJSONObject("taskTriggerPlayInfo");
@@ -2322,8 +2387,9 @@ public class AntOrchard extends ModelTask {
         long endTime = playInfo.optLong("endTime", -1);
         if (endTime != -1 && endTime < System.currentTimeMillis()) {
             Status.flagToday(FLAG_QUERY_OPTIONAL_PLAY, userId);
-            Log.farm("农场乐园#活动已结束（endTime 已过），今日不再查询");
-            reportPlayTask("农场乐园限定", Log.Bucket.SKIPPED);
+            playAnyReported = true;
+            OrchardLog.task("农场乐园限定", Log.Bucket.SKIPPED,
+                    "活动已结束（endTime 已过），今日不再查询");
             // 0.1944：活动已结束，任务数归 0（轮末汇总不再用旧数）。
             lastOrchardGameTaskCount = 0;
             return false;
@@ -2338,7 +2404,7 @@ public class AntOrchard extends ModelTask {
         // 首遍打一行查询摘要（endTime 单位核对用，见 spec-0.1915 §6；只在 arg==3 时打）。
         // 0.1944：任务数不变时省（只在变化时打，endTime 同日不变）。
         if (arg == 3 && taskList.length() != lastOrchardGameTaskCount) {
-            Log.farm("农场乐园#查询成功，任务" + taskList.length() + "个，endTime=" + endTime);
+            OrchardLog.runtime("农场乐园查询成功，任务" + taskList.length() + "个（过程）");
         }
         // 0.1944：记下本遍任务数（供下轮查询行去重与轮末汇总用）。
         lastOrchardGameTaskCount = taskList.length();
@@ -2375,9 +2441,13 @@ public class AntOrchard extends ModelTask {
             // 黑名单任务跳过（只拦截待完成任务的尝试；黑名单机制本身不动）。
             // 0.1944：按「首次记 + 变化记 + 汇总数」约定，首遍记 1 次，后几遍静默。
             if (AntOrchardTaskList.getValue().contains(title)) {
-                logSkipOncePerRound("blacklist:" + title,
-                        "⏭️[" + title + "]#黑名单任务，不做");
-                reportPlayTask(playKey, Log.Bucket.SKIPPED);
+                playAnyReported = true;
+                if (logSkipOncePerRound("blacklist:" + title,
+                        "[" + title + "]黑名单任务，不做（过程）")) {
+                    OrchardLog.task(playKey, "[" + title + "]", Log.Bucket.SKIPPED, "黑名单任务，不做");
+                } else {
+                    Log.reportTask(playKey, Log.Bucket.SKIPPED);
+                }
                 continue;
             }
             // 交易/支付/充值类一律不做（mod 安全底线；XR Ea 内无此检查，有意保留）。
@@ -2389,8 +2459,9 @@ public class AntOrchard extends ModelTask {
                     || TaskAlternative.isTransactionTask(sceneCode)) {
                 MessageUtil.MarkTaskBlackListPermanent("AntOrchard", "AntOrchardTaskList",
                         "农场乐园限定任务", title, taskType, groupId);
-                Log.farm("⏭️[" + title + "]#不申报，已永久拉黑");
-                reportPlayTask(playKey, Log.Bucket.SKIPPED);
+                playAnyReported = true;
+                OrchardLog.task(playKey, "[" + title + "]", Log.Bucket.SKIPPED,
+                        "交易/履约类不申报，已永久拉黑");
                 continue;
             }
             // TODO：先走 V；V 真 → 同遍立即领奖（Ea off 222–259）；V 假 → 直接跳过本项，
@@ -2401,9 +2472,14 @@ public class AntOrchard extends ModelTask {
             // 保下遍重查用新状态领奖，不必等下一轮。
             String playFailKey = "farmPlayFail:" + title;
             if (Status.getIntFlagToday(playFailKey) >= FUSE_LIMIT) {
-                logSkipOncePerRound("playcircuit:" + title,
-                        "⏭️[" + title + "]#今日已失败" + FUSE_LIMIT + "轮，当日跳过（领奖不受影响）");
-                reportPlayTask(playKey, Log.Bucket.SKIPPED);
+                playAnyReported = true;
+                if (logSkipOncePerRound("playcircuit:" + title,
+                        "[" + title + "]今日已失败" + FUSE_LIMIT + "轮，当日跳过（过程）")) {
+                    OrchardLog.task(playKey, "[" + title + "]", Log.Bucket.SKIPPED,
+                            "今日已失败" + FUSE_LIMIT + "轮，当日熔断跳过（领奖不受影响）");
+                } else {
+                    Log.reportTask(playKey, Log.Bucket.SKIPPED);
+                }
                 continue;
             }
             // 2026-12-18：同轮已上报成功的后几遍不再重报——后几遍的用处是重查
@@ -2424,7 +2500,9 @@ public class AntOrchard extends ModelTask {
             } else {
                 countFuseOncePerRound(playFailKey);
                 // 悬浮球和厂商上报都没成：记待处理，下轮再试，攒满 FUSE_LIMIT 轮熔断后改记跳过
-                reportPlayTask(playKey, Log.Bucket.PENDING);
+                playAnyReported = true;
+                OrchardLog.task(playKey, "[" + title + "]", Log.Bucket.PENDING,
+                        "悬浮球和厂商上报都没完成，下轮再试");
             }
         }
         // 0.1944：遍数行移出（多遍合 1 行，见 queryOptionalPlay 轮末汇总）。
@@ -2446,27 +2524,33 @@ public class AntOrchard extends ModelTask {
         try {
             String resp = AntOrchardRpcCall.receiveOptionalPlayAward(task);
             if (resp == null || resp.isEmpty()) {
-                reportPlayTask(playKey, Log.Bucket.PENDING);
+                playAnyReported = true;
+                OrchardLog.task(playKey, "[" + title + "]", Log.Bucket.PENDING,
+                        "领奖无响应，下遍重查再定");
                 return false;
             }
             JSONObject joReceived = new JSONObject(resp);
-            if (!MessageUtil.checkSuccess(TAG, joReceived)) {
+            if (!OrchardLog.success(joReceived)) {
                 // 0.1953：领奖响应异常改首遍记（每轮每任务只记一次，治 84 次刷屏），
                 // 并带服务端码/描述，下次失败直接看得到根因线索；判定不动（仍不算成功）。
-                logFarmOncePerRound("claimfail:" + title,
-                        "农场乐园[" + title + "]领奖响应异常#code=" + joReceived.optString("resultCode", "")
-                                + "#desc=" + joReceived.optString("resultDesc", "")
-                                + "#memo=" + joReceived.optString("memo", "") + "，下遍重查");
-                // 没领成先记待处理：下遍重查领成了同键覆盖成成功
-                reportPlayTask(playKey, Log.Bucket.PENDING);
+                // 没领成先记待处理：下遍重查领成了同键覆盖成成功；原始返回只进诊断样本
+                OrchardLog.sample("农场乐园[" + title + "]领奖", resp);
+                playAnyReported = true;
+                if (logSkipOncePerRound("claimfail:" + title,
+                        "农场乐园[" + title + "]领奖未确认，下遍重查（过程）")) {
+                    OrchardLog.task(playKey, "[" + title + "]", Log.Bucket.PENDING,
+                            "领奖未确认（" + MessageUtil.readableReason(joReceived)
+                                    + "），下遍重查再定");
+                } else {
+                    Log.reportTask(playKey, Log.Bucket.PENDING);
+                }
                 return false;
             }
-            if (awardCount > 0) {
-                Log.farm("✅[" + title + "]+" + awardCount + "g");
-            } else {
-                Log.farm("农场乐园[" + title + "-" + desc + "]");
-            }
-            reportPlayTask(playKey, Log.Bucket.SUCCESS);
+            playAnyReported = true;
+            OrchardLog.task(playKey, "[" + title + (desc.isEmpty() ? "" : "-" + desc) + "]",
+                    Log.Bucket.SUCCESS, awardCount > 0
+                            ? "+" + awardCount + "g（克数取任务面额，领奖响应已确认成功）"
+                            : "领奖响应已确认成功");
             // 服务端确认了领奖才计收益，克数和日志行一个来源（任务对象自身的 awardCount）；
             // 同一任务领成后就变 RECEIVED，后几遍不会再进领奖，不会重复加
             Log.addReward("肥料g", awardCount);
@@ -2493,7 +2577,7 @@ public class AntOrchard extends ModelTask {
             return false;
         }
         if (floatingBall(targetUrl, 1, title)) {
-            Log.farm("农场乐园🎈悬浮球[" + title + "]#完成，结果以任务列表为准");
+            OrchardLog.runtime("农场乐园悬浮球[" + title + "]已完成，结果以任务列表为准（过程）");
             return true;
         }
         JSONObject vTdc = new JSONObject();
@@ -2503,7 +2587,7 @@ public class AntOrchard extends ModelTask {
         }
         MiniGameReporter.Result gr = reportGameByType(vTdc, targetUrl, title, ModelGroup.ORCHARD.getCode());
         if (gr != null && gr.ok) {
-            Log.farm("农场乐园🎮上报[" + title + "]#厂商进度已上报 " + gr.done + "/" + gr.need + "，结果以任务列表为准");
+            OrchardLog.runtime("农场乐园厂商上报[" + title + "]进度" + gr.done + "/" + gr.need + "，结果以任务列表为准（过程）");
             // 0.1938：不支持的任务清单——上报成功即完成，轮末从清单里摘掉。
             UnsupportedTaskCollector.markDone(UnsupportedTaskCollector.keyForGame(appIdFromUrl(targetUrl)));
             return true;
@@ -2515,7 +2599,7 @@ public class AntOrchard extends ModelTask {
     private TaskAttemptPolicy.ProbeResult probeSpreadManureStageStatus() {
         try {
             JSONObject jo = new JSONObject(AntOrchardRpcCall.orchardIndex());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!OrchardLog.resultCodeOk(jo)) {
                 return TaskAttemptPolicy.ProbeResult.UNKNOWN;
             }
             JSONObject activity = jo.optJSONObject("spreadManureActivity");
@@ -2535,7 +2619,7 @@ public class AntOrchard extends ModelTask {
     /** 肥料任务领奖探针：重拉 {@code orchardListTask}，按 taskId 找该任务状态。 */
     private TaskAttemptPolicy.ProbeResult probeOrchardTaskAwardStatus(String taskId) {
         return TaskAttemptPolicy.probeByList(TAG, AntOrchardRpcCall::orchardListTask, "taskList",
-                jo -> MessageUtil.checkResultCode(TAG, jo),
+                jo -> OrchardLog.resultCodeOk(jo),
                 task -> taskId.equals(task.optString("taskId")) ? task.optString("taskStatus") : null);
     }
 
@@ -2543,8 +2627,8 @@ public class AntOrchard extends ModelTask {
     private Outcome attemptLimitedTimeVisit(String sceneCode, String childTaskId) {
         try {
             JSONObject jo = new JSONObject(AntOrchardRpcCall.finishTask(sceneCode, childTaskId));
-            if (MessageUtil.checkSuccess(TAG, jo)) {
-                Log.farm("农场限时挑战🧾[完成广告任务]");
+            if (OrchardLog.success(jo)) {
+                OrchardLog.runtime("农场限时挑战广告子任务 finish 已确认（过程，最终行由限时挑战定论）");
                 return Outcome.DONE;
             }
             if (MessageUtil.isRetryable(jo) || MessageUtil.isServerBusy(jo)) {
@@ -2565,7 +2649,7 @@ public class AntOrchard extends ModelTask {
     private TaskAttemptPolicy.ProbeResult probeLimitedTimeChildStatus(String childTaskId) {
         try {
             JSONObject root = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
-            if (!MessageUtil.checkResultCode(TAG, root)) {
+            if (!OrchardLog.resultCodeOk(root)) {
                 return TaskAttemptPolicy.ProbeResult.UNKNOWN;
             }
             JSONObject challenge = root.optJSONObject("limitedTimeChallenge");
@@ -2633,7 +2717,7 @@ public class AntOrchard extends ModelTask {
                 HandleTaskCall.Result browse = HandleTaskCall.completeBrowseTask(task);
                 if (browse.success) {
                     // 0.1944：抽抽乐每任务 3 行并 1 行——内层完成行降级，只留调用方「🎖️完成[标题]+N次」。
-                    Log.record("农场抽抽乐🔗完成[" + taskName + "]#handleTask 回告成功");
+                    OrchardLog.runtime("抽抽乐第二清单[" + taskName + "] handleTask 回告成功，领奖（过程）");
                     return claimSecondListTask(taskSceneCode, taskType, taskName);
                 }
                 // handleTask 失败 → Bb 落到 V（不直接返回）。
@@ -2646,7 +2730,7 @@ public class AntOrchard extends ModelTask {
                 }
                 if (floatingBall(targetUrl, 1, title)) {
                     // 0.1944：抽抽乐每任务 3 行并 1 行——内层完成行降级，只留调用方「🎖️完成[标题]+N次」。
-                    Log.record("农场抽抽乐🎈悬浮球[" + taskName + "]#完成，领奖");
+                    OrchardLog.runtime("抽抽乐第二清单[" + taskName + "]悬浮球完成，领奖（过程）");
                     return claimSecondListTask(taskSceneCode, taskType, taskName);
                 }
                 // 0.1890：金豆进度任务不走游戏上报（没有厂商上报通道，查表白白浪费一次）。
@@ -2659,7 +2743,7 @@ public class AntOrchard extends ModelTask {
                     MiniGameReporter.Result gr = reportGameByType(vTdc, targetUrl, title, ModelGroup.ORCHARD.getCode());
                     if (gr != null && gr.ok) {
                         // 0.1944：抽抽乐每任务 3 行并 1 行——内层完成行降级，只留调用方「🎖️完成[标题]+N次」。
-                        Log.record("农场抽抽乐🎮上报[" + taskName + "]#厂商进度已上报 " + gr.done + "/" + gr.need + "，领奖");
+                        OrchardLog.runtime("抽抽乐第二清单[" + taskName + "]厂商进度已上报" + gr.done + "/" + gr.need + "，领奖（过程）");
                         // 0.1938：不支持的任务清单——上报成功即完成，轮末从清单里摘掉。
                         UnsupportedTaskCollector.markDone(UnsupportedTaskCollector.keyForGame(appIdFromUrl(targetUrl)));
                         return claimSecondListTask(taskSceneCode, taskType, taskName);
@@ -2678,7 +2762,7 @@ public class AntOrchard extends ModelTask {
                     && !GAME_DURATION_PATTERN.matcher(taskType).find()) {
                 // 0.1944 C 类：首遍记 1 次，后几遍静默（已进 unsupported-tasks.json，信息不丢）。
                 logSkipOncePerRound("lotteryskip:" + taskName,
-                        "⏭️[" + taskName + "]#游戏类任务不在此报");
+                        "[" + taskName + "]游戏类任务不在第二清单上报（过程）");
                 return false;
             }
             // 其余 → finishTaskantorchard（Bb 体）。2026-12-18 删 V2 互备腿：
@@ -2688,7 +2772,7 @@ public class AntOrchard extends ModelTask {
             String finishFuseKey = "orchard::secondFinishUnsupported::" + taskSceneCode + "::" + taskType;
             if (Status.hasFlagToday(finishFuseKey)) {
                 logSkipOncePerRound("lotteryfinishfuse:" + taskSceneCode + ":" + taskType,
-                        "⏭️[" + taskName + "]#finish 今日已被服务端明确拒绝（400000040），当日不再调 finish");
+                        "[" + taskName + "] finish 今日已被服务端明确拒绝（400000040），当日不再调（过程）");
                 return false;
             }
             String finishRaw = AntOrchardRpcCall.finishTaskantorchard(taskType, taskSceneCode);
@@ -2697,7 +2781,7 @@ public class AntOrchard extends ModelTask {
             // 材料不合格还刷异常。这里自判，失败交 Log.diagnosis
             if (jo != null && (jo.optBoolean("success") || jo.optBoolean("isSuccess"))) {
                 // 0.1944：抽抽乐每任务 3 行并 1 行——内层完成行降级，只留调用方「🎖️完成[标题]+N次」。
-                Log.record("农场抽抽乐🧾完成[" + taskName + "]");
+                OrchardLog.runtime("抽抽乐第二清单[" + taskName + "] finish 已确认，领奖（过程）");
                 return claimSecondListTask(taskSceneCode, taskType, taskName);
             }
             MessageUtil.recordRiskSignal(jo);
@@ -2735,11 +2819,11 @@ public class AntOrchard extends ModelTask {
         try {
             String awardRes = AntOrchardRpcCall.receiveDrawTaskAwardantorchard(taskSceneCode, taskType);
             JSONObject sginRes = new JSONObject(awardRes);
-            if (MessageUtil.checkSuccess(TAG, sginRes)) {
+            if (OrchardLog.success(sginRes)) {
                 int incAwardCount = sginRes.optInt("incAwardCount", 0);
                 roundDraws += incAwardCount;
                 // 0.1944：抽抽乐每任务 3 行并 1 行——得奖行降级，只留调用方「🎖️完成[标题]+N次」。
-                Log.record("农场抽抽乐🎖️[" + taskName + "]获得抽奖*" + incAwardCount);
+                OrchardLog.runtime("抽抽乐第二清单[" + taskName + "]领奖响应确认抽奖机会*" + incAwardCount + "（过程）");
                 return true;
             }
             return false;
@@ -2770,7 +2854,7 @@ public class AntOrchard extends ModelTask {
             if (orchardListTask) {
                 String result = AntOrchardRpcCall.orchardListTask();
                 JSONObject jo = new JSONObject(result);
-                if (MessageUtil.checkResultCode(TAG, jo)) {
+                if (OrchardLog.resultCodeOk(jo)) {
                     JSONArray taskArray = jo.optJSONArray("taskList");
                     if (taskArray != null) {
                         for (int i = 0; i < taskArray.length(); i++) {
@@ -2790,7 +2874,7 @@ public class AntOrchard extends ModelTask {
                 }
                 //保存任务到配置文件
                 AntOrchardTaskListMap.save();
-                Log.record("同步任务🉑农芭芭场肥料任务列表");
+                OrchardLog.runtime("同步农场肥料任务列表（过程）");
 
                 //自动按模块初始化设定调整黑名单和白名单
                 if (AutoAntOrchardTaskList) {
@@ -2815,7 +2899,7 @@ public class AntOrchard extends ModelTask {
             if (orchardChouChouLe) {
                 String res = AntOrchardRpcCall.enterDrawActivityantorchard("", "ANTORCHARD_DRAW_TIMES", "antorchard");
                 JSONObject resData = new JSONObject(res);
-                if (MessageUtil.checkSuccess(TAG, resData)) {
+                if (OrchardLog.success(resData)) {
                     JSONArray drawSceneGroups = resData.optJSONArray("drawSceneGroups");
                     if (drawSceneGroups == null) {
                         JSONObject drawScene = resData.optJSONObject("drawScene");
@@ -2837,7 +2921,7 @@ public class AntOrchard extends ModelTask {
                             String sceneCode = drawActivity.optString("sceneCode");
                             String listRes = AntOrchardRpcCall.listTaskantorchard(sceneCode + "_TASK", "antorchard");
                             JSONObject listTask = new JSONObject(listRes);
-                            if (MessageUtil.checkSuccess(TAG, listTask)) {
+                            if (OrchardLog.success(listTask)) {
                                 JSONArray taskList = listTask.optJSONArray("taskInfoList");
                                 if (taskList != null) {
                                     for (int j = 0; j < taskList.length(); j++) {
@@ -2861,7 +2945,7 @@ public class AntOrchard extends ModelTask {
                     }
                 }
                 OrchardChouChouLeTaskListMap.save();
-                Log.record("同步任务🉑农场抽抽乐任务列表");
+                OrchardLog.runtime("同步农场抽抽乐任务列表（过程）");
                 if (AutoOrchardChouChouLeTaskList) {
                     ConfigV2 config = ConfigV2.INSTANCE;
                     ModelFields AntOrchardFields = config.getModelFieldsMap().get("AntOrchard");
@@ -2946,7 +3030,7 @@ public class AntOrchard extends ModelTask {
             parseTaobaoDataSnapshot(taobaoData);
             // 检查是否可兑换
             if (treeCanExchange) {
-                Log.i("农场果树似乎可以兑换了！");
+                OrchardLog.runtime("农场果树似乎可以兑换了！");
                 Toast.show("芭芭农场果树似乎可以兑换了！");
             }
         } catch (Throwable t) {
@@ -3179,10 +3263,12 @@ public class AntOrchard extends ModelTask {
         try {
             // 0.1909：单开关“自动种树”。关时不收不种（0.1908 行为保持），只记一行。
             if (orchardAutoPlant == null || !orchardAutoPlant.getValue()) {
+                // 自动种树关着不记专项，只在运行日志留状态说明
                 if (!treeSeedPlanted) {
-                    Log.farm("农场🌳未种果树");
+                    OrchardLog.runtime("当前未种果树，自动种树未开（状态说明）");
                 } else if (treeCanExchange) {
-                    Log.farm("农场收获⏭️可兑换[" + treeSeedName + "]#自动种树未开，仅记录");
+                    OrchardLog.runtime("果树可兑换[" + treeSeedName
+                            + "]，自动种树未开，本轮不收获（状态说明）");
                 } else {
                     checkAutoChangeSeed();
                 }
@@ -3192,7 +3278,7 @@ public class AntOrchard extends ModelTask {
             // 与 XR 的差异（mod 自加扩展）：XR oa 里 seedStage 为空只记“未种果树！”
             // 直接返回，不调 Ya、不调 sa、不施肥；没树就种是 mod 的扩展。
             if (!treeSeedPlanted) {
-                Log.farm("农场🌳未种果树");
+                OrchardLog.runtime("当前未种果树，开始种下（过程）");
                 if (plantNewSeed()) {
                     refreshSeedSnapshotAfterPlant();
                 }
@@ -3202,7 +3288,7 @@ public class AntOrchard extends ModelTask {
                 // 可收获 → sa 收获 + Ya 种下原子执行；收获失败停轮（XR oa：sa 失败即返回）。
                 if (!harvestTree()) {
                     harvestFailedThisRound = true;
-                    Log.farm("农场收获⏭️本轮停轮#收获失败");
+                    OrchardLog.runtime("农场收获失败，本轮停轮（过程，收获失败最终行见上）");
                     return;
                 }
                 // 兑换已清树，快照先标无树/不可兑换；种下成功后重拉快照拿新树状态。
@@ -3252,12 +3338,12 @@ public class AntOrchard extends ModelTask {
     private boolean harvestTreeInner() {
         try {
             String displayName = treeSeedSubTitle + treeSeedName;
-            Log.farm("农场收获[" + displayName + "]");
+            OrchardLog.runtime("农场收获开始[" + displayName + "]（过程）");
             // 1. 查地址
             String extraResp = AntOrchardRpcCall.exchangePageExtraInfo();
             JSONObject extra = AntOrchardRpcCall.parseMtopData(extraResp);
             if (extra == null) {
-                Log.farm("农场收获⏭️失败#查地址无响应");
+                OrchardLog.result("农场收获 失败：查地址无响应");
                 return false;
             }
             JSONObject addressInfo = extra.optJSONObject("addressInfo");
@@ -3265,14 +3351,14 @@ public class AntOrchard extends ModelTask {
             // 0.1952：没配收货地址时兑换走不下去——直接记一行需手动提示（查看器染红），
             // 不再拿空 areaId 去调 exchangePart、白白报“提交兑换失败”。
             if (addressInfo == null || areaId.isEmpty()) {
-                Log.farm(MANUAL_MARK + "农场收获需要授权地址：该账号未设置收货地址，请在支付宝农场里手动设置/授权收货地址后重试");
+                OrchardLog.result(MANUAL_MARK + "农场收获 失败：需要授权地址，该账号未设置收货地址，请在支付宝农场里手动设置/授权收货地址后重试");
                 return false;
             }
             // 2. 初始化兑换页
             String initResp = AntOrchardRpcCall.exchangePageInit();
             JSONObject init = AntOrchardRpcCall.parseMtopData(initResp);
             if (init == null || !init.optBoolean("succeed", false)) {
-                Log.farm("农场收获⏭️失败#初始化兑换页");
+                OrchardLog.result("农场收获 失败：初始化兑换页未成功");
                 return false;
             }
             // 3. 取可兑换商品的 petId
@@ -3295,10 +3381,10 @@ public class AntOrchard extends ModelTask {
             String partResp = AntOrchardRpcCall.exchangePart(areaId, petId);
             JSONObject part = AntOrchardRpcCall.parseMtopData(partResp);
             if (part == null || !part.optBoolean("succeed", false)) {
-                Log.farm("农场收获⏭️失败#提交兑换");
+                OrchardLog.result("农场收获 失败：提交兑换未成功");
                 return false;
             }
-            Log.taskResult("农场收获", true, displayName); Log.farm("农场收获✅[" + displayName + "]");
+            OrchardLog.task("农场收获", Log.Bucket.SUCCESS, "[" + displayName + "]");
             // 0.1917 P0-10：XR va 收获分支 / oa 入口可兑换分支的 A={}——统计表清空，
             // 低增益停用与 item20Disabled 一并清零，下轮重采样；_choice 不清（XR 只清 A）。
             resetSpreadStats();
@@ -3337,19 +3423,18 @@ public class AntOrchard extends ModelTask {
             return false;
         }
         StringBuilder sb = new StringBuilder();
-        sb.append(MANUAL_MARK).append("农场种下需要授权地址：");
+        sb.append(MANUAL_MARK).append("农场种下 失败：需要授权地址，");
         if (!seedTitle.isEmpty()) {
             sb.append("[").append(seedTitle).append("] ");
         }
         sb.append("请在支付宝农场里手动打开授权地址完成授权后重试");
-        if (!authUrl.isEmpty()) {
-            sb.append("，授权地址：").append(authUrl);
-        } else if (!desc.isEmpty()) {
+        // 授权链接可能带凭证，不进日志；只留服务端文案/码
+        if (!desc.isEmpty()) {
             sb.append("（服务端：").append(desc).append("）");
         } else if (!code.isEmpty()) {
             sb.append("（服务端码：").append(code).append("）");
         }
-        Log.farm(sb.toString());
+        OrchardLog.result(sb.toString());
         return true;
     }
 
@@ -3376,7 +3461,7 @@ public class AntOrchard extends ModelTask {
                 JSONArray seedList = model == null ? null : model.optJSONArray("seedList");
                 JSONObject seed = firstOkSeed(seedList);
                 if (seed == null) {
-                    Log.farm("农场种下⏭️失败#新路无可种种子");
+                    OrchardLog.result("农场种下 失败：新路无可种种子");
                     return false;
                 }
                 String seedCode = seed.optString("seedCode", "");
@@ -3388,18 +3473,18 @@ public class AntOrchard extends ModelTask {
                     if (!logPlantNeedManualAuth(title, plant)) {
                         String code = plant == null ? "" : plant.optString("resultCode", "");
                         String desc = plant == null ? "" : plant.optString("resultDesc", "");
-                        Log.farm("农场种下⏭️失败#新路种下" + (code.isEmpty() ? "" : "[" + code + "]") + (desc.isEmpty() ? "" : desc));
+                        OrchardLog.result("农场种下 失败：新路种下未成功" + (code.isEmpty() ? "" : "[" + code + "]") + (desc.isEmpty() ? "" : desc));
                     }
                     return false;
                 }
-                Log.farm("农场种下[" + title + "]");
+                OrchardLog.result("农场种下 完成：[" + title + "]");
                 treeReplantedThisRound = true;
                 return true;
             }
             // 老路
             String listResp = AntOrchardRpcCall.orchardSeedList();
             if (listResp == null || listResp.isEmpty()) {
-                Log.farm("农场种下⏭️失败#老路查表无响应");
+                OrchardLog.result("农场种下 失败：老路查表无响应");
                 return false;
             }
             JSONObject listJo = new JSONObject(listResp);
@@ -3407,12 +3492,12 @@ public class AntOrchard extends ModelTask {
             JSONArray seedList = taobaoData == null ? null : taobaoData.optJSONArray("seedList");
             // XR 的 Ya 老路取 seedList[0]（不按 goodsStatus 过滤），与 H() 解析一致。
             if (seedList == null || seedList.length() == 0) {
-                Log.farm("农场种下⏭️失败#老路无可种种子");
+                OrchardLog.result("农场种下 失败：老路无可种种子");
                 return false;
             }
             JSONObject seed = seedList.optJSONObject(0);
             if (seed == null) {
-                Log.farm("农场种下⏭️失败#老路无可种种子");
+                OrchardLog.result("农场种下 失败：老路无可种种子");
                 return false;
             }
             String seedCode = seed.optString("seedCode", "");
@@ -3420,18 +3505,18 @@ public class AntOrchard extends ModelTask {
             String subTitle = seed.optString("seedSubTitle", "");
             String selectResp = AntOrchardRpcCall.orchardSelectSeed(seedCode);
             if (selectResp == null || selectResp.isEmpty()) {
-                Log.farm("农场种下⏭️失败#老路选种无响应");
+                OrchardLog.result("农场种下 失败：老路选种无响应");
                 return false;
             }
             JSONObject selectJo = new JSONObject(selectResp);
-            if (!MessageUtil.checkResultCode(TAG, selectJo)) {
+            if (!OrchardLog.resultCodeOk(selectJo)) {
                 // 0.1952：老路选种失败也看一眼是不是需授权地址（是则记需手动红字提示）。
                 if (!logPlantNeedManualAuth(subTitle + title, selectJo)) {
-                    Log.farm("农场种下⏭️失败#老路选种");
+                    OrchardLog.result("农场种下 失败：老路选种未成功");
                 }
                 return false;
             }
-            Log.farm("农场种下[" + subTitle + title + "]");
+            OrchardLog.result("农场种下 完成：[" + subTitle + title + "]");
             treeReplantedThisRound = true;
             return true;
         } catch (Throwable t) {
@@ -3453,7 +3538,7 @@ public class AntOrchard extends ModelTask {
                 return;
             }
             if (!teamD) {
-                Log.farm("农场换种⏭️不在队里不换种");
+                OrchardLog.runtime("农场换种：不在队里，本轮不换种（过程）");
                 return;
             }
             if (treeReplantedThisRound || !treeHasSeed || treeSeedValueNum < 0) {
@@ -3493,7 +3578,7 @@ public class AntOrchard extends ModelTask {
             JSONArray seedList = model == null ? null : model.optJSONArray("seedList");
             JSONObject seed = firstOkSeed(seedList);
             if (seed == null) {
-                Log.farm("农场换种⏭️失败#无可换种子[" + deliveryCode + "]");
+                OrchardLog.result("农场换种 失败：无可换种子（" + deliveryCode + "）");
                 return false;
             }
             String seedCode = seed.optString("seedCode", "");
@@ -3501,24 +3586,24 @@ public class AntOrchard extends ModelTask {
             JSONObject pop = AntOrchardRpcCall.parseMtopData(popResp);
             JSONObject popModel = pop == null ? null : pop.optJSONObject("model");
             if (popModel == null) {
-                Log.farm("农场换种⏭️失败#换种弹窗");
+                OrchardLog.result("农场换种 失败：换种弹窗无响应");
                 return false;
             }
             JSONObject newTree = popModel.optJSONObject("newTreeInfo");
             JSONObject preTree = popModel.optJSONObject("preTreeInfo");
             if (newTree == null || preTree == null) {
-                Log.farm("农场换种⏭️失败#换种弹窗无树信息");
+                OrchardLog.result("农场换种 失败：换种弹窗无树信息");
                 return false;
             }
             String changeResp = AntOrchardRpcCall.changeSeed(seedCode);
             JSONObject change = AntOrchardRpcCall.parseMtopData(changeResp);
             if (change == null || !change.optBoolean("succeed", false)) {
-                Log.farm("农场换种⏭️失败#换种提交");
+                OrchardLog.result("农场换种 失败：换种提交未成功");
                 return false;
             }
             int newLevel = newTree.optInt("level", 0);
             int newProgress = newTree.optInt("progress", 0);
-            Log.farm("农场换种[" + preTree.optString("seedName", "") + "~lv" + preTree.optInt("level", 0)
+            OrchardLog.result("农场换种 完成：[" + preTree.optString("seedName", "") + "~lv" + preTree.optInt("level", 0)
                     + "-" + preTree.optInt("progress", 0) + "->" + newTree.optString("seedName", "")
                     + "~lv" + newLevel + "-" + newProgress + "]");
             // 更新 z/v（XR yb 末尾）：z=(level-1)*totalProgress+progress，v=level。
@@ -3544,10 +3629,10 @@ public class AntOrchard extends ModelTask {
             if (lastSpreadCanExchange) {
                 // 0.1909：单开关“自动种树”——XR va：树一熟立即 sa（收+种），失败停轮。
                 if (orchardAutoPlant == null || !orchardAutoPlant.getValue()) {
-                    Log.farm("农场收获⏭️可兑换[" + treeSeedName + "]#自动种树未开，仅记录");
+                    OrchardLog.runtime("果树可兑换[" + treeSeedName + "]，自动种树未开，本轮不收获（状态说明）");
                 } else if (!harvestTree()) {
                     harvestFailedThisRound = true;
-                    Log.farm("农场收获⏭️本轮停轮#收获失败");
+                    OrchardLog.runtime("农场收获失败，本轮停轮（过程，收获失败最终行见上）");
                     return false;
                 } else {
                     // sa 成功后无条件 Ya（XR [35]）；种下失败只记日志（plantNewSeed 内已记），
@@ -3604,7 +3689,7 @@ public class AntOrchard extends ModelTask {
             if (treeSeedPlanted) {
                 return true;
             }
-            Log.farm("合种#当前未种树，尝试种树");
+            OrchardLog.runtime("合种：当前未种树，尝试种树（过程）");
             if (!plantNewSeed()) {
                 return false;
             }
@@ -3621,8 +3706,7 @@ public class AntOrchard extends ModelTask {
         try {
             // 0.1950：队长发起合种的前提是有种树。没树先种，查实有树再建队。
             if (!ensureTreePlanted()) {
-                Log.farm("合种⏭️未种树#队长不建队");
-                Log.reportTask("合种建队", Log.Bucket.PENDING);
+                OrchardLog.task("合种建队", Log.Bucket.PENDING, "未种树，队长本轮不建队");
                 return;
             }
             String name = orchardTeamName == null ? "" : orchardTeamName.getValue();
@@ -3642,29 +3726,26 @@ public class AntOrchard extends ModelTask {
             }
             int inviteCount = inviteList == null ? 0 : Math.min(inviteList.size(), TEAM_INVITE_LIST_MAX);
             if (inviteList != null && inviteList.size() > TEAM_INVITE_LIST_MAX) {
-                Log.farm("合种⏭️邀请名单超 4 人#只取前 4 人");
+                OrchardLog.runtime("合种邀请名单超4人，只取前4人（过程）");
             }
-            Log.farm("合种队长#建队[" + name + "]#邀请名单[" + inviteCount + "]人");
+            OrchardLog.runtime("合种队长开始建队[" + name + "]，邀请名单" + inviteCount + "人（过程）");
             String createResp = AntOrchardRpcCall.orchardCreateTeam(name.trim(), type);
             if (createResp == null || createResp.isEmpty()) {
-                Log.farm("合种⏭️建队失败#无响应");
-                Log.reportTask("合种建队", Log.Bucket.PENDING);
+                OrchardLog.task("合种建队", Log.Bucket.PENDING, "建队无响应，下轮再试");
                 return;
             }
             JSONObject createJo = new JSONObject(createResp);
-            if (!MessageUtil.checkSuccess(TAG, createJo)) {
-                Log.farm("合种⏭️建队失败");
-                Log.reportTask("合种建队", Log.Bucket.PENDING);
+            if (!OrchardLog.success(createJo)) {
+                OrchardLog.fail("合种建队", "合种建队", "合种建队", "orchardCreateTeam",
+                        createJo, "本轮停建队，下轮再试", false, "阶段=runCaptainFlow");
                 return;
             }
             // orchardIndex 验证（XR 的 ib 做法）：inTeam 真才算建队成功。
             if (!refreshOrchardIndexSnapshot() || !teamInTeam) {
-                Log.farm("合种⏭️建队失败#验证未入队");
-                Log.reportTask("合种建队", Log.Bucket.PENDING);
+                OrchardLog.task("合种建队", Log.Bucket.PENDING, "建队后验证未入队，下轮再定");
                 return;
             }
-            Log.farm("合种✅已建队[" + teamName + "]");
-            Log.reportTask("合种建队", true);
+            OrchardLog.task("合种建队", Log.Bucket.SUCCESS, "已建队[" + teamName + "]");
             startInviteAndUpload();
         } catch (Throwable t) {
             Log.err(TAG, "runCaptainFlow err:", t);
@@ -3679,33 +3760,30 @@ public class AntOrchard extends ModelTask {
             }
             String inviteResp = AntOrchardRpcCall.orchardStartInvite();
             if (inviteResp == null || inviteResp.isEmpty()) {
-                Log.farm("合种⏭️邀请失败#无响应");
-                Log.reportTask("合种邀请", Log.Bucket.PENDING);
+                OrchardLog.task("合种邀请", Log.Bucket.PENDING, "邀请无响应，下轮再试");
                 return;
             }
             JSONObject inviteJo = new JSONObject(inviteResp);
             JSONObject td = optTaobaoData(inviteJo);
             String inviteCode = td == null ? "" : td.optString("inviteCode", "");
             if (inviteCode.isEmpty()) {
-                Log.farm("合种⏭️邀请失败#无邀请码");
-                Log.reportTask("合种邀请", Log.Bucket.PENDING);
+                OrchardLog.fail("合种邀请", "合种邀请", "合种邀请取码", "orchardStartInvite",
+                        inviteJo, "本轮停邀请，下轮再试", false, "阶段=startInviteAndUpload");
                 return;
             }
             if (!GiteeTeamRelay.isConfigured()) {
-                Log.farm("合种⏭️中转未配置#已建队，邀请码未上传（请在农场组「合种设置」里填 Gitee 私有库与 Token）");
-                Log.reportTask("合种邀请", Log.Bucket.PENDING);
+                OrchardLog.task("合种邀请", Log.Bucket.PENDING,
+                        "中转未配置，已建队但邀请码未上传（请在农场组「合种设置」里填 Gitee 私有库与 Token）");
                 return;
             }
             // 0.1977：只有写成功才标本轮已写；写失败不标，下次调用可重试（原来写之前就标，
             // 失败也被当成已写、悄悄吞掉）。
             if (!GiteeTeamRelay.writeTeamJson(teamId, teamName, userId, inviteCode)) {
-                Log.farm("合种⏭️上传邀请码失败");
-                Log.reportTask("合种邀请", Log.Bucket.PENDING);
+                OrchardLog.task("合种邀请", Log.Bucket.FAILED, "上传邀请码到中转失败，下轮再试");
                 return;
             }
             teamJsonWrittenThisRound = true;
-            Log.reportTask("合种邀请", true);
-            // writeTeamJson 成功时自己记「已上传邀请码」行。
+            OrchardLog.task("合种邀请", Log.Bucket.SUCCESS, "邀请码已上传中转");
         } catch (Throwable t) {
             Log.err(TAG, "startInviteAndUpload err:", t);
         }
@@ -3728,17 +3806,15 @@ public class AntOrchard extends ModelTask {
             // 反正不重邀，也就不用为重邀去种树。人数是 computeTeamPresence 算好的
             // teamMemberCount（优先读 teamSize，见该函数注释）。
             if (teamMemberCount >= TEAM_SIZE_MAX) {
-                Log.farm("合种⏭️队伍已满#不重发邀请");
-                Log.reportTask("合种邀请", Log.Bucket.SKIPPED);
+                OrchardLog.task("合种邀请", Log.Bucket.SKIPPED, "队伍已满，不重发邀请");
                 return;
             }
             // 0.1950：已在队里但树没了也不重发邀请。先保险种树，查实有树再重邀。
             if (!ensureTreePlanted()) {
-                Log.farm("合种⏭️未种树#不重发邀请");
-                Log.reportTask("合种邀请", Log.Bucket.PENDING);
+                OrchardLog.task("合种邀请", Log.Bucket.PENDING, "未种树，本轮不重发邀请");
                 return;
             }
-            Log.farm("合种队长#邀请码过期或缺失，重新邀请");
+            OrchardLog.runtime("合种队长：邀请码过期或缺失，重新邀请（过程）");
             startInviteAndUpload();
         } catch (Throwable t) {
             Log.err(TAG, "refreshCaptainRelayIfNeeded err:", t);
@@ -3749,14 +3825,13 @@ public class AntOrchard extends ModelTask {
     private void runMemberFlow() {
         try {
             if (!GiteeTeamRelay.isConfigured()) {
-                Log.farm("合种⏭️中转未配置#无法取码（请在农场组「合种设置」里填 Gitee 私有库与 Token）");
-                Log.reportTask("合种加入", Log.Bucket.SKIPPED);
+                OrchardLog.task("合种加入", Log.Bucket.SKIPPED,
+                        "中转未配置，无法取码（请在农场组「合种设置」里填 Gitee 私有库与 Token）");
                 return;
             }
             JSONObject team = GiteeTeamRelay.readTeamJson();
             if (team == null) {
-                Log.farm("合种⏭️无可加入的队伍#中转无有效 JSON");
-                Log.reportTask("合种加入", Log.Bucket.SKIPPED);
+                OrchardLog.task("合种加入", Log.Bucket.SKIPPED, "无可加入的队伍（中转无有效数据）");
                 return;
             }
             String inviterId = team.optString(GiteeTeamRelay.KEY_INVITER_ID, "");
@@ -3765,43 +3840,37 @@ public class AntOrchard extends ModelTask {
             // 定向的队员侧 enforcement：邀请人必须在接受邀请名单里；名单为空时不加入。
             Set<String> acceptList = orchardTeamAcceptList == null ? null : orchardTeamAcceptList.getValue();
             if (acceptList == null || acceptList.isEmpty()) {
-                Log.farm("合种⏭️接受邀请名单为空#不加入");
-                Log.reportTask("合种加入", Log.Bucket.SKIPPED);
+                OrchardLog.task("合种加入", Log.Bucket.SKIPPED, "接受邀请名单为空，不加入");
                 return;
             }
             // 0.1978：邀请人是自己时不加入——自己不能接受自己的邀请。接受名单里有自己
             // 也不影响这道判断，只看邀请人是不是自己；这道放接受名单校验之前。
             if (userId != null && userId.equals(inviterId)) {
-                Log.farm("合种⏭️邀请人是自己#不加入");
-                Log.reportTask("合种加入", Log.Bucket.SKIPPED);
+                OrchardLog.task("合种加入", Log.Bucket.SKIPPED, "邀请人是自己，不加入");
                 return;
             }
             if (!acceptList.contains(inviterId)) {
-                Log.farm("合种⏭️邀请人不在接受名单#不加入");
-                Log.reportTask("合种加入", Log.Bucket.SKIPPED);
+                OrchardLog.task("合种加入", Log.Bucket.SKIPPED, "邀请人不在接受名单，不加入");
                 return;
             }
-            Log.farm("合种队员#加入队伍[" + team.optString(GiteeTeamRelay.KEY_TEAM_NAME, remoteTeamId) + "]");
+            OrchardLog.runtime("合种队员开始加入队伍[" + team.optString(GiteeTeamRelay.KEY_TEAM_NAME, "") + "]（过程）");
             String joinResp = AntOrchardRpcCall.orchardJoinTeam(inviteCode);
             if (joinResp == null || joinResp.isEmpty()) {
-                Log.farm("合种⏭️加入失败#无响应");
-                Log.reportTask("合种加入", Log.Bucket.PENDING);
+                OrchardLog.task("合种加入", Log.Bucket.PENDING, "加入无响应，下轮再试");
                 return;
             }
             JSONObject joinJo = new JSONObject(joinResp);
-            if (!MessageUtil.checkSuccess(TAG, joinJo)) {
-                Log.farm("合种⏭️加入失败");
-                Log.reportTask("合种加入", Log.Bucket.PENDING);
+            if (!OrchardLog.success(joinJo)) {
+                OrchardLog.fail("合种加入", "合种加入", "合种加入", "orchardJoinTeam",
+                        joinJo, "本轮停加入，下轮再试", false, "阶段=runMemberFlow");
                 return;
             }
             // orchardIndex 验证（XR 的 ib 做法）。验证失败时按 TEAM_JOIN_NOT_CONFIRMED 记。
             if (!refreshOrchardIndexSnapshot() || !teamInTeam) {
-                Log.farm("合种⏭️加入失败#未确认（TEAM_JOIN_NOT_CONFIRMED）");
-                Log.reportTask("合种加入", Log.Bucket.PENDING);
+                OrchardLog.task("合种加入", Log.Bucket.PENDING, "加入后验证未入队，下轮再定");
                 return;
             }
-            Log.farm("合种✅已加入队伍");
-            Log.reportTask("合种加入", true);
+            OrchardLog.task("合种加入", Log.Bucket.SUCCESS, "已加入队伍");
         } catch (Throwable t) {
             Log.err(TAG, "runMemberFlow err:", t);
         }
@@ -3818,7 +3887,7 @@ public class AntOrchard extends ModelTask {
                 return false;
             }
             JSONObject jo = new JSONObject(resp);
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!OrchardLog.resultCodeOk(jo)) {
                 return false;
             }
             if (!jo.has("taobaoData")) {
@@ -3873,14 +3942,14 @@ public class AntOrchard extends ModelTask {
             }
             // 轮首取数（2026-12-11）：开始行要报已施肥/需施肥/肥料/树等级，取数放方法作用域；
             // 拉取失败时对应项显示未知、不拦轮；只有确实读到剩 0 次才跳过。
-            // 开始行走农场日志（Log.farm）：之前用 Log.record 只进运行日志，农场日志里看不到。
+            // 开始行走运行过程出口（OrchardLog.runtime）：配置项开始行由框架出。
             int planLeft = -1;
             int planHappy = -1;
             int planCost = -1;
             if (cfgTarget > 0) {
                 try {
                     JSONObject planIdx = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
-                    if (MessageUtil.checkResultCode(TAG, planIdx)) {
+                    if (OrchardLog.resultCodeOk(planIdx)) {
                         JSONObject planInfo = planIdx.getJSONObject("farmMainAccountInfo");
                         planLeft = planInfo.getInt("wateringLeftTimes");
                         planHappy = Integer.parseInt(planInfo.getString("happyPoint"));
@@ -3899,16 +3968,14 @@ public class AntOrchard extends ModelTask {
                         : (cfgTarget > MAIN_SPREAD_DAILY_LIMIT ? 219 : cfgTarget);
                 String treeLevel = (spreadLastStageLevel >= 0 && spreadLastStagePercent >= 0)
                         ? spreadLastStageLevel + "级" + spreadLastStagePercent + "%" : "未知";
-                Log.farm("农场施肥🌱开始[目标总次数" + cfgTarget + "次|已施肥" + (usedToday >= 0 ? usedToday + "次" : "未知")
+                OrchardLog.runtime("农场施肥计划：目标总次数" + cfgTarget + "次|已施肥" + (usedToday >= 0 ? usedToday + "次" : "未知")
                         + "|本次需施肥" + (needToday >= 0 ? needToday + "次" : "未知")
                         + "|肥料" + (planHappy >= 0 ? planHappy + "g" : "未知")
                         + "|果树" + treeLevel
                         + "|完成目标" + doneTarget + "次|" + (doneTarget == 219 ? "需要道具" : "不需要道具") + "]");
                 if (planLeft == 0) {
-                    Log.farm("农场施肥⏭️剩0次跳过[已达上限]");
-                    // 提前 return 绕过了轮末兜底（那处注释还写着它管剩 0 次）：
-                    // 今天浇满之后的每一轮，施肥配置项都是「未上报」
-                    Log.reportTask("农场施肥", Log.Bucket.SKIPPED);
+                    // 提前 return 绕过了轮末兜底：这里出跳过最终行
+                    OrchardLog.task("农场施肥", Log.Bucket.SKIPPED, "剩余0次，已达今日上限");
                     return;
                 }
                 if (planHappy >= 0 && planCost >= 0 && planHappy < planCost) {
@@ -3935,7 +4002,7 @@ public class AntOrchard extends ModelTask {
                         anySceneQualified = true;
                         // 切换场景
                         if (!switchPlantScene(scene)) {
-                            Log.record("农场施肥⏭️切换场景失败[" + scene.name() + "]");
+                            OrchardLog.runtime("农场施肥切换场景失败[" + scene.name() + "]（过程）");
                             continue;
                         }
                         // 检查是否可施肥
@@ -3950,8 +4017,10 @@ public class AntOrchard extends ModelTask {
                             if (!afterSpreadCheck()) {
                                 // 收获失败停轮（收获那条已在 harvestTree 报失败）：
                                 // 已经浇下去的次数是真浇了，不能跟着一起消失
-                                Log.reportTask("农场施肥", spreadUsedThisRound > 0
-                                        ? Log.Bucket.SUCCESS : Log.Bucket.PENDING);
+                                OrchardLog.task("农场施肥",
+                                        spreadUsedThisRound > 0
+                                                ? Log.Bucket.SUCCESS : Log.Bucket.PENDING,
+                                        "收获失败停轮，本轮已施肥 " + spreadUsedThisRound + " 次");
                                 return;
                             }
                             break;
@@ -3961,7 +4030,7 @@ public class AntOrchard extends ModelTask {
 
                 // 场景没对上（服务端未下发该场景/配置里没勾）时静默跳过，留一行便于定位
                 if (!anySceneQualified) {
-                    Log.record("农场施肥⏭️场景未启用#可用" + enableSceneList + "#配置" + orchardSpreadManureSceneList);
+                    OrchardLog.runtime("农场施肥场景未启用：可用" + enableSceneList + "，配置" + orchardSpreadManureSceneList + "（过程）");
                 }
 
                 // 查询施肥活动奖励
@@ -3976,7 +4045,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
             if (round >= MAX_SPREAD_ROUND) {
-                Log.record("农场施肥⏭️已达单轮循环上限[" + MAX_SPREAD_ROUND + "]，本轮停止");
+                OrchardLog.runtime("农场施肥已达单轮循环上限" + MAX_SPREAD_ROUND + "，本轮停止（过程）");
             }
             // 0.1944：轮末汇总取代 0.1888 的复核行——复核的 [已用N/目标M] 是假数
             // （N=200-leftTimes，leftTimes 到 0 封顶，204/219 都显示成 200）；
@@ -3998,16 +4067,16 @@ public class AntOrchard extends ModelTask {
                 if (spreadShortageThisRound) {
                     String remain = (spreadHappyPoint >= 0 && spreadWateringCost > 0)
                             ? "|剩余肥料" + spreadHappyPoint + "g/单次" + spreadWateringCost + "g" : "";
-                    Log.farm("农场施肥⏭️肥料不足提前结束[配置" + cfgSet + "|已施" + spreadUsedThisRound
-                            + "次" + usedGrams + "|" + use20 + remain + tree + "]");
-                    Log.reportTask("农场施肥", Log.Bucket.PENDING);
+                    OrchardLog.task("农场施肥", Log.Bucket.PENDING,
+                            "肥料不足提前结束：配置" + cfgSet + "，已施" + spreadUsedThisRound
+                            + "次" + usedGrams + "，" + use20 + remain + tree);
                 } else {
                     // 剩 N 次：重拉 orchardIndex 取服务端 wateringLeftTimes（到 0 封顶）；
                     // 失败时按配置-已用估算。
                     int leftTimes = -1;
                     try {
                         JSONObject idx = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
-                        if (MessageUtil.checkResultCode(TAG, idx)) {
+                        if (OrchardLog.resultCodeOk(idx)) {
                             leftTimes = idx.getJSONObject("farmMainAccountInfo").getInt("wateringLeftTimes");
                         }
                     } catch (Throwable ignored) {
@@ -4016,8 +4085,9 @@ public class AntOrchard extends ModelTask {
                     if (leftTimes < 0) {
                         leftTimes = Math.max(0, target - spreadUsedThisRound);
                     }
-                    Log.taskResult("农场施肥", spreadUsedThisRound > 0, spreadUsedThisRound + "次"); Log.farm("农场施肥✅本轮完成[配置" + cfgSet + "|实际" + spreadUsedThisRound
-                            + "次" + usedGrams + "|" + use20 + "|肥料充足" + tree + "|剩" + leftTimes + "次]");
+                    OrchardLog.task("农场施肥", Log.Bucket.SUCCESS,
+                            "配置" + cfgSet + "，实际" + spreadUsedThisRound
+                            + "次" + usedGrams + "，" + use20 + "，肥料充足" + tree + "，剩" + leftTimes + "次");
                 }
             } else {
                 // 没施肥也不是肥料不足：原因要写出来，光一个跳过数分不清
@@ -4193,10 +4263,10 @@ public class AntOrchard extends ModelTask {
         if (count <= 0 || (double) delta / count <= SPREAD_LOW_GAIN) {
             st.lowGainStreak++;
             if (st.lowGainStreak < 2) {
-                Log.record("农场施肥⏭️单次肥料增益≤1[第1次，暂不停用" + iface + "接口]");
+                OrchardLog.runtime("农场施肥单次增益≤1（第1次，暂不停用" + iface + "接口，过程）");
             } else {
                 st.disabled = true;
-                Log.record("农场施肥⏭️单次肥料增益≤1，停用" + iface + "接口");
+                OrchardLog.runtime("农场施肥单次增益≤1，停用" + iface + "接口（过程）");
             }
             return;
         }
@@ -4258,14 +4328,14 @@ public class AntOrchard extends ModelTask {
         try {
             JSONObject bag = AntOrchardRpcCall.parseMtopData(AntOrchardRpcCall.queryBagInfo());
             if (bag == null) {
-                Log.farm("农场施肥💩20次道具[背包查询无响应]");
+                OrchardLog.runtime("农场施肥20次道具：背包查询无响应（过程）");
                 return null;
             }
             String itemId = findWateringItemId(bag.optJSONArray("itemList"));
             if (itemId == null) {
                 JSONObject shopItem = findWateringItem(bag.optJSONArray("shopItemList"));
                 if (shopItem == null) {
-                    Log.farm("农场施肥💩20次道具[背包无watering_times_20]");
+                    OrchardLog.runtime("农场施肥20次道具：背包无watering_times_20（过程）");
                     return null;
                 }
                 JSONObject benefitInfo = shopItem.optJSONObject("benefitInfo");
@@ -4273,7 +4343,7 @@ public class AntOrchard extends ModelTask {
                 JSONObject issueData = AntOrchardRpcCall.parseMtopData(
                         AntOrchardRpcCall.issueFarmItem(bag.optString("shopStrategyCode", null), benefitCode));
                 if (issueData == null) {
-                    Log.farm("农场施肥💩20次道具[兑换无响应]");
+                    OrchardLog.runtime("农场施肥20次道具：兑换无响应（过程）");
                     return null;
                 }
                 // 0.1928：issue 响应是双层结构，parseMtopData 只解一层得到
@@ -4292,21 +4362,21 @@ public class AntOrchard extends ModelTask {
                     }
                 }
                 if (issueInner == null) {
-                    Log.farm("农场施肥💩20次道具[兑换响应无内层data]");
+                    OrchardLog.runtime("农场施肥20次道具：兑换响应无内层data（过程）");
                     return null;
                 }
                 itemId = issueInner.optString("outerInstanceId", null);
                 if (itemId == null || itemId.isEmpty()) {
-                    Log.farm("农场施肥💩20次道具[兑换未返回outerInstanceId]");
+                    OrchardLog.runtime("农场施肥20次道具：兑换未返回outerInstanceId（过程）");
                     return null;
                 }
-                Log.farm("农场施肥💩20次道具[兑换成功#itemId=" + itemId + "]");
+                OrchardLog.runtime("农场施肥20次道具兑换成功（过程）");
             } else {
-                Log.farm("农场施肥💩20次道具[背包已有#itemId=" + itemId + "]");
+                OrchardLog.runtime("农场施肥20次道具背包已有（过程）");
             }
             JSONObject itemData = AntOrchardRpcCall.parseMtopData(AntOrchardRpcCall.queryFarmItem(itemId));
             if (itemData == null) {
-                Log.farm("农场施肥💩20次道具[查道具无响应#itemId=" + itemId + "]");
+                OrchardLog.runtime("农场施肥20次道具查道具无响应（过程）");
                 return null;
             }
             return itemId;
@@ -4369,7 +4439,7 @@ public class AntOrchard extends ModelTask {
         // 两接口都 transport 失败（或另一接口已低增益停用、无可换）：XR va 在 execute
         // 无数据时直接返回——mod 等价物是该场景本轮不再试，避免无停用标志下的重试风暴。
         spreadStoppedScenesThisRun.add(scene.name());
-        Log.record("农场施肥⏭️[" + scene.name() + "]接口均无响应，本轮不再试该场景");
+        OrchardLog.runtime("农场施肥[" + scene.name() + "]接口均无响应，本轮不再试该场景（过程）");
         return false;
     }
 
@@ -4378,7 +4448,7 @@ public class AntOrchard extends ModelTask {
     private static void markItem20Disabled() {
         spreadStatsFor("tb").item20Disabled = true;
         spreadCount20ThisTime = false;
-        Log.farm("农场施肥💩20次道具不可用，改用普通批次");
+        OrchardLog.runtime("农场施肥20次道具不可用，改用普通批次（过程）");
     }
 
     /**
@@ -4461,7 +4531,7 @@ public class AntOrchard extends ModelTask {
                         if (count == 20) {
                             markItem20Disabled();
                             // 0.1953：20 倍浇水无响应时记原因，方便定位是网络/桥问题还是服务端拒。
-                            Log.farm("农场施肥💩20次浇水无响应#itemId=" + itemIdForLog);
+                            OrchardLog.runtime("农场施肥20次浇水无响应（过程）");
                             if (!retried20) {
                                 retried20 = true;
                                 count = redecideSpreadCountAfter20();
@@ -4470,14 +4540,14 @@ public class AntOrchard extends ModelTask {
                                 continue;
                             }
                         }
-                        Log.record("农场施肥⏭️[tb]无响应");
+                        OrchardLog.runtime("农场施肥[tb]无响应（过程）");
                         return SPREAD_INTERFACE_FAILED;
                     }
                     data = AntOrchardRpcCall.parseMtopData(mtopResp);
                     if (data == null) {
                         if (count == 20) {
                             markItem20Disabled();
-                            Log.farm("农场施肥💩20次浇水响应解析失败#itemId=" + itemIdForLog);
+                            OrchardLog.runtime("农场施肥20次浇水响应解析失败（过程）");
                             if (!retried20) {
                                 retried20 = true;
                                 count = redecideSpreadCountAfter20();
@@ -4486,16 +4556,16 @@ public class AntOrchard extends ModelTask {
                                 continue;
                             }
                         }
-                        Log.record("农场施肥⏭️[tb]响应解析失败");
+                        OrchardLog.runtime("农场施肥[tb]响应解析失败（过程）");
                         return SPREAD_INTERFACE_FAILED;
                     }
                     if (data.has("success") && !data.optBoolean("success", true)) {
                         if (count == 20) {
                             markItem20Disabled();
                             // 0.1953：20 倍被服务端拒时记码/描述，下次就知道是道具问题还是次数问题。
-                            Log.farm("农场施肥💩20次浇水被拒#itemId=" + itemIdForLog
-                                    + "#code=" + data.optString("resultCode", "")
-                                    + "#desc=" + data.optString("resultDesc", "")
+                            OrchardLog.runtime("农场施肥20次浇水被服务端拒绝（过程）：码"
+                                    + data.optString("resultCode", "") + "，"
+                                    + data.optString("resultDesc", "")
                                     + "#memo=" + data.optString("memo", ""));
                             if (!retried20) {
                                 retried20 = true;
@@ -4505,7 +4575,7 @@ public class AntOrchard extends ModelTask {
                                 continue;
                             }
                         }
-                        Log.record("农场施肥⏭️[tb]被拒");
+                        OrchardLog.runtime("农场施肥[tb]被服务端拒绝（过程）");
                         return SPREAD_INTERFACE_FAILED;
                     }
                     tbStage = data.optJSONObject("currentStage");
@@ -4518,9 +4588,9 @@ public class AntOrchard extends ModelTask {
                         // SPREAD_SCENE_DEAD 停在 199 是错的；0.1978 当成功走 SPREAD_OK
                         // 无限循环 251 次也是错的。
                         markItem20Disabled();
-                        Log.farm("农场施肥💩20次浇水无阶段信息#itemId=" + itemIdForLog
-                                + "#code=" + data.optString("resultCode", "")
-                                + "#desc=" + data.optString("resultDesc", ""));
+                        OrchardLog.runtime("农场施肥20次浇水无阶段信息（过程）：码"
+                                + data.optString("resultCode", "") + "，"
+                                + data.optString("resultDesc", ""));
                         if (!retried20) {
                             retried20 = true;
                             count = redecideSpreadCountAfter20();
@@ -4528,7 +4598,7 @@ public class AntOrchard extends ModelTask {
                             mtopResp = AntOrchardRpcCall.wateringMtop(count);
                             continue;
                         }
-                        Log.record("农场施肥⏭️[tb]20次无阶段信息");
+                        OrchardLog.runtime("农场施肥[tb]20次无阶段信息（过程）");
                         return SPREAD_INTERFACE_FAILED;
                     }
                     break;
@@ -4549,11 +4619,11 @@ public class AntOrchard extends ModelTask {
                 String resultCode = jo.optString("resultCode", "");
                 if ("P03".equals(resultCode) || "P14".equals(resultCode)) {
                     // 场景级拒绝（场景未就绪/摇钱树已达持仓金额上限）：不换接口、不记当日标记，本轮不再试该场景。
-                    Log.record("农场施肥⏭️[" + sceneName + "]被拒：" + jo.optString("memo", resultCode));
+                    OrchardLog.runtime("农场施肥[" + sceneName + "]被服务端拒绝：" + jo.optString("memo", resultCode));
                     return SPREAD_SCENE_DEAD;
                 }
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
-                    Log.record("农场施肥⏭️[ap]调用失败");
+                if (!OrchardLog.resultCodeOk(jo)) {
+                    OrchardLog.runtime("农场施肥[ap]调用失败（过程）");
                     return SPREAD_INTERFACE_FAILED;
                 }
                 JSONObject taobaoData = new JSONObject(jo.getString("taobaoData"));
@@ -4604,15 +4674,15 @@ public class AntOrchard extends ModelTask {
             }
             String growthLabel = "tb".equals(iface) && spreadDelta >= 0 ? "|成长+" + spreadDelta : "";
             if (spreadLastStageLevel >= 0 && spreadLastStagePercent >= 0 && newTotalValue >= 0) {
-                Log.record("芭芭农场💩" + tag + "施肥" + count + "次[" + ("tb".equals(iface) ? typeLabel + growthLabel + "|" : "")
+                OrchardLog.runtime("农场施肥" + tag + "施肥" + count + "次[" + ("tb".equals(iface) ? typeLabel + growthLabel + "|" : "")
                         + spreadLastStageLevel + "级"
                         + spreadLastStagePercent + "%-" + newTotalValue + "]剩" + remaining + "次/" + hpStr + "g");
             } else {
-                Log.record("芭芭农场💩" + tag + "施肥" + count + "次[剩" + remaining + "次/" + hpStr + "g]");
+                OrchardLog.runtime("农场施肥" + tag + "施肥" + count + "次[剩" + remaining + "次/" + hpStr + "g]");
             }
             if (count == SPREAD_COUNT_20 && !itemIdForLog.isEmpty()) {
-                Log.farm("农场施肥💩20次道具施肥[使用成功#itemId=" + itemIdForLog
-                        + (spreadDelta >= 0 ? "#成长+" + spreadDelta : "") + "]");
+                OrchardLog.runtime("农场施肥20次道具使用成功（过程）"
+                        + (spreadDelta >= 0 ? "，成长+" + spreadDelta : ""));
             }
             return SPREAD_OK;
         } catch (Throwable t) {
@@ -4687,7 +4757,7 @@ public class AntOrchard extends ModelTask {
             return;
         }
         spreadShortageLoggedThisRun = true;
-        Log.record("农场施肥⏭️肥料不足[" + happyPoint + "/" + needCost + "g]");
+        OrchardLog.runtime("农场施肥肥料不足[" + happyPoint + "/" + needCost + "g]（过程）");
     }
 
     /** 树状态门只记一行/轮（0.1907，与 spreadLimitLoggedThisRun 同形）。 */
@@ -4696,7 +4766,7 @@ public class AntOrchard extends ModelTask {
             return;
         }
         spreadTreeGateLoggedThisRun = true;
-        Log.record("农场施肥⏭️" + line);
+        OrchardLog.runtime("农场施肥" + line + "（过程）");
     }
 
     /**
@@ -4739,7 +4809,7 @@ public class AntOrchard extends ModelTask {
                     }
                     // 主场景施肥检查
                     JSONObject mainAccount = new JSONObject(AntOrchardRpcCall.orchardSyncIndex());
-                    if (!MessageUtil.checkResultCode(TAG, mainAccount)) {
+                    if (!OrchardLog.resultCodeOk(mainAccount)) {
                         return false;
                     }
                     JSONObject accountInfo = mainAccount.getJSONObject("farmMainAccountInfo");
@@ -4759,7 +4829,7 @@ public class AntOrchard extends ModelTask {
                     if (leftTimes <= 0) {
                         if (!spreadLimitLoggedThisRun) {
                             spreadLimitLoggedThisRun = true;
-                            Log.record("农场施肥⏭️剩0次停止[已用" + usedTimes + "/目标" + limit + "]");
+                            OrchardLog.runtime("农场施肥剩0次停止[已用" + usedTimes + "/目标" + limit + "]（过程）");
                         }
                         return false;
                     }
@@ -4773,7 +4843,7 @@ public class AntOrchard extends ModelTask {
                     if (usedTimes >= limit) {
                         if (!spreadLimitLoggedThisRun) {
                             spreadLimitLoggedThisRun = true;
-                            Log.record("农场施肥⏭️已达次数上限[" + usedTimes + "/" + limit + "]");
+                            OrchardLog.runtime("农场施肥已达次数上限[" + usedTimes + "/" + limit + "]（过程）");
                         }
                         return false;
                     }
@@ -4790,7 +4860,7 @@ public class AntOrchard extends ModelTask {
                         // 每轮都会调 canSpreadManure，每轮只记一行。
                         if (!spreadAllDisabledLoggedThisRun) {
                             spreadAllDisabledLoggedThisRun = true;
-                            Log.farm("施肥接口均低回报，今日停止施肥！");
+                            OrchardLog.runtime("农场施肥接口均低回报，今日停止施肥（过程，最终行见配置项收尾）");
                         }
                         return false;
                     }
@@ -4823,7 +4893,7 @@ public class AntOrchard extends ModelTask {
         try {
             String sceneName = scene.name();
             String result = AntOrchardRpcCall.switchPlantScene(sceneName);
-            return MessageUtil.checkResultCode(TAG, new JSONObject(result));
+            return OrchardLog.resultCodeOk(new JSONObject(result));
         } catch (Throwable t) {
             Log.err(TAG, "switchPlantScene err:", t);
             return false;
@@ -4845,7 +4915,7 @@ public class AntOrchard extends ModelTask {
             } else {
                 result = AntOrchardRpcCall.switchPlantScene(scene);
             }
-            return MessageUtil.checkResultCode(TAG, new JSONObject(result));
+            return OrchardLog.resultCodeOk(new JSONObject(result));
         } catch (Throwable t) {
             Log.err(TAG, "switchPlantSceneXr err:", t);
             return false;
@@ -4919,7 +4989,7 @@ public class AntOrchard extends ModelTask {
                 Log.taskPending("余额宝种树", "切到余额宝后查首页失败，下轮再试");
                 return;
             }
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!OrchardLog.resultCodeOk(jo)) {
                 switchPlantSceneXr("main", "");
                 Log.taskPending("余额宝种树", "切到余额宝后首页没回数据（"
                         + MessageUtil.readableReason(jo) + "），下轮再试");
@@ -4939,24 +5009,32 @@ public class AntOrchard extends ModelTask {
                 }
                 revenueNotReceived = yebPlant.optBoolean("revenueNotReceived", false);
             }
+            // 循环合并计数：几次机会是同一个内部任务，段尾一行最终结果，不按次拆
+            int yebSpreadDone = 0;
+            boolean yebSpreadStopped = false;
             for (int i = 0; i < totalSpreadChance; i++) {
                 String resp = AntOrchardRpcCall.orchardSpreadManureYeb(getWua());
                 boolean ok = false;
                 try {
                     ok = resp != null && !resp.isEmpty()
-                            && MessageUtil.checkResultCode(TAG, new JSONObject(resp));
+                            && OrchardLog.resultCodeOk(new JSONObject(resp));
                 } catch (Throwable ignored) {
                     ok = false;
                 }
                 if (!ok) {
-                    // 这一格机会没浇下去就停：报待处理，前面浇成的照算
-                    Log.reportTask("余额宝施肥::" + (i + 1), Log.Bucket.PENDING);
-                    Log.farm("余额宝施肥⏭️第" + (i + 1) + "次没成功，本轮停");
+                    // 这一格机会没浇下去就停（行为照旧），前面浇成的写进最终行详情
+                    yebSpreadStopped = true;
+                    OrchardLog.runtime("余额宝施肥第" + (i + 1) + "次没成功，本轮停（过程）");
                     break;
                 }
-                Log.farm("余额宝施肥" + (i + 1) + "次");
-                // 服务端给几次机会就几个任务：原来整段一个键，浇 3 次也只算 1
-                Log.reportTask("余额宝施肥::" + (i + 1), true);
+                yebSpreadDone++;
+                OrchardLog.runtime("余额宝施肥第" + (i + 1) + "次已确认（过程）");
+            }
+            if (totalSpreadChance > 0) {
+                OrchardLog.task("余额宝施肥",
+                        yebSpreadStopped ? Log.Bucket.PENDING : Log.Bucket.SUCCESS,
+                        "机会" + totalSpreadChance + "次，浇成" + yebSpreadDone + "次"
+                                + (yebSpreadStopped ? "，中途没成功停下，下轮再试" : ""));
             }
             switchPlantSceneXr("main", "");
             if (revenueNotReceived) {
@@ -4977,7 +5055,7 @@ public class AntOrchard extends ModelTask {
     private void querySpreadManureActivity() {
         try {
             JSONObject jo = new JSONObject(AntOrchardRpcCall.orchardIndex());
-            if (MessageUtil.checkResultCode(TAG, jo) && jo.has("spreadManureActivity")) {
+            if (OrchardLog.resultCodeOk(jo) && jo.has("spreadManureActivity")) {
                 JSONObject activity = jo.getJSONObject("spreadManureActivity");
                 JSONObject stage = activity.getJSONObject("spreadManureStage");
                 if ("FINISHED".equals(stage.getString("status"))) {
@@ -4987,21 +5065,29 @@ public class AntOrchard extends ModelTask {
                     roundTasks++;
                     String result = AntOrchardRpcCall.receiveTaskAward(sceneCode, taskType);
                     JSONObject awardJo = new JSONObject(result);
-                    if (MessageUtil.checkResultCode(TAG, awardJo)) {
+                    if (OrchardLog.resultCodeOk(awardJo)) {
                         int awardCount = awardJo.getInt("incAwardCount");
-                        Log.farm("芭芭农场🎁丰收礼包#获得[" + awardCount + "g肥料]");
+                        OrchardLog.task("丰收礼包::" + sceneCode + "::" + taskType,
+                                "丰收礼包", Log.Bucket.SUCCESS,
+                                "获得" + awardCount + "g肥料（克数取领奖响应）");
                         roundManure += awardCount;
                         roundSuccess++;
-                        Log.reportTask("丰收礼包::" + sceneCode + "::" + taskType, true);
                         Log.addReward("肥料g", awardCount);
                     } else {
                         // 领奖收口：先按列表复核"已领到"，未确认才交自动拉黑
-                        TaskAward.confirmReceivedOrBlackList("芭芭农场🎁丰收礼包",
+                        boolean confirmed = TaskAward.confirmReceivedOrBlackList("丰收礼包",
                                 k -> probeSpreadManureStageStatus(), taskType, "丰收礼包",
                                 () -> MessageUtil.checkResultCodeAndMarkTaskBlackList(
                                         "AntOrchardTaskList", "丰收礼包", awardJo),
-                                msg -> Log.farm(msg));
-                        Log.reportTask("丰收礼包::" + sceneCode + "::" + taskType, Log.Bucket.PENDING);
+                                msg -> OrchardLog.result(msg + "（克数未确认，不计收益）"));
+                        if (!confirmed) {
+                            OrchardLog.task("丰收礼包::" + sceneCode + "::" + taskType,
+                                    "丰收礼包", Log.Bucket.PENDING,
+                                    "领奖未确认（" + MessageUtil.readableReason(awardJo)
+                                            + "），下轮再定");
+                        } else {
+                            Log.reportTask("丰收礼包::" + sceneCode + "::" + taskType, true);
+                        }
                     }
                 }
             }
@@ -5037,10 +5123,10 @@ public class AntOrchard extends ModelTask {
                     Log.err(TAG, "orchardListTask err:", t);
                 }
                 listPasses = passNo;
-                if (jo != null && MessageUtil.checkResultCode(TAG, jo)) {
+                if (jo != null && OrchardLog.resultCodeOk(jo)) {
                     if (depth == 0) {
                         boolean inTeam = jo.optBoolean("inTeam", false);
-                        Log.record(inTeam ? "当前为芭芭农场 team 模式（合种/帮帮种已开启）" : "当前为普通单人农场模式");
+                        OrchardLog.runtime(inTeam ? "当前为合种模式（过程）" : "当前为普通单人模式（过程）");
                     }
 
                     // 0.1916 P0-9：jb [64]——回访奖励（za 里拉取成功后、任务循环前；
@@ -5076,9 +5162,9 @@ public class AntOrchard extends ModelTask {
                 }
             }
             // 0.1944：清单轮末汇总 1 行（取代每遍的「第N遍」行）。
-            Log.farm("农场清单#共" + listPasses + "遍#任务" + listLastTaskCount
-                    + "#成功" + (listAnySuccess ? "有" : "无")
-                    + (listAnyPullFail ? "#拉取失败有" : ""));
+            OrchardLog.runtime("农场清单本轮共" + listPasses + "遍，任务" + listLastTaskCount
+                    + "个，进展" + (listAnySuccess ? "有" : "无")
+                    + (listAnyPullFail ? "，有拉取失败" : "") + "（过程汇总）");
             // 三段全空时的原因在这里定：清单压根没拉到，跟清单拉到了但都做完了，
             // 是两回事，兜底行不能都写成「没有可做的任务」
             orchardListEmptyReason = listAnyPullFail && listLastTaskCount == 0
@@ -5090,8 +5176,9 @@ public class AntOrchard extends ModelTask {
             // 本轮新上报的游戏任务上报那一刻已落盘登记（recordGameReport），
             // 这里只留一行交代；核对在下轮分发前做，距上报满 20 分钟才定论。
             if (!gameReportedThisRound.isEmpty()) {
-                Log.farm("肥料任务🎮推迟核对[" + String.join("、", gameReportedThisRound.values())
-                        + "]#满20分钟后清单再定");
+                OrchardLog.runtime("肥料任务游戏上报推迟核对["
+                        + String.join("、", gameReportedThisRound.values())
+                        + "]，满20分钟后清单再定（过程）");
             }
         } catch (Throwable t) {
             Log.err(TAG, "orchardListTask err:", t);
@@ -5109,9 +5196,8 @@ public class AntOrchard extends ModelTask {
         try {
             JSONObject currentSign = signInfo.getJSONObject("currentSignItem");
             if (currentSign.getBoolean("signed")) {
-                Log.record("农场今日已签到");
                 Status.flagToday("orchardSign", userId);
-                Log.reportTask("七天签到", Log.Bucket.SKIPPED);
+                OrchardLog.task("七天签到", Log.Bucket.SKIPPED, "今日已签到");
                 return;
             }
 
@@ -5120,20 +5206,20 @@ public class AntOrchard extends ModelTask {
             roundTasks++;
             String result = AntOrchardRpcCall.orchardSign();
             JSONObject signJo = new JSONObject(result);
-            if (MessageUtil.checkResultCode(TAG, signJo)) {
+            if (OrchardLog.resultCodeOk(signJo)) {
                 JSONObject newSignInfo = signJo.getJSONObject("signTaskInfo").getJSONObject("currentSignItem");
                 int continuousDays = newSignInfo.getInt("currentContinuousCount");
                 int award = newSignInfo.getInt("awardCount");
-                Log.farm("农场任务📅七天签到[第" + continuousDays + "天]#获得[" + award + "g肥料]");
+                OrchardLog.task("七天签到", Log.Bucket.SUCCESS,
+                        "第" + continuousDays + "天，获得" + award + "g肥料（克数取签到响应）");
                 roundManure += award;
                 roundSuccess++;
                 Status.flagToday("orchardSign", userId);
-                Log.reportTask("七天签到", true);
                 Log.addReward("肥料g", award);
             } else {
-                // 签到请求发出去了、服务端没认：下轮还会再试（没打当日标记），算待处理
-                Log.reportTask("七天签到", Log.Bucket.PENDING);
-                Log.farm("农场任务📅七天签到未成功（" + MessageUtil.readableReason(signJo) + "），下轮再试");
+                // 签到请求发出去了、服务端明确没认：失败最终行+诊断，下轮还会再试
+                OrchardLog.fail("七天签到", "七天签到", "七天签到", "orchardSign",
+                        signJo, "本轮停签到，下轮再试", false, "阶段=handleSignTask");
             }
         } catch (Throwable t) {
             Log.err(TAG, "handleSignTask err:", t);
@@ -5177,9 +5263,13 @@ public class AntOrchard extends ModelTask {
                 // 跳过黑名单任务
                 // 0.1944：按「首次记 + 变化记 + 汇总数」约定，首遍记 1 次，后 4 遍静默。
                 if (AntOrchardTaskList.getValue().contains(title)) {
-                    logSkipOncePerRound("blacklist:" + title,
-                            "肥料任务⏭️跳过[" + title + "]#黑名单任务，不做");
-                    Log.reportTask(jo.optString("taskId", title), Log.Bucket.SKIPPED);
+                    String key = jo.optString("taskId", title);
+                    if (logSkipOncePerRound("blacklist:" + title,
+                            "[" + title + "]黑名单任务，不做（过程）")) {
+                        OrchardLog.task(key, "[" + title + "]", Log.Bucket.SKIPPED, "黑名单任务，不做");
+                    } else {
+                        Log.reportTask(key, Log.Bucket.SKIPPED);
+                    }
                     continue;
                 }
 
@@ -5191,9 +5281,9 @@ public class AntOrchard extends ModelTask {
                             || TaskAlternative.isTransactionTask(groupId)) {
                         MessageUtil.MarkTaskBlackListPermanent("AntOrchard", "AntOrchardTaskList",
                                 "农场肥料任务", title, jo.optString("taskId"), groupId);
-                        Log.farm("肥料任务⏭️交易/履约类[" + title + "]#不申报，已永久拉黑");
                         roundBlacklisted++;
-                        Log.reportTask(jo.optString("taskId"), Log.Bucket.SKIPPED);
+                        OrchardLog.task(jo.optString("taskId"), "[" + title + "]",
+                                Log.Bucket.SKIPPED, "交易/履约类不申报，已永久拉黑");
                         continue;
                     }
                     // 本日已按列表核对通过：不再重复上报（省一轮全量重做）。
@@ -5345,8 +5435,7 @@ public class AntOrchard extends ModelTask {
                     || !task.getJSONObject("taskDisplayConfig").has("title")) {
                 // 0.1944 A 类：固定跳过首遍记 1 次，后 4 遍静默（本轮已记标志，按任务 key）。
                 logSkipOncePerRound("notitle:" + task.optString("taskId"),
-                        "肥料任务⏭️跳过[无标题任务#" + task.optString("taskId")
-                        + "]#缺少 taskDisplayConfig/title，不计入本轮");
+                        "无标题任务缺少显示配置，不计入本轮（过程）");
                 return false;
             }
             title = task.getJSONObject("taskDisplayConfig").getString("title");
@@ -5358,8 +5447,9 @@ public class AntOrchard extends ModelTask {
         int blacklistedBefore = roundBlacklisted;
         Boolean dispatched = finishOrchardTaskFused(task, title, taskId);
         if (dispatched == null) {
-            // 熔断了，或游戏上报还在 20 分钟核对窗里：本轮不分发
-            Log.reportTask(taskId, Log.Bucket.SKIPPED);
+            // 熔断了，或游戏上报还在 20 分钟核对窗里：本轮不分发（原因在运行日志）
+            OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.SKIPPED,
+                    "当日熔断或还在游戏核对窗里，本轮不分发");
             return false;
         }
         boolean ok = dispatched;
@@ -5386,7 +5476,7 @@ public class AntOrchard extends ModelTask {
                 || roundBlacklisted > blacklistedBefore
                 || AntOrchardTaskList.getValue().contains(title);
         if (!resolved) {
-            Log.record("⏭️[" + title + "]#本轮未进入待核对，交任务列表核对");
+            OrchardLog.runtime("[" + title + "]本轮未进入待核对，交任务列表核对（过程）");
             // 分类不明时按原规则；已标不拉黑的保持不拉黑
             putPendingVerify(taskId, title, !pendingVerifyNoBlacklist.contains(taskId));
         }
@@ -5394,7 +5484,13 @@ public class AntOrchard extends ModelTask {
             // 定论在核对处（TaskAlternative 同键状态转移），这里先占待处理
             Log.reportTask(taskId, Log.Bucket.PENDING);
         } else if (noUrlSkippedTasks.contains(taskId)) {
-            Log.reportTask(taskId, Log.Bucket.SKIPPED);
+            if (logSkipOncePerRound("nourl-final:" + taskId,
+                    "[" + title + "]无 targetUrl（过程）")) {
+                OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.SKIPPED,
+                        "无 targetUrl，非浏览任务，本轮不做");
+            } else {
+                Log.reportTask(taskId, Log.Bucket.SKIPPED);
+            }
         }
         return ok;
     }
@@ -5414,13 +5510,13 @@ public class AntOrchard extends ModelTask {
         PendingGameReport pending = loadPendingGameReports().get(taskId);
         if (pending != null && System.currentTimeMillis() - pending.reportedAt < GAME_VERIFY_INTERVAL_MS) {
             logSkipOncePerRound("gamewindow:" + taskId,
-                    "⏭️[" + title + "]#游戏已上报、还在核对窗里，本轮不重报");
+                    "[" + title + "]游戏已上报、还在核对窗里，本轮不重报（过程）");
             return null;
         }
         String failKey = "farmTaskFail:" + taskId;
         if (Status.getIntFlagToday(failKey) >= FUSE_LIMIT) {
             logSkipOncePerRound("circuit:" + taskId,
-                    "⏭️[" + title + "]#今日已失败" + FUSE_LIMIT + "轮，当日跳过（领奖不受影响）");
+                    "[" + title + "]今日已失败" + FUSE_LIMIT + "轮，当日跳过（过程）");
             return null;
         }
         roundTasks++;
@@ -5509,7 +5605,7 @@ public class AntOrchard extends ModelTask {
                 String resp = AntOrchardRpcCall.prizeTrigger(taskId);
                 boolean ok = false;
                 try {
-                    ok = resp != null && !resp.isEmpty() && MessageUtil.checkSuccess(TAG, new JSONObject(resp));
+                    ok = resp != null && !resp.isEmpty() && OrchardLog.success(new JSONObject(resp));
                 } catch (Throwable ignored) {
                 }
                 if (ok) {
@@ -5517,7 +5613,7 @@ public class AntOrchard extends ModelTask {
                     putPendingVerify(taskId, title, true);
                     return true;
                 }
-                Log.record("⏭️[" + title + "]#prize.trigger 失败，结果以任务列表为准");
+                OrchardLog.runtime("[" + title + "] prize.trigger 未成功，结果以任务列表为准（过程）");
                 // 无响应不拉黑；服务端回了拒绝才走原拉黑（2026-12-22 失败分类）
                 putPendingVerify(taskId, title, resp != null && !resp.isEmpty());
                 return false;
@@ -5525,7 +5621,7 @@ public class AntOrchard extends ModelTask {
 
             // D：通用分支（U 行 309–565）。tdc 为空 → XR 返回 false。
             if (tdc == null || tdc.length() == 0) {
-                Log.record("⏭️[" + title + "]#无任务显示配置，结果以任务列表为准");
+                OrchardLog.runtime("[" + title + "]无任务显示配置，结果以任务列表为准（过程）");
                 // 没发任何请求，不拉黑（2026-12-22）
                 putPendingVerify(taskId, title, false);
                 return false;
@@ -5542,7 +5638,7 @@ public class AntOrchard extends ModelTask {
                 noUrlSkippedTasks.add(taskId);
                 // 0.1944 A 类：固定跳过首遍记 1 次，后 4 遍静默（本轮已记标志，按任务 key）。
                 logSkipOncePerRound("nourl:" + taskId,
-                        "肥料任务⏭️跳过[" + title + "]#无 targetUrl，不进 handleTask（非浏览任务），下轮再试");
+                        "[" + title + "]无 targetUrl，不进 handleTask（过程）");
                 return false;
             }
             // 1. handleTask（XR 取 tdc.targetUrl；mod 的 extractTaskUrl 是 0.1866 的四位置并集，
@@ -5578,8 +5674,8 @@ public class AntOrchard extends ModelTask {
             MiniGameReporter.Result gr = reportGameByType(tdc, targetUrl, title, ModelGroup.ORCHARD.getCode());
             if (gr != null) {
                 if (gr.ok) {
-                    Log.farm("肥料任务🎮上报[" + title + "]#厂商进度已上报 "
-                            + gr.done + "/" + gr.need + "，结果以任务列表为准，下轮清单核对");
+                    OrchardLog.runtime("肥料任务厂商上报[" + title + "]进度"
+                            + gr.done + "/" + gr.need + "，结果以任务列表为准（过程）");
                     recordGameReport(taskId, title, task.optInt("rightsTimes", 0));
                     // 0.1938：不支持的任务清单——上报成功即完成，轮末从清单里摘掉。
                     UnsupportedTaskCollector.markDone(UnsupportedTaskCollector.keyForGame(appIdFromUrl(targetUrl)));
@@ -5587,7 +5683,7 @@ public class AntOrchard extends ModelTask {
                 }
                 // 0.1944 B 类：上报失败首次记，重复分发只记轮末汇总。
                 logSkipOncePerRound("gamereport:" + taskId,
-                        "肥料任务🎮跳过[" + title + "]#上报失败（" + gr.reason + "），走原有流程");
+                        "[" + title + "]厂商上报未完成（" + gr.reason + "），走原有流程（过程）");
                 // unsupported=游戏无通道（没发上报），不拉黑；真上报了没进展才算被拒
                 if (!gr.unsupported) {
                     blacklistEligible = true;
@@ -5616,7 +5712,7 @@ public class AntOrchard extends ModelTask {
             }
             // 0.1944 B 类：四段回落首次记，重复分发只记轮末汇总。
             logSkipOncePerRound("fallback:" + taskId,
-                    "肥料任务⏭️跳过[" + title + "]#四段回落均未完成，结果以任务列表为准");
+                    "[" + title + "]四段回落均未完成，结果以任务列表为准（过程）");
             // 0.1938：不支持的任务清单——四段回落均未完成，进待核对（待定）。
             // 失败详情带 handleTask 的原因（补充⑤）。browse 在本方法内已声明（上文）。
             UnsupportedTaskCollector.record(ModelGroup.ORCHARD.getCode(), "主清单",
@@ -5681,7 +5777,7 @@ public class AntOrchard extends ModelTask {
                 try {
                     rightsTimesLimit = Integer.parseInt(limitStr);
                 } catch (Exception ignored) {
-                    Log.i(TAG, "rightsTimesLimit 非法，按单档处理: " + limitStr);
+                    OrchardLog.runtime("rightsTimesLimit 非法，按单档处理: " + limitStr);
                 }
             }
         }
@@ -5716,7 +5812,7 @@ public class AntOrchard extends ModelTask {
             if (!appId.isEmpty() && !"20002133".equals(appId)) {
                 // 0.1944 B 类：游戏不在表里首次记，重复分发只记轮末汇总（按游戏 key）。
                 logSkipOncePerRound("nogame:" + appId,
-                        "肥料任务🎮跳过[" + title + "]#游戏不在表里，走原有流程");
+                        "[" + title + "]游戏不在表里，走原有流程（过程）");
                 // 0.1938：不支持的任务清单——游戏不在表里（没有动作表）。
                 // module 由调用方传：主清单/抽抽乐第二清单/农场乐园走 ORCHARD，
                 // tb（金豆任务）走 GOLDENBEANS。
@@ -5772,7 +5868,7 @@ public class AntOrchard extends ModelTask {
                     boolean driverOk = false;
                     try {
                         driverOk = driverResp != null && !driverResp.isEmpty()
-                                && MessageUtil.checkSuccess(TAG, new JSONObject(driverResp));
+                                && OrchardLog.success(new JSONObject(driverResp));
                     } catch (Throwable ignored) {
                     }
                     if (!driverOk) {
@@ -5795,7 +5891,7 @@ public class AntOrchard extends ModelTask {
                 boolean completeOk = false;
                 try {
                     completeOk = completeResp != null && !completeResp.isEmpty()
-                            && MessageUtil.checkSuccess(TAG, new JSONObject(completeResp));
+                            && OrchardLog.success(new JSONObject(completeResp));
                 } catch (Throwable ignored) {
                 }
                 if (!completeOk) {
@@ -5845,7 +5941,7 @@ public class AntOrchard extends ModelTask {
                     }
                 }
                 if (ok) {
-                    Log.farm("肥料任务✨xlight[" + title + "]#已完成，结果以任务列表为准");
+                    OrchardLog.runtime("肥料任务 xlight 兜底[" + title + "]已完成，结果以任务列表为准（过程）");
                     break;
                 }
                 tries--;
@@ -5854,7 +5950,7 @@ public class AntOrchard extends ModelTask {
                 }
             }
             if (!ok) {
-                Log.farm("肥料任务✨xlight[" + title + "]#3 次尝试未完成，结果以任务列表为准");
+                OrchardLog.runtime("肥料任务 xlight 兜底[" + title + "]3次尝试未完成，结果以任务列表为准（过程）");
             }
             attempted = true;
         } catch (Throwable t) {
@@ -6076,22 +6172,23 @@ public class AntOrchard extends ModelTask {
             map.remove(r.taskId);
             changed = true;
             if ("FINISHED".equals(status)) {
-                Log.record("肥料任务🎮[" + r.title + "]#上报已翻转，本遍就地领奖");
+                OrchardLog.runtime("肥料任务[" + r.title + "]游戏上报已翻转，本遍就地领奖（过程）");
             } else if ("RECEIVED".equals(status)) {
                 TaskAlternative.markVerifiedToday(r.taskId);
             } else if ("TODO".equals(status)) {
                 int rightsTimes = task.optInt("rightsTimes", 0);
                 if (rightsTimes > r.rightsTimes) {
                     Status.setIntFlagToday("farmTaskFail:" + r.taskId, 0);
-                    Log.record("肥料任务🎮[" + r.title + "]#进度动过（" + r.rightsTimes
-                            + "→" + rightsTimes + "），熔断清零，本轮再报");
+                    OrchardLog.runtime("肥料任务[" + r.title + "]游戏进度动过（" + r.rightsTimes
+                            + "→" + rightsTimes + "），熔断清零，本轮再报（过程）");
                 } else {
                     int fails = countFuseOncePerRound("farmTaskFail:" + r.taskId);
-                    Log.farm("肥料任务🎮⏳未完成[" + r.title + "]#游戏上报后仍未完成（第" + fails
-                            + "次）" + (fails >= FUSE_LIMIT ? "，今日熔断，不再上报" : "，本轮再报"));
+                    OrchardLog.task(r.taskId, "[" + r.title + "]", Log.Bucket.PENDING,
+                            "游戏上报后仍未完成（第" + fails + "次）"
+                                    + (fails >= FUSE_LIMIT ? "，今日熔断，不再上报" : "，本轮再报"));
                 }
             } else {
-                Log.record("肥料任务🎮⏭️[" + r.title + "]#核对时不在任务列表里，不算完成也不计数");
+                OrchardLog.runtime("肥料任务[" + r.title + "]核对时不在任务列表里，不算完成也不计数（过程）");
             }
         }
         if (changed) {
@@ -6124,11 +6221,11 @@ public class AntOrchard extends ModelTask {
     private static final Set<String> noUrlSkippedTasks = new HashSet<>();
 
     /** 同轮核对配置（见 TaskAlternative.verify）
-     * 0.1944 F 类：sink 改 Log.record——每任务一条的「⚠️未完成，已交给自动拉黑机制」
+     * 0.1944 F 类：sink 走 OrchardLog.result——每任务一条最终行
      * 不再进 farm.log（只留 runtime.log + 拉黑文件 + unsupported-tasks.json），
      * 拉黑计数仍由 verify 的 Outcome 流入 roundBlacklisted → 本轮汇总 #拉黑N。 */
     private static final TaskAlternative.VerifyConfig VERIFY_CFG = new TaskAlternative.VerifyConfig(
-            "AntOrchard", "AntOrchardTaskList", "农场肥料任务", "肥料任务", true, msg -> Log.record(msg));
+            "AntOrchard", "AntOrchardTaskList", "农场肥料任务", "肥料任务", true, msg -> OrchardLog.result(msg));
 
     /** 从启动链接里取 appId（alipays://platformapi/startapp?appId=...）；没有返回 ""。 */
     private static String appIdFromUrl(String url) {
@@ -6162,7 +6259,7 @@ public class AntOrchard extends ModelTask {
             if (finishResp == null || finishResp.isEmpty()) {
                 // 无响应不拉黑，只当天熔断（2026-12-22 失败分类）
                 putPendingVerify(taskId, taskTitle, false);
-                Log.record("❌[" + taskTitle + "]失败：finishTask 无响应，结果以任务列表为准");
+                OrchardLog.runtime("[" + taskTitle + "] finishTask 无响应，结果以任务列表为准（过程）");
                 return null;
             }
             JSONObject finishResponse = new JSONObject(finishResp);
@@ -6178,7 +6275,7 @@ public class AntOrchard extends ModelTask {
             // 30 次「完成+0g」就是这么来的（服务端从未认过，任务至今仍 TODO）。0.1904 的
             // “验证”（06:51 失败、06:58 同任务完成 +100g/+0g）也要重读：06:58 那些“完成”行
             // 本身就是虚假完成，不是“报错体也算成功”的证明。
-            if (!expectedFail && MessageUtil.checkSuccess(TAG, finishResponse)) {
+            if (!expectedFail && OrchardLog.success(finishResponse)) {
                 // 首选直接成功：打当日标记，后续轮次不再重复上报（本轮连发在循环内照常进行）
                 TaskAlternative.markVerifiedToday(taskId);
                 return "finishTask";
@@ -6189,8 +6286,9 @@ public class AntOrchard extends ModelTask {
             //（仍 TODO 的才计入自动拉黑）；黑名单本身保留，只是决策权交给列表，不由一次 RPC 失败定。
             // 服务端回了拒绝（400000040/400000001 等），走原拉黑判据
             putPendingVerify(taskId, taskTitle, true);
-            Log.record("❌[" + taskTitle + "]失败：" + MessageUtil.readableReason(finishResponse)
-                    + "，结果以任务列表为准");
+            OrchardLog.runtime("[" + taskTitle + "] finishTask 未确认（"
+                    + MessageUtil.readableReason(finishResponse)
+                    + "），结果以任务列表为准（过程）");
         } catch (Throwable t) {
             // 本地异常不拉黑（2026-12-22）
             putPendingVerify(taskId, taskTitle, false);
@@ -6223,7 +6321,7 @@ public class AntOrchard extends ModelTask {
         TaskAlternative.VerifyOutcome outcome = TaskAlternative.verifyDetailedByStatus(
                 pendingVerifyTasks, VERIFY_CFG, () -> {
                     JSONObject jo = new JSONObject(AntOrchardRpcCall.orchardListTask());
-                    if (!MessageUtil.checkResultCode(TAG, jo)) {
+                    if (!OrchardLog.resultCodeOk(jo)) {
                         return null;
                     }
                     JSONArray taskArray = jo.optJSONArray("taskList");
@@ -6292,9 +6390,10 @@ public class AntOrchard extends ModelTask {
             // finishTaskTwice 的注释与 spec-0.1923 §1.3）——报错体判未领到，不记完成行、
             // 不计肥料，由 pendingVerify 列表核对定论；alreadyFinished=true 时下方的
             // confirmReceivedOrBlackList 收口照旧。
-            if (MessageUtil.checkResultCode(TAG, triggerJo)) {
+            if (OrchardLog.resultCodeOk(triggerJo)) {
                 // XR U 式单行完成日志：完成[标题]+Xg（Fa/Ga 同款格式）。
-                Log.farm("✅[" + title + "]+" + awardCount + "g");
+                OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.SUCCESS,
+                        "+" + awardCount + "g（克数取任务面额，领奖响应已确认成功）");
                 roundManure += awardCount;
                 roundSuccess++;
                 // 0.1914 P0-7：领奖成功即本遍 XR-U-真成功（za [60] 的 b），
@@ -6308,18 +6407,23 @@ public class AntOrchard extends ModelTask {
                 // round 计数、没进框架：TODO 路靠列表核对补一条成功（肥料还是漏），
                 // FINISHED 路（上轮做完这轮领）则整个任务在汇总里查无此人。
                 // 按 taskId 报，跟核对处同键，核对再确认一次也不会双计。
-                Log.reportTask(taskId, true);
                 Log.addReward("肥料g", awardCount);
                 return true;
             }
             if (alreadyFinished) {
                 // 领奖收口：先按列表复核"已领到"，未确认才交自动拉黑
-                TaskAward.confirmReceivedOrBlackList("肥料领取🎖️",
+                boolean confirmed = TaskAward.confirmReceivedOrBlackList("肥料领取",
                         k -> probeOrchardTaskAwardStatus(taskId), taskId, title, null,
-                        msg -> Log.farm(msg));
-                // 任务已完成、奖没领到：本轮这条是待处理，不是没这回事。
+                        msg -> OrchardLog.result(msg + "（克数未确认，不计收益）"));
+                // 任务已完成、奖没领到：待处理；列表确认已领到则成功（克数未确认不计收益）
                 // alreadyFinished=false 那种不报——它还在待核对表里，核对处定论
-                Log.reportTask(taskId, Log.Bucket.PENDING);
+                if (!confirmed) {
+                    OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.PENDING,
+                            "任务已完成、领奖未确认（" + MessageUtil.readableReason(triggerJo)
+                                    + "），下轮再领");
+                } else {
+                    Log.reportTask(taskId, true);
+                }
             }
             return false;
         } catch (Throwable t) {
@@ -6349,7 +6453,7 @@ public class AntOrchard extends ModelTask {
             for (int i = 0; i < dailyGifts.length(); i++) {
                 JSONObject daily = dailyGifts.getJSONObject(i);
                 if (daily.getString("itemId").equals(itemId) && daily.getBoolean("received")) {
-                    Log.record("芭芭农场七日礼包当日奖励已领取");
+                    OrchardLog.task("七日礼包", Log.Bucket.SKIPPED, "今日奖励已领取");
                     Status.flagToday("orchardLotteryPlus", userId);
                     return;
                 }
@@ -6360,7 +6464,7 @@ public class AntOrchard extends ModelTask {
             roundTasks++;
             String result = AntOrchardRpcCall.drawLottery();
             JSONObject drawJo = new JSONObject(result);
-            if (MessageUtil.checkResultCode(TAG, drawJo)) {
+            if (OrchardLog.resultCodeOk(drawJo)) {
                 JSONObject lotteryPlusInfo = drawJo.optJSONObject("lotteryPlusInfo");
                 JSONObject sevenDaysGiftsItem = lotteryPlusInfo == null
                         ? null : lotteryPlusInfo.optJSONObject("userSevenDaysGiftsItem");
@@ -6374,18 +6478,25 @@ public class AntOrchard extends ModelTask {
                             continue;
                         }
                         if (award.optString("itemId", "").equals(itemId)) {
-                            int count = award.optInt("awardCount", 1);
-                            Log.farm("芭芭农场🎁七日礼包#获得[" + count + "g肥料]");
-                            roundManure += count;
-                            roundSuccess++;
+                            int count = award.optInt("awardCount", 0);
                             Status.flagToday("orchardLotteryPlus", userId);
-                            Log.reportTask("七日礼包", true);
-                            Log.addReward("肥料g", count);
+                            if (count > 0) {
+                                roundManure += count;
+                                roundSuccess++;
+                                OrchardLog.task("七日礼包", Log.Bucket.SUCCESS,
+                                        "获得 " + count + "g 肥料（克数取领取响应）");
+                                Log.addReward("肥料g", count);
+                            } else {
+                                OrchardLog.task("七日礼包", Log.Bucket.PENDING,
+                                        "领取已确认，但响应未带克数，收益未计");
+                            }
                             return;
                         }
                     }
                 }
             }
+            OrchardLog.task("七日礼包", Log.Bucket.PENDING,
+                    "领取未确认（服务端未确认或响应无今日礼包），下轮再试");
         } catch (Throwable t) {
             Log.err(TAG, "drawLotteryPlus err:", t);
         }
@@ -6401,12 +6512,13 @@ public class AntOrchard extends ModelTask {
         try {
             String result = AntOrchardRpcCall.extraInfoGet();
             JSONObject jo = new JSONObject(result);
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            if (OrchardLog.resultCodeOk(jo)) {
                 JSONObject fertilizerPacket = jo.getJSONObject("data").getJSONObject("extraData").getJSONObject("fertilizerPacket");
                 String status = fertilizerPacket.getString("status");
                 if ("todayFertilizerFinish".equals(status)) {
                     // 服务端回读：今日这个包已是「已领完」态（响应同时带 tomorrowFertilizerNum）→ 落当日标记
                     Status.flagToday("orchard::fertilizerPacket", userId);
+                    OrchardLog.task("每日肥料包", Log.Bucket.SKIPPED, "今日已领完");
                     return;
                 }
 
@@ -6415,15 +6527,15 @@ public class AntOrchard extends ModelTask {
                     // 0.1885：每日肥料包也计入本轮汇总。
                     roundTasks++;
                     String takeResult = AntOrchardRpcCall.extraInfoSet();
-                    if (MessageUtil.checkResultCode(TAG, new JSONObject(takeResult))) {
-                        Log.farm("每日肥料💩[" + fertilizerNum + "g]");
+                    if (OrchardLog.resultCodeOk(new JSONObject(takeResult))) {
                         roundManure += fertilizerNum;
                         roundSuccess++;
-                        Log.reportTask("每日肥料包", true);
+                        OrchardLog.task("每日肥料包", Log.Bucket.SUCCESS,
+                                "获得 " + fertilizerNum + "g 肥料（克数取待领取包面额，领取响应已确认）");
                         Log.addReward("肥料g", fertilizerNum);
                         // 回读确认服务端已离开「待领取」态才落当日标记；状态未知时宁可不打，下轮再查
                         JSONObject verify = new JSONObject(AntOrchardRpcCall.extraInfoGet());
-                        if (MessageUtil.checkResultCode(TAG, verify)
+                        if (OrchardLog.resultCodeOk(verify)
                                 && !"todayFertilizerWaitTake".equals(verify.getJSONObject("data")
                                 .getJSONObject("extraData").getJSONObject("fertilizerPacket")
                                 .optString("status"))) {
@@ -6509,7 +6621,7 @@ public class AntOrchard extends ModelTask {
                 return false;
             }
             // 0.1906 补遗：码值不进日志（shareId 含 userId，日志不记标识符）。
-            Log.farm("芭芭农场🌳助力码已取回");
+            OrchardLog.runtime("助力码已取回（码值不进日志）");
             Status.flagToday(P2P_CODE_UPLOADED_FLAG, userId);
             return true;
         } catch (Throwable t) {
@@ -6544,6 +6656,9 @@ public class AntOrchard extends ModelTask {
         }
         int alreadyDone = 0;
         int noCode = 0;
+        int assistSuccess = 0;
+        int assistFail = 0;
+        boolean assistLimit = false;
         int failuresLeft = P2P_MAX_FAILURES;
         try {
             int index = 0;
@@ -6573,8 +6688,8 @@ public class AntOrchard extends ModelTask {
                     String showName = UserIdMap.getShowName(friendId);
                     if ("SUCCESS".equals(outcome)) {
                         // successCostsBudget 未定义 → 成功不耗预算。
-                        Log.farm("芭芭农场🌳助力成功[" + showName + "]");
-                        Log.reportTask("助力::" + friendId, true);
+                        assistSuccess++;
+                        OrchardLog.runtime("助力成功[" + showName + "]");
                         Status.flagToday("orchardAssist:" + friendId, userId);
                     } else if ("DAILY_LIMIT".equals(outcome) || "WEEK_LIMIT".equals(outcome)) {
                         if ("DAILY_LIMIT".equals(outcome)) {
@@ -6582,8 +6697,8 @@ public class AntOrchard extends ModelTask {
                         } else {
                             Status.flagToday(P2P_WEEK_DONE_FLAG, userId);
                         }
-                        Log.farm("芭芭农场🌳今日助力他人次数上限");
-                        Log.reportTask("助力::" + friendId, Log.Bucket.SKIPPED);
+                        assistLimit = true;
+                        OrchardLog.runtime("今日助力他人次数已到上限");
                         failuresLeft = 0;
                     } else {
                         if ("RATE_LIMIT".equals(outcome)) {
@@ -6591,14 +6706,14 @@ public class AntOrchard extends ModelTask {
                         } else if (!"IGNORE".equals(outcome)) {
                             failuresLeft--;
                         }
-                        Log.farm("芭芭农场🌳助力失败[" + showName + "]" + p2pFailMessage(jo));
-                        Log.reportTask("助力::" + friendId, false);
+                        assistFail++;
+                        OrchardLog.runtime("助力失败[" + showName + "]" + p2pFailMessage(jo));
                         Status.flagToday("orchardAssist:" + friendId, userId);
                     }
                 } catch (Throwable t) {
                     // D 单项 catch：记栈、耗 1 预算；abortOnItemError=true → 断轮。
                     Log.err(TAG, "orchardAssistFriend err:", t);
-                    Log.reportTask("助力::" + friendId, false);
+                    assistFail++;
                     failuresLeft--;
                     break;
                 }
@@ -6634,7 +6749,7 @@ public class AntOrchard extends ModelTask {
             int level = treeStageLevel > 0 ? treeStageLevel : 1;
             String result = AntOrchardRpcCall.querySubplotsActivity(String.valueOf(level));
             JSONObject jo = new JSONObject(result);
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!OrchardLog.resultCodeOk(jo)) {
                 return;
             }
 
@@ -6679,7 +6794,10 @@ public class AntOrchard extends ModelTask {
             }
             String result = AntOrchardRpcCall.triggerSubplotsActivityDefoliation();
             JSONObject jo = new JSONObject(result);
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!OrchardLog.resultCodeOk(jo)) {
+                OrchardLog.fail("农场落叶", "农场落叶", "落叶兑换",
+                        "triggerSubplotsActivity(DEFOLIATION)", jo,
+                        "记失败，下轮再试", false, "阶段=handleDefoliationActivity");
                 return;
             }
             JSONObject respExtend = jo.optJSONObject("extend");
@@ -6688,12 +6806,15 @@ public class AntOrchard extends ModelTask {
             }
             int manure = respExtend.optInt("manureCount", 0);
             if (manure > 0) {
-                Log.farm("农场落叶+" + manure + "g");
                 roundManure += manure;
                 roundSuccess++;
-                Log.reportTask("农场落叶", true);
+                OrchardLog.task("农场落叶", Log.Bucket.SUCCESS,
+                        "获得 " + manure + "g 肥料（克数取兑换响应）");
                 Log.addReward("肥料g", manure);
                 roundTasks++;
+            } else {
+                OrchardLog.task("农场落叶", Log.Bucket.PENDING,
+                        "兑换已确认，但响应未带克数，收益未计");
             }
         } catch (Throwable t) {
             Log.err(TAG, "handleDefoliationActivity err:", t);
@@ -6735,16 +6856,18 @@ public class AntOrchard extends ModelTask {
                 // 0.1904 P0-4：wa [66] 的体只有 activityId + F()，无 activityType 字段。
                 String result = AntOrchardRpcCall.receiveOrchardRights(activityId);
                 JSONObject jo = new JSONObject(result);
-                if (MessageUtil.checkResultCode(TAG, jo)) {
+                if (OrchardLog.resultCodeOk(jo)) {
                     int amount = jo.getInt("amount");
-                    Log.farm("农场许愿✨完成承诺#获得[" + amount + "g肥料]");
                     // 递归重查会再碰到这个活动：同键报，领过了状态也变了，不会双计；
                     // 收益是累加的，所以只在真领到这一处加
-                    Log.reportTask("农场许愿::" + activityId, true);
+                    OrchardLog.task("农场许愿::" + activityId, "农场许愿", Log.Bucket.SUCCESS,
+                            "完成承诺，获得 " + amount + "g 肥料（克数取领奖响应）");
                     Log.addReward("肥料g", amount);
                     querySubplotsActivity(); // 重新查询状态（0.1901：XR 的 Ba 递归，重查全表）
                 } else {
-                    Log.reportTask("农场许愿::" + activityId, Log.Bucket.PENDING);
+                    OrchardLog.fail("农场许愿::" + activityId, "农场许愿", "许愿领奖",
+                            "receiveOrchardRights", jo,
+                            "记失败，下轮再试", false, "阶段=handleWishActivity");
                 }
                 return;
             }
@@ -6772,12 +6895,14 @@ public class AntOrchard extends ModelTask {
                         }
                         if (option.optInt("taskRequire", -1) == targetCount) {
                             String result = AntOrchardRpcCall.triggerSubplotsActivity(activityId, "WISH", option.getString("optionKey"));
-                            if (MessageUtil.checkResultCode(TAG, new JSONObject(result))) {
-                                Log.farm("农场许愿✨许下承诺[每日施肥" + targetCount + "次]");
+                            if (OrchardLog.resultCodeOk(new JSONObject(result))) {
                                 // 承诺许下了、肥料还没到：待处理，不算完成也不计收益
-                                Log.reportTask("农场许愿::" + activityId, Log.Bucket.PENDING);
+                                OrchardLog.task("农场许愿::" + activityId, "农场许愿",
+                                        Log.Bucket.PENDING,
+                                        "已许下承诺（每日施肥 " + targetCount + " 次），奖励未到");
                             } else {
-                                Log.reportTask("农场许愿::" + activityId, Log.Bucket.PENDING);
+                                OrchardLog.task("农场许愿::" + activityId, "农场许愿",
+                                        Log.Bucket.PENDING, "许下承诺未确认，下轮再试");
                             }
                             break;
                         }
@@ -6809,13 +6934,13 @@ public class AntOrchard extends ModelTask {
                     if ("FEILIAO".equals(prize.getString("prizeType"))) {
                         String result = AntOrchardRpcCall.choosePrize(prize.getString("sendOrderId"));
                         JSONObject jo = new JSONObject(result);
-                        if (MessageUtil.checkResultCode(TAG, jo)) {
+                        if (OrchardLog.resultCodeOk(jo)) {
                             JSONObject ci = jo.optJSONObject("currentActivityInfo");
                             JSONObject cp = ci == null ? null : ci.optJSONObject("currentPrize");
                             String prizeName = cp == null ? "" : cp.optString("prizeName");
-                            Log.farm("速成奖励✨接受挑战#选择[" + prizeName + "]");
                             // 只是选了奖、任务还没做：待处理
-                            Log.reportTask("速成奖励选奖", Log.Bucket.PENDING);
+                            OrchardLog.task("速成奖励选奖", Log.Bucket.PENDING,
+                                    "已接受挑战并选择奖励[" + prizeName + "]，任务未完成");
                         }
                         break;
                     }
@@ -6847,10 +6972,12 @@ public class AntOrchard extends ModelTask {
             // 该接口响应内容在 result 对象里（外层无 resultCode/success），checkResultCode 会误判失败，
             // 故优先看 result 是否存在；无 result 时才退回通用判定
             JSONObject result = triggerJo.optJSONObject("result");
-            boolean ok = result != null || MessageUtil.checkResultCode(TAG, triggerJo);
+            boolean ok = result != null || OrchardLog.resultCodeOk(triggerJo);
             if (!ok) {
-                Log.record("摇钱树触发未成功：" + (triggerResult.length() > 200 ? triggerResult.substring(0, 200) : triggerResult));
-                Log.reportTask("摇钱树领奖", Log.Bucket.PENDING);
+                // 原始返回只进诊断，专项/运行只留人话摘要
+                OrchardLog.failRaw("摇钱树领奖", "摇钱树领奖", "摇钱树触发领奖", "triggerYebMoneyTree",
+                        OrchardLog.codeOf(triggerJo), OrchardLog.messageOf(triggerJo), triggerResult,
+                        "记失败，下轮再试", false, "阶段=triggerYebMoneyTreeOnce");
                 return;
             }
             // 只记"已受理"：金额是触发响应当次返回的值，不作为"已到账收益"上报
@@ -6865,14 +6992,11 @@ public class AntOrchard extends ModelTask {
                     amount = awardInfo.optString("totalAmount", "");
                 }
             }
-            if (!amount.isEmpty()) {
-                Log.farm("余额宝+" + amount + "元");
-            } else {
-                Log.farm("💰领取奖励[摇钱树]");
-            }
-            // 任务算完成（服务端受理了触发），金额不进收益：
-            // 上面注释写明它只是触发响应里的值，没证实是已到账的钱
-            Log.reportTask("摇钱树领奖", true);
+            // 只证实服务端受理了触发，金额未证实到账：记待处理、不计收益
+            OrchardLog.task("摇钱树领奖", Log.Bucket.PENDING,
+                    "触发已受理" + (!amount.isEmpty()
+                            ? "，响应金额 " + amount + " 元未确认到账，收益未计"
+                            : "，到账未确认，收益未计"));
         } catch (Throwable t) {
             Log.err(TAG, "triggerYebMoneyTree err:", t);
         }
@@ -6920,7 +7044,7 @@ public class AntOrchard extends ModelTask {
                     gc = new JSONObject(resp);
                     egg = gc.optJSONObject("goldenEggInfoVO");
                 } catch (Throwable t) {
-                    Log.i(TAG, "金蛋 queryGameCenter 解析失败: " + t.getMessage());
+                    OrchardLog.runtime("金蛋 queryGameCenter 解析失败: " + t.getMessage());
                 }
             }
             if (egg == null) {
@@ -6958,10 +7082,10 @@ public class AntOrchard extends ModelTask {
             // 补上的机会下轮 Da 再砸——与 0.1848 的“本轮 hammer、下轮砸”一致。
             // mb 兜底不移植（2026-12-06 18:27 定：老路管用就只恢复老路）。
             if (d > 0 && !allEarned) {
-                Log.i(TAG, "金蛋老路补足：遍历未赚满，hammer 上车车补 " + d + " 个机会");
+                OrchardLog.runtime("金蛋老路补足：遍历未赚满，hammer 上车车补 " + d + " 个机会");
                 GameTask.Orchard_ncscc.report("农场", d);
                 // 老路是异步新线程上报，补的机会这轮多半还没到账，记待处理不记成功
-                Log.reportTask("金蛋机会::农场上车车老路", Log.Bucket.PENDING);
+                OrchardLog.task("金蛋机会::农场上车车老路", "金蛋赚机会（农场上车车老路）", Log.Bucket.PENDING, "已异步上报补 " + d + " 个机会，到账未确认，下轮再砸");
             }
             // 0.1900：砸前重查——厂商授信异步到账（0.1899：15:58:14 砸时服务端说 0 个，
             // 16:02 再查已到账 10 个；XR 间隔约 4 秒，mod 只隔 0.2 秒），假设的 c += d
@@ -6977,15 +7101,15 @@ public class AntOrchard extends ModelTask {
                     if (freshEgg != null) {
                         smashCount = freshEgg.optInt("unsmashedGoldenEggs", c);
                         requeryOk = true;
-                        Log.i(TAG, "金蛋砸前重查：新鲜 unsmashed=" + smashCount + "（假设 " + c + "）");
+                        OrchardLog.runtime("金蛋砸前重查：新鲜 unsmashed=" + smashCount + "（假设 " + c + "）");
                     }
                 }
             } catch (Throwable t) {
-                Log.i(TAG, "金蛋砸前重查失败，回退假设值 " + c + ": " + t.getMessage());
+                OrchardLog.runtime("金蛋砸前重查失败，回退假设值 " + c + ": " + t.getMessage());
             }
             eggSettled = true;
             if (requeryOk && smashCount <= 0) {
-                Log.i(TAG, "金蛋本轮不砸：重查新鲜 unsmashed=0（机会未到账或已无，下轮再试）");
+                OrchardLog.runtime("金蛋本轮不砸：重查新鲜 unsmashed=0（机会未到账或已无，下轮再试）");
                 if (d > 0) {
                     Log.taskPending("砸金蛋", "本轮报的机会还没到账（重查还是 0 个蛋），下轮再砸");
                 } else {
@@ -7100,13 +7224,13 @@ public class AntOrchard extends ModelTask {
         // 记日志后跳过。
         if (isDurationDesc(desc)) {
             floatingBall(game.optString("gameUrl", ""), maxRemaining, title);
-            Log.i(TAG, "金蛋赚机会[" + title + "]跳过：时长型 desc，XR 走悬浮球（本语境无悬浮球参数）：" + desc);
+            OrchardLog.runtime("金蛋赚机会[" + title + "]跳过：时长型 desc，XR 走悬浮球（本语境无悬浮球参数）：" + desc);
             return remaining;
         }
         // 0.1900：仅登录厂商（TUYOO/YXMNYS）登录成功也赚不到机会——report() 只登录
         // 不提交却返回 n 次（三国冰河时代假「10/10」），蛋路径直接跳过。
         if (MiniGameVendorReporter.isLoginOnlyVendor(gameId)) {
-            Log.i(TAG, "金蛋赚机会[" + title + "]跳过：仅登录厂商（"
+            OrchardLog.runtime("金蛋赚机会[" + title + "]跳过：仅登录厂商（"
                     + MiniGameVendorReporter.vendorName(gameId) + "），登录不赚机会");
             return remaining;
         }
@@ -7114,19 +7238,19 @@ public class AntOrchard extends ModelTask {
         // M=每完成一次给的机会数（如 '通过1关+1#egg#' N=1 M=1；'开20辆车+1#egg#' N=20 M=1）。
         int[] nm = parseEggDesc(desc);
         if (nm == null) {
-            Log.i(TAG, "金蛋赚机会[" + title + "]跳过：newTodoDesc 无法解析（" + desc + "）");
+            OrchardLog.runtime("金蛋赚机会[" + title + "]跳过：newTodoDesc 无法解析（" + desc + "）");
             return remaining;
         }
         int perChance = nm[0];
         int perComplete = nm[1];
         String action = MiniGameVendorReporter.resolveAction(gameId, desc);
         if (action.isEmpty()) {
-            Log.i(TAG, "金蛋赚机会[" + title + "]跳过：无法确定动作码（" + desc + "）");
+            OrchardLog.runtime("金蛋赚机会[" + title + "]跳过：无法确定动作码（" + desc + "）");
             return remaining;
         }
         int every = MiniGameTaskTable.everyOf(gameId, action);
         if (every <= 0) {
-            Log.i(TAG, "金蛋赚机会[" + title + "]跳过：动作 " + action + " 无 every");
+            OrchardLog.runtime("金蛋赚机会[" + title + "]跳过：动作 " + action + " 无 every");
             return remaining;
         }
         // 目标游戏内动作数 = 机会数 × 每机会动作数 / 每完成机会数；提交次数 = ceil(目标 / every)。
@@ -7140,18 +7264,20 @@ public class AntOrchard extends ModelTask {
         String chanceKey = "金蛋机会::" + gameId;
         if (done <= 0) {
             // 厂商一次都没收（登录失败这类）：遍历还会接着试后面的游戏，记待处理
-            Log.reportTask(chanceKey, Log.Bucket.PENDING);
+            OrchardLog.task(chanceKey, "金蛋赚机会[" + title + "]", Log.Bucket.PENDING,
+                    "厂商上报未被接收，机会未赚到");
             return remaining;
         }
         int earned = done * every * perComplete / perChance;
         if (earned <= 0) {
-            Log.reportTask(chanceKey, Log.Bucket.PENDING);
+            OrchardLog.task(chanceKey, "金蛋赚机会[" + title + "]", Log.Bucket.PENDING,
+                    "上报已发，但折算机会为 0，到账未确认");
             return remaining;
         }
-        Log.i(TAG, "金蛋赚机会[" + title + "]+" + earned + "次（上报 " + done + "/" + times + " 次）");
         // 上报成算这个游戏做完了；机会数是本地折算、服务端还没确认到账，不进收益，
         // 真到账的蛋在砸蛋那一步按回包的肥料克数记
-        Log.reportTask(chanceKey, true);
+        OrchardLog.task(chanceKey, "金蛋赚机会[" + title + "]", Log.Bucket.SUCCESS,
+                "上报 " + done + "/" + times + " 次，折算 +" + earned + " 次机会（到账未确认，收益未计）");
         return remaining - earned;
     }
 
@@ -7206,9 +7332,9 @@ public class AntOrchard extends ModelTask {
             }
             String response = AntOrchardRpcCall.smashedGoldenEgg(unsmashedGoldenEggs);
             JSONObject jo = new JSONObject(response);
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.farm("砸金蛋失败: " + jo.optString("resultDesc", "未知错误"));
-                Log.reportTask("砸金蛋", false);
+            if (!OrchardLog.resultCodeOk(jo)) {
+                OrchardLog.fail("砸金蛋", "砸金蛋", "砸金蛋", "smashedGoldenEgg", jo,
+                        "记失败，下轮再试", false, "砸蛋个数=" + unsmashedGoldenEggs);
                 return;
             }
             int total = 0;
@@ -7222,10 +7348,13 @@ public class AntOrchard extends ModelTask {
                 }
             }
             if (total > 0) {
-                Log.farm("砸金蛋+" + total + "g");
+                OrchardLog.task("砸金蛋", Log.Bucket.SUCCESS,
+                        "获得 " + total + "g 肥料（克数取砸蛋响应合计）");
                 Log.addReward("肥料g", total);
+            } else {
+                OrchardLog.task("砸金蛋", Log.Bucket.PENDING,
+                        "砸蛋已确认，但响应未带肥料克数，收益未计");
             }
-            Log.reportTask("砸金蛋", true);
         } catch (Throwable t) {
             Log.err(TAG, "smashedGoldenEgg err:", t);
             reportException("砸金蛋", t);
@@ -7252,14 +7381,25 @@ public class AntOrchard extends ModelTask {
             JSONArray awards = new JSONArray();
             appendVisitAwards(awards, AntOrchardRpcCall.receiveOrchardVisitAwardTmall());
             appendVisitAwards(awards, AntOrchardRpcCall.receiveOrchardVisitAwardWidget());
+            int visitTotal = 0;
+            int visitItems = 0;
             for (int i = 0; i < awards.length(); i++) {
                 JSONObject award = awards.optJSONObject(i);
                 if (award == null) {
                     continue;
                 }
-                Log.farm("完成[" + award.optString("awardDesc") + "]+" + award.optInt("awardCount") + "g");
-                Log.reportTask("回访奖励::" + award.optString("awardDesc"), true);
-                Log.addReward("肥料g", award.optInt("awardCount"));
+                visitItems++;
+                visitTotal += award.optInt("awardCount");
+                OrchardLog.runtime("回访奖励[" + award.optString("awardDesc") + "] +"
+                        + award.optInt("awardCount") + "g");
+            }
+            if (visitItems > 0) {
+                // 计数不按奖励项拆：合并一个「回访奖励」，克数取领奖响应列表合计
+                OrchardLog.task("回访奖励", Log.Bucket.SUCCESS,
+                        visitItems + " 项，获得 " + visitTotal + "g 肥料（克数取领奖响应合计）");
+                if (visitTotal > 0) {
+                    Log.addReward("肥料g", visitTotal);
+                }
             }
         } catch (Throwable t) {
             Log.err(TAG, "receiveOrchardVisitAward err:", t);
@@ -7300,38 +7440,40 @@ public class AntOrchard extends ModelTask {
             String response = AntOrchardRpcCall.orchardSyncIndex();
             JSONObject root = new JSONObject(response);
 
-            if (!MessageUtil.checkResultCode(TAG, root)) {
-                Log.record("orchardSyncIndex 查询失败: " + response);
+            if (!OrchardLog.resultCodeOk(root)) {
+                OrchardLog.failRaw("农场限时挑战", "农场限时挑战", "限时挑战查询", "orchardSyncIndex",
+                        OrchardLog.codeOf(root), OrchardLog.messageOf(root), response,
+                        "记失败，本轮结束", false, "阶段=limitedTimeChallenge");
                 return;
             }
 
             JSONObject challenge = root.optJSONObject("limitedTimeChallenge");
             if (challenge == null) {
-                Log.record("limitedTimeChallenge 字段不存在或为 null");
+                OrchardLog.task("农场限时挑战", Log.Bucket.SKIPPED, "当前没有限时挑战活动");
                 return;
             }
 
             int currentRound = challenge.optInt("currentRound", 0);
             if (currentRound <= 0) {
-                Log.record("currentRound 无效：" + currentRound);
+                OrchardLog.task("农场限时挑战", Log.Bucket.PENDING, "活动轮次信息不完整，下轮再试");
                 return;
             }
 
             JSONArray taskArray = challenge.optJSONArray("limitedTimeChallengeTasks");
             if (taskArray == null) {
-                Log.record("limitedTimeChallengeTasks 字段不存在或不是数组");
+                OrchardLog.task("农场限时挑战", Log.Bucket.PENDING, "活动任务列表不完整，下轮再试");
                 return;
             }
 
             int targetIdx = currentRound - 1;
             if (targetIdx < 0 || targetIdx >= taskArray.length()) {
-                Log.record("当前轮数 " + currentRound + " 对应下标 " + targetIdx + " 超出数组长度: " + taskArray.length());
+                OrchardLog.task("农场限时挑战", Log.Bucket.PENDING, "当前轮次与任务列表对不上，下轮再试");
                 return;
             }
 
             JSONObject roundTask = taskArray.optJSONObject(targetIdx);
             if (roundTask == null) {
-                Log.record("第 " + currentRound + " 轮任务不存在");
+                OrchardLog.task("农场限时挑战", Log.Bucket.PENDING, "第 " + currentRound + " 轮任务信息不完整，下轮再试");
                 return;
             }
 
@@ -7341,30 +7483,34 @@ public class AntOrchard extends ModelTask {
             int MawardCount = roundTask.optInt("awardCount", 0);
 
             if ("FINISHED".equals(MtaskStatus) && ongoing) {
-                Log.record("第 " + currentRound + " 轮 奖励未领取，尝试领取");
+                OrchardLog.runtime("第 " + currentRound + " 轮 奖励未领取，尝试领取");
                 String awardResp = AntOrchardRpcCall.receiveTaskAward("ORCHARD_LIMITED_TIME_CHALLENGE", MtaskId);
                 JSONObject joo = new JSONObject(awardResp);
-                if (MessageUtil.checkResultCode(TAG, joo)) {
-                    Log.farm("第 " + currentRound + " 轮 限时任务🎁[肥料 * " + MawardCount + "]");
+                if (OrchardLog.resultCodeOk(joo)) {
+                    OrchardLog.task("农场限时挑战", Log.Bucket.SUCCESS,
+                            "第 " + currentRound + " 轮奖励已领取"
+                                    + (MawardCount > 0
+                                            ? "，面额 " + MawardCount + "g（克数取任务面额，领取响应已确认，收益未计）"
+                                            : "，响应未带克数，收益未计"));
                 } else {
-                    String desc = joo.optString("desc", "未知错误");
-                    Log.record("芭芭农场 限时任务 错误：" + desc);
+                    OrchardLog.fail("农场限时挑战", "农场限时挑战", "限时挑战领奖", "receiveTaskAward", joo,
+                            "记失败，下轮再试", false, "轮次=" + currentRound);
                 }
                 return;
             }
 
             if (!"TODO".equals(roundTask.optString("taskStatus"))) {
-                Log.record("警告：第 " + currentRound + " 轮任务非 TODO，状态=" + roundTask.optString("taskStatus"));
+                OrchardLog.task("农场限时挑战", Log.Bucket.SKIPPED, "第 " + currentRound + " 轮任务当前不用做");
                 return;
             }
 
             JSONArray childTasks = roundTask.optJSONArray("childTaskList");
             if (childTasks == null) {
-                Log.record("警告：第 " + currentRound + " 轮无子任务列表");
+                OrchardLog.task("农场限时挑战", Log.Bucket.PENDING, "第 " + currentRound + " 轮子任务列表不完整，下轮再试");
                 return;
             }
 
-            Log.record("开始处理第 " + currentRound + " 轮的 " + childTasks.length() + " 个子任务");
+            OrchardLog.runtime("限时挑战第 " + currentRound + " 轮共 " + childTasks.length() + " 个子任务，开始处理");
 
             for (int i = 0; i < childTasks.length(); i++) {
                 JSONObject child = childTasks.optJSONObject(i);
@@ -7381,7 +7527,7 @@ public class AntOrchard extends ModelTask {
                     continue;
                 }
 
-                Log.record("------ 开始处理子任务 " + i + " | ID=" + childTaskId + " ------");
+                OrchardLog.runtime("限时挑战子任务 " + (i + 1) + " 开始处理");
 
                 switch (actionType) {
                     case "SPREAD_MANURE":
@@ -7389,29 +7535,34 @@ public class AntOrchard extends ModelTask {
                         int taskProgress = child.optInt("taskProgress", 0);
                         int need = taskRequire - taskProgress;
                         if (need > 0) {
-                            Log.record("施肥任务需补充 " + need + " 次");
+                            OrchardLog.runtime("施肥任务需补充 " + need + " 次");
                             for (int j = 0; j < need; j++) {
                                 // 修复：传递正确的wua参数
                                 String wua = getWua();
                                 String spreadResultStr = AntOrchardRpcCall.orchardSpreadManure("main", false, wua);
-                                Log.record("施肥第 " + (j + 1) + " 次结果：" + spreadResultStr);
                                 JSONObject resultJson = new JSONObject(spreadResultStr);
-                                if (!MessageUtil.checkResultCode(TAG, resultJson)) {
-                                    Log.record("芭芭农场 orchardSpreadManure 错误：" + resultJson.optString("resultDesc"));
+                                if (!OrchardLog.resultCodeOk(resultJson)) {
+                                    OrchardLog.fail("农场限时挑战施肥", "农场限时挑战施肥", "限时挑战施肥",
+                                            "orchardSpreadManure", resultJson,
+                                            "记失败，本轮结束", false, "第几次=" + (j + 1));
                                     return;
                                 }
+                                OrchardLog.runtime("限时挑战施肥第 " + (j + 1) + " 次已确认");
                             }
-                            Log.farm("施肥任务🧾[完成]#" + need + "次");
+                            OrchardLog.task("农场限时挑战施肥", Log.Bucket.SUCCESS, "已施肥 " + need + " 次");
                         }
                         break;
 
                     case "GAME_CENTER":
                         String r = AntOrchardRpcCall.noticeGame("2021004165643274");
                         JSONObject jr = new JSONObject(r);
-                        if (MessageUtil.checkResultCode(TAG, jr)) {
-                            Log.farm("游戏任务🧾[触发]#成功，子任务应当自动完成");
+                        if (OrchardLog.resultCodeOk(jr)) {
+                            OrchardLog.task("农场限时挑战游戏任务", Log.Bucket.PENDING,
+                                    "游戏触发已受理，子任务完成未确认");
                         } else {
-                            Log.farm("游戏任务⚠️[触发]#失败:" + r);
+                            OrchardLog.fail("农场限时挑战游戏任务", "农场限时挑战游戏任务", "限时挑战游戏触发",
+                                    "noticeGame", jr,
+                                    "记失败，下轮再试", false, "阶段=limitedTimeChallenge");
                         }
                         break;
 
@@ -7419,7 +7570,7 @@ public class AntOrchard extends ModelTask {
                         // 广告任务处理（简化为直接完成）
                         JSONObject displayCfg = child.optJSONObject("taskDisplayConfig");
                         if (displayCfg == null || displayCfg.optString("targetUrl", "").isEmpty()) {
-                            Log.record("任务没有 taskDisplayConfig，无法继续");
+                            OrchardLog.runtime("限时挑战广告子任务缺少展示配置，跳过该子任务");
                             continue;
                         }
 
@@ -7428,7 +7579,7 @@ public class AntOrchard extends ModelTask {
                         TaskAttemptPolicy.handle(
                                 "orchard::limitedtime::" + sceneCode + "/" + childTaskId,
                                 "农场限时挑战广告任务", null,
-                                () -> attemptLimitedTimeVisit(sceneCode, childTaskId), Log::farm,
+                                () -> attemptLimitedTimeVisit(sceneCode, childTaskId), OrchardLog::result,
                                 new TaskAttemptPolicy.Site("AntOrchardTaskList", "农场限时挑战",
                                         childTaskId, sceneCode,
                                         (k) -> probeLimitedTimeChildStatus(childTaskId))
@@ -7436,7 +7587,7 @@ public class AntOrchard extends ModelTask {
                         break;
 
                     default:
-                        Log.record("无法处理的任务类型：" + childTaskId + " | actionType=" + actionType);
+                        OrchardLog.runtime("限时挑战子任务类型暂不支持，跳过该子任务");
                         break;
                 }
             }

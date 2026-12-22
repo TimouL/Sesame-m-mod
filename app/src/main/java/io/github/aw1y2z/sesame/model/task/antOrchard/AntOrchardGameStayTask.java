@@ -28,7 +28,7 @@ public final class AntOrchardGameStayTask {
     public static void execute() {
         try {
             List<StayTaskInfo> taskList = new ArrayList<>();
-            Log.i(TAG, "正在扫描农场游戏时长任务");
+            OrchardLog.runtime("正在扫描农场游戏时长任务");
             scanIndexFeeds(taskList);
             scanIndexDelivery(taskList);
             if (taskList.isEmpty()) {
@@ -44,7 +44,7 @@ public final class AntOrchardGameStayTask {
                 if (Status.hasFlagToday(DONE_FLAG_PREFIX + taskInfo.appId)) {
                     continue;
                 }
-                Log.i(TAG, "发现任务: [" + taskInfo.name + "] (" + taskInfo.appId + ") | 时长: " + taskInfo.duration + "s");
+                OrchardLog.runtime("发现游戏时长任务[" + taskInfo.name + "]，要求时长 " + taskInfo.duration + " 秒");
                 int manure = runSingleGameTask(taskInfo);
                 if (manure >= 0) {
                     Status.flagToday(DONE_FLAG_PREFIX + taskInfo.appId, UserIdMap.getCurrentUid());
@@ -53,23 +53,29 @@ public final class AntOrchardGameStayTask {
                     // 结项响应确认成功才走到这里（finish 失败返回 -1），
                     // 肥料取响应的 deltaAwardCount，是服务端确认的数。
                     // 一个游戏一个任务，键用 taskId
-                    Log.reportTask("游戏时长::" + taskInfo.taskId, true);
-                    Log.addReward("肥料g", manure);
+                    OrchardLog.task("游戏时长::" + taskInfo.taskId,
+                            "游戏时长任务[" + taskInfo.name + "]", Log.Bucket.SUCCESS,
+                            manure > 0 ? "获得 " + manure + "g 肥料（克数取结项响应）"
+                                    : "结项已确认，响应未带克数，收益未计");
+                    if (manure > 0) {
+                        Log.addReward("肥料g", manure);
+                    }
                 } else {
                     // 没打当日标记，下轮还会再扫到再试：待处理
-                    Log.reportTask("游戏时长::" + taskInfo.taskId, Log.Bucket.PENDING);
+                    OrchardLog.task("游戏时长::" + taskInfo.taskId,
+                            "游戏时长任务[" + taskInfo.name + "]", Log.Bucket.PENDING,
+                            "结项未确认，下轮再试");
                 }
                 TimeUtil.sleep(1000);
             }
             if (finishedCount > 0) {
-                Log.farm(TAG + "本次共完成" + finishedCount + "个任务共获得肥料" + totalManure + "g");
+                OrchardLog.runtime("游戏时长任务本轮完成 " + finishedCount + " 个，共获得 " + totalManure + "g 肥料");
             }
             // 原来这里 else 记「所有任务均已在之前完成」——不对：扫描时已完成的
             // 早过滤掉了，走到这儿一个没成，只可能是全结项失败。上面每条已报待处理，
             // 配置项完成行会照实报待处理，不用再补一句错的
         } catch (Throwable t) {
-            Log.i(TAG, "execute err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "execute err:", t);
         }
     }
 
@@ -104,8 +110,7 @@ public final class AntOrchardGameStayTask {
                 }
             }
         } catch (Throwable t) {
-            Log.i(TAG, "scanIndexFeeds err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "scanIndexFeeds err:", t);
         }
     }
 
@@ -134,8 +139,7 @@ public final class AntOrchardGameStayTask {
                         bizInfo == null ? 60 : bizInfo.optInt("floatBallDuration", 60));
             }
         } catch (Throwable t) {
-            Log.i(TAG, "scanIndexDelivery err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "scanIndexDelivery err:", t);
         }
     }
 
@@ -189,12 +193,12 @@ public final class AntOrchardGameStayTask {
             submitEvent(taskInfo.appId, "loading_completed", 0, null);
             int duration = Math.max(taskInfo.duration, 30);
             int waitSeconds = RANDOM.nextInt(2) + 3;
-            Log.i(TAG, "[" + taskInfo.name + "]正在极速模拟游玩 (预计等待" + waitSeconds + "s)");
+            OrchardLog.runtime("游戏时长任务[" + taskInfo.name + "]模拟游玩中，预计等待 " + waitSeconds + " 秒");
             long waitMillis = waitSeconds * 1000L;
             TimeUtil.sleep(waitMillis);
             submitDuration(taskInfo.appId, duration);
             submitEvent(taskInfo.appId, "game_play", waitMillis, null);
-            Log.i(TAG, "[" + taskInfo.name + "]极速游玩已完成，正在提交结项");
+            OrchardLog.runtime("游戏时长任务[" + taskInfo.name + "]模拟游玩完成，正在提交结项");
             JSONObject finishBody = new JSONObject();
             finishBody.put("outBizNo", taskInfo.taskId + "_" + System.currentTimeMillis() + "_" + RANDOM.nextInt(1000));
             finishBody.put("requestType", "NORMAL");
@@ -205,21 +209,19 @@ public final class AntOrchardGameStayTask {
             finishBody.put("version", "0.1.2411251623.29");
             String finishResponse = requestString("com.alipay.antiep.finishTask", "[" + finishBody + "]");
             if (finishResponse == null || finishResponse.length() == 0) {
-                Log.record(TAG + "[" + taskInfo.name + "]任务结项返回为空");
+                OrchardLog.runtime("游戏时长任务[" + taskInfo.name + "]结项无响应");
                 return -1;
             }
             JSONObject finishJo = new JSONObject(finishResponse);
             if (!finishJo.optBoolean("success") && !"100000000".equals(finishJo.optString("code"))) {
-                Log.record(TAG + "[" + taskInfo.name + "]任务结项失败: " + finishJo.optString("desc"));
+                OrchardLog.runtime("游戏时长任务[" + taskInfo.name + "]结项未确认：" + OrchardLog.messageOf(finishJo));
                 return -1;
             }
             JSONObject awardVo = finishJo.optJSONObject("finishAwardResultVO");
             int manure = awardVo != null ? awardVo.optInt("deltaAwardCount", 0) : 0;
-            Log.farm(TAG + "完成[" + taskInfo.name + "]任务获得肥料" + manure + "g");
             return manure;
         } catch (Throwable t) {
-            Log.i(TAG, "[" + taskInfo.name + "]执行异常:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "游戏时长任务[" + taskInfo.name + "]执行异常:", t);
             return -1;
         }
     }
@@ -234,8 +236,7 @@ public final class AntOrchardGameStayTask {
             body.put("source", "gameFramework");
             requestString("com.alipay.gamecenteruprod.biz.rpc.v3.submitUserAction", "[" + body + "]");
         } catch (Throwable t) {
-            Log.i(TAG, "submitUserAction err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "submitUserAction err:", t);
         }
     }
 
@@ -249,8 +250,7 @@ public final class AntOrchardGameStayTask {
             body.put("statisticTag", "");
             requestString("com.alipay.gamecenteruprod.biz.rpc.v3.submitUserPlayDurationAction", "[" + body + "]");
         } catch (Throwable t) {
-            Log.i(TAG, "submitDuration err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "submitDuration err:", t);
         }
     }
 
@@ -281,8 +281,7 @@ public final class AntOrchardGameStayTask {
             body.put("source", source);
             requestString("com.alipay.gameevent.biz.rpc.submitEvent", "[" + body + "]");
         } catch (Throwable t) {
-            Log.i(TAG, "submitEvent err:");
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "submitEvent err:", t);
         }
     }
 
