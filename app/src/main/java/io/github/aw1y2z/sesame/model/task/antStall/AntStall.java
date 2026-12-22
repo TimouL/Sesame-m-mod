@@ -1222,8 +1222,9 @@ public class AntStall extends ModelTask {
             }
             switch (taskType) {
                 case "ANTSTALL_NORMAL_DAILY_QA":
-                    // ReadingDada 自己按「新村答题」报提交结果，这里同键补齐它没报的路
-                    // （已答过、拿不到题、选项为空），领奖也按这个键转移
+                    // ReadingDada 自己按「新村答题」出每条返回路的最终行并定论计数
+                    // （完成/失败与 answered 同桶），这里同键只计数不重复出最终行，
+                    // 领奖也按这个键转移，一个任务只算一次
                     key[0] = "新村答题";
                     boolean answered = ReadingDada.answerQuestion(bizInfo);
                     Log.reportTask(key[0], answered);
