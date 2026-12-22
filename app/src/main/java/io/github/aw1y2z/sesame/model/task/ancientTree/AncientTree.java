@@ -7,6 +7,8 @@ import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
+import io.github.aw1y2z.sesame.data.task.ExecUnit;
+import io.github.aw1y2z.sesame.data.task.ExecUnitType;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.entity.AreaCode;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
@@ -17,7 +19,9 @@ import io.github.aw1y2z.sesame.util.TimeUtil;
 
 import java.util.Calendar;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
 
 public class AncientTree extends ModelTask {
     private static final String TAG = AncientTree.class.getSimpleName();
@@ -99,11 +103,27 @@ public class AncientTree extends ModelTask {
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
+        // 执行任务列表（2026-12-22 补全）：古树 △ 一项（见 extraExecUnits），
+        // 无功能开关字段可标注——城市清单框定保护范围，清单即长期授权+参数；
+        // 星期限制只在 check() 里，框架层强制已绕 check，两个字段都不标注、不进列表。
         modelFields.addField(ancientTreeOnlyWeek = new BooleanModelField("ancientTreeOnlyWeek", "仅星期一、三、五运行保护古树",
                 false));
         modelFields.addField(ancientTreeCityCodeList = new SelectModelField("ancientTreeCityCodeList", "古树区划代码列表",
                 new LinkedHashSet<>(), AreaCode::getList));
         return modelFields;
+    }
+
+    /**
+     * △古树保护：耗能量保护，可单独选跑，但无功能开关——城市清单框范围，
+     * 清单为空强制也不跑；当日同城标记强制不绕（绕了重复耗能）。
+     * 模块/分组开关与 check() 时间限制是框架层强制语义，不在此列。
+     */
+    @Override
+    protected List<ExecUnit> extraExecUnits() {
+        return Collections.singletonList(
+                new ExecUnit("ancientTree", "古树保护",
+                        "按古树区划代码列表逐城保护古树，消耗能量；清单为空不跑",
+                        ExecUnitType.REQUIRE_SWITCH));
     }
 
     @Override
@@ -124,22 +144,40 @@ public class AncientTree extends ModelTask {
     @Override
     public void run() {
         try {
+            // △ 选择门控：弹窗轮只认勾选的古树保护（未勾选本模块本就不启动，
+            // 这里再挡一道）；非弹窗轮 unitSelected 全真、照原样跑。
+            if (!unitSelected("ancientTree")) {
+                return;
+            }
             Collection<String> cityCodeList = ancientTreeCityCodeList.getValue();
             if (cityCodeList == null || cityCodeList.isEmpty()) {
-                // 没选城市是没活：古树无开关，只记运行过程，不每轮刷专项跳过
-                AncientTreeLog.runtime("保护古树跳过：古树区划代码列表是空的");
+                // 没选城市是没活：古树无开关，定时轮只记运行过程，不每轮刷专项跳过；
+                // 弹窗轮用户明确勾了却没跑成，记配置项跳过说明（清单即范围，强制不绕）
+                if (popupRound()) {
+                    Log.configItemSkipped("古树保护", "ancientTree",
+                            "需先在古树区划代码列表选城市：清单为空，强制也不跑");
+                } else {
+                    AncientTreeLog.runtime("保护古树跳过：古树区划代码列表是空的");
+                }
                 return;
             }
             boolean anyPending = false;
             for (String cityCode : cityCodeList) {
+                // 当日同城标记读原值、强制不绕：绕了会对同一城市重复耗能
                 if (Status.canAncientTreeToday(cityCode)) {
                     anyPending = true;
                     break;
                 }
             }
             if (!anyPending) {
-                // 所选城市今日都已跑过：没活只记运行过程，不进配置项刷开始/完成
-                AncientTreeLog.runtime("保护古树：所选城市今日都已跑过，本轮不再查");
+                // 所选城市今日都已跑过：定时轮没活只记运行过程，不进配置项刷开始/完成；
+                // 弹窗轮勾了却全被当日标记挡下，记跳过说明免得被当没跑
+                if (popupRound()) {
+                    Log.configItemSkipped("古树保护", "ancientTree",
+                            "所选城市今日都已跑过，当日同城标记强制不绕");
+                } else {
+                    AncientTreeLog.runtime("保护古树：所选城市今日都已跑过，本轮不再查");
+                }
                 return;
             }
             Log.configItem("古树保护", "ancientTree", () -> ancientTree(cityCodeList));
@@ -152,6 +190,7 @@ public class AncientTree extends ModelTask {
         Tally tally = new Tally();
         try {
             for (String cityCode : ancientTreeCityCodeList) {
+                // 当日同城标记强制不绕（与 run 预检同口径，读 Status 原值）
                 if (!Status.canAncientTreeToday(cityCode)) {
                     AncientTreeLog.runtime("城市[" + cityCode + "]今日已跑过");
                     continue;
