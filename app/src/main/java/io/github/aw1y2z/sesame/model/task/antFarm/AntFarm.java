@@ -5622,9 +5622,10 @@ public class AntFarm extends ModelTask {
                 if (ok) {
                     FarmLog.runtime("亲密家庭🏠领取好友[" + item.optString("friendUserNickName") + "]扭蛋");
                 } else {
-                    FarmLog.diagnose("亲密家庭 · 串门扭蛋", "receiveFamilyVisitAward", resp,
+                    FarmLog.diagnose("亲密家庭 · 串门扭蛋", "receiveFamilyVisitAward",
+                            FarmLog.codeOf(r), FarmLog.messageOf(r), resp,
                             "继续领取其余扭蛋", r != null && FarmLog.expectedBusiness(r),
-                            "好友=" + item.optString("friendUserNickName"));
+                            "好友=" + item.optString("friendUserNickName"), "", "");
                 }
                 addMerged("串门扭蛋", ok ? Log.Bucket.SUCCESS : Log.Bucket.FAILED);
             }
