@@ -402,11 +402,22 @@ public class MagicBox extends ModelTask {
                         && (wsyhTaskPlay.getValue() || wsyhLotteryPlay.getValue()),
                 () -> new LoanPromoWeb(wsyhTaskPlay.getValue(), wsyhLotteryPlay.getValue()).run());
         // 签到和领取都关着就整段不登记（与余额宝/网商/快递一致）：以前只看入口开关，
-        // 内开关全关也会进 Log.entry，里面查完日历什么都不报，入口直接未上报
+        // 内开关全关也会进 Log.entry，里面查完日历什么都不报，入口直接未上报。
+        // 两个内开关各是一个配置项，关着不登记不记行；同一实例串行跑，
+        // 原链顺序与中止语义（日历查不到领取不查）不变，开关语义不变
         entry("天天赚现金", "dailyCashPlay",
                 ExecContext.switchOn(dailyCashPlay.getValue(), "dailyCashPlay")
                         && (dailyCashCheckIn.getValue() || dailyCashReceiveCash.getValue()),
-                () -> new DailyCash(dailyCashCheckIn.getValue(), dailyCashReceiveCash.getValue()).run());
+                () -> {
+                    DailyCash dailyCash = new DailyCash(
+                            dailyCashCheckIn.getValue(), dailyCashReceiveCash.getValue());
+                    if (dailyCashCheckIn.getValue()) {
+                        item("每日签到", "dailyCashCheckIn", dailyCash::runCheckIn);
+                    }
+                    if (dailyCashReceiveCash.getValue()) {
+                        item("累计满5元领取", "dailyCashReceiveCash", dailyCash::runReceive);
+                    }
+                });
         // 消费金（2026-12-18 用户拍板恢复）：默认关，任一接口 1009 当日整模块
         // 熔断只记一行，解析/间隔/计数都已接好，细节见 ConsumeGold 类注释
         entry("消费金", "consumeGoldPlay", ExecContext.switchOn(consumeGoldPlay.getValue(), "consumeGoldPlay"),
