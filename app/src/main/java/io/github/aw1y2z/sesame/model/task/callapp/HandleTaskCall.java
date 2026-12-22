@@ -27,7 +27,7 @@ import io.github.aw1y2z.sesame.mtop.bridge.MtopCaller;
  * <p>本类只做完成上报，不拉任务列表、不找任务；状态核对与计数/最终行由调用方
  * （农场 verifyPendingTasksByList 等）负责，本层不双记。
  * <p>日志规则（硬性）：统一走 {@link CallAppLog}（过程只进运行带调用方面包屑，
- * 失败原始回包只进调试样本）；永不记 token 值、完整 targetUrl、完整深链。
+ * 失败原始回包经中间腿长诊断进异常、不降级回落成功结果词）；永不记 token 值、完整 targetUrl、完整深链。
  */
 public class HandleTaskCall {
 
@@ -438,6 +438,53 @@ public class HandleTaskCall {
         return null;
     }
 
+    /** 失败回包错误码（诊断材料用）：mtop ret 前段 / RPC 常见码字段，取不到回 UNKNOWN。 */
+    private static String failCode(String resp) {
+        try {
+            JSONObject root = new JSONObject(resp);
+            for (String field : new String[]{"resultCode", "errorCode", "code", "error", "sub_code"}) {
+                String v = root.optString(field, "").trim();
+                if (!v.isEmpty()) {
+                    return v;
+                }
+            }
+            JSONArray ret = root.optJSONArray("ret");
+            if (ret != null && ret.length() > 0) {
+                String first = ret.optString(0, "");
+                int sep = first.indexOf("::");
+                if (sep > 0) {
+                    return first.substring(0, sep);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "UNKNOWN";
+    }
+
+    /** 失败回包人话文案（诊断摘要用）：常见文案字段 / mtop ret 后段，都没有用兜底话。 */
+    private static String failMessage(String resp, String fallback) {
+        try {
+            JSONObject root = new JSONObject(resp);
+            for (String field : new String[]{"resultDesc", "desc", "errorMsg", "errorMessage",
+                    "memo", "resultView", "resultMsg", "sub_msg"}) {
+                String v = root.optString(field, "").trim();
+                if (!v.isEmpty()) {
+                    return v;
+                }
+            }
+            JSONArray ret = root.optJSONArray("ret");
+            if (ret != null && ret.length() > 0) {
+                String first = ret.optString(0, "");
+                int sep = first.indexOf("::");
+                if (sep >= 0 && sep + 2 < first.length()) {
+                    return first.substring(sep + 2);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return fallback;
+    }
+
     /** mtop 响应是否成功：顶层 success / data.success / ret 含 SUCCESS 任一即认 */
     public static boolean isMtopSuccess(String resp) {
         if (resp == null || resp.isEmpty()) {
@@ -497,9 +544,11 @@ public class HandleTaskCall {
         } else if (resp == null || resp.isEmpty()) {
             fail(r, FailKind.NO_RESPONSE, "taobaoLifeFinish 无响应");
         } else {
-            // 原始回包只进调试样本：调用方还有回落腿/列表核对定论，本层不抢先标错
-            CallAppLog.sample("淘宝生活回告 taobaoLifeFinish 未确认成功（sceneCode="
-                    + sceneCode + "）", resp);
+            // 中间腿长诊断：原始回包进异常留材料，不降级回落/调用方定论
+            CallAppLog.failureDeferred("淘宝生活回告 taobaoLifeFinish", API_TAOBAO_LIFE,
+                    failCode(resp), failMessage(resp, "淘宝生活回告未确认成功"), resp,
+                    "交回落/调用方列表核对定论，本层不计数",
+                    "sceneCode=" + sceneCode);
             fail(r, FailKind.REJECTED, "taobaoLifeFinish 失败");
         }
         return r;
@@ -545,7 +594,8 @@ public class HandleTaskCall {
      * 收尾先回落淘宝 helper 再定（0.1890：只影响 URL 自带三者的任务，其余 URL helper 必返回
      * null，行为不变）。无 targetUrl 时直接返回失败（reason="无 targetUrl"），不发任何 RPC。
      * 本方法内部不拉任务列表、不重拉核对状态——核对由调用方（农场 verifyPendingTasksByList）负责。
-     * 日志规则（硬性）：本方法不计数、不出最终行，失败原始回包只进调试样本；
+     * 日志规则（硬性）：本方法不计数、不出最终行，失败原始回包经中间腿长诊断进异常
+     * （不降级回落成功结果词/计数，定论归调用方）；
      * 永不记 token 值、完整 targetUrl、完整深链。
      * 0.1890：XR 的 [1] 有 seen-memo（每进程每 sceneCode 最多一次 query），mod 不照搬——
      * 每轮调一次 completeBrowseTask、query 是只读 RPC，重查无正确性风险；照搬反而会在
@@ -580,8 +630,10 @@ public class HandleTaskCall {
             }
             String token = extractToken(queryResp);
             if (token == null || token.isEmpty()) {
-                CallAppLog.sample("queryCallAppSchema 未取到 token（sceneCode="
-                        + sceneCode + "）", queryResp);
+                CallAppLog.failureDeferred("queryCallAppSchema 取 token", CallAppRpcCall.OP,
+                        failCode(queryResp), "queryCallAppSchema 未取到 token", queryResp,
+                        "先回落淘宝 helper，定论交调用方，本层不计数",
+                        "sceneCode=" + sceneCode);
                 // 0.1890：同上，无 token 时先回落淘宝 helper 再定。
                 Result helper = tryTaobaoLife(targetUrl, sceneCode, r);
                 if (helper.success) {
@@ -596,8 +648,10 @@ public class HandleTaskCall {
                 return r;
             }
             if (resp != null && !resp.isEmpty()) {
-                CallAppLog.sample("完成回告 notifyAlipayTaskFinish 未确认成功（sceneCode="
-                        + sceneCode + "）", resp);
+                CallAppLog.failureDeferred("完成回告 notifyAlipayTaskFinish", API_NOTIFY,
+                        failCode(resp), failMessage(resp, "完成回告未确认成功"), resp,
+                        "先回落淘宝 helper，定论交调用方，本层不计数",
+                        "sceneCode=" + sceneCode);
             }
             // notify 已真发：分类以 notify 的结果为准，helper 回落失败（多半缺参）
             // 不许把「服务端已拒绝」降级成缺参，否则拉黑判据被回落洗掉。
@@ -653,8 +707,10 @@ public class HandleTaskCall {
             String token = extractToken(queryResp);
             if (token == null || token.isEmpty()) {
                 if (queryResp != null && !queryResp.isEmpty()) {
-                    CallAppLog.sample("queryCallAppSchema 未取到 token（sceneCode="
-                            + sceneCode + "）", queryResp);
+                    CallAppLog.failureDeferred("queryCallAppSchema 取 token", CallAppRpcCall.OP,
+                            failCode(queryResp), "queryCallAppSchema 未取到 token", queryResp,
+                            "回落淘宝 helper，定论交调用方，本层不计数",
+                            "sceneCode=" + sceneCode);
                 }
             } else {
                 String resp = notifyAlipayTaskFinish(sceneCode, token);
@@ -662,8 +718,10 @@ public class HandleTaskCall {
                     return true;
                 }
                 if (resp != null && !resp.isEmpty()) {
-                    CallAppLog.sample("完成回告 notifyAlipayTaskFinish 未确认成功（sceneCode="
-                            + sceneCode + "）", resp);
+                    CallAppLog.failureDeferred("完成回告 notifyAlipayTaskFinish", API_NOTIFY,
+                            failCode(resp), failMessage(resp, "完成回告未确认成功"), resp,
+                            "回落淘宝 helper，定论交调用方，本层不计数",
+                            "sceneCode=" + sceneCode);
                 }
             }
             return tryTaobaoLife(url, sceneCode, new Result()).success;

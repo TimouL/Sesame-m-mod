@@ -12,9 +12,11 @@ import io.github.aw1y2z.sesame.util.TaskCancelledException;
  * 双记双计。面包屑优先用调用方作用域（分组＞入口＞配置项），无作用域
  * （分组跳转/功能调试等轮外线程）回落「callapp共享桥」。
  * <p>过程判断/跳过/调试过程只进运行；原始返回不进运行/专项——正常任务路
- * 的失败回包走调试样本留档（调用方还有回落腿，共享层不抢先交长诊断标错
- * 降级结果词），手动调试/跳转路无调用方定论，失败原始返回经长诊断进异常
- * （框架脱敏截断）；预期业务失败（已领取/已完成/达上限/今日已做/库存或
+ * 的失败回包经中间腿长诊断进异常（框架脱敏截断，2026-12-22 起不再只进
+ * 调试样本）：调用方还有回落腿/列表核对定论，故走
+ * {@link Log#diagnosisDeferred} 只补诊断材料、不记 scope error、不计数，
+ * 回落成功的结果词与计数不被中间腿降级；手动调试/跳转路无调用方定论，
+ * 失败原始返回经长诊断进异常并降级结果词；预期业务失败（已领取/已完成/达上限/今日已做/库存或
  * 余额不足等）不进异常、不打堆栈，只在运行留一行并明说交调用方定论，
  * 不走框架 diagnosis 的预期分支（那会再出一条专项失败行，与调用方最终行双记）。
  * 永不记 token 值、完整 targetUrl、完整深链；参数只记 sceneCode 与有无。
@@ -92,6 +94,27 @@ public final class CallAppLog {
                                String rawText, String decision, String params) {
         diagnose(stage, api, errorCode, message, rawText, decision,
                 expected(message) || expected(rawText), params);
+    }
+
+    /**
+     * 正常任务路中间腿失败出口：调用方还有回落腿/列表核对定论。
+     * 预期业务失败只进运行一行交调用方定论、不进异常；非预期经中间腿长诊断
+     * 进异常（脱敏截断）并在运行留人话摘要，但不记 scope error、不计数——
+     * 回落成功不降级结果词，回落也失败由调用方定论处如实报失败。
+     */
+    public static void failureDeferred(String stage, String api, String errorCode, String message,
+                                       String rawText, String decision, String params) {
+        String msg = StringUtil.isEmpty(message) ? "服务端未确认成功" : clean(message);
+        if (expected(msg) || expected(rawText)) {
+            runtime(stage + " 未确认成功（预期业务，交回落/调用方定论）：" + msg);
+            return;
+        }
+        Log.diagnosisDeferred("callapp共享桥 · " + stage, api,
+                StringUtil.isEmpty(errorCode) ? "UNKNOWN" : errorCode, msg,
+                rawText == null ? "" : rawText, decision,
+                1, -1L,
+                StringUtil.isEmpty(params) ? "阶段=" + stage + "；接口=" + api : params,
+                "接口成功并确认结果", msg);
     }
 
     /**

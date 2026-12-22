@@ -1773,6 +1773,31 @@ public class Log {
                                  String rawResponse, String decision, boolean expected,
                                  int attempt, long elapsedMs, String params,
                                  String expectedText, String actualText) {
+        diagnosisInternal(stage, api, errorCode, message, rawResponse, decision, expected,
+                attempt, elapsedMs, params, expectedText, actualText, true);
+    }
+
+    /**
+     * 中间腿长诊断（2026-12-22 共享层残留）：失败原始返回照样经长诊断进异常
+     * （脱敏截断、诊断编号、去重与 {@link #diagnosis} 同一套），运行留一行人话
+     * 摘要，但**不记 scope error、不计数**——这一腿失败后调用方还有回落腿/
+     * 列表核对定论，回落成功时结果词与计数不许被中间腿降级；回落也失败时
+     * 由调用方定论处 reportTask 失败，结果词照样如实降级。预期业务失败不走
+     * 这里（调用方先分流，只进运行/专项摘要，不进异常）。
+     */
+    public static void diagnosisDeferred(String stage, String api, String errorCode, String message,
+                                         String rawResponse, String decision,
+                                         int attempt, long elapsedMs, String params,
+                                         String expectedText, String actualText) {
+        diagnosisInternal(stage, api, errorCode, message, rawResponse, decision, false,
+                attempt, elapsedMs, params, expectedText, actualText, false);
+    }
+
+    private static void diagnosisInternal(String stage, String api, String errorCode, String message,
+                                          String rawResponse, String decision, boolean expected,
+                                          int attempt, long elapsedMs, String params,
+                                          String expectedText, String actualText,
+                                          boolean downgrade) {
         String crumb = breadcrumb();
         // 阶段拼进运行摘要和去重键（2026-12-20 体育审计）：面包屑只到配置项为止，
         // 同一配置项里几个任务在同一个接口上以同一种文案失败时，旧法去重键分不出
@@ -1790,8 +1815,12 @@ public class Log {
             return;
         }
         // 非预期：只记错误降级结果词，不进任务计数。厂商失败走这里已经标了错误，
-        // 调用方再把任务报失败是一个任务一个数，不双计。
-        recordScopeError();
+        // 调用方再把任务报失败是一个任务一个数，不双计。中间腿（downgrade=false）
+        // 不记：定论未出，回落成功不许被这一腿降级（见 diagnosisDeferred）。
+        if (downgrade) {
+            recordScopeError();
+        }
+        String verdict = downgrade ? "失败：" : "未确认成功：";
         long now = System.currentTimeMillis();
         String dedupeKey = crumb + "|" + stage + "|" + api + "|" + errorCode + "|"
                 + (message == null ? "" : message.substring(0, Math.min(80, message.length())));
@@ -1799,7 +1828,7 @@ public class Log {
         if (seen != null && now - seen[1] < 10 * 60 * 1000L) {
             seen[0]++;
             seen[1] = now;
-            runtimeWrite((where.isEmpty() ? "" : where + " ") + "失败：" + message
+            runtimeWrite((where.isEmpty() ? "" : where + " ") + verdict + message
                     + "（同类第" + seen[0] + "次，已合并去重；接口=" + api + "；错误码=" + errorCode + "）");
             return;
         }
@@ -1822,7 +1851,7 @@ public class Log {
                     + "\n原始返回：" + truncateRaw(rawResponse)
                     + "\n处理决定：" + decision));
         }
-        runtimeWrite(head + " 失败：" + message + "；接口=" + api + "；错误码=" + errorCode
+        runtimeWrite(head + " " + verdict + message + "；接口=" + api + "；错误码=" + errorCode
                 + "；处理=" + decision + (toError ? "（详情见异常日志）" : "（异常诊断已关闭）"));
     }
 

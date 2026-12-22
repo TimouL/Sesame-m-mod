@@ -212,7 +212,7 @@ public class TaskAttemptPolicy {
             }
             return ProbeResult.GONE;
         } catch (Throwable t) {
-            Log.err(tag, "probeByNestedList err:", t);
+            Log.err(tag, "任务列表探针异常 probeByNestedList err:", t);
             return ProbeResult.UNKNOWN;
         }
     }
@@ -515,12 +515,12 @@ public class TaskAttemptPolicy {
             return Outcome.UNABLE;
         }
         if (Status.hasFlagToday(flag)) {
-            Log.i(TAG, "今日已试[" + title + "]#跳过");
+            runtime(site, "今日已试[" + title + "] 跳过：今日已尝试过");
             return Outcome.TRIED_TODAY;
         }
         // 临时故障重试次数已用尽：当日不再尝试（次日标记清空后自动恢复）
         if (Status.getIntFlagToday("attemptRetry::" + sanitize(key)) >= RETRY_MAX_PER_DAY) {
-            Log.i(TAG, "临时故障重试已用尽[" + title + "]#今日不再尝试");
+            runtime(site, "临时故障重试已用尽[" + title + "] 跳过：今日不再尝试");
             return Outcome.TRIED_TODAY;
         }
         // 当日额度已用尽（如 rightsTimes 已达上限）：只打当日标记、不进黑名单——
@@ -639,11 +639,24 @@ public class TaskAttemptPolicy {
         // 这次失败是轮次夭折，不是任务本身做不了；记了会锁死当天（如 12-04 00:00
         // 脏轮次里砸金蛋一次失败即锁一整天）。代际正常时照旧记。
         if (RunGeneration.isStale()) {
-            Log.i(TAG, "代际已作废[" + title + "]#不记今日标记，下轮重试");
+            runtime(site, "代际已作废[" + title + "] 待处理：不记今日标记，下轮重试");
         } else {
             Status.flagToday(flag);
         }
         return outcome;
+    }
+
+    /**
+     * 过程行只进运行：带调用方面包屑（框架作用域），无作用域时从登记信息
+     * （site.logPrefix）取，再没有回落「任务尝试」。专项最终行由 log 出口出，
+     * 这里不双记。
+     */
+    private static void runtime(Site site, String text) {
+        String crumb = Log.breadcrumb();
+        String prefix = !crumb.isEmpty() ? crumb + " › 任务尝试 › "
+                : site != null && site.logPrefix != null && !site.logPrefix.isEmpty()
+                ? site.logPrefix + " › 任务尝试 › " : "任务尝试 › ";
+        Log.i(prefix + text);
     }
 
     /**
@@ -679,7 +692,7 @@ public class TaskAttemptPolicy {
         }
         String[] target = MessageUtil.autoBlackListTarget(site.listField);
         if (target == null) {
-            Log.i(TAG, "自动拉黑列表未登记:" + site.listField);
+            runtime(site, "自动拉黑列表未登记[" + title + "]：列表=" + site.listField + "，未拉黑");
             return false;
         }
         if (permanent) {
@@ -713,7 +726,7 @@ public class TaskAttemptPolicy {
             jo.put(sanitize(key), System.currentTimeMillis());
             RuntimeInfo.getInstance().put(KEY_TRIGGERED, jo.toString());
         } catch (Throwable t) {
-            Log.err(TAG, "markTriggered err:", t);
+            Log.err(TAG, "兜底记录写入异常 markTriggered err:", t);
         }
     }
 
@@ -724,7 +737,7 @@ public class TaskAttemptPolicy {
                 RuntimeInfo.getInstance().put(KEY_TRIGGERED, jo.toString());
             }
         } catch (Throwable t) {
-            Log.err(TAG, "clearTriggered err:", t);
+            Log.err(TAG, "兜底记录清除异常 clearTriggered err:", t);
         }
     }
 

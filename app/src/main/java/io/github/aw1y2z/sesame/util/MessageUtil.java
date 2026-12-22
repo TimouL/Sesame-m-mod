@@ -101,12 +101,6 @@ public class MessageUtil {
     }
 
     /**
-     * 打印失败应答。两类降噪：**服务端繁忙（102）**按 tag 限次打印；**400000040「不支持rpc调用」**
-     * 只写异常日志、不记模块错误——它不代表任务做不了（调用方会转另一种实现方案）。
-     * <p>原始响应属异常，统一进异常日志（不进运行日志），运行日志只留过程类。
-     * <p>注意：这里不拦截、不退避、不跳过——请求该发照发，只是少写几行日志。
-     */
-    /**
      * 结果型日志（2026-12-08 设计）：失败的可读原因。
      * 先取服务端原文（resultDesc/desc/errorMsg/errorMessage/memo/resultView），
      * 没有原文查已证实码表，都拿不到只显码，不编造。
@@ -147,34 +141,108 @@ public class MessageUtil {
         }
     }
 
+    /**
+     * 共享判定层失败日志统一出口（2026-12-22 日志规范）：整包不再进异常/运行。
+     * <ul>
+     *   <li>已领取/已完结幂等应答：静默（不是故障）；</li>
+     *   <li>预期业务失败（102 繁忙限次、400000040 转兜底、达上限/库存或余额不足/
+     *       已完成/今日已做等）：不进异常、不打堆栈，专项/运行留人话摘要
+     *       （102/400000040 是中间腿，只进运行交调用方回落定论）；</li>
+     *   <li>非预期：专项/运行人话摘要 + 中间腿长诊断进异常（框架脱敏截断、
+     *       诊断编号对应），不记 scope error、不计数——判定层不抢定论，
+     *       调用方回落成功不降级结果词，定论失败由调用方报失败桶。</li>
+     * </ul>
+     * 面包屑用调用方作用域（分组＞入口＞配置项），无作用域从登记信息（tag）取。
+     * 这里只管日志：不拦截、不退避、不跳过，判定返回值与拉黑逻辑一字不变。
+     */
     public static void printErrorMessage(String tag, JSONObject jo, String errorMessageField) {
+        printFailure(tag, jo, errorMessageField);
+    }
+
+    private static void printFailure(String tag, JSONObject jo) {
+        printFailure(tag, jo, null);
+    }
+
+    private static void printFailure(String tag, JSONObject jo, String preferredField) {
         try {
-            String memo = jo.getString(errorMessageField);
+            if (jo == null) {
+                runtimeLine(tag, "失败：无响应（网络或服务端未返回），交调用方定论");
+                return;
+            }
             // 已领取/已完结这类幂等应答不是故障：不打印、不落分类文件
             if (isAlreadyDone(jo)) {
                 return;
             }
             if (isUnsupportedRpc(jo)) {
-                Log.error(tag + ", " + jo.toString());
+                // 400000040 不代表任务做不了，调用方会转另一种实现方案：
+                // 中间腿只进运行，不进异常、不降级回落成功的结果词
+                runtimeLine(tag, "未确认成功（预期业务，该调用不受支持，已转其他方式），交调用方定论");
                 return;
             }
             if (isServerBusy(jo)) {
-                if (!shouldLogServerBusy(tag)) {
-                    return;
+                if (shouldLogServerBusy(tag)) {
+                    runtimeLine(tag, "未确认成功（预期业务，服务端繁忙），交调用方定论");
                 }
-                // 102 高频错误：只打一行 JSON（去掉文案行，避免每次都刷两条）
-                Log.error(tag + ", " + jo.toString());
                 return;
             }
-            // 0.1944：memo 前缀结果码（如 [4007]），否则 farm.log 里 4007/400000040
-            // 全无踪迹，失败原因没法按码归类；resultCode 是字符串字段（见 isServerBusy 的 "102" 判定）。
-            String resultCode = jo.optString("resultCode", "").trim();
-            String memoWithCode = resultCode.isEmpty() ? memo : "[" + resultCode + "]" + memo;
-            recordFailure(tag, memoWithCode);
-            Log.error(memo + ", " + jo.toString());
+            String memo = preferredField == null ? "" : jo.optString(preferredField, "").trim();
+            if (memo.isEmpty()) {
+                memo = readableReason(jo);
+            }
+            String code = errorCode(jo);
+            // 专项/运行人话摘要：memo 前缀结果码（如 [4007]），失败原因可按码归类
+            recordFailure(tag, code.isEmpty() ? memo : "[" + code + "]" + memo);
+            if (!isExpectedBusinessFailure(jo)) {
+                Log.diagnosisDeferred(
+                        (StringUtil.isEmpty(tag) ? UNKNOWN_TAG : tag) + " · 共享判定",
+                        "共享判定（调用方接口未登记）",
+                        code.isEmpty() ? "UNKNOWN" : code, memo, jo.toString(),
+                        "交调用方定论/回落，本层不计数不降级",
+                        1, -1L, "判定标签=" + tag, "接口成功并确认结果", memo);
+            }
         } catch (Throwable t) {
-            Log.err(TAG, "printErrorMessage err:", t);
+            Log.err(TAG, "printFailure err:", t);
         }
+    }
+
+    /**
+     * 预期业务失败：已领取/达上限/库存或余额不足这类正常态，不进异常。
+     * 只认已证实文案口径（与各模块 XLog.expectedBusiness / CallAppLog.expected 同表），
+     * 其余按非预期交长诊断，不吞真故障。102/400000040 在 printFailure 里先行分流。
+     */
+    public static boolean isExpectedBusinessFailure(JSONObject jo) {
+        if (jo == null) {
+            return false;
+        }
+        if (isAlreadyDone(jo) || isServerBusy(jo) || isUnsupportedRpc(jo)
+                || "CONFIG_NOT_EXIST".equals(errorCode(jo))) {
+            return true;
+        }
+        String reason = readableReason(jo);
+        return reason.contains("上限") || reason.contains("次数用完")
+                || reason.contains("已完成") || reason.contains("今日已")
+                || reason.contains("库存不足") || reason.contains("无库存")
+                || reason.contains("暂无库存") || reason.contains("售罄")
+                || reason.contains("余额不足") || reason.contains("额度不足")
+                || reason.contains("金豆不足") || reason.contains("肥料不足")
+                || reason.contains("饲料不足") || reason.contains("芝麻粒不足");
+    }
+
+    /** 过程/摘要行只进运行：带调用方面包屑，无作用域从登记信息（tag）取。 */
+    private static void runtimeLine(String tag, String text) {
+        String crumb = Log.breadcrumb();
+        String prefix = !crumb.isEmpty() ? crumb + " › "
+                : (StringUtil.isEmpty(tag) ? UNKNOWN_TAG : tag) + " › ";
+        Log.i(prefix + text);
+    }
+
+    /**
+     * 拉黑记账行（运行）：带调用方面包屑；无作用域时正文已带登记的列表中文名，
+     * 不再叠一层前缀。判定/拉黑逻辑不变，只补面包屑。
+     */
+    private static void recordLine(String text) {
+        String crumb = Log.breadcrumb();
+        Log.record(crumb.isEmpty() ? text : crumb + " › " + text);
     }
 
     /** 0.1944：tag → 本轮已打过 error 行的 memo 集合（进程内内存，每轮由农场 resetFailureDedup 清）。 */
@@ -200,7 +268,8 @@ public class MessageUtil {
                 }
             }
         }
-        String s = tag + " error:" + memo;
+        String crumb = Log.breadcrumb();
+        String s = (crumb.isEmpty() ? "" : crumb + " › ") + key + " 失败：" + memo;
         switch (key) {
             case "AntForestV2":
             case "AntDodo":
@@ -251,7 +320,7 @@ public class MessageUtil {
             printed = state[0];
         }
         if (printed == SERVER_BUSY_LOG_LIMIT) {
-            Log.i(key, "服务端繁忙🌧️本模块 102 已累计" + printed + "次，后续 102 不再打印日志（请求照常发送）");
+            runtimeLine(key, "服务端繁忙：本模块 102 已累计" + printed + "次，后续 102 不再打印日志（请求照常发送）");
         }
         return true;
     }
@@ -341,11 +410,7 @@ public class MessageUtil {
     public static Boolean checkMemo(String tag, JSONObject jo) {
         try {
             if (!"SUCCESS".equals(jo.optString("memo"))) {
-                if (jo.has("memo")) {
-                    printErrorMessage(tag, jo, "memo");
-                } else {
-                    Log.i(tag, jo.toString());
-                }
+                printFailure(tag, jo, jo.has("memo") ? "memo" : null);
                 return false;
             }
             return true;
@@ -371,7 +436,7 @@ public class MessageUtil {
         try {
             /// 添加空值检查
             if (jo == null) {
-                Log.i(tag, "JSON对象为空");
+                runtimeLine(tag, "失败：无响应（网络或服务端未返回），交调用方定论");
                 return false;
             }
 
@@ -381,7 +446,7 @@ public class MessageUtil {
 
             Object resultCode = jo.opt("resultCode");
             if (resultCode == null) {
-                Log.i(tag, jo.toString());
+                printFailure(tag, jo);
                 return false;
             }
             if (resultCode instanceof Integer) {
@@ -389,7 +454,7 @@ public class MessageUtil {
             } else if (resultCode instanceof String) {
                 return checkResultCodeString(tag, jo);
             }
-            Log.i(tag, jo.toString());
+            printFailure(tag, jo);
             return false;
         } catch (Throwable t) {
             Log.err(TAG, "checkResultCode err:", t);
@@ -405,16 +470,8 @@ public class MessageUtil {
                 if ("CONFIG_NOT_EXIST".equals(resultCode)) {
                     return false;
                 }
-                if (jo.has("resultDesc")) {
-                    printErrorMessage(tag, jo, "resultDesc");
-                } else if (jo.has("resultView")) {
-                    printErrorMessage(tag, jo, "resultView");
-                } else {
-                    // 服务端繁忙（102）已有 printErrorMessage 统一降噪，这里跳过避免重复刷行
-                    if (!isServerBusy(jo)) {
-                        Log.i(tag, jo.toString());
-                    }
-                }
+                printFailure(tag, jo, jo.has("resultDesc") ? "resultDesc"
+                        : jo.has("resultView") ? "resultView" : null);
                 return false;
             }
             return true;
@@ -428,11 +485,7 @@ public class MessageUtil {
         try {
             int resultCode = jo.optInt("resultCode");
             if (resultCode != 200) {
-                if (jo.has("resultMsg")) {
-                    printErrorMessage(tag, jo, "resultMsg");
-                } else {
-                    Log.i(tag, jo.toString());
-                }
+                printFailure(tag, jo, jo.has("resultMsg") ? "resultMsg" : null);
                 return false;
             }
             return true;
@@ -460,9 +513,9 @@ public class MessageUtil {
                 } else if (jo.has("resultView")) {
                     printErrorMessage(tag, jo, "resultView");
                 } else {
-                    Log.i(tag, jo.toString());
+                    printFailure(tag, jo);
                 }
-                // 风控信号集中记录（只记，不改变返回值与原有日志行为）：
+                // 风控信号集中记录（只记，不改变返回值）：
                 // CAPTCHA_BLOCK / 1009 的处理在各处都是一致的「当日跳过」，这里直接记这个结果；
                 // 1006 代码里没有、含义未证实，按未分类记下来再看样本。
                 // 其它失败码（如冲鸭报名的 90910/90909 参数错）不是风控，不记，避免刷屏。
@@ -756,7 +809,9 @@ public class MessageUtil {
     private static void doCheckResultCodeAndMarkTaskBlackList(String listTitle, String taskTitle, JSONObject jo) {
         try {
             if (jo == null) {
-                Log.i(listTitle, "JSON对象为空");
+                // 面包屑用调用方作用域，无作用域从登记信息（列表名+任务名）取
+                runtimeLine(getTaskListName(listTitle),
+                        "[" + taskTitle + "] 待处理：无响应，未做拉黑判定");
                 return;
             }
             // 可重试错误（限流、远端异常、网络抖动）与服务端繁忙（102 / "服务器正在开小差"）一律不拉黑，
@@ -784,7 +839,7 @@ public class MessageUtil {
             String[] target = BLACKLIST_LIST_TARGETS.get(listTitle);
             if (target == null) {
                 // 未登记的列表不做拉黑（原先 switch 无匹配分支时也是什么都不做）
-                Log.i(listTitle, "未登记拉黑目标，跳过");
+                runtimeLine(listTitle, "[" + taskTitle + "] 跳过：未登记拉黑目标，未拉黑");
                 return;
             }
 
@@ -877,7 +932,7 @@ public class MessageUtil {
                 MarkTaskBlackListConfirm(target[0], listTitle, target[1], taskTitle);
             }
         } catch (Throwable t) {
-            Log.err(TAG, "checkSuccess err:", t);
+            Log.err(TAG, "拉黑判定异常 checkResultCodeAndMarkTaskBlackList err:", t);
         }
     }
 
@@ -923,18 +978,18 @@ public class MessageUtil {
         ModelFields TaskModelFields = config.getModelFieldsMap().get(ModelFieldsType);
         if (TaskModelFields == null) {
             // BLACKLIST_LIST_TARGETS 的第一项必须是模型类名，写错时这里要能看到原因而不是 NPE
-            Log.record("添加" + TaskListName + "黑名单失败：" + taskTitle + "#未找到模块[" + ModelFieldsType + "]");
+            recordLine("添加" + TaskListName + "黑名单失败：" + taskTitle + "#未找到模块[" + ModelFieldsType + "]");
             return;
         }
         SelectModelField TaskSelectModelField = (SelectModelField) TaskModelFields.get(listTitle);
         if (TaskSelectModelField == null) {
-            Log.record("添加" + TaskListName + "黑名单失败：" + taskTitle);
+            recordLine("添加" + TaskListName + "黑名单失败：" + taskTitle);
             return;
         }
         // 白名单拦截：白名单任务只由"用户手动"决定是否拉黑，自动拉黑机制不插手
         Set<String> white = TASK_WHITE_LIST.get(listTitle);
         if (white != null && white.contains(taskTitle)) {
-            Log.record("[" + TaskListName + "]任务[" + taskTitle + "]在白名单中，跳过自动拉黑");
+            recordLine("[" + TaskListName + "]任务[" + taskTitle + "]在白名单中，跳过自动拉黑");
             return;
         }
         // 0.1945：只有确实新加了一项才发配置变更通知；已在名单里的重复拉黑不发，避免 UI 空刷新
@@ -951,7 +1006,7 @@ public class MessageUtil {
             //（21:11 52 条 dump 与 21:16 17 条文件对不上，就是缺了这俩标识）。
             String idTag = (taskId != null && !taskId.isEmpty() ? "#taskId=" + taskId : "")
                     + (groupId != null && !groupId.isEmpty() ? "#groupId=" + groupId : "");
-            Log.record((permanent ? "自动拉黑🔒永久" : "自动拉黑🏴") + "在[" + TaskListName + "]中添加[" + taskTitle
+            recordLine((permanent ? "自动拉黑🔒永久" : "自动拉黑🏴") + "在[" + TaskListName + "]中添加[" + taskTitle
                     + "]黑名单:" + TaskSelectModelField.getValue() + idTag
                     + (permanent ? "#交易/支付类，永不自动解禁" : ""));
             // 记录拉黑日期，供"超期自动解禁重试"使用（只记自动项，用户手动加的不会被解禁）
@@ -966,7 +1021,7 @@ public class MessageUtil {
                 ApplicationHook.notifyConfigChanged(currentUid, listTitle, true, taskTitle);
             }
         } else {
-            Log.record("添加" + TaskListName + "黑名单失败：" + taskTitle);
+            recordLine("添加" + TaskListName + "黑名单失败：" + taskTitle);
         }
     }
 
@@ -995,7 +1050,7 @@ public class MessageUtil {
                     AutoBlackListMap.put(key, record.format());
                     AutoBlackListMap.save();
                 }
-                Log.record("自动拉黑🕵️[" + TaskListName + "][" + taskTitle + "]可疑错误第"
+                recordLine("自动拉黑🕵️[" + TaskListName + "][" + taskTitle + "]可疑错误第"
                         + record.hits + "/" + BLACKLIST_CONFIRM_HITS + "次命中，暂不拉黑");
                 return;
             }

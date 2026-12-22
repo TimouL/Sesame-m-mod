@@ -110,6 +110,18 @@ public final class TaskAlternative {
     private TaskAlternative() {
     }
 
+    /**
+     * 过程行只进运行：带调用方面包屑（框架作用域），无作用域时从登记信息
+     * （logPrefix）取，再没有回落「任务兜底申报」。最终行由 sink 出，不双记。
+     */
+    private static void runtime(String logPrefix, String text) {
+        String crumb = Log.breadcrumb();
+        String prefix = !crumb.isEmpty() ? crumb + " › 任务兜底申报 › "
+                : logPrefix != null && !logPrefix.isEmpty()
+                ? logPrefix + " › 任务兜底申报 › " : "任务兜底申报 › ";
+        Log.i(prefix + text);
+    }
+
     /** 该任务是否已在本日核对通过（避免后续轮次重复上报与核对）。 */
     public static boolean verifiedToday(String key) {
         return Status.hasFlagToday("TaskAlternative::verify::" + key);
@@ -169,7 +181,7 @@ public final class TaskAlternative {
     public static String request(String bizKey, String taskSceneCode, String version, String sceneCode,
                                  String source) {
         if (isTransactionTask(bizKey)) {
-            Log.i("⏭️跳过交易/履约类任务#bizKey=" + bizKey + "，不自动申报");
+            runtime(null, "跳过交易/履约类任务[bizKey=" + bizKey + "]：不自动申报");
             return "{}";
         }
         String scene = (sceneCode == null || sceneCode.isEmpty()) ? DEFAULT_SCENE_CODE : sceneCode;
@@ -245,7 +257,7 @@ public final class TaskAlternative {
                                      String source, String logPrefix, LogSink sink) {
         try {
             if (isTransactionTask(bizKey)) {
-                Log.i(logPrefix + "⏭️跳过[" + taskTitle + "]#bizKey=" + bizKey + "，交易/履约类不自动申报");
+                runtime(logPrefix, "跳过[" + taskTitle + "]：bizKey=" + bizKey + "，交易/履约类不自动申报");
                 // 跳过 = 该任务不会完成：同样登记进同轮核对，由调用方的核对机制把它拉黑。
                 // 否则只跳过、不拉黑，任务每天被反复跳过（会员游戏中心/金豆夺宝走的就是这条路）。
                 if (pending != null && taskId != null && !taskId.isEmpty()) {
@@ -266,7 +278,7 @@ public final class TaskAlternative {
             }
             return doFarmJo;
         } catch (Throwable t) {
-            Log.err("TaskAlternative", "trigger err:", t);
+            Log.err("TaskAlternative", "兜底申报异常 trigger err:", t);
             return null;
         }
     }
@@ -395,7 +407,7 @@ public final class TaskAlternative {
             }
             return new VerifyOutcome(confirmed, blacklisted, absent);
         } catch (Throwable t) {
-            Log.err("TaskAlternative", "verifyDetailedByStatus err:", t);
+            Log.err("TaskAlternative", "同轮核对异常 verifyDetailedByStatus err:", t);
             return new VerifyOutcome(0, 0);
         }
     }
@@ -419,8 +431,8 @@ public final class TaskAlternative {
                 String key = item.getKey();
                 String title = item.getValue();
                 if (stillTodo.contains(key)) {
-                    cfg.sink.log(cfg.logPrefix + "⚠️未完成[" + title + "]，已交给自动拉黑机制");
-                    Log.i(cfg.logPrefix + "⚠️未完成[" + title + "]，已交给自动拉黑机制");
+                    // 只出一条最终行：sink 专项双写运行并带调用方面包屑，不再叠 Log.i 双行
+                    cfg.sink.log("[" + title + "] 失败：核对仍未完成，已交给自动拉黑机制");
                     MessageUtil.MarkTaskBlackList(cfg.moduleName, cfg.taskListField, cfg.listDisplay,
                             cfg.blacklistByTitle ? title : key);
                     blacklisted++;
@@ -434,7 +446,7 @@ public final class TaskAlternative {
             }
             return new VerifyOutcome(confirmed, blacklisted);
         } catch (Throwable t) {
-            Log.err("TaskAlternative", "verify err:", t);
+            Log.err("TaskAlternative", "同轮核对异常 verify err:", t);
             return new VerifyOutcome(0, 0);
         }
     }
