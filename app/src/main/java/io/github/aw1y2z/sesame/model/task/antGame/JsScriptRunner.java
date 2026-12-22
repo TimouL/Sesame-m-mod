@@ -5,7 +5,6 @@ import com.quickjs.JSContext;
 import com.quickjs.JSObject;
 import com.quickjs.QuickJS;
 
-import io.github.aw1y2z.sesame.util.Log;
 
 /**
  * 0.1876：QuickJS 脚本执行器（学 XR：JS 脚本在支付宝进程内跑，调 mod 的功能）。
@@ -43,7 +42,7 @@ public class JsScriptRunner {
             Object result = context.executeScript(scriptText, scriptName == null ? "script.js" : scriptName);
             return stringifyResult(context, result);
         } catch (Throwable t) {
-            Log.i("[JS] 执行脚本异常 (" + scriptName + "): " + t);
+            AntGameLog.runtime("[JS] 执行脚本异常 (" + scriptName + "): " + t);
             return "JS 错误：" + t;
         } finally {
             try {

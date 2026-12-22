@@ -43,7 +43,6 @@ import javax.crypto.spec.SecretKeySpec;
 import io.github.aw1y2z.sesame.hook.AlipayMiniMarkHelper;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.AuthCodeHelper;
-import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
@@ -656,7 +655,7 @@ public final class MiniGameVendorReporter {
         try {
             String authCode = AuthCodeHelper.getAuthCode(appId);
             if (authCode == null || authCode.isEmpty()) {
-                Log.i("游戏任务🔍学习模式[" + title + "]#取不到授权码，跳过探测");
+                AntGameLog.runtime("游戏任务🔍学习模式[" + title + "]#取不到授权码，跳过探测");
                 return;
             }
             // 版本号统一取静态适配表
@@ -669,7 +668,7 @@ public final class MiniGameVendorReporter {
             headers.put("referer", "https://" + appId + ".hybrid.alipay-eco.com/" + appId + "/"
                     + version + "/index.html");
             headers.put("user-agent", dynamicUa());
-            Log.i("游戏任务🔍学习模式[" + title + "]#appId=" + appId + "，version=" + version
+            AntGameLog.runtime("游戏任务🔍学习模式[" + title + "]#appId=" + appId + "，version=" + version
                     + "，channel=" + channel + "，action=" + action + "，开始探测已知族端点");
             for (String[] endpoint : LEARN_ENDPOINTS) {
                 String vendor = endpoint[0];
@@ -697,7 +696,7 @@ public final class MiniGameVendorReporter {
                 }
             }
         } catch (Throwable t) {
-            Log.i("游戏任务🔍学习模式异常[" + title + "]: " + t);
+            AntGameLog.runtime("游戏任务🔍学习模式异常[" + title + "]: " + t);
         }
     }
 
@@ -731,7 +730,7 @@ public final class MiniGameVendorReporter {
                 vendorFailure("游戏任务🔍探测[" + vendor + "] HTTP " + code, body);
             }
         } catch (Throwable t) {
-            Log.i("游戏任务🔍探测[" + vendor + "]失败: " + t.getMessage());
+            AntGameLog.runtime("游戏任务🔍探测[" + vendor + "]失败: " + t.getMessage());
         }
     }
 
@@ -749,7 +748,7 @@ public final class MiniGameVendorReporter {
             if (isOwnAction(appId, code)) {
                 own.add(code);
             } else {
-                Log.i("游戏任务 动作码[" + appId + "]丢弃外来码（不在本游戏表内）: " + code);
+                AntGameLog.runtime("游戏任务 动作码[" + appId + "]丢弃外来码（不在本游戏表内）: " + code);
             }
         }
         return own;
@@ -990,7 +989,7 @@ public final class MiniGameVendorReporter {
                     return null;
             }
         } catch (Throwable t) {
-            Log.i("游戏任务 厂商登录异常[" + meta.name + "]: " + t);
+            AntGameLog.runtime("游戏任务 厂商登录异常[" + meta.name + "]: " + t);
             return null;
         }
     }
@@ -1108,7 +1107,7 @@ public final class MiniGameVendorReporter {
                     return false;
             }
         } catch (Throwable t) {
-            Log.i("游戏任务 厂商上报异常[" + meta.name + "]: " + t);
+            AntGameLog.runtime("游戏任务 厂商上报异常[" + meta.name + "]: " + t);
             return false;
         }
     }
@@ -1174,7 +1173,7 @@ public final class MiniGameVendorReporter {
             action = pickAction(meta, appId, title);
         }
         if (action.isEmpty()) {
-            Log.i("游戏任务 厂商上报[" + meta.name + "] 跳过：任务标题无法确定动作码，title=" + title);
+            AntGameLog.runtime("游戏任务 厂商上报[" + meta.name + "] 跳过：任务标题无法确定动作码，title=" + title);
             return 0;
         }
         // XR db [110]：去重键恒定（gb [401] 取任务名、lb [405] 取动作码），查当日记录只在
@@ -1183,10 +1182,10 @@ public final class MiniGameVendorReporter {
         String dedupKey = "gameTask::" + appId + "::" + meta.channel + "-"
                 + (dedupByTitle ? title : action);
         if (dedup && Status.hasFlagToday(dedupKey)) {
-            Log.i("游戏任务 厂商上报[" + meta.name + "]当日已上报，跳过：key=" + dedupKey);
+            AntGameLog.runtime("游戏任务 厂商上报[" + meta.name + "]当日已上报，跳过：key=" + dedupKey);
             return 0;
         }
-        Log.i("游戏任务 厂商上报[" + meta.name + "]#vendor=" + meta.vendor
+        AntGameLog.runtime("游戏任务 厂商上报[" + meta.name + "]#vendor=" + meta.vendor
                 + "，channel=" + meta.channel + "，action=" + action + "，times=" + times
                 + "（登录与上报的完整链接/请求体/响应见下方 厂商请求/厂商响应）");
         try {
@@ -1199,7 +1198,7 @@ public final class MiniGameVendorReporter {
             if (meta.vendor == Vendor.TUYOO || meta.vendor == Vendor.YXMNYS) {
                 String authCode = AuthCodeHelper.getAuthCode(appId);
                 if (authCode == null || authCode.isEmpty()) {
-                    Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+                    AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
                     return 0;
                 }
                 // 0.1885：会话与登录配对（照 db [110] 首轮）：先建会话再登录。
@@ -1213,7 +1212,7 @@ public final class MiniGameVendorReporter {
                 }
                 return ok ? n : 0;
             }
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]任务列表["
+            AntGameLog.runtime("游戏任务🎮厂商上报[" + meta.name + "]任务列表["
                     + MessageUtil.getTaskListName(listTitle) + "]，厂商=" + meta.vendor + "，次数=" + n
                     + (every > 1 ? "（每次上报=" + every + "次游戏行为）" : "") + "，开始登录并提交");
             int done = 0;
@@ -1234,7 +1233,7 @@ public final class MiniGameVendorReporter {
                     }
                     session = login(meta.vendor, meta, appId, action, headers);
                     if (session == null) {
-                        Log.i("游戏任务🎮厂商上报[" + meta.name + "]登录失败，本轮不再尝试");
+                        AntGameLog.runtime("游戏任务🎮厂商上报[" + meta.name + "]登录失败，本轮不再尝试");
                         loginFailed = true;
                         break;
                     }
@@ -1248,16 +1247,16 @@ public final class MiniGameVendorReporter {
                     submitFailed++;
                     session = null;
                     if (submitFailed >= 2) {
-                        Log.i("游戏任务🎮厂商上报[" + meta.name + "]提交失败达 2 次，停轮");
+                        AntGameLog.runtime("游戏任务🎮厂商上报[" + meta.name + "]提交失败达 2 次，停轮");
                     }
                 }
                 String progressMessage = "游戏任务🎮厂商上报[" + meta.name + "]"
                         + (n > 1 ? " 第" + (i + 1) + "/" + n + "次" : "")
                         + (once ? " 成功" : " 失败");
                 if (once) {
-                    MessageUtil.logByTaskList(listTitle, progressMessage);
+                    AntGameLog.resultByTaskList(listTitle, progressMessage);
                 } else {
-                    Log.i(progressMessage);
+                    AntGameLog.runtime(progressMessage);
                 }
                 if (i + 1 < n) {
                     Thread.sleep(1200);
@@ -1272,21 +1271,14 @@ public final class MiniGameVendorReporter {
             // 错也是 XR 的错，不由移植走形背锅。
             return loginFailed ? 0 : done;
         } catch (Throwable t) {
-            Log.i("游戏任务 厂商上报异常[" + meta.name + "]: " + t);
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "] 异常: " + t);
+            AntGameLog.exception("厂商上报[" + meta.name + "]", "厂商接口", t,
+                    "本轮按未上报返回，定论交调用方");
             return 0;
         }
     }
 
-    /** 成功结果保留在记录日志，失败结果仅写运行日志。 */
-    private static void logReportResult(Meta meta, boolean ok) {
-        String message = "游戏任务🎮厂商上报[" + meta.name + "]#" + (ok ? "成功" : "失败");
-        if (ok) {
-            Log.record(message);
-        } else {
-            Log.i(message);
-        }
-    }
+    // 逐次上报结果只记一份：成功由 report 主循环进度行（专项双写运行）记，
+    // 失败由各 submit 的 vendorFailure 长诊断 + 主循环进度行记，不再另打结果行。
 
     /** 按标题选 actionCode：显式关键词 → 静态表中文动作名 → 显式默认项
      *  → 动作码语义兜底 → 单一动作唯一兜底；多动作未匹配返回空串。 */
@@ -1311,7 +1303,7 @@ public final class MiniGameVendorReporter {
                     if (isOwnAction(appId, action[1])) {
                         return action[1];
                     }
-                    Log.i("游戏任务 动作码[" + appId + "]丢弃外来 alias 码: " + action[1]);
+                    AntGameLog.runtime("游戏任务 动作码[" + appId + "]丢弃外来 alias 码: " + action[1]);
                 }
             }
         }
@@ -1333,7 +1325,7 @@ public final class MiniGameVendorReporter {
         // 仍取不到时用表内首个动作，至少提交一次行为，避免直接跳过。
         if (isGenericPlayTask(text) && !tableActions.isEmpty()) {
             String fallback = tableActions.get(0).code;
-            Log.i("游戏任务 无动作关键词，按表内默认动作兜底: " + appId + " → " + fallback);
+            AntGameLog.runtime("游戏任务 无动作关键词，按表内默认动作兜底: " + appId + " → " + fallback);
             return fallback;
         }
         // 只有唯一动作可以安全兜底；多动作无法确认时宁可跳过，也不能错报首项。
@@ -1497,7 +1489,7 @@ public final class MiniGameVendorReporter {
                 openid = UserIdMap.getCurrentUid();
             }
             if (openid == null || openid.isEmpty()) {
-                Log.i("游戏任务⏭️[" + meta.name + "]#xwz 未取到支付宝账号 UID，跳过");
+                AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#xwz 未取到支付宝账号 UID，跳过");
                 return null;
             }
             String launch = Base64.encodeToString(
@@ -1538,12 +1530,10 @@ public final class MiniGameVendorReporter {
             }
             sess = new XwzSession(openid, String.valueOf(uid), loginKey);
             XWZ_SESSIONS.put(sessKey, sess);
-            Log.record("游戏任务🎮厂商登录[" + meta.name + "]#xwz 成功 uid=" + uid
-                    + " openid=" + openid.substring(0, Math.min(10, openid.length())) + "…"
-                    + " 账号=" + UserIdMap.getCurrentUid());
+            AntGameLog.runtime("游戏任务🎮厂商登录[" + meta.name + "]#xwz 成功");
             return sess;
         } catch (Throwable t) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#xwz 登录异常: " + t);
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#xwz 登录异常: " + t);
             return null;
         }
     }
@@ -1631,13 +1621,14 @@ public final class MiniGameVendorReporter {
             String resp = post(xwzBase(appId) + "1.0.7/alipay/AliCall", xwzSign(p, "1.0.7", fC), submitHeaders);
             JSONObject json = new JSONObject(resp);
             if (json.optInt("code") == 0) {
-                Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action
+                AntGameLog.runtime("游戏任务🎮厂商上报[" + meta.name + "]#" + action
                         + " channel=" + meta.channel + " 结果=成功");
                 return true;
             }
             vendorFailure("游戏任务 厂商上报[" + meta.name + "] xwz 拒绝", resp);
         } catch (Throwable t) {
-            Log.error("游戏任务 厂商上报 xwz 异常: " + t);
+            AntGameLog.exception("厂商上报[" + meta.name + "] xwz", "xwz AliCall", t,
+                    "本次上报按失败返回");
         }
         return false;
     }
@@ -1696,12 +1687,12 @@ public final class MiniGameVendorReporter {
         try {
             String gid = MiniGameTaskTable.param(appId, "gid");
             if (gid.isEmpty()) {
-                Log.i("游戏任务 厂商上报 缺 gid[" + meta.name + "]，无法走 gamesapi2");
+                AntGameLog.runtime("游戏任务 厂商上报 缺 gid[" + meta.name + "]，无法走 gamesapi2");
                 return null;
             }
             String authCode = AuthCodeHelper.getAuthCode(appId);
             if (authCode == null || authCode.isEmpty()) {
-                Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+                AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
                 return null;
             }
             // 0.1871①：versionApp 只取表词条的 clientVersion（无则不发）；不再默认 "4.4.5"
@@ -1741,7 +1732,8 @@ public final class MiniGameVendorReporter {
             session.extra.put("v", v);
             return session;
         } catch (Throwable t) {
-            Log.error("游戏任务 厂商上报 gamesapi2 异常: " + t);
+            AntGameLog.exception("厂商登录[" + meta.name + "] gamesapi2",
+                    "gamesapi2 /v2/game/login", t, "本轮放弃厂商上报");
         }
         return null;
     }
@@ -1771,12 +1763,13 @@ public final class MiniGameVendorReporter {
                 }
             }
             if (ok) {
-                Log.record("游戏任务 厂商上报[" + meta.name + "]成功");
+                AntGameLog.runtime("游戏任务 厂商上报[" + meta.name + "]成功");
                 return true;
             }
             vendorFailure("游戏任务 厂商上报[" + meta.name + "] gamesapi2 拒绝", resp);
         } catch (Throwable t) {
-            Log.error("游戏任务 厂商上报 gamesapi2 异常: " + t);
+            AntGameLog.exception("厂商上报[" + meta.name + "] gamesapi2",
+                    "gamesapi2 /v2/zfb/taskReport", t, "本次上报按失败返回");
         }
         return false;
     }
@@ -1811,14 +1804,14 @@ public final class MiniGameVendorReporter {
             Meta meta = metaOf(testAppId);
             if (meta == null) {
                 String r = "不支持：表里没有该游戏，或词条缺 gid";
-                Log.i("测试厂商登录 appId=" + testAppId + " " + r);
+                AntGameLog.runtime("测试厂商登录 appId=" + testAppId + " " + r);
                 return r;
             }
             String channel = "P2E_GAME_TRAN_CHANNEL";
             String authCode = AuthCodeHelper.getAuthCode(testAppId);
             if (authCode == null || authCode.isEmpty()) {
                 String r = "取不到授权码，跳过";
-                Log.i("测试厂商登录 appId=" + testAppId + " " + r);
+                AntGameLog.runtime("测试厂商登录 appId=" + testAppId + " " + r);
                 return r;
             }
             String versionApp = versionAppOf(testAppId);
@@ -1837,10 +1830,10 @@ public final class MiniGameVendorReporter {
             if (!loginOk) {
                 String msg = loginJson.optString("msg", "");
                 String r = msg.isEmpty() ? "登录失败：厂商未返回成功标记" : "登录失败：" + msg;
-                Log.i("测试厂商登录 appId=" + testAppId + " " + r);
+                AntGameLog.runtime("测试厂商登录 appId=" + testAppId + " " + r);
                 return r;
             }
-            Log.i("测试厂商登录 appId=" + testAppId + " 登录成功：已收到 uid/token（简单体登录）");
+            AntGameLog.runtime("测试厂商登录 appId=" + testAppId + " 登录成功：已收到 uid/token（简单体登录）");
             StringBuilder result = new StringBuilder("登录成功：已收到 uid/token（简单体登录）");
             if ("login_submit".equals(testAction)) {
                 String action = pickAction(meta, testAppId, "");
@@ -1864,17 +1857,17 @@ public final class MiniGameVendorReporter {
                 }
                 if (submitOk) {
                     result.append("\n上报成功（动作 ").append(action).append("，简单体）");
-                    Log.i("测试厂商登录 appId=" + testAppId + " 上报成功（动作 " + action + "，简单体）");
+                    AntGameLog.runtime("测试厂商登录 appId=" + testAppId + " 上报成功（动作 " + action + "，简单体）");
                 } else {
                     String fail = submitMsg.isEmpty()
                             ? "上报失败：厂商未返回成功标记" : "上报失败：" + submitMsg;
                     result.append("\n").append(fail);
-                    Log.i("测试厂商登录 appId=" + testAppId + " " + fail);
+                    AntGameLog.runtime("测试厂商登录 appId=" + testAppId + " " + fail);
                 }
             }
             return result.toString();
         } catch (Throwable t) {
-            Log.error("测试厂商登录 异常: " + t);
+            AntGameLog.exception("测试厂商登录", "gamesapi2", t, "测试结束，不影响任务");
             return "测试异常：" + t;
         }
     }
@@ -1884,7 +1877,7 @@ public final class MiniGameVendorReporter {
      * 授权码，响应含 uid/token。超时与生产一致。
      */
     private static String postForTest(String url, String body, Map<String, String> headers) throws Exception {
-        Log.i("测试厂商登录 请求 POST " + url);
+        AntGameLog.runtime("测试厂商登录 请求 POST " + AntGameLog.urlLabel(url));
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setRequestMethod("POST");
         if (body != null && !body.isEmpty()) {
@@ -1913,7 +1906,7 @@ public final class MiniGameVendorReporter {
         }
         reader.close();
         conn.disconnect();
-        Log.i("测试厂商登录 响应 POST " + url + " HTTP " + code);
+        AntGameLog.runtime("测试厂商登录 响应 POST " + AntGameLog.urlLabel(url) + " HTTP " + code);
         return sb.toString();
     }
 
@@ -1921,7 +1914,7 @@ public final class MiniGameVendorReporter {
         Map<String, String> headers = new LinkedHashMap<>();
         String minimark = AlipayMiniMarkHelper.getAlipayMiniMark(appId, meta.version);
         headers.put("alipayminimark", minimark);
-        Log.i("游戏任务 厂商上报 alipayminimark appId=" + appId
+        AntGameLog.runtime("游戏任务 厂商上报 alipayminimark appId=" + appId
                 + " version=" + meta.version + " len=" + minimark.length());
         headers.put("x-release-type", "ONLINE");
         headers.put("referer", "https://" + appId + ".hybrid.alipay-eco.com/" + appId + "/"
@@ -1950,7 +1943,7 @@ public final class MiniGameVendorReporter {
                                         Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String loginUrl = tableUrl(appId, "login", 0, "https://zf.haligame.com/ajax/get_openid.php");
@@ -1985,7 +1978,9 @@ public final class MiniGameVendorReporter {
         String resp = post(submitUrl, haligameSubmitBody(action, meta.channel, session.openId, true), formHeaders);
         // 成功格式 {"code":"10000","msg":"Success"}（code 是字符串）
         boolean ok = resp.contains("\"code\":\"10000\"");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
+        if (!ok) {
+            vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+        }
         return ok;
     }
 
@@ -2173,13 +2168,13 @@ public final class MiniGameVendorReporter {
         jsonHeaders.put("content-type", "application/json");
         String resp = post(url, body.toString(), jsonHeaders);
         if (resp == null || resp.isEmpty()) {
-            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#aidalan 请求失败[" + meta.name + "-" + url + "]：响应为空");
+            AntGameLog.runtime("游戏任务🎮厂商登录[" + meta.name + "]#aidalan 请求失败[" + meta.name + "-" + AntGameLog.urlLabel(url) + "]：响应为空");
             return null;
         }
         try {
             return new JSONObject(resp);
         } catch (Throwable ignored) {
-            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#aidalan 请求失败[" + meta.name + "-" + url + "]：响应不是 JSON");
+            AntGameLog.runtime("游戏任务🎮厂商登录[" + meta.name + "]#aidalan 请求失败[" + meta.name + "-" + AntGameLog.urlLabel(url) + "]：响应不是 JSON");
             return null;
         }
     }
@@ -2189,7 +2184,7 @@ public final class MiniGameVendorReporter {
                                         Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         // 第一步：U 体 + verify{aaa:'aaa'} → virtualCode 取虚拟码
@@ -2253,12 +2248,9 @@ public final class MiniGameVendorReporter {
         body.put("verify", verify);
         JSONObject resp = aidalanPost(meta, appId, submitUrl, body, headers);
         boolean ok = resp != null && resp.optInt("ret", 0) == 1 && aidalanContentOk(resp);
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -2354,13 +2346,13 @@ private static Session loginBeautifulgarden(Meta meta, String appId, String acti
                                             Map<String, String> headers) throws Exception {
     String authCode = AuthCodeHelper.getAuthCode(appId);
     if (authCode == null || authCode.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
         return null;
     }
     // XR 注册表 clientVersion='v1.109.0'（dis L18045），mod 经表 param 取（先例 L1308）
     String clientVersion = MiniGameTaskTable.param(appId, "clientVersion");
     if (clientVersion.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#beautifulgarden 缺 clientVersion（表 param），跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#beautifulgarden 缺 clientVersion（表 param），跳过厂商上报");
         return null;
     }
     // XR [236]：{authCode:<授权码>, channel:<频道>, reqIdx:<自增序号>,
@@ -2414,7 +2406,7 @@ private static boolean submitBeautifulgarden(Session session, Meta meta, String 
     String gameId = session.extra("gameId");
     if (clientVersion.isEmpty() || gameId.isEmpty()
             || session.token == null || session.token.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#beautifulgarden 缺 clientVersion/gameId/token，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#beautifulgarden 缺 clientVersion/gameId/token，跳过厂商上报");
         return false;
     }
     // XR [238]：{actionCode:<动作码>, finishChannel:<频道>, reqIdx:<自增序号>,
@@ -2435,7 +2427,9 @@ private static boolean submitBeautifulgarden(Session session, Meta meta, String 
             body.toString(), submitHeaders);
     // XR [239]：响应 code 严格等于数字 200
     boolean ok = isCode200(resp);
-    logReportResult(meta, ok);
+    if (!ok) {
+        vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+    }
     return ok;
 }
 
@@ -2467,12 +2461,12 @@ private static Session loginCdwaterbear(Meta meta, String appId, String action,
                                         Map<String, String> headers) throws Exception {
     String authCode = AuthCodeHelper.getAuthCode(appId);
     if (authCode == null || authCode.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
         return null;
     }
     String gameID = MiniGameTaskTable.param(appId, "gameID");
     if (gameID.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#cdwaterbear 缺 gameID（表 param），跳过");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cdwaterbear 缺 gameID（表 param），跳过");
         return null;
     }
     JSONObject third = new JSONObject();
@@ -2500,7 +2494,7 @@ private static Session loginCdwaterbear(Meta meta, String appId, String action,
         vendorFailure("游戏任务🎮厂商登录[" + meta.name + "]#cdwaterbear 登录未取到 jwt", loginResp);
         return null;
     }
-    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#cdwaterbear 成功");
+    AntGameLog.runtime("游戏任务🎮厂商登录[" + meta.name + "]#cdwaterbear 成功");
     Session session = new Session();
     session.token = jwt;
     return session;
@@ -2530,7 +2524,7 @@ private static boolean submitCdwaterbear(Session session, Meta meta, String appI
                                          Map<String, String> headers) throws Exception {
     String gameID = MiniGameTaskTable.param(appId, "gameID");
     if (gameID.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#cdwaterbear 缺 gameID（表 param），跳过");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cdwaterbear 缺 gameID（表 param），跳过");
         return false;
     }
     String alipayUserId = ApplicationHook.getUserId();
@@ -2549,12 +2543,9 @@ private static boolean submitCdwaterbear(Session session, Meta meta, String appI
     String resp = post(tableUrl(appId, "submit", 0,
             "https://idauth.cdwaterbear.cn/alipayIncrementGameAction"), body.toString(), submitHeaders);
     boolean ok = resp != null && !resp.isEmpty();
-    if (ok) {
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-    } else {
+    if (!ok) {
         vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
     }
-    logReportResult(meta, ok);
     return ok;
 }
 
@@ -2568,7 +2559,7 @@ private static boolean submitCdwaterbear(Session session, Meta meta, String appI
 // 依赖的既有成员（均已在该文件内，无需新增 import）：AuthCodeHelper、Log、Meta、Session、
 //   tableUrl(appId, phase, step, fallback)、post(url, body, headers)、md5()（L4104–L4116，小写 hex）、
 //   randomHex(n)（L4117）、isCodeZero()（未用，见 jingyouCodeZero 说明）、alipayVersion()（L3626）、
-//   logReportResult(meta, ok)、JSONObject / LinkedHashMap / ArrayList / Collections / List / Map /
+//   vendorFailure(message, resp)、JSONObject / LinkedHashMap / ArrayList / Collections / List / Map /
 //   Iterator（Iterator 需核对 import，不在文件里时补 import java.util.Iterator;）。
 //
 // 证据（先读透再写码，铁律：每个参数追到来源）：
@@ -2771,13 +2762,13 @@ private static boolean submitCdwaterbear(Session session, Meta meta, String appI
                                         Map<String, String> headers) throws Exception {
         String sdkAppId = jingyouSdkAppId(appId);
         if (sdkAppId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#jingyou 未知游戏，无 sdkAppId 映射，appId=" + appId);
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#jingyou 未知游戏，无 sdkAppId 映射，appId=" + appId);
             return null;
         }
         String appKey = meta.appKey == null || meta.appKey.isEmpty() ? JY_APP_KEY_FALLBACK : meta.appKey;
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#jingyou 取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#jingyou 取不到授权码，跳过厂商上报");
             return null;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
@@ -2839,7 +2830,7 @@ private static boolean submitCdwaterbear(Session session, Meta meta, String appI
             vendorFailure("游戏任务⏭️[" + meta.name + "]#jingyou platform/login 未通过 [153] 判定", loginResp);
             return null;
         }
-        Log.i("游戏任务🎮厂商登录[" + meta.name + "]#jingyou 登录成功");
+        AntGameLog.runtime("游戏任务🎮厂商登录[" + meta.name + "]#jingyou 登录成功");
         return session;
     }
 
@@ -2855,7 +2846,7 @@ private static boolean submitCdwaterbear(Session session, Meta meta, String appI
         String deviceId = session.extra("device_id");
         String pfOpenId = session.extra("pf_openid");
         if (baseJson.isEmpty() || deviceId.isEmpty() || session.token.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#jingyou 会话缺 baseData/device_id/token，跳过上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#jingyou 会话缺 baseData/device_id/token，跳过上报");
             return false;
         }
         String appKey = meta.appKey == null || meta.appKey.isEmpty() ? JY_APP_KEY_FALLBACK : meta.appKey;
@@ -2876,12 +2867,9 @@ private static boolean submitCdwaterbear(Session session, Meta meta, String appI
             ok = jingyouCodeZero(new JSONObject(resp));
         } catch (Throwable ignored) {
         }
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#jingyou action=" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#jingyou action=" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -2930,7 +2918,7 @@ private static Session loginLandintheair(Meta meta, String appId, String action,
                                          Map<String, String> headers) throws Exception {
     String authCode = AuthCodeHelper.getAuthCode(appId);
     if (authCode == null || authCode.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
         return null;
     }
     String loginUrl = tableUrl(appId, "login", 0,
@@ -2955,7 +2943,7 @@ private static Session loginLandintheair(Meta meta, String appId, String action,
         vendorFailure("游戏任务🎮厂商登录[" + meta.name + "]#landintheair 登录未取到 openId", loginResp);
         return null;
     }
-    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#landintheair 成功");
+    AntGameLog.runtime("游戏任务🎮厂商登录[" + meta.name + "]#landintheair 成功");
     Session session = new Session();
     session.openId = openId;
     return session;
@@ -2993,12 +2981,9 @@ private static boolean submitLandintheair(Session session, Meta meta, String app
         ok = data != null && "10000".equals(data.optString("code"));
     } catch (Throwable ignored) {
     }
-    if (ok) {
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-    } else {
+    if (!ok) {
         vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
     }
-    logReportResult(meta, ok);
     return ok;
 }
 
@@ -3082,7 +3067,7 @@ private static boolean submitLandintheair(Session session, Meta meta, String app
                                                Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         // 第一步：平台登录，换 thirdAccount（第三方账号名）
@@ -3161,12 +3146,9 @@ private static boolean submitLandintheair(Session session, Meta meta, String app
                         "https://s1jump.manyoukeji2024.com/alipay-report/report"),
                 body, submitHeaders);
         boolean ok = isCodeZero(resp);
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -3202,7 +3184,7 @@ private static Session loginModyoo(Meta meta, String appId, String action,
                                    Map<String, String> headers) throws Exception {
     String authCode = AuthCodeHelper.getAuthCode(appId);
     if (authCode == null || authCode.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
         return null;
     }
     // XR [292]：{code:<授权码>, state: Math.random().toString(), type:'zfb',
@@ -3258,12 +3240,9 @@ private static boolean submitModyoo(Session session, Meta meta, String appId, St
             body.toString(), submitHeaders);
     // 成功判定 = useRawBody（XR $a [95]）：响应体非空字符串即成功，不解析 JSON、不看任何字段
     boolean ok = resp != null && !resp.isEmpty();
-    if (ok) {
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#modyoo action=" + action + " 结果=成功");
-    } else {
+    if (!ok) {
         vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#modyoo action=" + action + " 结果=失败", resp);
     }
-    logReportResult(meta, ok);
     return ok;
 }
 
@@ -3307,7 +3286,7 @@ private static Session loginMoxigame(Meta meta, String appId, String action,
                                      Map<String, String> headers) throws Exception {
     String authCode = AuthCodeHelper.getAuthCode(appId);
     if (authCode == null || authCode.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
         return null;
     }
     // 登录体 XR [259]：isMiniApp 恒 false；targetServer/clientVersion 取注册表值。
@@ -3349,7 +3328,7 @@ private static Session loginMoxigame(Meta meta, String appId, String action,
     Session session = new Session();
     session.token = token;
     session.extra.put("gameId", gameId);
-    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#moxigame 成功，gameId=" + gameId);
+    AntGameLog.runtime("游戏任务🎮厂商登录[" + meta.name + "]#moxigame 成功，gameId=" + gameId);
     return session;
 }
 
@@ -3374,12 +3353,9 @@ private static boolean submitMoxigame(Session session, Meta meta, String appId, 
     JSONObject respData = respJson.optJSONObject("data");
     Object code = respData == null ? null : respData.opt("code");
     boolean ok = code instanceof Number && ((Number) code).intValue() == 200;
-    if (ok) {
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-    } else {
+    if (!ok) {
         vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
     }
-    logReportResult(meta, ok);
     return ok;
 }
 
@@ -3428,7 +3404,7 @@ private static Session loginMoyangmoyang(Meta meta, String appId, String action,
         userId = UserIdMap.getCurrentUid();
     }
     if (userId == null || userId.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#moyangmoyang 未取到支付宝用户 id，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#moyangmoyang 未取到支付宝用户 id，跳过厂商上报");
         return null;
     }
     Session session = new Session();
@@ -3457,12 +3433,9 @@ private static boolean submitMoyangmoyang(Session session, Meta meta, String app
             body.toString(), submitHeaders);
     // 成功判定 = useRawBody（XR $a [95]）：响应体非空字符串即成功，不解析 JSON
     boolean ok = resp != null && !resp.isEmpty();
-    if (ok) {
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#moyangmoyang action=" + action + " 结果=成功");
-    } else {
+    if (!ok) {
         vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#moyangmoyang action=" + action + " 结果=失败", resp);
     }
-    logReportResult(meta, ok);
     return ok;
 }
 
@@ -3498,7 +3471,7 @@ private static Session loginNhyhtaobao(Meta meta, String appId, String action,
                                        Map<String, String> headers) throws Exception {
     String authCode = AuthCodeHelper.getAuthCode(appId);
     if (authCode == null || authCode.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
         return null;
     }
     // XR [270]：{uid:'小游戏无需输入', ch:'9', group:'alipay', token:<授权码>}，GET 走查询串
@@ -3548,12 +3521,9 @@ private static boolean submitNhyhtaobao(Session session, Meta meta, String appId
     String resp = request("GET", submitUrl + sep + query, null, headers);
     // 成功判定 = useRawBody（XR $a [95]）：响应体非空字符串即成功，不解析 JSON
     boolean ok = resp != null && !resp.isEmpty();
-    if (ok) {
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#nhyhtaobao action=" + action + " 结果=成功");
-    } else {
+    if (!ok) {
         vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#nhyhtaobao action=" + action + " 结果=失败", resp);
     }
-    logReportResult(meta, ok);
     return ok;
 }
 
@@ -3605,7 +3575,7 @@ private static Session loginOneMoxigame(Meta meta, String appId, String action,
                                         Map<String, String> headers) throws Exception {
     String authCode = AuthCodeHelper.getAuthCode(appId);
     if (authCode == null || authCode.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
         return null;
     }
     Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
@@ -3635,7 +3605,7 @@ private static Session loginOneMoxigame(Meta meta, String appId, String action,
         alipayUserId = UserIdMap.getCurrentUid();
     }
     if (alipayUserId == null || alipayUserId.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#oneMoxigame 未取到支付宝 UID，跳过");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#oneMoxigame 未取到支付宝 UID，跳过");
         return null;
     }
     JSONObject step2 = new JSONObject();
@@ -3662,14 +3632,14 @@ private static Session loginOneMoxigame(Meta meta, String appId, String action,
     String gameId = step2Data.optString("gameId");
     String token = step2Data.optString("token");
     if (gameId.isEmpty() || token.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#oneMoxigame 第二步登录未取到 gameId/token，响应="
-                + step2Resp);
+        vendorFailure("游戏任务⏭️[" + meta.name + "]#oneMoxigame 第二步登录未取到 gameId/token",
+                step2Resp);
         return null;
     }
     Session session = new Session();
     session.token = token;
     session.extra.put("gameId", gameId);
-    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#oneMoxigame 成功，gameId=" + gameId);
+    AntGameLog.runtime("游戏任务🎮厂商登录[" + meta.name + "]#oneMoxigame 成功，gameId=" + gameId);
     return session;
 }
 
@@ -3694,12 +3664,9 @@ private static boolean submitOneMoxigame(Session session, Meta meta, String appI
     JSONObject respJson = new JSONObject(resp);
     Object code = respJson.opt("code");
     boolean ok = code instanceof Number && ((Number) code).intValue() == 200;
-    if (ok) {
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-    } else {
+    if (!ok) {
         vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
     }
-    logReportResult(meta, ok);
     return ok;
 }
 
@@ -3745,13 +3712,13 @@ private static Session loginServer8haligame(Meta meta, String appId, String acti
                                             Map<String, String> headers) throws Exception {
     String authCode = AuthCodeHelper.getAuthCode(appId);
     if (authCode == null || authCode.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
         return null;
     }
     // XR 注册表 app 词条 gameName='gyxls'（dis L18660）；表 param gameName 缺失时不猜、不发
     String gameName = MiniGameTaskTable.param(appId, "gameName");
     if (gameName.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#server8haligame 缺 gameName（表 param），跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#server8haligame 缺 gameName（表 param），跳过厂商上报");
         return null;
     }
     // XR [287]：{code:<授权码>, game_name:<游戏名>}
@@ -3793,7 +3760,7 @@ private static boolean submitServer8haligame(Session session, Meta meta, String 
                                              Map<String, String> headers) throws Exception {
     String gameName = MiniGameTaskTable.param(appId, "gameName");
     if (gameName.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#server8haligame 缺 gameName（表 param），跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#server8haligame 缺 gameName（表 param），跳过厂商上报");
         return false;
     }
     // XR [289]：{open_id: 会话.openId, event_id: 动作.actionCode,
@@ -3815,7 +3782,9 @@ private static boolean submitServer8haligame(Session session, Meta meta, String 
     } catch (Throwable ignored) {
         // 非 JSON 响应：ok 留 false
     }
-    logReportResult(meta, ok);
+    if (!ok) {
+        vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+    }
     return ok;
 }
 
@@ -3846,7 +3815,7 @@ private static Session loginTgpax(Meta meta, String appId, String action,
                                   Map<String, String> headers) throws Exception {
     String authCode = AuthCodeHelper.getAuthCode(appId);
     if (authCode == null || authCode.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
         return null;
     }
     JSONObject login = new JSONObject();
@@ -3869,7 +3838,7 @@ private static Session loginTgpax(Meta meta, String appId, String action,
         vendorFailure("游戏任务🎮厂商登录[" + meta.name + "]#tgpax 登录未取到 token", loginResp);
         return null;
     }
-    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#tgpax 成功");
+    AntGameLog.runtime("游戏任务🎮厂商登录[" + meta.name + "]#tgpax 成功");
     Session session = new Session();
     session.token = token;
     return session;
@@ -3906,12 +3875,9 @@ private static boolean submitTgpax(Session session, Meta meta, String appId, Str
         ok = "ok".equals(new JSONObject(resp).optString("status"));
     } catch (Throwable ignored) {
     }
-    if (ok) {
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-    } else {
+    if (!ok) {
         vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
     }
-    logReportResult(meta, ok);
     return ok;
 }
 
@@ -3947,7 +3913,7 @@ private static Session loginUltralisk(Meta meta, String appId, String action,
                                       Map<String, String> headers) throws Exception {
     String authCode = AuthCodeHelper.getAuthCode(appId);
     if (authCode == null || authCode.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
         return null;
     }
     int gameId = 0;
@@ -3956,7 +3922,7 @@ private static Session loginUltralisk(Meta meta, String appId, String action,
     } catch (Throwable ignored) {
     }
     if (gameId <= 0) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#ultralisk 缺 gameId（表 param），跳过");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#ultralisk 缺 gameId（表 param），跳过");
         return null;
     }
     JSONObject login = new JSONObject();
@@ -3980,7 +3946,7 @@ private static Session loginUltralisk(Meta meta, String appId, String action,
         vendorFailure("游戏任务🎮厂商登录[" + meta.name + "]#ultralisk 登录未取到 openId", loginResp);
         return null;
     }
-    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#ultralisk 成功");
+    AntGameLog.runtime("游戏任务🎮厂商登录[" + meta.name + "]#ultralisk 成功");
     Session session = new Session();
     session.openId = openId;
     return session;
@@ -4014,7 +3980,7 @@ private static boolean submitUltralisk(Session session, Meta meta, String appId,
     } catch (Throwable ignored) {
     }
     if (gameId <= 0) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#ultralisk 缺 gameId（表 param），跳过");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#ultralisk 缺 gameId（表 param），跳过");
         return false;
     }
     JSONObject body = new JSONObject();
@@ -4028,12 +3994,9 @@ private static boolean submitUltralisk(Session session, Meta meta, String appId,
             "https://common.ultralisk.cn/sdkserver/h5alipayuploadgamebehaviour"),
             body.toString(), formHeaders);
     boolean ok = isCodeOne(resp);
-    if (ok) {
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-    } else {
+    if (!ok) {
         vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
     }
-    logReportResult(meta, ok);
     return ok;
 }
 
@@ -4099,12 +4062,12 @@ private static Session loginYigomob(Meta meta, String appId, String action,
                                     Map<String, String> headers) throws Exception {
     String authCode = AuthCodeHelper.getAuthCode(appId);
     if (authCode == null || authCode.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
         return null;
     }
     // XR 注册表 appkey（dis L18783），mod 经 meta.appKey 取（表 param appKey，见表改动）
     if (meta.appKey == null || meta.appKey.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#yigomob 缺 appKey（表 param），跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#yigomob 缺 appKey（表 param），跳过厂商上报");
         return null;
     }
     // XR [300]：{appid, code:<授权码>, appkey}（字段顺序照 XR，表单编码）
@@ -4147,7 +4110,7 @@ private static Session loginYigomob(Meta meta, String appId, String action,
 private static boolean submitYigomob(Session session, Meta meta, String appId, String action,
                                      Map<String, String> headers) throws Exception {
     if (meta.appKey == null || meta.appKey.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#yigomob 缺 appKey（表 param），跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#yigomob 缺 appKey（表 param），跳过厂商上报");
         return false;
     }
     // XR [302] 逐项（字段顺序照 XR，全部表单编码）：
@@ -4189,7 +4152,9 @@ private static boolean submitYigomob(Session session, Meta meta, String appId, S
             params, headers);
     // XR [303]：响应 code 严格等于数字 200
     boolean ok = isCode200(resp);
-    logReportResult(meta, ok);
+    if (!ok) {
+        vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+    }
     return ok;
 }
 
@@ -4256,11 +4221,11 @@ private static Session loginYoqu(Meta meta, String appId, String action,
                                  Map<String, String> headers) throws Exception {
     String authCode = AuthCodeHelper.getAuthCode(appId);
     if (authCode == null || authCode.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
         return null;
     }
     if (MiniGameTaskTable.param(appId, "xAppId").isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#yoqu 静态表缺少 xAppId");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#yoqu 静态表缺少 xAppId");
         return null;
     }
     Map<String, String> jsonHeaders = new LinkedHashMap<>(yoquHeaders(meta, appId, headers, null));
@@ -4304,7 +4269,7 @@ private static Session loginYoqu(Meta meta, String appId, String action,
     Session session = new Session();
     session.openId = openId;
     session.token = token;
-    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#yoqu 成功");
+    AntGameLog.runtime("游戏任务🎮厂商登录[" + meta.name + "]#yoqu 成功");
     return session;
 }
 
@@ -4326,12 +4291,9 @@ private static boolean submitYoqu(Session session, Meta meta, String appId, Stri
     JSONObject respJson = new JSONObject(resp);
     Object status = respJson.opt("status");
     boolean ok = status instanceof Number && ((Number) status).intValue() == 200;
-    if (ok) {
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-    } else {
+    if (!ok) {
         vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
     }
-    logReportResult(meta, ok);
     return ok;
 }
 
@@ -4364,7 +4326,7 @@ private static Session loginZuiqiangyingyu(Meta meta, String appId, String actio
                                            Map<String, String> headers) throws Exception {
     String authCode = AuthCodeHelper.getAuthCode(appId);
     if (authCode == null || authCode.isEmpty()) {
-        Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+        AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
         return null;
     }
     // 登录查询串 XR [251]：app_name 取注册表 'nchcrzfb'，scope 固定 'auth_base'。
@@ -4393,7 +4355,7 @@ private static Session loginZuiqiangyingyu(Meta meta, String appId, String actio
     }
     Session session = new Session();
     session.openId = userId;
-    Log.i("游戏任务🎮厂商登录[" + meta.name + "]#zuiqiangyingyu 成功");
+    AntGameLog.runtime("游戏任务🎮厂商登录[" + meta.name + "]#zuiqiangyingyu 成功");
     return session;
 }
 
@@ -4416,12 +4378,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
     JSONObject respJson = new JSONObject(resp);
     Object code = respJson.opt("code");
     boolean ok = code instanceof Number && ((Number) code).intValue() == 0;
-    if (ok) {
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-    } else {
+    if (!ok) {
         vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
     }
-    logReportResult(meta, ok);
     return ok;
 }
 
@@ -4434,7 +4393,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         for (int i = 0; i < scopes.length; i++) {
             String authCode = AuthCodeHelper.getAuthCode(appId, scopes[i]);
             if (authCode == null || authCode.isEmpty()) {
-                Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码(scope=" + scopes[i] + ")，跳过厂商上报");
+                AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码(scope=" + scopes[i] + ")，跳过厂商上报");
                 continue;
             }
             // 登录体 XR [218]：{openid:"", code:<授权码>, query:{channel:""}}
@@ -4457,7 +4416,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             // 成功判定 XR [219]：响应 code 为 200 才取 data.openid
             if (!openId.isEmpty() && isCode200(loginResp)) {
                 if (i > 0) {
-                    Log.i("游戏任务🎮[" + meta.name + "]#dianwanshidai 登录成功(scope=" + scopes[i] + " 探针命中)");
+                    AntGameLog.runtime("游戏任务🎮[" + meta.name + "]#dianwanshidai 登录成功(scope=" + scopes[i] + " 探针命中)");
                 }
                 Session session = new Session();
                 session.openId = openId;
@@ -4486,7 +4445,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 body.toString(), submitHeaders);
         // 成功判定 XR [221]：响应 code 为 200 才算成功
         boolean ok = isCode200(resp);
-        logReportResult(meta, ok);
+        if (!ok) {
+            vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+        }
         return ok;
     }
 
@@ -4516,7 +4477,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                           Map<String, String> headers) {
         String userId = ApplicationHook.getUserId();
         if (userId == null || userId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#youyantech 未取到支付宝用户 id，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#youyantech 未取到支付宝用户 id，跳过厂商上报");
             return null;
         }
         Session session = new Session();
@@ -4532,7 +4493,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             userId = ApplicationHook.getUserId();
         }
         if (userId == null || userId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#youyantech 未取到支付宝用户 id，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#youyantech 未取到支付宝用户 id，跳过厂商上报");
             return false;
         }
         String time = String.valueOf(System.currentTimeMillis() / 1000);
@@ -4558,7 +4519,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             ok = "10000".equals(new JSONObject(resp).opt("code"));
         } catch (Throwable ignored) {
         }
-        logReportResult(meta, ok);
+        if (!ok) {
+            vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+        }
         return ok;
     }
 
@@ -4567,7 +4530,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                                 Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         // ② 网关 init：ta() 的密钥为 null，无 sign 字段；GET 取 data.openid
@@ -4585,7 +4548,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         JSONObject initData = initJson.optJSONObject("data");
         String openid = initData == null ? "" : initData.optString("openid");
         if (openid.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 网关 init 未取到 openid");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 网关 init 未取到 openid");
             return null;
         }
         // ③ 网关 login：同款基础字段 + openid/time；要求 data.userId 与 data.token 齐全
@@ -4599,7 +4562,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String gatewayUserId = loginData == null ? "" : loginData.optString("userId");
         String gatewayToken = loginData == null ? "" : loginData.optString("token");
         if (gatewayUserId.isEmpty() || gatewayToken.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 网关 login 未取到 userId/token");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 网关 login 未取到 userId/token");
             return null;
         }
         String gatewayAlipayOpenId = loginData.optString("alipay_open_id");
@@ -4623,7 +4586,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 "https://cl2-wc10-zfb.youyantech.com/hy1/login_verify.php", verifyParams), null, headers);
         JSONObject verifyJson = new JSONObject(verifyResp);
         if (verifyJson.optInt("ret", -1) != 0) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#honghuangxianyun login_verify 未通过");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#honghuangxianyun login_verify 未通过");
             return null;
         }
         JSONObject verifyData = verifyJson.optJSONObject("data");
@@ -4654,7 +4617,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             alipayOpenId = gatewayAlipayOpenId;
         }
         if (uid.isEmpty() || alipayOpenId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#honghuangxianyun login_verify 未取到 uid/openid");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#honghuangxianyun login_verify 未取到 uid/openid");
             return null;
         }
         // ⑤ 角色列表：time 是毫秒对 10000 取余（不是秒）；[40] ua 取首个有 role_id 的角色
@@ -4692,7 +4655,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             }
         }
         if (role == null) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 角色列表未取到角色");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 角色列表未取到角色");
             return null;
         }
         String roleId = role.optString("role_id");
@@ -4723,7 +4686,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                                   Map<String, String> headers) throws Exception {
         String roleId = session.extra("honghuangRoleId");
         if (roleId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 会话无角色 id，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 会话无角色 id，跳过厂商上报");
             return false;
         }
         int level = 0;
@@ -4733,7 +4696,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         }
         String openId = session.openId;
         if (openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 会话无 openid，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#honghuangxianyun 会话无 openid，跳过厂商上报");
             return false;
         }
         String time = String.valueOf(System.currentTimeMillis() / 1000);
@@ -4762,7 +4725,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                     || Integer.valueOf(10000).equals(code);
         } catch (Throwable ignored) {
         }
-        logReportResult(meta, ok);
+        if (!ok) {
+            vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+        }
         return ok;
     }
 
@@ -4778,7 +4743,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                          Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String platformId = MiniGameTaskTable.param(appId, "platformId");
@@ -4834,7 +4799,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String id = data == null ? "" : data.optString("id");
         String token = data == null ? "" : data.optString("token");
         if (!Integer.valueOf(200).equals(jo.opt("status")) || id.isEmpty() || token.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#vip888888 登录未取到 id/token");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#vip888888 登录未取到 id/token");
             return null;
         }
         Session session = new Session();
@@ -4870,7 +4835,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                     && data != null && data != JSONObject.NULL;
         } catch (Throwable ignored) {
         }
-        logReportResult(meta, ok);
+        if (!ok) {
+            vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+        }
         return ok;
     }
 
@@ -4917,7 +4884,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                      Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         JSONObject body = new JSONObject();
@@ -4932,7 +4899,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         JSONObject data = jo.optJSONObject("data");
         String token = data == null ? "" : data.optString("token");
         if (jo.optInt("err_code", -1) != 0 || token.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#sheep 登录未取到 token");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#sheep 登录未取到 token");
             return null;
         }
         Session session = new Session();
@@ -4970,7 +4937,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         if (ok) {
             session.extra.put("sheepUploadCount", String.valueOf(total));
         }
-        logReportResult(meta, ok);
+        if (!ok) {
+            vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+        }
         return ok;
     }
 
@@ -4991,7 +4960,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                           Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String signPrefix = MiniGameTaskTable.param(appId, "signPrefix");
@@ -5019,7 +4988,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 : data.optJSONObject("alipay_system_oauth_token_response");
         String openId = tokenResp == null ? "" : tokenResp.optString("open_id");
         if (jo.optInt("code", -1) != 200 || openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#maoyumeng 登录未取到 openid");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#maoyumeng 登录未取到 openid");
             return null;
         }
         Session session = new Session();
@@ -5032,7 +5001,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                            Map<String, String> headers) throws Exception {
         String openId = session.userId;
         if (openId == null || openId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#maoyumeng 会话无 openid，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#maoyumeng 会话无 openid，跳过厂商上报");
             return false;
         }
         String signPrefix = MiniGameTaskTable.param(appId, "signPrefix");
@@ -5059,7 +5028,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             ok = nested != null && "10000".equals(nested.opt("code"));
         } catch (Throwable ignored) {
         }
-        logReportResult(meta, ok);
+        if (!ok) {
+            vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+        }
         return ok;
     }
 
@@ -5096,10 +5067,10 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             userId = UserIdMap.getCurrentUid();
         }
         if (userId == null || userId.isEmpty()) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + "，跳过：未取到支付宝 UID");
+            AntGameLog.runtime("游戏任务🎮厂商上报[" + meta.name + "]#" + action + "，跳过：未取到支付宝 UID");
             return false;
         }
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#oid=" + meta.oid + " gcid=" + meta.gcid
+        AntGameLog.runtime("游戏任务🎮厂商上报[" + meta.name + "]#oid=" + meta.oid + " gcid=" + meta.gcid
                 + " channel=" + meta.channel);
         // XR [341]：上报体只有 5 个字段（user_id、action_code、action_finish_channel、oid、gcid），
         // 无 sign、无 time、无时间戳。mod 曾自加 sign=md5(串+"undefined") 与 time 字段，已删。
@@ -5120,9 +5091,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = postForm(reportUrl, fields, headers);
         // 成功格式 {"msg":"success","code":1}
         boolean ok = resp.contains("\"code\":1");
-        if (ok) {
-            Log.record("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
         return ok;
@@ -5133,7 +5102,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                       Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         Map<String, String> params = new LinkedHashMap<>();
@@ -5239,8 +5208,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             ok = status instanceof Number && ((Number) status).doubleValue() == 0;
         } catch (Exception ignored) {
         }
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
-        logReportResult(meta, ok);
+        if (!ok) {
+            vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+        }
         return ok;
     }
 
@@ -5249,7 +5219,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                      Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
@@ -5279,8 +5249,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 cpchxSubmitBody(action, meta.channel), reportHeaders);
         // 成功格式 {"code":0,"msg":"","data":null}
         boolean ok = resp.contains("\"code\":0");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
-        logReportResult(meta, ok);
+        if (!ok) {
+            vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+        }
         return ok;
     }
 
@@ -5293,7 +5264,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                     Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         // action 形如 wdhysj_game_dingdan_every_2，前缀即 yxtGame 目录名
@@ -5338,12 +5309,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = post(submitUrl, reportBody, formHeaders);
         // 成功格式 {"errorCode":0,"errorMessage":"成功"}
         boolean ok = resp.contains("\"errorCode\":0");
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -5356,14 +5324,14 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                         Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String gameName = MiniGameTaskTable.param(appId, "gameName");
         String loginUrl = gameName.isEmpty() ? tableUrl(appId, "login", 0, "")
                 : "https://" + gameName + ".xyx.mmhygame.com/" + gameName + "/login";
         if (loginUrl.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 静态表缺少登录 URL");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#mmhygame 静态表缺少登录 URL");
             return null;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
@@ -5385,7 +5353,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String submitUrl = gameName.isEmpty() ? tableUrl(appId, "submit", 0, "")
                 : "https://" + gameName + ".xyx.mmhygame.com/" + gameName + "/api/reqZfbGameEvent";
         if (submitUrl.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#mmhygame 静态表缺少提交 URL");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#mmhygame 静态表缺少提交 URL");
             return false;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
@@ -5393,12 +5361,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         jsonHeaders.put("Authorization", "Bearer " + session.token);
         String resp = post(submitUrl, mmhygameSubmitBody(action, meta.channel), jsonHeaders);
         boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -5410,7 +5375,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                         Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String site = MiniGameTaskTable.param(appId, "site");
@@ -5418,7 +5383,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String aid = MiniGameTaskTable.param(appId, "aid");
         String sdkAppId = MiniGameTaskTable.param(appId, "sdkAppId");
         if (site.isEmpty() || siteKey.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#trueplay 静态表缺少 site/siteKey");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#trueplay 静态表缺少 site/siteKey");
             return null;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
@@ -5513,12 +5478,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = request("GET", submitUrl + "?" + qs, null, getHeaders);
         // XR [124]：result===0 且 data.result===0 且 data.data.code==='10000' 才算成功。
         boolean ok = isTrueplaySubmitOk(resp);
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -5564,12 +5526,12 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                        Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String loginUrl = tableUrl(appId, "login", 0, "");
         if (loginUrl.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#igame58 静态表缺少登录 URL");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#igame58 静态表缺少登录 URL");
             return null;
         }
         String umid = MiniGameTaskTable.param(appId, "umid");
@@ -5600,7 +5562,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                          Map<String, String> headers) throws Exception {
         String submitUrl = tableUrl(appId, "submit", 0, "");
         if (submitUrl.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#igame58 静态表缺少提交 URL");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#igame58 静态表缺少提交 URL");
             return false;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
@@ -5625,12 +5587,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = post(submitUrl, igame58SubmitBody(action, meta.channel, false, session.extra("umid")), jsonHeaders);
         // XR [182]：code===200（数字）才算成功。
         boolean ok = isCode200(resp);
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -5642,12 +5601,12 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                         Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String loginUrl = tableUrl(appId, "login", 0, "");
         if (loginUrl.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#soulgame 静态表缺少登录 URL");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#soulgame 静态表缺少登录 URL");
             return null;
         }
         Map<String, String> formHeaders = new LinkedHashMap<>(headers);
@@ -5692,7 +5651,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                           Map<String, String> headers) throws Exception {
         String submitUrl = tableUrl(appId, "submit", 0, "");
         if (submitUrl.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#soulgame 静态表缺少提交 URL");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#soulgame 静态表缺少提交 URL");
             return false;
         }
         Map<String, String> formHeaders = new LinkedHashMap<>(headers);
@@ -5713,12 +5672,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             ok = new JSONObject(resp).optInt("code", -1) == 2000;
         } catch (Throwable ignored) {
         }
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -5744,13 +5700,13 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                        Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String gameId = MiniGameTaskTable.param(appId, "gameId");
         String base = tableUrl(appId, "login", 0, "https://qxygame.zhangle.fun/");
         if (gameId.isEmpty() || base.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#qxygame 静态表缺少 gameId/登录域名");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#qxygame 静态表缺少 gameId/登录域名");
             return null;
         }
         if (!base.endsWith("/")) {
@@ -5777,7 +5733,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String gameId = session.extra("gameId");
         String submitBase = tableUrl(appId, "submit", 0, "https://qxygame.zhangle.fun/");
         if (submitBase.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#qxygame 静态表缺少提交域名");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#qxygame 静态表缺少提交域名");
             return false;
         }
         if (!submitBase.endsWith("/")) {
@@ -5799,12 +5755,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         report.put("channel", meta.channel);
         String resp = post(submitBase + gameId + "UpTask.php", report.toString(), jsonHeaders);
         boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -5816,13 +5769,13 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                           Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String loginUrl = MiniGameTaskTable.param(appId, "loginUrl");
         String channelAppId = MiniGameTaskTable.param(appId, "channelAppId");
         if (loginUrl.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#mihuangame 静态表缺少 loginUrl");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#mihuangame 静态表缺少 loginUrl");
             return null;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
@@ -5842,7 +5795,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                             Map<String, String> headers) throws Exception {
         String submitUrl = MiniGameTaskTable.param(appId, "submitUrl");
         if (submitUrl.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#mihuangame 静态表缺少 submitUrl");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#mihuangame 静态表缺少 submitUrl");
             return false;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
@@ -5861,12 +5814,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             String trimmed = resp == null ? "" : resp.trim();
             ok = trimmed.isEmpty() || trimmed.equals("{}") || trimmed.contains("\"code\":0");
         }
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -5879,7 +5829,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String loginUrl = MiniGameTaskTable.param(appId, "loginUrl");
         String sdkAppId = MiniGameTaskTable.param(appId, "sdkAppId");
         if (loginUrl.isEmpty() || sdkAppId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#tuyoo 静态表缺少 loginUrl/sdkAppId");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#tuyoo 静态表缺少 loginUrl/sdkAppId");
             return false;
         }
         String clientId = MiniGameTaskTable.param(appId, "clientId");
@@ -5911,14 +5861,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = postForm(loginUrl, params, headers);
         boolean ok = resp.contains("\"code\":0") || resp.contains("authorCode");
         if (ok) {
-            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#tuyoo 结果=" + "成功");
+            AntGameLog.runtime("游戏任务🎮厂商登录[" + meta.name + "]#tuyoo 结果=" + "成功");
         } else {
             vendorFailure("游戏任务🎮厂商登录[" + meta.name + "]#tuyoo 结果=" + "失败", resp);
-        }
-        if (ok) {
-            Log.record("游戏任务🎮厂商登录[" + meta.name + "]#tuyoo 成功");
-        } else {
-            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#tuyoo 失败");
         }
         return ok;
     }
@@ -5932,7 +5877,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String loginUrl = MiniGameTaskTable.param(appId, "loginUrl");
         String cgameId = MiniGameTaskTable.param(appId, "cgame_id");
         if (loginUrl.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#yxmys 静态表缺少 loginUrl");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#yxmys 静态表缺少 loginUrl");
             return false;
         }
         JSONObject wxParam = new JSONObject();
@@ -5947,14 +5892,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = postForm(loginUrl, params, headers);
         boolean ok = resp.contains("\"code\":1") || resp.contains("app_ext");
         if (ok) {
-            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#yxmys 结果=" + "成功");
+            AntGameLog.runtime("游戏任务🎮厂商登录[" + meta.name + "]#yxmys 结果=" + "成功");
         } else {
             vendorFailure("游戏任务🎮厂商登录[" + meta.name + "]#yxmys 结果=" + "失败", resp);
-        }
-        if (ok) {
-            Log.record("游戏任务🎮厂商登录[" + meta.name + "]#yxmys 成功");
-        } else {
-            Log.i("游戏任务🎮厂商登录[" + meta.name + "]#yxmys 失败");
         }
         return ok;
     }
@@ -5964,7 +5904,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                          Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String gameId = MiniGameTaskTable.param(appId, "gameId");
@@ -5992,7 +5932,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         // 每个动作上报都带一个刚生成的新 authCode，与登录时不同
         String reportCode = AuthCodeHelper.getAuthCode(appId);
         if (reportCode == null || reportCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#dianli100 上报取不到授权码");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#dianli100 上报取不到授权码");
             return false;
         }
         String gameId = session.extra("gameId");
@@ -6007,9 +5947,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = post(submitBase + "/action/report", report.toString(), jsonHeaders);
         // 成功格式 {"code":200,"msg":"success","data":...}
         boolean ok = resp.contains("\"code\":200");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + " openid=" + session.openId);
-        logReportResult(meta, ok);
+        if (!ok) {
+            vendorFailure("游戏任务 厂商上报[" + meta.name + "] dianli100 拒绝", resp);
+        }
         return ok;
     }
 
@@ -6022,7 +5962,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                        Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String host = MiniGameTaskTable.param(appId, "reportHost");
@@ -6151,8 +6091,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = post(submitUrl, report.toString(), formHeaders);
         // 成功格式 {"code":"0","msg":"成功","servertime":...}（code 是字符串）
         boolean ok = resp.contains("\"code\":\"0\"");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
-        logReportResult(meta, ok);
+        if (!ok) {
+            vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+        }
         return ok;
     }
 
@@ -6161,7 +6102,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                         Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
@@ -6199,12 +6140,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = post(tableUrl(appId, "submit", 0,
                 "https://api.flysheeep.com/api/ali/ali_submit_v3"), report.toString(), jsonHeaders);
         boolean ok = new JSONObject(resp).optInt("code", -1) == 200;
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -6217,7 +6155,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                       Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String base = "https://ssbhc-minigame-sdk.tomatogames.com";
@@ -6303,8 +6241,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = post(pushUrl, push.toString(), jsonHeaders);
         // 成功格式 {"code":"1","msg":"成功","data":null}（code 是字符串）
         boolean ok = resp.contains("\"code\":\"1\"");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败"));
-        logReportResult(meta, ok);
+        if (!ok) {
+            vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+        }
         return ok;
     }
 
@@ -6345,13 +6284,13 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                         Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String loginUrl = tableUrl(appId, "login", 0, "https://sdk.flourish-fs.com/QuickGame/login");
         String appKey = MiniGameTaskTable.param(appId, "appKey");
         if (appKey.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#flourish 缺 appKey（表 param），跳过");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#flourish 缺 appKey（表 param），跳过");
             return null;
         }
         String userId = ApplicationHook.getUserId();
@@ -6359,7 +6298,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             userId = UserIdMap.getCurrentUid();
         }
         if (userId == null || userId.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#flourish 未取到支付宝 UID，跳过");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#flourish 未取到支付宝 UID，跳过");
             return null;
         }
         String launchOptions = new JSONObject().put("channel", meta.channel).toString();
@@ -6439,12 +6378,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         reportHeaders.put("content-type", "application/json; charset=utf-8");
         String resp = post(submitUrl, flourishJson(reportParams).toString(), reportHeaders);
         boolean ok = resp.contains("\"code\":0");
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -6519,12 +6455,12 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                         Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String secret = MiniGameTaskTable.param(appId, "appKey");
         if (secret.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#devourad 缺 appKey（表 param），跳过");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#devourad 缺 appKey（表 param），跳过");
             return null;
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
@@ -6547,12 +6483,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
         String resp = devouradSubmit(appId, secret, meta.channel, action, session.openId, jsonHeaders);
         boolean ok = resp.contains("\"code\":1");
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -6562,12 +6495,12 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                         Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String path = MiniGameTaskTable.param(appId, "path");
         if (path.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#microfun 缺 path（表 param），跳过");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#microfun 缺 path（表 param），跳过");
             return null;
         }
         String loginUrl = tableUrl(appId, "login", 0,
@@ -6582,7 +6515,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                         + URLEncoder.encode(authCode, "UTF-8"), null, headers);
                 openId = findString(loginResp, "openid", "open_id");
             } catch (Throwable t) {
-                Log.i("游戏任务⏭️[" + meta.name + "]#microfun GET 登录异常: " + t);
+                AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#microfun GET 登录异常: " + t);
             }
         }
         if (openId.isEmpty()) {
@@ -6608,12 +6541,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         report.put("action_finish_channel", meta.channel);
         String resp = postForm(submitUrl, report, headers);
         boolean ok = resp.contains("\"code\":\"10000\"");
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -6702,7 +6632,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                       Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String loginHost = MiniGameTaskTable.param(appId, "loginHost");
@@ -6795,12 +6725,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 "https://" + reportHost + "/platform_service/increment/basic");
         String resp = post(submitUrl, report.toString(), reportHeaders);
         boolean ok = resp.contains("\"ok\":1");
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -6837,7 +6764,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                       Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String host = MiniGameTaskTable.param(appId, "reportHost");
@@ -6929,12 +6856,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 reportBody.toString(), reportHeaders);
         JSONObject json = qmhdJson(resp);
         boolean ok = json != null && json.optInt("code", -1) == 0;
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -7230,7 +7154,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String apiCallSignKey = session.extra("cygameApiCallSignKey");
         String serverUrl = session.extra("cygameServerUrl");
         if (apiCallSignKey.isEmpty() || serverUrl.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 缺会话字段，path=" + path);
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 缺会话字段，path=" + path);
             return null;
         }
         JSONObject body = new JSONObject();
@@ -7246,28 +7170,28 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         body.put("__sign", cygameSign(signKey + "|" + cygameCanonicalJson(body)));
         String cipherText = cygameOpenSslEncrypt(body.toString(), apiCallSignKey);
         if (cipherText == null) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 加密失败，path=" + path);
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 加密失败，path=" + path);
             return null;
         }
         String resp = post(serverUrl + path, cipherText, cygameHeaders(headers));
         if (resp == null || resp.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 无响应，path=" + path);
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 无响应，path=" + path);
             return null;
         }
         String plain = cygameOpenSslDecrypt(resp.trim(), apiCallSignKey);
         if (plain == null) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 解密失败，path=" + path);
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 解密失败，path=" + path);
             return null;
         }
         JSONObject parsed;
         try {
             parsed = new JSONObject(plain);
         } catch (Throwable t) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 响应不是 JSON，path=" + path);
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 响应不是 JSON，path=" + path);
             return null;
         }
         if (!cygameTruthy(parsed.opt("isSucc"))) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 失败，path=" + path);
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 Ra 失败，path=" + path);
             return null;
         }
         Object res = parsed.opt("res");
@@ -7293,7 +7217,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         plainObj.put("platType", "ALiPay_QK");
         String enc = cygameOpenSslEncrypt(plainObj.toString(), CYGAME_STATIC_KEY);
         if (enc == null) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 加密失败");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 加密失败");
             return null;
         }
         JSONObject dataBody = new JSONObject();
@@ -7301,40 +7225,40 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = post(CYGAME_SERVER_URL + "user/user/getServerInfo",
                 dataBody.toString(), cygameHeaders(headers));
         if (resp == null || resp.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 无响应");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 无响应");
             return null;
         }
         JSONObject outer;
         try {
             outer = new JSONObject(resp);
         } catch (Throwable t) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 响应不是 JSON");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 响应不是 JSON");
             return null;
         }
         String outerData = outer.optString("data", "");
         if (outerData.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 回包无 data");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 回包无 data");
             return null;
         }
         String innerStr = cygameOpenSslDecrypt(outerData, CYGAME_STATIC_KEY);
         if (innerStr == null) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 解密失败");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 解密失败");
             return null;
         }
         JSONObject inner;
         try {
             inner = new JSONObject(innerStr);
         } catch (Throwable t) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 内层不是 JSON");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 内层不是 JSON");
             return null;
         }
         if (!cygameTruthy(inner.opt("encrypt"))) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 内层 encrypt 不真");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 内层 encrypt 不真");
             return null;
         }
         String apiCallSignKey = inner.optString("apiCallSignKey", "");
         if (apiCallSignKey.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 未下发 apiCallSignKey");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 getServerInfo 未下发 apiCallSignKey");
             return null;
         }
         String appVer = inner.optString("appVer", "");
@@ -7358,7 +7282,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
 
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         JSONObject loginBody = new JSONObject();
@@ -7369,13 +7293,13 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         loginBody.put("countryCode", "");
         JSONObject loginRes = cygameRa(session, meta, appId, "user/Login", loginBody, headers);
         if (loginRes == null) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Login 失败");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 Login 失败");
             return null;
         }
         String sid = loginRes.optString("sid", "");
         String loginToken = loginRes.optString("token", "");
         if (sid.isEmpty() || loginToken.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 Login 未取到 sid/token");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 Login 未取到 sid/token");
             return null;
         }
         JSONObject gameBody = new JSONObject();
@@ -7385,12 +7309,12 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         gameBody.put("vCode", "#N!zA2kD");
         JSONObject gameRes = cygameRa(session, meta, appId, "user/LoginGame", gameBody, headers);
         if (gameRes == null) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 LoginGame 失败");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 LoginGame 失败");
             return null;
         }
         String apiToken = gameRes.optString("__token", "");
         if (apiToken.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 LoginGame 未取到 __token");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 LoginGame 未取到 __token");
             return null;
         }
         session.extra.put("cygameApiToken", apiToken);
@@ -7407,7 +7331,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String actionCode = action;
         if (actionCode == null || actionCode.isEmpty()) {
             actionCode = CYGAME_DEFAULT_ACTION;
-            Log.i("游戏任务⏭️[" + meta.name + "]#cygame666 动作码为空，用表内默认值回落");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#cygame666 动作码为空，用表内默认值回落");
         }
         JSONObject body = new JSONObject();
         body.put("__token", session.extra("cygameApiToken"));
@@ -7415,8 +7339,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         body.put("actionFinishChannel", meta.channel == null ? JSONObject.NULL : meta.channel);
         JSONObject res = cygameRa(session, meta, appId, "alipay/SubmitGameAction", body, headers);
         boolean ok = res != null;
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + actionCode + " 结果=" + (ok ? "成功" : "失败"));
-        logReportResult(meta, ok);
+        if (!ok) {
+            vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + actionCode + " 结果=失败", res == null ? "" : res.toString());
+        }
         return ok;
     }
 
@@ -7425,7 +7350,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                         Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String loginHost = MiniGameTaskTable.param(appId, "loginHost");
@@ -7468,12 +7393,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 "https://" + reportHost + "/mini-alipay/event/submit");
         String resp = post(submitUrl, report.toString(), jsonHeaders);
         boolean ok = resp.contains("\"code\":\"0\"");
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -7550,12 +7472,12 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                           Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String host = MiniGameTaskTable.param(appId, "loginHost");
         if (host.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#raiyantway 缺 loginHost（表 param），跳过");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#raiyantway 缺 loginHost（表 param），跳过");
             return null;
         }
         String userType = MiniGameTaskTable.param(appId, "userType");
@@ -7604,9 +7526,14 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = postForm(submitUrl, fields, headers);
         // 成功格式 {"code":"0","msg":"success","data":null}（code 是字符串）
         boolean ok = resp.contains("\"code\":\"0\"");
-        Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=" + (ok ? "成功" : "失败")
-                + (ok ? "" : "\n明文: " + plain + "\n响应: " + resp));
-        logReportResult(meta, ok);
+        if (!ok) {
+            // 明文请求与原始响应只经长诊断进异常（框架脱敏截断），不进运行日志
+            AntGameLog.failure("厂商上报[" + meta.name + "] raiyantway",
+                    "POST " + AntGameLog.urlLabel(submitUrl), "VENDOR_REJECTED",
+                    "厂商上报[" + meta.name + "]#" + action + " raiyantway 拒绝",
+                    resp, "按调用方原流程跳过/重试，定论交调用方",
+                    "明文请求=" + plain);
+        }
         return ok;
     }
 
@@ -7779,7 +7706,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                                        Map<String, String> headers) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(appId);
         if (authCode == null || authCode.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
             return null;
         }
         String game = MiniGameTaskTable.param(appId, "game");
@@ -7820,13 +7747,13 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         JSONObject d1 = shryouHa(tableUrl(appId, "login", 0,
                 "https://graph.llewan.com/v5/AliGame/UserReg"), reg, lwPassword, apiSecret, headers);
         if (d1 == null) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#shryou 注册失败，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#shryou 注册失败，跳过厂商上报");
             return null;
         }
         String cpUid = d1.optString("uid", "");
         String cpToken = d1.optString("token", "");
         if (cpUid.isEmpty() || cpToken.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#shryou 注册返回缺 uid/token，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#shryou 注册返回缺 uid/token，跳过厂商上报");
             return null;
         }
 
@@ -7851,12 +7778,12 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         JSONObject d2 = shryouHa(tableUrl(appId, "login", 1,
                 "https://exc.llewan.com/v5/GameUser/Auth"), auth, lwPassword, apiSecret, headers);
         if (d2 == null) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#shryou 鉴权失败，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#shryou 鉴权失败，跳过厂商上报");
             return null;
         }
         String sdkToken = d2.optString("sdk_token", "");
         if (sdkToken.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#shryou 鉴权返回缺 sdk_token，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#shryou 鉴权返回缺 sdk_token，跳过厂商上报");
             return null;
         }
 
@@ -7869,7 +7796,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String resp = post(tableUrl(appId, "login", 2,
                 "https://tf-api.shryou.com/auth/token"), tokenBody.toString(), jsonHeaders);
         if (resp == null || resp.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#shryou 换 token 无响应，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#shryou 换 token 无响应，跳过厂商上报");
             return null;
         }
         JSONObject info;
@@ -7882,13 +7809,13 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             return null;
         }
         if (info == null) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#shryou 换 token 返回缺 auth_token_info，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#shryou 换 token 返回缺 auth_token_info，跳过厂商上报");
             return null;
         }
         String uid = info.optString("uid", "");
         String token = info.optString("token", "");
         if (uid.isEmpty() || token.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#shryou 换 token 返回缺 uid/token，跳过厂商上报");
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#shryou 换 token 返回缺 uid/token，跳过厂商上报");
             return null;
         }
         Session session = new Session();
@@ -7902,7 +7829,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String game = MiniGameTaskTable.param(appId, "game");
         String uid = session == null ? "" : session.userId;
         if (uid.isEmpty()) {
-            Log.i("游戏任务 厂商上报[" + meta.name + "] 跳过：登录会话无 shryou uid，game=" + game);
+            AntGameLog.runtime("游戏任务 厂商上报[" + meta.name + "] 跳过：登录会话无 shryou uid，game=" + game);
             return false;
         }
         String submitUrl = tableUrl(appId, "submit", 0,
@@ -7929,12 +7856,9 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             }
         } catch (Exception ignored) {
         }
-        if (ok) {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#shryou action=" + action + " 结果=成功");
-        } else {
+        if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#shryou action=" + action + " 结果=失败", resp);
         }
-        logReportResult(meta, ok);
         return ok;
     }
 
@@ -8054,7 +7978,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 }
             }
             if (sb.length() > 0) {
-                Log.i("热配置生效（厂商上报）：" + sb);
+                AntGameLog.runtime("热配置生效（厂商上报）：" + sb);
             }
         } catch (Throwable ignored) {
         }
@@ -8350,7 +8274,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
     // 以前每次交换整包请求+整包响应进运行日志，本地一份窄名单脱敏根本兜不住
     // （冰河的 jwttoken/userPwd/ip 全明文，12-17 复审 145 次）。现在请求层只记
     // 一行结果并把这次交换存在本线程，成败由调用方判——判失败才调 vendorFailure，
-    // 原始返回经 Log.diagnosis 去重、脱敏截约 4KB 进异常日志（首包留全，后续同类只计数）。
+    // 原始返回经 AntGameLog 长诊断去重、脱敏截约 4KB 进异常日志（首包留全，后续同类只计数）。
     // 脱敏规则全仓只有 Log.desensitize 一份，这里不再写第二份名单。
     // 游戏中心（GameCenterMiniGameReporter）共用这两个入口。
 
@@ -8440,11 +8364,11 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         if (httpCode < 0 && responseBody != null) {
             line.append(' ').append(responseBody.replace('\n', ' '));
         }
-        Log.i(line.toString());
+        AntGameLog.runtime(line.toString());
     }
 
     /**
-     * 调用方判失败的统一出口：原始返回交 Log.diagnosis（去重只留首包、框架脱敏截约 4KB、
+     * 调用方判失败的统一出口：原始返回交 AntGameLog 长诊断（去重只留首包、框架脱敏截约 4KB、
      * 运行日志一行摘要带诊断编号），不再整包进运行日志。接口/耗时/关键参数取本线程
      * 最近一次交换；失败包跟最近交换对不上时明说，不拿别人的参数冒充。
      * 请求头只记键名——值里是 authorization 一类凭据，脱敏也未必兜得住短 token。
@@ -8458,19 +8382,29 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                         || exchange.responseBody.startsWith(
                                 raw.substring(0, Math.min(120, raw.length()))));
         String code = vendorField(VENDOR_CODE, raw);
+        String serverMsg = vendorField(VENDOR_MSG, raw);
+        String msg = AntGameLog.clean(message)
+                + (serverMsg == null || message.contains(serverMsg)
+                        ? "" : "（服务端文案：" + serverMsg + "）");
         if (!matches) {
-            Log.diagnosis("厂商调用", "厂商接口（最近交换与失败包对不上）",
-                    code == null ? "" : code, message, raw, "按调用方原流程跳过/重试", false);
+            AntGameLog.diagnose("厂商调用", "厂商接口（最近交换与失败包对不上）",
+                    code == null ? "UNKNOWN" : code, msg, raw,
+                    "按调用方原流程跳过/重试，定论交调用方",
+                    AntGameLog.expected(msg) || AntGameLog.expected(raw),
+                    1, -1L,
+                    "最近交换与失败包对不上，不冒用其参数；失败包长度=" + raw.length(),
+                    "厂商接口成功并确认结果", msg);
             return;
         }
-        Log.diagnosis("厂商调用",
+        AntGameLog.diagnose("厂商调用",
                 exchange.method + " " + vendorUrlLabel(exchange.url),
                 code != null ? code : "HTTP " + exchange.httpCode,
-                message, raw, "按调用方原流程跳过/重试", false,
+                msg, raw, "按调用方原流程跳过/重试，定论交调用方",
+                AntGameLog.expected(msg) || AntGameLog.expected(raw),
                 1, exchange.elapsedMs,
                 "URL=" + exchange.url + "\n请求头键=" + exchange.headerKeys
                         + "\n请求体=" + (exchange.requestBody == null ? "" : exchange.requestBody),
-                "", "");
+                "厂商接口成功并确认结果", msg);
     }
 
     private static String request(String method, String url, String body,

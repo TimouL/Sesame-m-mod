@@ -21,10 +21,10 @@ import java.util.UUID;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.AuthCodeHelper;
+import io.github.aw1y2z.sesame.model.task.antGame.AntGameLog;
 import io.github.aw1y2z.sesame.model.task.antGame.HotConfig;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameTaskTable;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameVendorReporter;
-import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
@@ -37,7 +37,6 @@ import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
  */
 public class GameCenterMiniGameReporter {
 
-    private static final String TAG = "GameCenterMiniGameReporter";
 
     /** 支付宝游戏中心赚现金统一频道。 */
     public static final String CHANNEL = "P2E_GAME_TRAN_CHANNEL";
@@ -355,7 +354,7 @@ public class GameCenterMiniGameReporter {
         if (dedup) {
             dedupKey = "gameTask::" + spec.appId + "::" + channelOf(spec) + "-" + spec.action;
             if (Status.hasFlagToday(dedupKey)) {
-                Log.i(TAG, "游戏中心🎮[" + spec.title + "]当日已上报，跳过：key=" + dedupKey);
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]当日已上报，跳过：key=" + dedupKey);
                 return 0;
             }
         }
@@ -406,8 +405,8 @@ public class GameCenterMiniGameReporter {
                     break;
             }
         } catch (Throwable t) {
-            Log.i(TAG, "report " + spec.title + " err:");
-            Log.printStackTrace(TAG, t);
+            AntGameLog.exception("游戏中心[" + spec.title + "]厂商上报", "厂商接口", t,
+                    "本轮上报按未完成返回");
             return 0;
         }
         // F-2：整单结束、成功数 > 0 且失败数（以未完成次数计）< 2 时写当日标记。
@@ -439,7 +438,7 @@ public class GameCenterMiniGameReporter {
         // 登录一次：{userType:"31",appId,code:授权码}；成功 = code "0"，取顶层 openId
         String loginCode = authCode(spec.appId);
         if (loginCode.isEmpty()) {
-            Log.i("游戏中心🎮[" + spec.title + "]登录未取到authCode，跳过");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到authCode，跳过");
             return 0;
         }
         String loginBody = dianwanshidaiLoginBody(spec.appId, loginCode);
@@ -458,7 +457,7 @@ public class GameCenterMiniGameReporter {
         }
         if (openId.isEmpty()) {
             MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]登录未取到凭据", loginResp);
-            Log.i("游戏中心🎮[" + spec.title + "]登录未取到openid，跳过(bgid=" + spec.bgid + ",action=" + spec.action + ")");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到openid，跳过(bgid=" + spec.bgid + ",action=" + spec.action + ")");
             return 0;
         }
         logLoginIdentity(spec, "openid", openId);
@@ -519,7 +518,7 @@ public class GameCenterMiniGameReporter {
     private static int reportGamesapi2(Spec spec, int times) {
         String code = authCode(spec.appId);
         if (code.isEmpty()) {
-            Log.i("游戏中心🎮[" + spec.title + "]登录未取到authCode，跳过");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到authCode，跳过");
             return 0;
         }
         // 0.1871①：versionApp 只取表词条的 clientVersion（无则不发）；不再默认 "4.4.5"。
@@ -580,16 +579,16 @@ public class GameCenterMiniGameReporter {
                     openId = valueByPath(resp, "data", "openId");
                 }
             } catch (Throwable t) {
-                Log.i("游戏中心🎮[" + spec.title + "]devourad 登录异常: " + t);
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]devourad 登录异常: " + t);
             }
         }
         if (openId.isEmpty()) {
             openId = fallback(spec.appId, "openid");
             if (openId.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]登录未取到openid，跳过");
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到openid，跳过");
                 return 0;
             }
-            Log.i("游戏中心🎮[" + spec.title + "]登录未取到openid，使用本机缓存凭据");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到openid，使用本机缓存凭据");
         }
 
         int done = 0;
@@ -599,7 +598,7 @@ public class GameCenterMiniGameReporter {
                 resp = MiniGameVendorReporter.devouradSubmit(spec.appId, secret, channelOf(spec),
                         spec.action, openId, headers);
             } catch (Throwable t) {
-                Log.i("游戏中心🎮[" + spec.title + "]上报异常: " + t);
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]上报异常: " + t);
                 break;
             }
             if (resp != null && resp.contains("\"code\":1")) {
@@ -629,10 +628,10 @@ public class GameCenterMiniGameReporter {
         if (openId.isEmpty()) {
             openId = fallback(spec.appId, "openid");
             if (openId.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]登录未取到openid，跳过");
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到openid，跳过");
                 return 0;
             }
-            Log.i("游戏中心🎮[" + spec.title + "]登录未取到openid，使用本机缓存凭据");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到openid，使用本机缓存凭据");
         }
 
         String action = spec.action;
@@ -656,7 +655,7 @@ public class GameCenterMiniGameReporter {
                 continue;
             }
             if (resp != null && resp.contains("白名单") && !switched && !spec.altAction.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]行动编码未在白名单，改用备用编码 " + spec.altAction);
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]行动编码未在白名单，改用备用编码 " + spec.altAction);
                 action = spec.altAction;
                 switched = true;
                 continue;
@@ -713,11 +712,11 @@ public class GameCenterMiniGameReporter {
             token = fallback(spec.appId, "token");
             if (token.isEmpty()) {
                 MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]登录未取到凭据", lastLogin);
-                Log.i("游戏中心🎮[" + spec.title + "]登录未取到token，跳过(action=" + spec.action + ")");
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到token，跳过(action=" + spec.action + ")");
                 return 0;
             }
             MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]登录未取到凭据", lastLogin);
-            Log.i("游戏中心🎮[" + spec.title + "]登录未取到token，使用本机缓存凭据");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到token，使用本机缓存凭据");
         }
 
         Map<String, String> headers = new LinkedHashMap<>();
@@ -760,11 +759,11 @@ public class GameCenterMiniGameReporter {
             for (String path : enterPaths) {
                 String url = mmhyLink(base + path, "{}", headers);
                 String resp = http(url, headers, "{}", "POST");
-                Log.i("游戏中心🎮[" + spec.title + "]mmhygame 启动会话 " + path);
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]mmhygame 启动会话 " + path);
                 TimeUtil.sleep(400);
             }
         } catch (Throwable t) {
-            Log.i("游戏中心🎮[" + spec.title + "]mmhygame 启动会话异常: " + t);
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]mmhygame 启动会话异常: " + t);
         }
     }
 
@@ -804,10 +803,10 @@ public class GameCenterMiniGameReporter {
         if (openId.isEmpty()) {
             openId = fallback(spec.appId, "open_id");
             if (openId.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]登录未取到openid，跳过");
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到openid，跳过");
                 return 0;
             }
-            Log.i("游戏中心🎮[" + spec.title + "]登录未取到openid，使用本机缓存凭据");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到openid，使用本机缓存凭据");
         }
 
         int every = 1;
@@ -885,10 +884,10 @@ public class GameCenterMiniGameReporter {
         if (openId.isEmpty()) {
             openId = fallback(spec.appId, "open_id");
             if (openId.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]登录未取到openid，跳过");
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到openid，跳过");
                 return 0;
             }
-            Log.i("游戏中心🎮[" + spec.title + "]登录未取到openid，使用本机缓存凭据");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到openid，使用本机缓存凭据");
         }
 
         int done = 0;
@@ -928,12 +927,12 @@ public class GameCenterMiniGameReporter {
             };
             for (String url : enterUrls) {
                 String resp = http(url, headers, null, "GET");
-                Log.i("游戏中心🎮[" + spec.title + "]haligame 启动会话 "
-                        + url.substring(url.indexOf('/', 8)));
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]haligame 启动会话 "
+                        + AntGameLog.urlLabel(url));
                 TimeUtil.sleep(400);
             }
         } catch (Throwable t) {
-            Log.i("游戏中心🎮[" + spec.title + "]haligame 启动会话异常: " + t);
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]haligame 启动会话异常: " + t);
         }
     }
 
@@ -958,10 +957,10 @@ public class GameCenterMiniGameReporter {
         if (token.isEmpty()) {
             token = fallback(spec.appId, "token");
             if (token.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]登录未取到token，跳过");
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到token，跳过");
                 return 0;
             }
-            Log.i("游戏中心🎮[" + spec.title + "]登录未取到token，使用本机缓存凭据");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到token，使用本机缓存凭据");
         }
 
         Map<String, String> headers = new LinkedHashMap<>();
@@ -1038,13 +1037,13 @@ public class GameCenterMiniGameReporter {
             String cachedToken = fallback(spec.appId, "token");
             String cachedOpenId = fallback(spec.appId, "openid");
             if (cachedToken.isEmpty() || cachedOpenId.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]登录未取到凭据，跳过");
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到凭据，跳过");
                 return 0;
             }
             token = cachedToken;
             openId = cachedOpenId;
             userId = fallback(spec.appId, "user_id");
-            Log.i("游戏中心🎮[" + spec.title + "]登录未取到凭据，使用本机缓存凭据");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到凭据，使用本机缓存凭据");
         }
 
         int done = 0;
@@ -1105,11 +1104,11 @@ public class GameCenterMiniGameReporter {
         if (authentication.isEmpty()) {
             authentication = fallback(spec.appId, "authentication");
             if (authentication.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]登录未取到authentication，跳过");
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到authentication，跳过");
                 return 0;
             }
             MiniGameVendorReporter.vendorFailure("游戏中心🎮[" + spec.title + "]登录未取到凭据", lastLogin);
-            Log.i("游戏中心🎮[" + spec.title + "]登录未取到authentication，使用本机缓存凭据");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到authentication，使用本机缓存凭据");
         }
 
         Map<String, String> headers = new LinkedHashMap<>();
@@ -1182,10 +1181,10 @@ public class GameCenterMiniGameReporter {
             openId = fallback(spec.appId, "openid");
             uuid = fallback(spec.appId, "uuid");
             if (openId.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]登录未取到openid，跳过");
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到openid，跳过");
                 return 0;
             }
-            Log.i("游戏中心🎮[" + spec.title + "]登录未取到openid，使用本机缓存凭据");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]登录未取到openid，使用本机缓存凭据");
         }
 
         int gameVersion = spec.gameVersion > 0 ? spec.gameVersion : 25;
@@ -1204,7 +1203,7 @@ public class GameCenterMiniGameReporter {
                     // 这里生成一个 32 位随机串当「安装标识」，服务端会回真正的 uuid。
                     String gen = randomUuid();
                     loginHeaders.put("uuid", gen);
-                    Log.i("游戏中心🎮[" + spec.title + "]login 缺 uuid，用随机安装标识重试");
+                    AntGameLog.runtime("游戏中心🎮[" + spec.title + "]login 缺 uuid，用随机安装标识重试");
                 }
                 String resp = http(loginUrl, loginHeaders, null, "GET");
                 String freshUuid = valueByPath(resp, "data", "uuid");
@@ -1220,7 +1219,7 @@ public class GameCenterMiniGameReporter {
             }
         }
         if (uuid.isEmpty()) {
-            Log.i("游戏中心🎮[" + spec.title + "]未取到uuid，跳过");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]未取到uuid，跳过");
             return 0;
         }
 
@@ -1273,29 +1272,29 @@ public class GameCenterMiniGameReporter {
     }
 
     private static void progress(Spec spec, int done, int times) {
-        Log.i("游戏中心🎮[" + spec.title + "]进度 " + done + "/" + times);
+        AntGameLog.runtime("游戏中心🎮[" + spec.title + "]进度 " + done + "/" + times);
     }
 
     private static String authCode(String appId) {
         try {
             String code = AuthCodeHelper.getAuthCode(appId);
             if (code == null) {
-                Log.i("游戏中心🎮authCode 为空(appId=" + appId + ")，该小程序在本账号下可能还没授权过");
+                AntGameLog.runtime("游戏中心🎮authCode 为空(appId=" + appId + ")，该小程序在本账号下可能还没授权过");
                 return "";
             }
             if (code.trim().isEmpty()) {
-                Log.i("游戏中心🎮authCode 为空(appId=" + appId + ")，该小程序在本账号下可能还没授权过");
+                AntGameLog.runtime("游戏中心🎮authCode 为空(appId=" + appId + ")，该小程序在本账号下可能还没授权过");
             }
             return code.trim();
         } catch (Throwable t) {
-            Log.i(TAG, "getAuthCode " + appId + " err: " + t);
+            AntGameLog.runtime("getAuthCode " + appId + " err: " + t);
             return "";
         }
     }
 
     /** 登录凭据只记取到了没和长度：值前缀、uid 都不进日志（2026-12-18） */
     private static void logLoginIdentity(Spec spec, String field, String value) {
-        Log.i("游戏中心🎮[" + spec.title + "]" + field + " 已取到（长度"
+        AntGameLog.runtime("游戏中心🎮[" + spec.title + "]" + field + " 已取到（长度"
                 + (value == null ? 0 : value.length()) + "）");
     }
 
@@ -1311,13 +1310,13 @@ public class GameCenterMiniGameReporter {
         } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         if (owner == null || owner.isEmpty()) {
             if (FALLBACK_SKIPPED.add(appId + ":unregistered")) {
-                Log.i("游戏中心🎮[" + appId + "]缓存凭据未登记归属账号，已跳过（避免记到别的账号）");
+                AntGameLog.runtime("游戏中心🎮[" + appId + "]缓存凭据未登记归属账号，已跳过（避免记到别的账号）");
             }
             return "";
         }
         if (!owner.equals(current)) {
             if (FALLBACK_SKIPPED.add(appId + ":" + current)) {
-                Log.i("游戏中心🎮[" + appId + "]缓存凭据属于其他账号，已跳过（避免把进度记到别的账号）");
+                AntGameLog.runtime("游戏中心🎮[" + appId + "]缓存凭据属于其他账号，已跳过（避免把进度记到别的账号）");
             }
             return "";
         }
@@ -1443,7 +1442,7 @@ public class GameCenterMiniGameReporter {
         if (openId.isEmpty()) {
             String authCode = AuthCodeHelper.getAuthCode(spec.appId);
             if (authCode == null || authCode.isEmpty()) {
-                Log.i("游戏中心🎮[" + spec.title + "]未取到支付宝授权码，跳过(action=" + spec.action + ")");
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]未取到支付宝授权码，跳过(action=" + spec.action + ")");
                 return 0;
             }
             // --- 第 1 步 init（XR [150]/[151]，新增）：取服务端下发的 device_id ---
@@ -1540,7 +1539,7 @@ public class GameCenterMiniGameReporter {
             JSONObject jo = jyJson(resp);
             boolean ok = jyCodeZero(jo);
             if (ok) {
-                Log.i("游戏中心🎮[" + spec.title + "]JY 上报第" + (i + 1) + "/" + times + "次 成功");
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]JY 上报第" + (i + 1) + "/" + times + "次 成功");
             } else {
                 MiniGameVendorReporter.vendorFailure(
                         "游戏中心🎮[" + spec.title + "]JY 上报第" + (i + 1) + "/" + times + "次 失败", resp);
@@ -1760,12 +1759,12 @@ public class GameCenterMiniGameReporter {
             gameId = Integer.parseInt(spec.gid);
         } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
         if (gameId <= 0) {
-            Log.i("游戏中心🎮[" + spec.title + "]缺少 gameId，跳过(action=" + spec.action + ")");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]缺少 gameId，跳过(action=" + spec.action + ")");
             return 0;
         }
         String code = authCode(spec.appId);
         if (code.isEmpty()) {
-            Log.i("游戏中心🎮[" + spec.title + "]未取到支付宝授权码，跳过");
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]未取到支付宝授权码，跳过");
             return 0;
         }
         Map<String, String> headers = new LinkedHashMap<>();

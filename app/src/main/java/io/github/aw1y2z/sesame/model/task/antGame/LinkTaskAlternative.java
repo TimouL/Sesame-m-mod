@@ -15,7 +15,6 @@ import io.github.aw1y2z.sesame.model.normal.base.BaseModel;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameTaskTable;
 import io.github.aw1y2z.sesame.model.task.antGame.MiniGameVendorReporter;
 import io.github.aw1y2z.sesame.mtop.bridge.MtopCaller;
-import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.TimeUtil;
@@ -121,7 +120,6 @@ public final class LinkTaskAlternative {
             "火车票", "购票", "出行", "打车", "寄件", "点单", "退税", "发票",
     };
 
-    private static final String TAG = "TaskAlternative";
 
     private LinkTaskAlternative() {
     }
@@ -416,24 +414,24 @@ public final class LinkTaskAlternative {
             return false;
         }
         if (!"TODO".equals(task.status)) {
-            Log.i("游戏任务▶️[" + task.name() + "]场景["
+            AntGameLog.runtime("游戏任务▶️[" + task.name() + "]场景["
                     + MessageUtil.getTaskListName(task.listTitle) + "]#状态=" + task.status
                     + "，剩余档位/进度=" + pendingRounds);
         }
         MiniGameTaskListMap.add(task.title, task.desc, task.listTitle);
         //用户勾选的「不允许执行列表」优先
         if (BaseModel.isMiniGameTaskDisallowed(task.title, task.desc, task.listTitle)) {
-            Log.i("游戏任务⏭️跳过[" + task.name() + "]场景["
+            AntGameLog.runtime("游戏任务⏭️跳过[" + task.name() + "]场景["
                     + MessageUtil.getTaskListName(task.listTitle) + "]#已加入不允许执行列表");
             return true;
         }
         //交易/履约/真实行为类只能靠真实操作完成，一律不模拟
         if (isTransactionTask(task.bizKey)) {
-            Log.i("游戏任务⏭️跳过[" + task.name() + "]#bizKey=" + task.bizKey + "，交易/履约类不模拟");
+            AntGameLog.runtime("游戏任务⏭️跳过[" + task.name() + "]#bizKey=" + task.bizKey + "，交易/履约类不模拟");
             return true;
         }
         if (isRealBehaviorTask(task)) {
-            Log.i("游戏任务⏭️跳过[" + task.name() + "]#标题或描述属真实支付、缴费、出行、回收等行为类，不模拟");
+            AntGameLog.runtime("游戏任务⏭️跳过[" + task.name() + "]#标题或描述属真实支付、缴费、出行、回收等行为类，不模拟");
             return true;
         }
         //按链接类型完成（游戏中心 / 第三方跳转上报），受单任务每日执行次数限制。
@@ -458,13 +456,13 @@ public final class LinkTaskAlternative {
         Integer limit = BaseModel.getMaxGameTaskSubmitPerDay().getValue();
         int max = (limit == null) ? 0 : limit;
         if (max <= 0) {
-            Log.i("游戏任务⏭️[" + task.name() + "]#每日最大执行次数为0，仅收集不执行");
+            AntGameLog.runtime("游戏任务⏭️[" + task.name() + "]#每日最大执行次数为0，仅收集不执行");
             return false;
         }
         String taskKey = "task|" + MiniGameTaskListMap.key(task.name(), task.listTitle);
         int used = Status.getGameTaskSubmitCountToday(taskKey);
         if (used >= max) {
-            Log.i("游戏任务⏭️[" + task.name() + "]场景[" + MessageUtil.getTaskListName(task.listTitle)
+            AntGameLog.runtime("游戏任务⏭️[" + task.name() + "]场景[" + MessageUtil.getTaskListName(task.listTitle)
                     + "]#今日执行已达上限[" + used + "/" + max + "]");
             return false;
         }
@@ -490,13 +488,13 @@ public final class LinkTaskAlternative {
         int max = (limit == null) ? 0 : limit;
         String name = MiniGameTaskListMap.name(title, desc);
         if (max <= 0) {
-            Log.i("游戏任务⏭️[" + name + "]#每日最大执行次数为0，仅收集不执行");
+            AntGameLog.runtime("游戏任务⏭️[" + name + "]#每日最大执行次数为0，仅收集不执行");
             return false;
         }
         String taskKey = "task|" + MiniGameTaskListMap.key(name, listTitle);
         int used = Status.getGameTaskSubmitCountToday(taskKey);
         if (used >= max) {
-            Log.i("游戏任务⏭️[" + name + "]场景[" + MessageUtil.getTaskListName(listTitle)
+            AntGameLog.runtime("游戏任务⏭️[" + name + "]场景[" + MessageUtil.getTaskListName(listTitle)
                     + "]#今日执行已达上限[" + used + "/" + max + "]");
             return false;
         }
@@ -532,15 +530,15 @@ public final class LinkTaskAlternative {
             }
             String appId = urlParam(task.targetUrl, "appId");
             if (appId.isEmpty()) {
-                Log.i("游戏任务⏭️[" + task.name() + "]#跳转链接无 appId，无法模拟完成");
+                AntGameLog.runtime("游戏任务⏭️[" + task.name() + "]#跳转链接无 appId，无法模拟完成");
                 return false;
             }
             if (task.beforeGameLink != null && !isThirdPartyJumpTask(task)) {
                 try {
                     task.beforeGameLink.run();
                 } catch (Throwable t) {
-                    Log.i(TAG, "游戏任务🔗前置伪申报异常[" + task.name() + "]");
-                    Log.printStackTrace(TAG, t);
+                    AntGameLog.exception("链接模拟[" + task.name() + "]前置伪申报", "本地动作", t,
+                            "不阻断链接模拟，继续进入游戏");
                 }
             }
             String chInfo = urlParam(task.targetUrl, "chInfo");
@@ -617,7 +615,7 @@ public final class LinkTaskAlternative {
                             timesByTitle = (qty + every - 1) / every;  // ceil(qty / every)
                         }
                         int times = Math.max(1, Math.min(MAX_TIMES_PER_ACTION, Math.max(pending, timesByTitle)));
-                        Log.i("游戏任务▶️无阶梯兜底[" + task.name() + "]#action=" + titleAction
+                        AntGameLog.runtime("游戏任务▶️无阶梯兜底[" + task.name() + "]#action=" + titleAction
                                 + " pendingRounds=" + pending
                                 + (timesByTitle > 0 ? " 标题Q=" + qty + " every=" + every + " → timesByTitle=" + timesByTitle : "")
                                 + " 最终times=" + times);
@@ -625,7 +623,7 @@ public final class LinkTaskAlternative {
                     }
                     if (fallbackActions.isEmpty()) {
                         int times = Math.max(1, Math.min(MAX_TIMES_PER_ACTION, pending));
-                        Log.i("游戏任务▶️无阶梯兜底[" + task.name() + "]#待上报动作未确定 pendingRounds=" + pending
+                        AntGameLog.runtime("游戏任务▶️无阶梯兜底[" + task.name() + "]#待上报动作未确定 pendingRounds=" + pending
                                 + " 最终times=" + times);
                         fallbackActions.add(new LadderAction("", times));
                     }
@@ -654,10 +652,10 @@ public final class LinkTaskAlternative {
                     }
                 }
                 if (ladderActions.isEmpty()) {
-                    Log.record("游戏任务⏭️跳过[" + task.name() + "]任务列表["
+                    AntGameLog.runtime("游戏任务⏭️跳过[" + task.name() + "]任务列表["
                             + MessageUtil.getTaskListName(task.listTitle) + "]#阶梯任务已完成，无待推进进度");
                 } else {
-                    Log.record("游戏任务🔗开始完成[" + task.name() + "]任务列表["
+                    AntGameLog.runtime("游戏任务🔗开始完成[" + task.name() + "]任务列表["
                             + MessageUtil.getTaskListName(task.listTitle) + "]#登录厂商并上报行为，待上报动作="
                             + ladderActions.size());
                     // 一轮内把该游戏所有未完成阶梯按各自差值报满：
@@ -668,16 +666,19 @@ public final class LinkTaskAlternative {
                     }
                 }
             }
-            Log.i("游戏任务🔗链接模拟[" + task.name() + "]来源["
-                    + MessageUtil.getTaskListName(task.listTitle) + "]#appId=" + appId + " 提交数据"
-                    + " | queryGameComponent: [" + query + "] => " + componentResp
-                    + " | submitUserAction: " + submit[0] + " => " + submit[1]
-                    + " | submitEvent: " + submit[2] + " => " + submit[3]
-                    + " | 厂商上报: " + (vendorSupported
+            // 请求/响应整包不进运行日志：平台侧响应不判成败（以下一轮任务列表为准），
+            // 只记各步是否拿到响应与厂商上报结果；厂商失败原始返回已交长诊断
+            AntGameLog.runtime("游戏任务🔗链接模拟[" + task.name() + "]来源["
+                    + MessageUtil.getTaskListName(task.listTitle) + "]#appId=" + appId
+                    + " 组件查询=" + (componentResp == null || componentResp.isEmpty() ? "无响应" : "有响应")
+                    + " 进入申报=" + (submit[1] == null || submit[1].isEmpty() ? "无响应" : "有响应")
+                    + " 首帧申报=" + (submit[3] == null || submit[3].isEmpty() ? "无响应" : "有响应")
+                    + " 厂商上报=" + (vendorSupported
                             ? "已执行(vendor=" + MiniGameVendorReporter.vendorName(appId)
                                     + ")，结果=" + (vendorOk ? "成功" : "失败")
-                            : "无适配(sdk=" + MiniGameVendorReporter.sdkName(appId) + "，未实现协议)"));
-            MessageUtil.logByTaskList(task.listTitle, "游戏任务🔗链接模拟[" + task.name() + "]");
+                            : "无适配(sdk=" + MiniGameVendorReporter.sdkName(appId) + "，未实现协议)")
+                    + "，定论以任务列表为准");
+            AntGameLog.resultByTaskList(task.listTitle, "游戏任务🔗链接模拟[" + task.name() + "]");
             //5. 组件任务固定奖励：阶梯任务 / 走格子任务
             receiveComponentPrizes(componentResp, appId, chInfo, task.listTitle);
             //6. 游戏中心补量：首屏浏览任务 / 推荐游戏（每个场景每天一次）
@@ -685,8 +686,8 @@ public final class LinkTaskAlternative {
             //进一次就计 1 次：推满、没进度可推、厂商未适配不能上报，都算一次执行
             return true;
         } catch (Throwable t) {
-            Log.i(TAG, "completeByLink err:");
-            Log.printStackTrace(TAG, t);
+            AntGameLog.exception("链接模拟[" + task.name() + "]", "游戏组件/厂商接口", t,
+                    "本次按未进入返回，定论以任务列表为准");
             return false;
         }
     }
@@ -768,14 +769,14 @@ public final class LinkTaskAlternative {
             JSONObject jo = new JSONObject(response);
             JSONArray awards = jo.optJSONArray("gameCenterDrawAwardList");
             if (awards != null && awards.length() > 0) {
-                MessageUtil.logByTaskList(listTitle, "游戏任务🎁领奖[" + sceneId + "]#共 " + awards.length()
+                AntGameLog.resultByTaskList(listTitle, "游戏任务🎁领奖[" + sceneId + "]#共 " + awards.length()
                         + " 份，剩余次数=" + jo.optInt("drawRightsTimes", 0));
             } else {
-                Log.i("游戏任务🎁领奖[" + sceneId + "]#暂无可领奖励("
+                AntGameLog.runtime("游戏任务🎁领奖[" + sceneId + "]#暂无可领奖励("
                         + jo.optString("desc") + ")");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "drawGameCenterAward err: " + t.getMessage());
+            AntGameLog.runtime("drawGameCenterAward err: " + t.getMessage());
         }
     }
 
@@ -835,7 +836,7 @@ public final class LinkTaskAlternative {
                         "[" + prize + "]");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryHomePage err: " + t.getMessage());
+            AntGameLog.runtime("queryHomePage err: " + t.getMessage());
         }
     }
 
@@ -883,7 +884,7 @@ public final class LinkTaskAlternative {
                 enterGameOnly(appId, chInfo, sceneId);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "queryRecommendGames err: " + t.getMessage());
+            AntGameLog.runtime("queryRecommendGames err: " + t.getMessage());
         }
     }
 
@@ -908,10 +909,11 @@ public final class LinkTaskAlternative {
             String response = requestString(
                     "com.alipay.gamecenteruprod.biz.rpc.channeltask.floatingball.complete",
                     "[" + complete + "]");
-            MessageUtil.logByTaskList(listTitle, "游戏任务▶️频道浮动球[" + appId + "]#trafficDriverId=" + trafficDriverId
-                    + "，响应=" + response);
+            AntGameLog.resultByTaskList(listTitle, "游戏任务▶️频道浮动球[" + appId + "]#已发起"
+                    + (response == null || response.isEmpty() ? "，无响应" : "，有响应")
+                    + "，定论以任务列表为准");
         } catch (Throwable t) {
-            Log.i(TAG, "channeltask.floatingball err: " + t.getMessage());
+            AntGameLog.runtime("channeltask.floatingball err: " + t.getMessage());
         }
     }
 
@@ -928,7 +930,7 @@ public final class LinkTaskAlternative {
             TimeUtil.sleep(300);
             submitEnterAndFirstFrame(appId, chInfo, sceneId);
         } catch (Throwable t) {
-            Log.i(TAG, "enterGameOnly err: " + t.getMessage());
+            AntGameLog.runtime("enterGameOnly err: " + t.getMessage());
         }
     }
 
@@ -1063,14 +1065,14 @@ public final class LinkTaskAlternative {
                                 + "\",\"userToken\":\"" + userToken
                                 + "\",\"ttid\":\"" + TB_TTID + "\"}",
                         "{\"referer\":\"" + FARM_REFERER + "\"}", false, false, 15000);
-                MessageUtil.logByTaskList(task.listTitle, "跳转任务↗️任务跳转第三方[" + task.name() + "]" + retMessage(response));
+                AntGameLog.resultByTaskList(task.listTitle, "跳转任务↗️任务跳转第三方[" + task.name() + "]" + retMessage(response));
                 return true;
             }
-            Log.i("跳转任务↗️[" + task.name() + "]#sceneCode=" + sceneCode + " 未取到 userToken，改用链接 token");
+            AntGameLog.runtime("跳转任务↗️[" + task.name() + "]#sceneCode=" + sceneCode + " 未取到 userToken，改用链接 token");
             return finishByTaobaoLife(task);
         } catch (Throwable t) {
-            Log.i(TAG, "completeThirdPartyJump err:");
-            Log.printStackTrace(TAG, t);
+            AntGameLog.exception("第三方跳转[" + task.name() + "]", "MTOP", t,
+                    "本次按未完成返回");
             return false;
         }
     }
@@ -1113,7 +1115,7 @@ public final class LinkTaskAlternative {
             taskType = externalTaskParam(task.targetUrl, "iepTaskType");
         }
         if (userToken.isEmpty() || sceneCode.isEmpty() || taskType.isEmpty()) {
-            Log.i("跳转任务↗️[" + task.name() + "]#链接缺少 userToken/sceneCode/taskType，无法模拟第三方跳转");
+            AntGameLog.runtime("跳转任务↗️[" + task.name() + "]#链接缺少 userToken/sceneCode/taskType，无法模拟第三方跳转");
             return false;
         }
         JSONObject bizParam = new JSONObject();
@@ -1128,7 +1130,7 @@ public final class LinkTaskAlternative {
         String response = MtopCaller.call(ApplicationHook.getClassLoader(),
                 "mtop.aplatform.taobaolife.get", data.toString(),
                 "{\"referer\":\"" + TAOBAO_REFERER + "\"}", false, false, 15000);
-        MessageUtil.logByTaskList(task.listTitle, "跳转任务↗️任务跳转第三方[" + task.name() + "]" + retMessage(response));
+        AntGameLog.resultByTaskList(task.listTitle, "跳转任务↗️任务跳转第三方[" + task.name() + "]" + retMessage(response));
         return true;
     }
 
@@ -1193,22 +1195,31 @@ public final class LinkTaskAlternative {
         String response = requestString("alipay.antmember.callApp.queryCallAppSchema",
                 "[{\"sceneCode\":\"" + sceneCode + "\"}]");
         if (response.isEmpty()) {
-            Log.i("跳转任务🔎userToken[sceneCode=" + sceneCode + "]#queryCallAppSchema 返回空");
+            AntGameLog.failure("跳转任务 userToken 查询", "alipay.antmember.callApp.queryCallAppSchema",
+                    "EMPTY_RESPONSE",
+                    "跳转任务 userToken[sceneCode=" + sceneCode + "]查询返回空",
+                    "", "改用链接 token，定论交调用方", "sceneCode=" + sceneCode);
             return "";
         }
         JSONObject jo = new JSONObject(response);
         if (!jo.optBoolean("success")) {
-            Log.i("跳转任务🔎userToken[sceneCode=" + sceneCode + "]#success=false，响应=" + brief(response));
+            AntGameLog.failure("跳转任务 userToken 查询", "alipay.antmember.callApp.queryCallAppSchema",
+                    jo.optString("errorCode", "SUCCESS_FALSE"),
+                    "跳转任务 userToken[sceneCode=" + sceneCode + "]查询 success=false",
+                    response, "改用链接 token，定论交调用方", "sceneCode=" + sceneCode);
             return "";
         }
         String userToken = urlParamDeep(jo.optString("channelLandingUrlLink"), "userToken");
         if (!userToken.isEmpty()) {
-            Log.i("跳转任务🔎userToken[sceneCode=" + sceneCode + "]#取自 channelLandingUrlLink");
+            AntGameLog.runtime("跳转任务🔎userToken[sceneCode=" + sceneCode + "]#取自 channelLandingUrlLink");
             return userToken;
         }
         JSONArray configs = jo.optJSONArray("schemaConfigList");
         if (configs == null) {
-            Log.i("跳转任务🔎userToken[sceneCode=" + sceneCode + "]#无 schemaConfigList，响应=" + brief(response));
+            AntGameLog.failure("跳转任务 userToken 查询", "alipay.antmember.callApp.queryCallAppSchema",
+                    "NO_SCHEMA_CONFIG",
+                    "跳转任务 userToken[sceneCode=" + sceneCode + "]无 schemaConfigList",
+                    response, "改用链接 token，定论交调用方", "sceneCode=" + sceneCode);
             return "";
         }
         for (int i = 0; i < configs.length(); i++) {
@@ -1222,18 +1233,16 @@ public final class LinkTaskAlternative {
                     userToken = urlParamDeep(config.optString("channelMarketLink"), key);
                 }
                 if (!userToken.isEmpty()) {
-                    Log.i("游戏任务🔎userToken[sceneCode=" + sceneCode + "]#取自 schemaConfigList[" + i + "]");
+                    AntGameLog.runtime("游戏任务🔎userToken[sceneCode=" + sceneCode + "]#取自 schemaConfigList[" + i + "]");
                     return userToken;
                 }
             }
         }
-        Log.i("跳转任务🔎userToken[sceneCode=" + sceneCode + "]#链接与 schema 均无 token，响应=" + brief(response));
+        AntGameLog.failure("跳转任务 userToken 查询", "alipay.antmember.callApp.queryCallAppSchema",
+                "NO_TOKEN",
+                "跳转任务 userToken[sceneCode=" + sceneCode + "]链接与 schema 均无 token",
+                response, "改用链接 token，定论交调用方", "sceneCode=" + sceneCode);
         return "";
-    }
-
-    /** 诊断日志用截断，避免超长响应刷屏。 */
-    private static String brief(String s) {
-        return s.length() > 800 ? s.substring(0, 800) + "…" : s;
     }
 
     /** 从响应 {@code ret}（如 {@code ["SUCCESS::接口调用成功"]}）里取 {@code ::} 后的描述文案。 */
@@ -1249,9 +1258,9 @@ public final class LinkTaskAlternative {
                 return idx >= 0 ? desc.substring(idx + 2) : desc;
             }
         } catch (Throwable ignored) {
-            //解析失败时退回原始响应
+            //解析失败不回退原始响应进日志，只报长度
         }
-        return brief(response);
+        return "响应无法解析（长度" + response.length() + "），定论以任务列表为准";
     }
 
     /**
@@ -1381,10 +1390,10 @@ public final class LinkTaskAlternative {
                         "WALK_GRID", listTitle);
             }
             if (claimed > 0) {
-                Log.i("游戏任务🎁组件领奖[" + appId + "]#已发起=" + claimed);
+                AntGameLog.runtime("游戏任务🎁组件领奖[" + appId + "]#已发起=" + claimed);
             }
         } catch (Throwable t) {
-            Log.i(TAG, "receiveComponentPrizes err: " + t.getMessage());
+            AntGameLog.runtime("receiveComponentPrizes err: " + t.getMessage());
         }
     }
 
@@ -1439,9 +1448,10 @@ public final class LinkTaskAlternative {
                 body.put("taskIndex", taskIndex);
                 body.put("taskModuleType", taskModuleType);
                 String response = requestString(rpc, body.toString());
-                MessageUtil.logByTaskList(listTitle, "游戏任务🎁组件领奖[" + appId + "]#"
+                // 只记已发起，不凭未核实的响应结构记收益；原始响应不进专项/运行
+                AntGameLog.resultByTaskList(listTitle, "游戏任务🎁组件领奖[" + appId + "]#"
                         + item.optString("taskName") + " " + prize.optString("prizeName")
-                        + " 响应=" + response);
+                        + " 已发起" + (response == null || response.isEmpty() ? "，无响应" : ""));
                 claimed++;
             }
         }
@@ -1482,7 +1492,7 @@ public final class LinkTaskAlternative {
                     continue;
                 }
                 int times = Math.max(1, Math.min(MAX_TIMES_PER_ACTION, total - current));
-                Log.i("游戏任务▶️阶梯动作码[" + appId + "]#" + taskId + " 状态=" + status
+                AntGameLog.runtime("游戏任务▶️阶梯动作码[" + appId + "]#" + taskId + " 状态=" + status
                         + " 进度=" + current + "/" + total + " 需上报=" + times);
                 String code = taskId.substring(0, hash);
                 Integer old = timesByAction.get(code);

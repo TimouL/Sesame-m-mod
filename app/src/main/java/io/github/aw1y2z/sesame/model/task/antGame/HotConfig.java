@@ -1,7 +1,6 @@
 package io.github.aw1y2z.sesame.model.task.antGame;
 
 import io.github.aw1y2z.sesame.util.FileUtil;
-import io.github.aw1y2z.sesame.util.Log;
 
 import org.json.JSONObject;
 
@@ -166,7 +165,7 @@ public class HotConfig {
                 }
             }
         } catch (Throwable th) {
-            Log.i("热配置 测试结果写文件失败: " + th);
+            AntGameLog.runtime("热配置 测试结果写文件失败: " + th);
         }
     }
 
@@ -191,7 +190,7 @@ public class HotConfig {
             return null;
         }
         if (name.contains("/") || name.contains("\\") || name.contains("..")) {
-            Log.i("热配置 脚本文件名非法（只接受纯文件名）: " + name);
+            AntGameLog.runtime("热配置 脚本文件名非法（只接受纯文件名）: " + name);
             return null;
         }
         return new File(getScriptsDir(), name);
@@ -229,7 +228,7 @@ public class HotConfig {
                             eff.overridden.add("login.gid=" + v);
                         }
                     } else {
-                        Log.i("热配置 gamesapi2.login.gid 不在允许范围（top/message/both/omit），已忽略");
+                        AntGameLog.runtime("热配置 gamesapi2.login.gid 不在允许范围（top/message/both/omit），已忽略");
                     }
                 }
                 if (login.has("versionApp")) {
@@ -258,7 +257,7 @@ public class HotConfig {
                             eff.overridden.add("submit.gid=" + v);
                         }
                     } else {
-                        Log.i("热配置 gamesapi2.submit.gid 不在允许范围（top/omit），已忽略");
+                        AntGameLog.runtime("热配置 gamesapi2.submit.gid 不在允许范围（top/omit），已忽略");
                     }
                 }
                 if (submit.has("versionAppForSignature")) {
@@ -269,7 +268,7 @@ public class HotConfig {
                             eff.overridden.add("submit.versionAppForSignature=\"\"");
                         }
                     } else {
-                        Log.i("热配置 gamesapi2.submit.versionAppForSignature 不在允许范围（\"undefined\"/\"\"），已忽略");
+                        AntGameLog.runtime("热配置 gamesapi2.submit.versionAppForSignature 不在允许范围（\"undefined\"/\"\"），已忽略");
                     }
                 }
             }
@@ -293,7 +292,7 @@ public class HotConfig {
                             eff.overridden.add("test.action=" + v);
                         }
                     } else {
-                        Log.i("热配置 gamesapi2.test.action 不在允许范围（login/login_submit），已按 login 处理");
+                        AntGameLog.runtime("热配置 gamesapi2.test.action 不在允许范围（login/login_submit），已按 login 处理");
                     }
                 }
             }
@@ -310,11 +309,11 @@ public class HotConfig {
                     String label = b.optString("label", "");
                     String script = b.optString("script", "");
                     if (label.isEmpty() || script.isEmpty()) {
-                        Log.i("热配置 testButtons 第 " + (i + 1) + " 项缺 label 或 script，已忽略");
+                        AntGameLog.runtime("热配置 testButtons 第 " + (i + 1) + " 项缺 label 或 script，已忽略");
                         continue;
                     }
                     if (script.contains("/") || script.contains("\\") || script.contains("..")) {
-                        Log.i("热配置 testButtons 第 " + (i + 1) + " 项 script 含路径，已忽略: " + script);
+                        AntGameLog.runtime("热配置 testButtons 第 " + (i + 1) + " 项 script 含路径，已忽略: " + script);
                         continue;
                     }
                     eff.testButtons.add(new TestButton(label, script));
@@ -322,7 +321,7 @@ public class HotConfig {
             }
         } catch (Throwable t) {
             // 文件损坏/格式错误：整体回落到编译默认，不拦任务。
-            Log.i("热配置 hotconfig.json 解析失败，已按编译默认处理: " + t);
+            AntGameLog.runtime("热配置 hotconfig.json 解析失败，已按编译默认处理: " + t);
             Effective fallback = new Effective();
             fallback.filePresent = false;
             return fallback;

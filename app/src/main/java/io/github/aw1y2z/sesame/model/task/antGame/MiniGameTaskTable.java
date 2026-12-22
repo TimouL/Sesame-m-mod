@@ -3,7 +3,6 @@ package io.github.aw1y2z.sesame.model.task.antGame;
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.github.aw1y2z.sesame.util.FileUtil;
 import io.github.aw1y2z.sesame.util.JsonUtil;
-import io.github.aw1y2z.sesame.util.Log;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -464,7 +463,7 @@ public final class MiniGameTaskTable {
             }
             return true;
         } catch (Throwable t) {
-            Log.printStackTrace(t);
+            AntGameLog.exception("游戏任务表重建", "本地文件", t, "保留旧表");
             return false;
         }
     }
@@ -507,7 +506,7 @@ public final class MiniGameTaskTable {
             }
         } catch (Throwable t) {
             // 任何异常都回退到内置默认表，保证类能加载
-            Log.printStackTrace(t);
+            AntGameLog.exception("游戏任务表加载", "本地文件", t, "回退内置默认表");
         }
         for (Game g : games) {
             TABLE.put(g.appId, g);
@@ -549,7 +548,7 @@ public final class MiniGameTaskTable {
             }
             return games.isEmpty() ? null : games;
         } catch (Throwable t) {
-            Log.printStackTrace(t);
+            AntGameLog.exception("游戏任务表解析", "本地文件", t, "按无表处理，由调用方回退");
             return null;
         }
     }

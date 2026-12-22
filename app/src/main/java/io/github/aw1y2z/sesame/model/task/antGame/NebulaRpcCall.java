@@ -4,7 +4,6 @@ import java.util.Arrays;
 import java.util.List;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
-import io.github.aw1y2z.sesame.util.Log;
 
 /**
  * nebula 包管理 RPC：取游戏包地址。
@@ -14,7 +13,6 @@ import io.github.aw1y2z.sesame.util.Log;
  */
 public class NebulaRpcCall {
 
-    private static final String TAG = "NebulaRpcCall";
 
     /** 调试点 appId：3 款未在手机上启动过的游戏（表里有、DB 里没包地址），验证 RPC 对未启动游戏是否回包地址 */
     private static final List<String> TEST_APP_IDS = Arrays.asList(
@@ -44,7 +42,9 @@ public class NebulaRpcCall {
         try {
             String resp = queryAppInfoGroup(TEST_APP_IDS);
             if (resp == null) {
-                Log.record("取包地址测试#响应为空");
+                AntGameLog.failure("取包地址测试", "alipay.mappconfig.queryAppInfoGroup",
+                        "EMPTY_RESPONSE", "取包地址测试响应为空", "",
+                        "测试探针结束，不影响任务", "appId数=" + TEST_APP_IDS.size());
                 return;
             }
             int count = 0;
@@ -53,16 +53,11 @@ public class NebulaRpcCall {
                 count++;
                 idx += 11;
             }
-            Log.record("取包地址测试#响应长度=" + resp.length() + "，含 package_url 数量=" + count);
-            if (count > 0) {
-                int p = resp.indexOf("package_url");
-                int end = Math.min(resp.length(), p + 200);
-                Log.record("取包地址测试#片段=" + resp.substring(Math.max(0, p - 20), end));
-            } else {
-                Log.record("取包地址测试#响应前500=" + resp.substring(0, Math.min(500, resp.length())));
-            }
+            // 原始响应不进运行日志（片段含包地址等整包内容），只记长度与命中数
+            AntGameLog.runtime("取包地址测试#响应长度=" + resp.length() + "，含 package_url 数量=" + count);
         } catch (Throwable th) {
-            Log.err(TAG, "testQueryPackage err:", th);
+            AntGameLog.exception("取包地址测试", "alipay.mappconfig.queryAppInfoGroup", th,
+                    "测试探针结束，不影响任务");
         }
     }
 }

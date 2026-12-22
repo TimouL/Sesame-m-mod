@@ -5,7 +5,6 @@ import io.github.aw1y2z.sesame.model.task.antMember.GameCenterMiniGameReporter;
 import io.github.aw1y2z.sesame.model.task.antOrchard.AntOrchardRpcCall;
 import io.github.aw1y2z.sesame.model.task.callapp.HandleTaskCall;
 import io.github.aw1y2z.sesame.util.FileUtil;
-import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
 
 import org.json.JSONArray;
@@ -64,7 +63,6 @@ import java.util.regex.Pattern;
  */
 public class MiniGameReporter {
 
-    private static final String TAG = "MiniGameReporter";
 
     /** 上报结果：成功/失败与原因（调用方据此决定 DONE / RETRY / UNABLE）。 */
     public static final class Result {
@@ -170,13 +168,13 @@ public class MiniGameReporter {
             }
             String action = miniGameAction(spec, desc);
             if (action.isEmpty()) {
-                Log.i(TAG, "游戏中心🎮[" + spec.title + "]#消除任务未配置 xiaochu 动作码，跳过");
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]#消除任务未配置 xiaochu 动作码，跳过");
                 return Result.fail("消除任务未配置 xiaochu 动作码", spec.title, "", 0, 0, true);
             }
             int target = GameCenterMiniGameReporter.requiredTimes(desc);
             int every = MiniGameTaskTable.everyOf(appId, action);
             int need = Math.max(1, (target + every - 1) / every);
-            Log.i(TAG, "游戏中心🎮[" + spec.title + "]厂商上报开始：action=" + action
+            AntGameLog.runtime("游戏中心🎮[" + spec.title + "]厂商上报开始：action=" + action
                     + " 次数=" + need + " 目标=" + target + " every=" + every + " 描述=" + desc);
             int done = 0;
             try {
@@ -185,12 +183,13 @@ public class MiniGameReporter {
                 }
                 done = GameCenterMiniGameReporter.report(spec.withAction(action), need, dedup);
             } catch (Throwable t) {
-                Log.printStackTrace(TAG, t);
+                AntGameLog.exception("游戏中心[" + spec.title + "]厂商上报", "厂商接口", t,
+                        "按已上报次数定论");
             } finally {
                 GameCenterMiniGameReporter.setChannelOverride(null);
             }
             if (done >= need) {
-                Log.i(TAG, "游戏中心🎮[" + spec.title + "]#厂商进度已上报 " + done + "/" + need);
+                AntGameLog.runtime("游戏中心🎮[" + spec.title + "]#厂商进度已上报 " + done + "/" + need);
                 return Result.ok(spec.title, action, done, need);
             }
             if (done == 0) {
@@ -204,7 +203,7 @@ public class MiniGameReporter {
             int target = GameCenterMiniGameReporter.requiredTimes(desc);
             int every = MiniGameTaskTable.everyOf(appId, action);
             int need = Math.max(1, (target + every - 1) / every);
-            Log.i(TAG, "游戏中心🎮[" + name + "]厂商上报开始(通用表)："
+            AntGameLog.runtime("游戏中心🎮[" + name + "]厂商上报开始(通用表)："
                     + MiniGameVendorReporter.vendorName(appId)
                     + " action=" + action + " 次数=" + need + " 目标=" + target + " every=" + every
                     + " 描述=" + desc);
@@ -216,16 +215,17 @@ public class MiniGameReporter {
                         (channel == null || channel.isEmpty()) ? GameCenterMiniGameReporter.CHANNEL : channel,
                         action, need, listTitle == null ? "" : listTitle, dedup, true);
             } catch (Throwable t) {
-                Log.printStackTrace(TAG, t);
+                AntGameLog.exception("游戏中心[" + name + "]厂商上报(通用表)", "厂商接口", t,
+                        "按已上报次数定论");
             }
             if (done >= need) {
-                Log.i(TAG, "游戏中心🎮[" + name + "]#厂商进度已上报 " + done + "/" + need);
+                AntGameLog.runtime("游戏中心🎮[" + name + "]#厂商进度已上报 " + done + "/" + need);
                 return Result.ok(MiniGameTaskTable.name(appId), action, done, need);
             }
             if (done == 0) {
                 return Result.fail("厂商上报失败(通用表)", MiniGameTaskTable.name(appId), action, 0, need, false);
             }
-            Log.i(TAG, "游戏中心🎮[" + name + "]#厂商进度部分上报 " + done + "/" + need);
+            AntGameLog.runtime("游戏中心🎮[" + name + "]#厂商进度部分上报 " + done + "/" + need);
             return Result.fail("厂商上报部分完成(" + done + "/" + need + ")",
                     MiniGameTaskTable.name(appId), action, done, need, false);
         }
@@ -286,7 +286,7 @@ public class MiniGameReporter {
             }
         } catch (Throwable t) {
             enterErr = String.valueOf(t.getMessage());
-            Log.i(TAG, "游戏任务🎮会话建立 enterGame 异常（不阻断上报）：" + t.getMessage());
+            AntGameLog.runtime("游戏任务🎮会话建立 enterGame 异常（不阻断上报）：" + t.getMessage());
         }
         try {
             JSONObject firstFrame = new JSONObject();
@@ -312,9 +312,9 @@ public class MiniGameReporter {
             }
         } catch (Throwable t) {
             frameErr = String.valueOf(t.getMessage());
-            Log.i(TAG, "游戏任务🎮会话建立 GAME_FIRST_FRAME 异常（不阻断上报）：" + t.getMessage());
+            AntGameLog.runtime("游戏任务🎮会话建立 GAME_FIRST_FRAME 异常（不阻断上报）：" + t.getMessage());
         }
-        Log.i(TAG, "游戏任务🎮会话建立[" + MiniGameTaskTable.name(appId) + "]#enterGame="
+        AntGameLog.runtime("游戏任务🎮会话建立[" + MiniGameTaskTable.name(appId) + "]#enterGame="
                 + (enterOk ? "成功" : "失败" + enterErr) + "，首帧="
                 + (frameOk ? "成功" : "失败" + frameErr) + "（失败不阻断厂商上报，结果以任务列表为准）");
         return enterOk && frameOk;
@@ -399,9 +399,9 @@ public class MiniGameReporter {
                 // originalMap 若是双重编码，一次解码后仍不是 JSON；再解一次解析（只做本地解析，不发包）
                 try {
                     desc = new JSONObject(URLDecoder.decode(originalMap, "UTF-8"));
-                    Log.i(TAG, "游戏组件任务🎮originalMap 二次解码后解析成功");
+                    AntGameLog.runtime("游戏组件任务🎮originalMap 二次解码后解析成功");
                 } catch (Throwable t2) {
-                    Log.i(TAG, "游戏组件任务🎮跳过#originalMap 解析失败");
+                    AntGameLog.runtime("游戏组件任务🎮跳过#originalMap 解析失败");
                     return 0;
                 }
             }
@@ -422,7 +422,7 @@ public class MiniGameReporter {
         }
         MiniGameTaskTable.Game game = (appId == null || appId.isEmpty()) ? null : MiniGameTaskTable.get(appId);
         if (game == null || channel == null || channel.isEmpty() || desc == null) {
-            Log.i(TAG, "游戏组件任务🎮跳过#门禁未过（appId=" + (appId == null ? "" : appId)
+            AntGameLog.runtime("游戏组件任务🎮跳过#门禁未过（appId=" + (appId == null ? "" : appId)
                     + "，表里" + (game == null ? "无" : "有") + "，channel=" + (channel == null ? "空" : channel)
                     + "，desc=" + (desc == null ? "空" : "有") + "）");
             return 0;
@@ -430,7 +430,7 @@ public class MiniGameReporter {
         String taskId = desc.optString("taskId", "");
         String scene = desc.optString("scene", "");
         if (scene == null || scene.isEmpty()) {
-            Log.i(TAG, "游戏组件任务🎮跳过#无 scene");
+            AntGameLog.runtime("游戏组件任务🎮跳过#无 scene");
             return 0;
         }
         String subScene = desc.optString("subScene", "");
@@ -472,14 +472,15 @@ public class MiniGameReporter {
             }
             body.put("unityDeviceLevel", "high");
         } catch (Throwable t) {
-            Log.i(TAG, "游戏组件任务🎮跳过#拼 queryGameComponent 体失败：" + t.getMessage());
+            AntGameLog.runtime("游戏组件任务🎮跳过#拼 queryGameComponent 体失败：" + t.getMessage());
             return 0;
         }
         String resp = null;
         try {
             resp = ApplicationHook.requestString(QUERY_GAME_COMPONENT_OP, "[" + body.toString() + "]");
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            AntGameLog.exception("游戏组件查询", QUERY_GAME_COMPONENT_OP, t,
+                    "按无响应处理，本轮不推进");
         }
         JSONObject data = null;
         try {
@@ -489,7 +490,7 @@ public class MiniGameReporter {
         } catch (Throwable ignored) {
         }
         if (data == null) {
-            Log.i(TAG, "游戏组件任务🎮无响应[scene=" + scene + "]#queryGameComponent 未返回 data");
+            AntGameLog.runtime("游戏组件任务🎮无响应[scene=" + scene + "]#queryGameComponent 未返回 data");
             return 0;
         }
         // 场景分发（jb 行 446–882：scene.toUpperCase() 后按 includes 顺序匹配）
@@ -526,15 +527,46 @@ public class MiniGameReporter {
             if ("TTMSCJ_XESUET".equals(sceneUp)) {
                 return 0;
             }
-            Log.i(TAG, "游戏组件任务🎮跳过#不支持的场景：" + sceneUp + " " + targetUrl);
+            AntGameLog.runtime("游戏组件任务🎮跳过#不支持的场景：" + sceneUp + " " + AntGameLog.urlLabel(targetUrl));
             return 0;
         }
         if (taskList == null || taskList.length() == 0) {
-            Log.i(TAG, "游戏组件任务🎮空列表[scene=" + scene + "]#queryGameComponent 未返回任务");
+            AntGameLog.runtime("游戏组件任务🎮空列表[scene=" + scene + "]#queryGameComponent 未返回任务");
             return 0;
         }
         return runGameComponentTasks(taskList, appId, channel, taskType, receiveRpc,
                 game.name, mainActivityId, hasReceived);
+    }
+
+    /**
+     * 浮动球成功判据（success/isSuccess，与 MessageUtil.checkSuccess 同口径）：
+     * 不走 checkSuccess 的整包运行日志，失败原始返回交长诊断，风控信号照记。
+     */
+    private static boolean floatingBallOk(String resp, String stage) {
+        if (resp == null || resp.isEmpty()) {
+            AntGameLog.failure(stage, "浮动球 RPC", "EMPTY_RESPONSE",
+                    stage + "无响应", "", "本次按未完成返回，定论交调用方", "");
+            return false;
+        }
+        try {
+            JSONObject jo = new JSONObject(resp);
+            if (jo.optBoolean("success") || jo.optBoolean("isSuccess")) {
+                return true;
+            }
+            MessageUtil.recordRiskSignal(jo);
+            String msg = jo.optString("errorMsg", jo.optString("errorMessage",
+                    jo.optString("desc", jo.optString("resultDesc", ""))));
+            AntGameLog.failure(stage, "浮动球 RPC",
+                    jo.optString("errorCode", jo.optString("resultCode", "SUCCESS_FALSE")),
+                    stage + "失败" + (msg.isEmpty() ? "" : "：" + msg),
+                    resp, "本次按未完成返回，定论交调用方", "");
+            return false;
+        } catch (Throwable t) {
+            AntGameLog.failure(stage, "浮动球 RPC", "NON_JSON_RESPONSE",
+                    stage + "响应无法解析", resp,
+                    "本次按未完成返回，定论交调用方", "");
+            return false;
+        }
     }
 
     /**
@@ -545,8 +577,8 @@ public class MiniGameReporter {
      * 且无 passThrough 返回 false。循环剩余次数：有 driverId 走 ub [417] 直报
      * （{@link AntOrchardRpcCall#floatingBallDriverComplete}，F-6 已有），否则 consult
      * 有 floatingBallVO 才 complete；任一步失败立即返回 false，全成返回 true。
-     * 成功判据照农场私有版 {@code AntOrchard.floatingBall}：driver/complete 用
-     * {@code MessageUtil.checkSuccess}，consult 认 {@code data.floatingBallVO}。
+     * 成功判据照农场私有版 {@code AntOrchard.floatingBall}：driver/complete 认
+     * success/isSuccess（见 floatingBallOk），consult 认 {@code data.floatingBallVO}。
      * 农场版不传 channel、不拼 passThrough；本方法供芝麻 Q [17] 与芝麻树 B() 调用。
      */
     public static boolean handleGameFloatingBall(String actionUrl, int remaining, String channel) {
@@ -580,12 +612,7 @@ public class MiniGameReporter {
                 if (driverId != null && !driverId.isEmpty()) {
                     // ib 行 208–221 → ub [417]：driver 直报
                     String driverResp = AntOrchardRpcCall.floatingBallDriverComplete(driverId, chInfo);
-                    boolean driverOk = false;
-                    try {
-                        driverOk = driverResp != null && !driverResp.isEmpty()
-                                && MessageUtil.checkSuccess(TAG, new JSONObject(driverResp));
-                    } catch (Throwable ignored) {
-                    }
+                    boolean driverOk = floatingBallOk(driverResp, "频道浮动球 driver 直报");
                     if (!driverOk) {
                         return false;
                     }
@@ -606,19 +633,14 @@ public class MiniGameReporter {
                     return false;
                 }
                 String completeResp = AntOrchardRpcCall.floatingBallComplete(passThrough, source);
-                boolean completeOk = false;
-                try {
-                    completeOk = completeResp != null && !completeResp.isEmpty()
-                            && MessageUtil.checkSuccess(TAG, new JSONObject(completeResp));
-                } catch (Throwable ignored) {
-                }
+                boolean completeOk = floatingBallOk(completeResp, "频道浮动球 complete");
                 if (!completeOk) {
                     return false;
                 }
             }
             return true;
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            AntGameLog.exception("频道浮动球", "浮动球 RPC", t, "本次按未完成返回");
             return false;
         }
     }
@@ -642,23 +664,26 @@ public class MiniGameReporter {
      */
     public static boolean handleSesameGameTask(String actionUrl, String label, String gameAppId, int remaining) {
         try {
-            // 2026-12-10 夜：记一行 actionUrl 原样（只有 appId/channel/scene 之类跳转参数，无凭证），
-            // 下次一眼分清是 JSON 串（组件任务可查）还是普通链接（无 scene，查不了）。
-            Log.i(TAG, "芝麻游戏任务🎮[" + label + "]#actionUrl=" + actionUrl + "#gameAppId=" + gameAppId + "#remaining=" + remaining);
+            // 只记 actionUrl 形态（JSON 串/普通链接）与去查询串的路径，不记原样参数
+            AntGameLog.runtime("芝麻游戏任务🎮[" + label + "]#actionUrl形态="
+                    + (actionUrl != null && actionUrl.trim().startsWith("{")
+                            ? "JSON" : AntGameLog.urlLabel(actionUrl))
+                    + "#gameAppId=" + gameAppId + "#remaining=" + remaining);
             if (gameAppId != null && !gameAppId.isEmpty()) {
                 int count = queryGameComponentTask(actionUrl);
                 if (count > 0) {
-                    Log.i(TAG, "芝麻游戏任务🎮完成[" + label + "]#组件任务=" + count);
+                    AntGameLog.runtime("芝麻游戏任务🎮完成[" + label + "]#组件任务=" + count);
                     return true;
                 }
             }
             if (handleGameFloatingBall(actionUrl, remaining, SESAME_GAME_CHANNEL)) {
-                Log.i(TAG, "芝麻游戏任务🎮完成[" + label + "]#浮球上报");
+                AntGameLog.runtime("芝麻游戏任务🎮完成[" + label + "]#浮球上报");
                 return true;
             }
             return false;
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            AntGameLog.exception("芝麻游戏任务[" + label + "]", "游戏组件/浮动球 RPC", t,
+                    "本次按未完成返回");
             return false;
         }
     }
@@ -706,7 +731,8 @@ public class MiniGameReporter {
                         done = MiniGameVendorReporter.report(appId, taskName, channel,
                                 pa.actionCode, pa.count, "", rb);
                     } catch (Throwable t) {
-                        Log.printStackTrace(TAG, t);
+                        AntGameLog.exception("游戏组件[" + appName + "]厂商上报", "厂商接口", t,
+                                "按已上报次数定论");
                     }
                     ok = done >= pa.count;
                 }
@@ -728,7 +754,7 @@ public class MiniGameReporter {
             }
             // 其余状态跳过
         }
-        Log.i(TAG, "游戏组件任务🎮完成[app=" + appName + "]#证书=" + certTotal
+        AntGameLog.runtime("游戏组件任务🎮完成[app=" + appName + "]#证书=" + certTotal
                 + " 已领=" + receivedTotal + "（hasReceived=" + hasReceived + "）");
         return hasReceived ? receivedTotal : certTotal;
     }
@@ -864,7 +890,8 @@ public class MiniGameReporter {
                 try {
                     claimResp = ApplicationHook.requestString(receiveRpc, "[" + frag.toString() + "]");
                 } catch (Throwable t) {
-                    Log.printStackTrace(TAG, t);
+                    AntGameLog.exception("游戏组件[" + appName + "]领奖", receiveRpc, t,
+                            "该份奖励按未领取处理");
                 }
                 if (claimResp != null && !claimResp.isEmpty()) {
                     hasReceived = true;
@@ -873,7 +900,7 @@ public class MiniGameReporter {
             names.add(amount + r.optString("prizeName", ""));
         }
         if (certCount > 0 || hasReceived) {
-            Log.i(TAG, "游戏组件任务🎮完成[" + appName + "-" + taskName + "]" + String.join(" ", names));
+            AntGameLog.runtime("游戏组件任务🎮完成[" + appName + "-" + taskName + "]" + String.join(" ", names));
         }
         return new PrizeOutcome(certCount, hasReceived);
     }
@@ -947,13 +974,13 @@ public class MiniGameReporter {
         try {
             String body = httpGet(url.trim(), 15000);
             if (body == null || body.trim().isEmpty()) {
-                Log.i(TAG, "游戏任务🎮快照更新：地址返回为空，保留旧表（"
+                AntGameLog.runtime("游戏任务🎮快照更新：地址返回为空，保留旧表（"
                         + MiniGameTaskTable.currentTableRevision() + "）");
                 return;
             }
             java.util.List<MiniGameTaskTable.Game> games = MiniGameTaskTable.parseTableJson(body);
             if (games == null || games.isEmpty()) {
-                Log.i(TAG, "游戏任务🎮快照更新：JSON 无法解析，保留旧表");
+                AntGameLog.runtime("游戏任务🎮快照更新：JSON 无法解析，保留旧表");
                 return;
             }
             String newRev = "";
@@ -968,24 +995,24 @@ public class MiniGameReporter {
             for (int i = 0; i < sample; i++) {
                 MiniGameTaskTable.Game g = games.get(i);
                 if (g.appId == null || g.appId.isEmpty() || g.actions == null || g.actions.isEmpty()) {
-                    Log.i(TAG, "游戏任务🎮快照更新：抽查第 " + (i + 1) + " 条缺 appId 或动作，保留旧表");
+                    AntGameLog.runtime("游戏任务🎮快照更新：抽查第 " + (i + 1) + " 条缺 appId 或动作，保留旧表");
                     return;
                 }
             }
             String currentRev = MiniGameTaskTable.currentTableRevision();
             if (newRev.isEmpty() || newRev.compareTo(currentRev) <= 0) {
-                Log.i(TAG, "游戏任务🎮快照更新：新表版本 " + (newRev.isEmpty() ? "未知" : newRev)
+                AntGameLog.runtime("游戏任务🎮快照更新：新表版本 " + (newRev.isEmpty() ? "未知" : newRev)
                         + " 不比当前新（" + currentRev + "），保留旧表");
                 return;
             }
             if (MiniGameTaskTable.replaceTableFromJson(body)) {
-                Log.i(TAG, "游戏任务🎮快照更新成功：表 " + currentRev + " → " + newRev
+                AntGameLog.runtime("游戏任务🎮快照更新成功：表 " + currentRev + " → " + newRev
                         + "，共 " + games.size() + " 款游戏");
             } else {
-                Log.i(TAG, "游戏任务🎮快照更新：替换失败，保留旧表（" + currentRev + "）");
+                AntGameLog.runtime("游戏任务🎮快照更新：替换失败，保留旧表（" + currentRev + "）");
             }
         } catch (Throwable t) {
-            Log.i(TAG, "游戏任务🎮快照更新异常，保留旧表：" + t.getMessage());
+            AntGameLog.runtime("游戏任务🎮快照更新异常，保留旧表：" + t.getMessage());
         }
     }
 
@@ -1022,7 +1049,7 @@ public class MiniGameReporter {
             conn.setRequestProperty("User-Agent", "Mozilla/5.0");
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {
-                Log.i(TAG, "游戏任务🎮快照更新：HTTP " + code + "，保留旧表");
+                AntGameLog.runtime("游戏任务🎮快照更新：HTTP " + code + "，保留旧表");
                 return null;
             }
             StringBuilder sb = new StringBuilder();
@@ -1035,7 +1062,7 @@ public class MiniGameReporter {
             }
             return sb.toString();
         } catch (Throwable t) {
-            Log.i(TAG, "游戏任务🎮快照更新：请求失败，保留旧表：" + t.getMessage());
+            AntGameLog.runtime("游戏任务🎮快照更新：请求失败，保留旧表：" + t.getMessage());
             return null;
         } finally {
             if (conn != null) {

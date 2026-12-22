@@ -6,7 +6,6 @@ import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.AuthCodeHelper;
 import io.github.aw1y2z.sesame.model.task.xlight.XlightRpcCall;
 import io.github.aw1y2z.sesame.mtop.bridge.MtopCaller;
-import io.github.aw1y2z.sesame.util.Log;
 
 import org.json.JSONObject;
 
@@ -40,7 +39,7 @@ public class JsBridge {
     @JavascriptInterface
     public String log(String msg) {
         try {
-            Log.i("[JS] " + (msg == null ? "" : msg));
+            AntGameLog.runtime("[JS] " + (msg == null ? "" : msg));
         } catch (Throwable ignored) {
         }
         return "ok";
@@ -60,7 +59,7 @@ public class JsBridge {
             String code = AuthCodeHelper.getAuthCode(appId);
             return code == null ? "" : code;
         } catch (Throwable t) {
-            Log.i("[JS] getAuthCode 异常: " + t);
+            AntGameLog.runtime("[JS] getAuthCode 异常: " + t);
             return "";
         }
     }
@@ -78,7 +77,7 @@ public class JsBridge {
             hot.testAction = "login";
             return MiniGameVendorReporter.testGamesapi2Login(hot);
         } catch (Throwable t) {
-            Log.i("[JS] login 异常: " + t);
+            AntGameLog.runtime("[JS] login 异常: " + t);
             return "错误：" + t;
         }
     }
@@ -95,7 +94,7 @@ public class JsBridge {
             hot.testAction = "login_submit";
             return MiniGameVendorReporter.testGamesapi2Login(hot);
         } catch (Throwable t) {
-            Log.i("[JS] loginSubmit 异常: " + t);
+            AntGameLog.runtime("[JS] loginSubmit 异常: " + t);
             return "错误：" + t;
         }
     }
@@ -121,7 +120,7 @@ public class JsBridge {
             }
             return resp;
         } catch (Throwable t) {
-            Log.i("[JS] mtop 异常: " + t);
+            AntGameLog.runtime("[JS] mtop 异常: " + t);
             return "错误：" + t;
         }
     }
@@ -147,7 +146,7 @@ public class JsBridge {
             }
             return resp;
         } catch (Throwable t) {
-            Log.i("[JS] rpc 异常: " + t);
+            AntGameLog.runtime("[JS] rpc 异常: " + t);
             return "错误：" + t;
         }
     }
@@ -173,7 +172,7 @@ public class JsBridge {
             out.put("cards", r.cards == null ? 0 : r.cards.size());
             return out.toString();
         } catch (Throwable t) {
-            Log.i("[JS] xlight 异常: " + t);
+            AntGameLog.runtime("[JS] xlight 异常: " + t);
             return "错误：" + t;
         }
     }
@@ -206,7 +205,7 @@ public class JsBridge {
             Object listener = java.lang.reflect.Proxy.newProxyInstance(cl,
                     new Class<?>[]{listenerCls}, (proxy, method, args) -> {
                         if ("onOpen".equals(method.getName())) {
-                            Log.i("[JS] WS open");
+                            AntGameLog.runtime("[JS] WS open");
                             args[0].getClass().getMethod("send", String.class)
                                     .invoke(args[0], "ping-sesame");
                         } else if ("onMessage".equals(method.getName())) {
@@ -239,7 +238,7 @@ public class JsBridge {
             }
             String body = args.optString("body", "");
             JSONObject headers = args.optJSONObject("headers");
-            Log.i("[JS] httpPost POST " + url);
+            AntGameLog.runtime("[JS] httpPost POST " + AntGameLog.urlLabel(url));
             HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(10000);
@@ -292,10 +291,10 @@ public class JsBridge {
                 out.write(buf, 0, n);
             }
             String resp = new String(out.toByteArray(), StandardCharsets.UTF_8);
-            Log.i("[JS] httpPost HTTP " + code + "（响应体不记日志）");
+            AntGameLog.runtime("[JS] httpPost HTTP " + code + "（响应体不记日志）");
             return resp;
         } catch (Throwable t) {
-            Log.i("[JS] httpPost 异常: " + t);
+            AntGameLog.runtime("[JS] httpPost 异常: " + t);
             return "错误：" + t;
         }
     }
@@ -326,7 +325,7 @@ public class JsBridge {
             }
             return enc;
         } catch (Throwable t) {
-            Log.i("[JS] lwEncrypt 异常: " + t);
+            AntGameLog.runtime("[JS] lwEncrypt 异常: " + t);
             return "错误：" + t;
         }
     }
@@ -351,7 +350,7 @@ public class JsBridge {
             }
             return plain;
         } catch (Throwable t) {
-            Log.i("[JS] lwDecrypt 异常: " + t);
+            AntGameLog.runtime("[JS] lwDecrypt 异常: " + t);
             return "错误：" + t;
         }
     }
@@ -375,7 +374,7 @@ public class JsBridge {
             }
             return hex;
         } catch (Throwable t) {
-            Log.i("[JS] md5Encode 异常: " + t);
+            AntGameLog.runtime("[JS] md5Encode 异常: " + t);
             return "错误：" + t;
         }
     }

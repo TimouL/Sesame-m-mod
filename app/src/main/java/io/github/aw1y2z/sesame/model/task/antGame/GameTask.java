@@ -109,7 +109,7 @@ public enum GameTask {
         try {
             String authCode = AuthCodeHelper.getAuthCode(appId);
             if (authCode == null || authCode.isEmpty()) {
-                Log.i("游戏任务⏭️[" + title + "]#取不到授权码，跳过厂商上报");
+                AntGameLog.runtime("游戏任务⏭️[" + title + "]#取不到授权码，跳过厂商上报");
                 return null;
             }
             // 小程序标记（紧邻的 alipayMiniMark 请求头）在当前支付宝版本上必然为空：
@@ -174,12 +174,17 @@ public enum GameTask {
                         ? serverTime - System.currentTimeMillis() : 0;
                 this.cachedTokenAt = System.currentTimeMillis();
                 // 登录是过程信息（每个游戏各自登录一次），进运行日志，不占「其他记录」
-                Log.record("登录成功✅Token已获取[" + title + "]");
+                AntGameLog.runtime("登录成功✅Token已获取[" + title + "]");
                 return this.cachedToken;
             }
-            Log.error("登录接口⚠️报错(Code" + respCode + "):" + responseText);
+            AntGameLog.failure("厂商登录[" + title + "]", "gamesapi2 /v2/game/login",
+                    "HTTP " + respCode,
+                    "厂商登录[" + title + "]失败，HTTP " + respCode,
+                    responseText.toString(), "本轮放弃厂商上报，定论交调用方",
+                    "appId=" + appId + "；channel=" + channel);
         } catch (Exception e) {
-            Log.error("登录过程🚨抛出异常:" + e.getMessage());
+            AntGameLog.exception("厂商登录[" + title + "]", "gamesapi2 /v2/game/login", e,
+                    "本轮放弃厂商上报");
         }
         return null;
     }
@@ -208,19 +213,19 @@ public enum GameTask {
         final String reportUid = UserIdMap.getCurrentUid();
         new Thread(Log.wrap(() -> {
             if (!java.util.Objects.equals(reportUid, UserIdMap.getCurrentUid())) {
-                Log.record("任务流程⚠️账号已切换，停止上报");
+                AntGameLog.runtime("任务流程⚠️账号已切换，停止上报");
                 return;
             }
             this.cachedToken = ensureToken();
             if (this.cachedToken == null || this.cachedToken.isEmpty()) {
-                 Log.error("无法获取⚠️有效的Token，放弃上报任务");
+                 AntGameLog.runtime("厂商上报[" + title + "]跳过：无有效 Token，放弃上报（登录失败原因见上，定论交调用方）");
                 return;
             }
 
-            Log.record("开始执行🚀"+gameType+"游戏任务:目标" + eggCount + "个蛋，需请求" + totalNeeded + "次");
+            AntGameLog.runtime("开始执行🚀"+gameType+"游戏任务:目标" + eggCount + "个蛋，需请求" + totalNeeded + "次");
             for (int i = 1; i <= totalNeeded; i++) {
                 if (!java.util.Objects.equals(reportUid, UserIdMap.getCurrentUid())) {
-                    Log.record("任务流程⚠️账号已切换，停止上报");
+                    AntGameLog.runtime("任务流程⚠️账号已切换，停止上报");
                     break;
                 }
                 if (!executeSingleReport(gameType,i, totalNeeded)) {
@@ -236,7 +241,7 @@ public enum GameTask {
                     }
                 }
             }
-            Log.record("任务流程🏁运行结束");
+            AntGameLog.runtime("任务流程🏁运行结束");
         })).start();
     }
 
@@ -281,7 +286,7 @@ public enum GameTask {
         int maxReports = eggCount * this.requestsPerEgg;
         this.cachedToken = ensureToken();
         if (this.cachedToken == null || this.cachedToken.isEmpty()) {
-            Log.error("无法获取⚠️有效的Token，放弃上报任务");
+            AntGameLog.runtime("厂商上报[" + title + "]跳过：无有效 Token，放弃上报（登录失败原因见上，定论交调用方）");
             return 0;
         }
 
@@ -374,21 +379,27 @@ public enum GameTask {
             }
             if (submitOk) {
                 if (current % this.requestsPerEgg == 0) {
-                    Log.i("游戏进度📈"+ gameType +"[" + current + "/" + total + "](达成" + (current/this.requestsPerEgg) + "个)");
+                    AntGameLog.runtime("游戏进度📈"+ gameType +"[" + current + "/" + total + "](达成" + (current/this.requestsPerEgg) + "个)");
                 }
                 return true;
             } else {
                 // Token 可能已失效：清缓存，下次调用重新登录（复用的前提是失败能自愈）
                 cachedToken = null;
                 cachedUid = null;
-                Log.error("⚠️ 第 " + current + " 次上报业务失败 (HTTP " + respCode + "): " + respText);
+                AntGameLog.failure("厂商上报[" + title + "]第" + current + "/" + total + "次",
+                        "gamesapi2 /v2/zfb/taskReport", "HTTP " + respCode,
+                        "厂商上报[" + title + "]第" + current + "次业务失败，HTTP " + respCode,
+                        respText, "清 Token 缓存并停发，定论交调用方",
+                        "appId=" + appId + "；action=" + action + "；channel=" + useChannel);
                 return false;
             }
         } catch (IOException e) {
-            Log.error("🚨 第 " + current + " 次请求发生网络崩溃:"+ e);
+            AntGameLog.exception("厂商上报[" + title + "]第" + current + "/" + total + "次",
+                    "gamesapi2 /v2/zfb/taskReport", e, "停发，定论交调用方");
             return false;
         } catch (Exception e) {
-            Log.error("🚨 第 " + current + " 次请求发生异常:"+ e);
+            AntGameLog.exception("厂商上报[" + title + "]第" + current + "/" + total + "次",
+                    "gamesapi2 /v2/zfb/taskReport", e, "停发，定论交调用方");
             return false;
         }
     }
