@@ -7,12 +7,15 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
+import io.github.aw1y2z.sesame.util.TaskCancelledException;
 
 /**
  * 花花卡（魔盒 → 花花卡）：做任务得翻卡次数、翻卡集碎片、合卡领奖。
@@ -32,11 +35,19 @@ import io.github.aw1y2z.sesame.util.Status;
  * 降频只会晚发现新任务。开始/结束由框架的配置项行管，模块不再自己记一对。
  * 可做任务和奖品不进指纹静默：真动手了每轮都记，但「完成」只认奖品确认，
  * trigger 丢响应无条件记完成的老写法是假完成来源。
+ * <p>
+ * 日志合规（2026-12-22）：专项只留带面包屑的一行最终结果（{@link MagicBoxLog}），
+ * 过程明细只进运行且不带 taskCenId/certId 等不透明标识，原始返回只进诊断/样本，
+ * 失败出专项最终行并带诊断字段；奖品名经服务端确认才按 1 件计收益，
+ * 未确认只记待处理。关着的段不进汇总行。转化类跳过沿用指纹汇总防刷屏：
+ * 每轮只计数，指纹变化时运行日志出明细（不带标识）。
  */
 public class HuaHuaKa {
 
     /** 最近一次合卡没成的原因，收尾行直接带上，不指路去别的日志 */
     private String mergeFailReason = "";
+    /** 最近一次取 certId 没成的原因，翻卡段失败行直接带上 */
+    private String certIdFailReason = "";
     private final boolean doTasks;
     private final boolean doFlop;
 
@@ -79,18 +90,23 @@ public class HuaHuaKa {
     }
 
     public void run() {
+        if (!doTasks && !doFlop) {
+            // 两个内开关都关：整段不记（调度层已拦，这里兜底不记汇总行）
+            return;
+        }
         // 两段各是一个配置项；指纹汇总仍在入口层出（它管的是「状态变没变」，
-        // 跟本轮计数是两回事）。关着的段不登记配置项，指纹里照旧留 OFF
+        // 跟本轮计数是两回事）。关着的段不登记配置项、不进汇总行，
+        // 指纹里照旧留 OFF，开关变化时汇总会再出一行
         SectionState[] sections = new SectionState[2];
         if (doTasks) {
             Log.configItem("做任务", "huaHuaKaTask", () -> sections[0] = doTaskSection());
         } else {
-            sections[0] = new SectionState("tasks=OFF", "任务段没开");
+            sections[0] = new SectionState("tasks=OFF", "");
         }
         SectionState tasks = sections[0];
         if (!doFlop) {
             // 没查和真 0 分清：翻卡段没开时剩余次数是「没查」，打开后查到 0 要记一行
-            sections[1] = new SectionState("remaining=OFF", "翻卡段没开");
+            sections[1] = new SectionState("remaining=OFF", "");
         } else {
             Log.configItem("翻卡合卡", "huaHuaKaFlop", () -> {
                 String certId = tasks.certId;
@@ -100,7 +116,8 @@ public class HuaHuaKa {
                 if (certId != null && !certId.isEmpty()) {
                     sections[1] = doFlopSection(certId);
                 } else {
-                    Log.reportTask("翻卡", false);
+                    MagicBoxLog.task("翻卡", Log.Bucket.FAILED,
+                            certIdFailReason.isEmpty() ? "未取到 certId，没翻卡" : certIdFailReason);
                     sections[1] = new SectionState("remaining=FAIL:certId", "未取到 certId，没翻卡");
                 }
             });
@@ -112,9 +129,12 @@ public class HuaHuaKa {
                 + "|" + tasks.fingerprint + "|" + flop.fingerprint;
         if (!fingerprint.equals(Status.getStringFlagToday(FLAG_FINGERPRINT))) {
             Status.setStringFlagToday(FLAG_FINGERPRINT, fingerprint);
-            Log.magicBox("花花卡🌸" + tasks.summary + " · " + flop.summary);
+            String summary = tasks.summary.isEmpty() ? flop.summary
+                    : flop.summary.isEmpty() ? tasks.summary
+                    : tasks.summary + " · " + flop.summary;
+            MagicBoxLog.result(summary);
             if (!tasks.detail.isEmpty()) {
-                Log.record(tasks.detail);
+                MagicBoxLog.runtime(tasks.detail);
             }
         }
     }
@@ -154,9 +174,10 @@ public class HuaHuaKa {
                 SectionState fail = new SectionState("tasks=FAIL:" + code,
                         "任务查询失败" + (resp == null || resp.isEmpty() ? "（无响应）"
                                 : code.isEmpty() ? "（响应里没有任务列表）" : "（错误码 " + code + "）"));
-                Log.reportTask("任务查询", false);
-                fail.detail = "花花卡任务查询无数据："
-                        + (resp == null ? "无响应" : resp.substring(0, Math.min(200, resp.length())));
+                MagicBoxLog.fail("任务查询", "任务查询", "做任务 · 查任务列表",
+                        "com.alipay.pcreditbfweb.sdk.task.queryV2", jo,
+                        "本轮不做任务，下轮再查", false,
+                        "requestFrom=pccp；scene=HUA_HUA_CARD");
                 return fail;
             }
             List<String> taskCenIds = new ArrayList<>();
@@ -192,10 +213,12 @@ public class HuaHuaKa {
                 // 身份用 taskCenId 打头：taskId 当 appletId 用，同一小程序挂两条
                 // 任务时可能重复，只用它会把两条并成一条
                 identities.add(taskCenId + "+" + taskId + "+" + status + "+" + type + "+" + source);
-                detailRows.add(taskCenId + " " + title + "（" + status + "/" + type + "/" + source + "）");
+                detailRows.add((title.isEmpty() ? "未命名任务" : title)
+                        + "（" + status + "/" + type + "/" + source + "）");
                 if ("SCENE_TASK".equals(source) && !"look".equals(type)) {
                     skipped++;
-                    Log.reportTask(taskCenId, Log.Bucket.SKIPPED);
+                    // 转化类跳过沿用指纹汇总防刷屏：只计数，明细指纹变化时进运行
+                    Log.reportTask("转化任务::" + i, Log.Bucket.SKIPPED);
                     continue;
                 }
                 if (!"SIGNUP_COMPLETE".equals(status)) {
@@ -204,7 +227,7 @@ public class HuaHuaKa {
                 }
                 triggersSent++;
                 if (triggerTask(taskCenId, taskId, "send")) triggersAnswered++;
-                actionableTitles.add(title.isEmpty() ? taskCenId : title);
+                actionableTitles.add(title.isEmpty() ? "未命名任务" : title);
                 taskCenIds.add(taskCenId);
                 taskIds.add(taskId);
             }
@@ -234,39 +257,45 @@ public class HuaHuaKa {
                 }
                 String triggerText = "触发请求发了 " + triggersSent + " 条、"
                         + triggersAnswered + " 条有响应";
+                MagicBoxLog.runtime("可做任务[" + String.join("、", actionableTitles)
+                        + "]，" + triggerText);
                 if (prizes.isEmpty()) {
-                    // 照实说发了几条、几条有响应：触发全失败时原来也写「已触发可做任务」
-                    Log.magicBox("花花卡🌸可做任务[" + String.join("、", actionableTitles)
-                            + "]，" + triggerText + "，"
-                            + (awardResp == null || awardResp.isEmpty()
-                            ? "award 无响应" : "award 没回奖品")
-                            + "，奖品未确认，不算完成");
-                    for (String id : taskCenIds) {
-                        Log.reportTask(id, Log.Bucket.PENDING);
+                    // 照实说发了几条、几条有响应：触发全失败时原来也写「已触发可做任务」。
+                    // 奖品未确认逐条记待处理，award 原始返回只留样本
+                    String awardReason = awardResp == null || awardResp.isEmpty()
+                            ? "领奖无响应" : "领奖没回奖品（" + MagicBoxLog.messageOf(awardJo) + "）";
+                    if (awardResp != null && !awardResp.isEmpty()) {
+                        MagicBoxLog.sample("花花卡领奖未回奖品", awardResp);
+                    }
+                    for (int i = 0; i < actionableTitles.size(); i++) {
+                        MagicBoxLog.task("可做任务::" + i, actionableTitles.get(i),
+                                Log.Bucket.PENDING, awardReason + "，奖品未确认，不算完成");
                     }
                 } else {
                     // award 批量回奖品、对不回具体哪条任务：奖品逐件记成功，
-                    // 不把没对上的任务硬标完成
+                    // 不把没对上的任务硬标完成；奖品名经服务端确认，按 1 件计收益
                     for (int i = 0; i < prizes.size(); i++) {
-                        Log.magicBox("花花卡🌸获得[" + prizes.get(i) + "]");
-                        Log.reportTask("领奖" + (i + 1) + "::" + prizes.get(i), true);
+                        MagicBoxLog.task("领奖" + (i + 1) + "::" + prizes.get(i),
+                                "领奖", Log.Bucket.SUCCESS, "获得[" + prizes.get(i) + "]");
+                        Log.addReward(prizes.get(i), 1);
                     }
                     if (prizes.size() < taskCenIds.size()) {
                         // 奖品比可做任务少：差的那几条没确认。原来它们直接消失，
                         // 汇总看着像这一轮全做成了。对不回具体哪条，就按差额报待处理
                         int unconfirmed = taskCenIds.size() - prizes.size();
-                        Log.magicBox("花花卡🌸可做任务 " + taskCenIds.size() + " 个（" + triggerText
-                                + "），award 只回了 " + prizes.size() + " 件奖品，"
-                                + unconfirmed + " 个任务未确认");
+                        MagicBoxLog.runtime("可做任务 " + taskCenIds.size() + " 个，领奖只回了 "
+                                + prizes.size() + " 件奖品，" + unconfirmed + " 个任务未确认");
+                        MagicBoxLog.sample("花花卡领奖奖品不足", awardResp);
                         for (int i = 0; i < unconfirmed; i++) {
-                            Log.reportTask("奖品未确认::" + (i + 1), Log.Bucket.PENDING);
+                            MagicBoxLog.task("奖品未确认::" + (i + 1), "奖品未确认",
+                                    Log.Bucket.PENDING, "领奖奖品少于可做任务，未确认，不算完成");
                         }
                     }
                 }
             }
             if (tasks.length() == 0) {
                 // 查询成功但列表是空的：原来一条不报，做任务配置项是空壳
-                Log.reportTask("花花卡任务", Log.Bucket.SKIPPED);
+                MagicBoxLog.task("花花卡任务", Log.Bucket.SKIPPED, "本轮任务列表为空");
             }
             Collections.sort(identities);
             Collections.sort(detailRows);
@@ -274,12 +303,15 @@ public class HuaHuaKa {
                     "tasks=" + String.join(";", identities),
                     "任务 " + tasks.length() + " 个（转化类跳过 " + skipped
                             + "，可做 " + actionableTitles.size() + "）");
-            state.detail = "花花卡任务明细：" + String.join("；", detailRows);
+            state.detail = "任务明细：" + String.join("；", detailRows);
             state.certId = certId;
             return state;
         } catch (Throwable t) {
             Log.err("HuaHuaKa", "doTaskSection err:", t);
-            Log.reportTask("做任务", false);
+            if (!(t instanceof TaskCancelledException)) {
+                MagicBoxLog.task("做任务", Log.Bucket.FAILED,
+                        "任务段中途异常停下（" + describe(t) + "），本轮任务结果未确认");
+            }
             // 异常可能出在触发之后（award 解析之类），所以说「中途停下」，
             // 不说「任务没做」；异常本身写进汇总，指纹带异常类型，
             // 换了个异常会再记一行，不会被同一指纹吞掉
@@ -301,6 +333,7 @@ public class HuaHuaKa {
     }
 
     private String queryCertId() {
+        certIdFailReason = "";
         try {
             String resp = requestString(
                     "com.alipay.pcreditbfweb.sdk.task.queryV2",
@@ -320,8 +353,18 @@ public class HuaHuaKa {
                     }
                 }
             }
+            // 没取到 certId：诊断带原始返回，失败行由调用方出（不在这里双行）
+            certIdFailReason = resp == null || resp.isEmpty()
+                    ? "查 certId 无响应，没翻卡"
+                    : tasks == null ? "查 certId 响应里没有任务列表，没翻卡"
+                    : "任务列表里没有 certId，没翻卡";
+            MagicBoxLog.diagnose("翻卡合卡 · 取 certId",
+                    "com.alipay.pcreditbfweb.sdk.task.queryV2", jo,
+                    "本轮不翻卡，下轮再查", false,
+                    "requestFrom=pccp；scene=HUA_HUA_CARD（certId 不记录）");
         } catch (Throwable t) {
             Log.err("HuaHuaKa", "queryCertId err:", t);
+            certIdFailReason = "查 certId 异常（" + describe(t) + "），没翻卡";
         }
         return null;
     }
@@ -370,6 +413,12 @@ public class HuaHuaKa {
                     "\"productCode\":\"HUA_HUA_CARD_NORMAL_23Y06\",\"sceneCode\":\"HUA_HUA_CARD\"");
             if (mergeResp == null || mergeResp.isEmpty()) {
                 mergeFailReason = "合卡请求无响应";
+                MagicBoxLog.diagnose("翻卡合卡 · 合卡",
+                        "com.alipay.pcreditbfweb.promo.hhk.index.merge",
+                        "EMPTY_RESPONSE", "合卡请求无响应（网络或服务端未返回）", "",
+                        "本轮停翻，下轮再试", false,
+                        "productCode=HUA_HUA_CARD_NORMAL_23Y06；sceneCode=HUA_HUA_CARD",
+                        "合卡成功并回 campId/bizNo", "无响应");
                 return MergeOutcome.FAILED;
             }
             JSONObject mergeJo = new JSONObject(mergeResp);
@@ -382,6 +431,12 @@ public class HuaHuaKa {
                     "com.alipay.pcreditbfweb.drpc.pageQueryPrizeSendOrderLite", queryBody);
             if (queryResp == null || queryResp.isEmpty()) {
                 mergeFailReason = "合卡后查发奖记录无响应，合没合成未确认";
+                MagicBoxLog.diagnose("翻卡合卡 · 查发奖记录",
+                        "com.alipay.pcreditbfweb.drpc.pageQueryPrizeSendOrderLite",
+                        "EMPTY_RESPONSE", "查发奖记录无响应（网络或服务端未返回）", "",
+                        "本轮停翻，下轮再试", false,
+                        "pageNum=1；perPageSize=10（campId/outBizNo 不记录）",
+                        "发奖记录回奖品名确认合卡", "无响应");
                 return MergeOutcome.FAILED;
             }
             JSONObject queryJo = new JSONObject(queryResp);
@@ -394,15 +449,17 @@ public class HuaHuaKa {
             String prizeName = first == null ? "" : first.optString("prizeName", "");
             if (prizeName.isEmpty()) {
                 // merge 有响应不等于合成：campId/bizNo 都可能是空的（错误响应也是 JSON）。
-                // 照实说没确认，不写「合卡已发」
-                Log.record("花花卡🌸合卡请求有响应"
-                        + (campId.isEmpty() || bizNo.isEmpty()
-                        ? "，但没回 campId/bizNo" : "")
-                        + "，发奖记录里也没有奖品名，合没合成未确认，不算获得");
-                Log.reportTask("合卡", Log.Bucket.PENDING);
+                // 照实说没确认，不写「合卡已发」；原始返回只留样本
+                MagicBoxLog.task("合卡", Log.Bucket.PENDING,
+                        "合卡请求有响应"
+                                + (campId.isEmpty() || bizNo.isEmpty()
+                                ? "，但没回 campId/bizNo" : "")
+                                + "，发奖记录里也没有奖品名，合没合成未确认，不算获得");
+                MagicBoxLog.sample("花花卡合卡未确认", mergeResp);
+                MagicBoxLog.sample("花花卡发奖记录未确认", queryResp);
             } else {
-                Log.magicBox("花花卡🌸合卡获得[" + prizeName + "]");
-                Log.reportTask("合卡", true);
+                MagicBoxLog.task("合卡", Log.Bucket.SUCCESS, "获得[" + prizeName + "]");
+                Log.addReward(prizeName, 1);
             }
             return MergeOutcome.OK;
         } catch (Throwable t) {
@@ -415,12 +472,21 @@ public class HuaHuaKa {
     /** 合卡没过时的收尾：两种情况说法不同，计数也不同（跳过 vs 失败），停翻的行为一样。 */
     private void reportMergeStop(MergeOutcome outcome) {
         if (outcome == MergeOutcome.DUPLICATE_FRAGMENTS) {
-            Log.magicBox("花花卡🌸碎片有重复（某张多于 1），按原规则不合卡，本轮停翻");
-            Log.reportTask("合卡", Log.Bucket.SKIPPED);
+            MagicBoxLog.task("合卡", Log.Bucket.SKIPPED,
+                    "碎片有重复（某张多于 1），按原规则不合卡，本轮停翻");
         } else {
-            Log.magicBox("花花卡🌸合卡没成（" + mergeFailReason + "），本轮停翻");
-            Log.reportTask("合卡", false);
+            // 诊断材料已在 tryMergeCards 失败点交出（异常走 Log.err），这里只出最终行
+            MagicBoxLog.task("合卡", Log.Bucket.FAILED,
+                    "合卡没成（" + mergeFailReason + "），本轮停翻");
         }
+    }
+
+    /** 待重试位置收尾：逐个出待处理最终行（同键覆盖计数，不双计），出完清空。 */
+    private void flushRetryPending(Map<String, String> retryPending, String detail) {
+        for (Map.Entry<String, String> e : retryPending.entrySet()) {
+            MagicBoxLog.task(e.getKey(), e.getValue(), Log.Bucket.PENDING, detail);
+        }
+        retryPending.clear();
     }
 
     /**
@@ -430,6 +496,13 @@ public class HuaHuaKa {
      */
     private SectionState doFlopSection(String certId) {
         SectionState state = null;
+        // 无响应待重试的翻卡位置（键→展示名）：重试过程只进运行，
+        // 重试用尽时才逐个出待处理最终行；同位置后来翻成会覆盖计数并移出
+        Map<String, String> retryPending = new LinkedHashMap<>();
+        String lastRetryStage = "";
+        String lastRetryApi = "";
+        String lastRetryParams = "";
+        boolean retriesExhausted = false;
         try {
             int retries = 3;
             while (retries > 0) {
@@ -439,7 +512,13 @@ public class HuaHuaKa {
                 String indexResp = requestString(
                         "com.alipay.pcreditbfweb.promo.hhk.index", indexBody);
                 if (indexResp == null || indexResp.isEmpty()) {
-                    if (state == null) Log.reportTask("翻卡查询", false);
+                    MagicBoxLog.failRaw("翻卡查询", "翻卡查询", "翻卡合卡 · 查剩余次数",
+                            "com.alipay.pcreditbfweb.promo.hhk.index",
+                            "EMPTY_RESPONSE", "翻卡查询无响应（网络或服务端未返回）", "",
+                            "本轮停翻，下轮再查", false,
+                            "productCode=HUA_HUA_CARD_NORMAL_23Y06；sceneCode=HUA_HUA_CARD"
+                                    + "（certId 不记录）");
+                    flushRetryPending(retryPending, "翻卡无响应，本轮未确认");
                     return state != null ? state
                             : new SectionState("remaining=FAIL:no-response", "翻卡查询无响应");
                 }
@@ -448,7 +527,12 @@ public class HuaHuaKa {
                 if (data == null || !data.has("remainingTimes") || data.isNull("remainingTimes")) {
                     String code = firstNonEmpty(indexJo.optString("code", ""),
                             indexJo.optString("error", ""), indexJo.optString("resultCode", ""));
-                    if (state == null) Log.reportTask("翻卡查询", false);
+                    MagicBoxLog.fail("翻卡查询", "翻卡查询", "翻卡合卡 · 查剩余次数",
+                            "com.alipay.pcreditbfweb.promo.hhk.index", indexJo,
+                            "本轮停翻，下轮再查", false,
+                            "productCode=HUA_HUA_CARD_NORMAL_23Y06；sceneCode=HUA_HUA_CARD"
+                                    + "（certId 不记录）");
+                    flushRetryPending(retryPending, "翻卡无响应，本轮未确认");
                     return state != null ? state
                             : new SectionState("remaining=FAIL:" + code,
                             "翻卡次数没查到" + (code.isEmpty() ? "（响应里没有 remainingTimes）"
@@ -459,13 +543,15 @@ public class HuaHuaKa {
                     state = new SectionState("remaining=" + remaining, "还可翻 " + remaining + " 次");
                 }
                 if (remaining == 0) {
-                    Log.reportTask("翻卡", Log.Bucket.SKIPPED);
+                    flushRetryPending(retryPending, "翻卡无响应，本轮未确认");
+                    MagicBoxLog.task("翻卡", Log.Bucket.SKIPPED, "还可翻 0 次");
                     return state;
                 }
                 JSONArray fragments = data.optJSONArray("fragments");
                 MergeOutcome firstMerge = tryMergeCards(fragments == null ? new JSONArray() : fragments);
                 if (firstMerge != MergeOutcome.OK) {
                     reportMergeStop(firstMerge);
+                    flushRetryPending(retryPending, "翻卡无响应，本轮未确认");
                     return state;
                 }
                 JSONArray cardPrizes = data.optJSONArray("cardPrizes");
@@ -482,10 +568,11 @@ public class HuaHuaKa {
                     // null = 这张无响应、可重试；其余是翻完之后的合卡结果
                     MergeOutcome mergeOk;
                     boolean flopThrew = false;
+                    int lineIndex = -1;
                     try {
                         boolean isNewPageBegin = i == 0 || card.optBoolean("isNewPageBegin", false);
                         JSONObject position = card.optJSONObject("position");
-                        int lineIndex = position == null ? 0 : position.optInt("index", 0);
+                        lineIndex = position == null ? 0 : position.optInt("index", 0);
                         String flopBody = "\"isNewPageBegin\":" + isNewPageBegin
                                 + ",\"lineIndex\":" + lineIndex
                                 + ",\n            \"productCode\":\"CARD_HUA_HUA_CARD_23Y06\",\"sceneCode\":\"CARD_HUA_HUA_CARD\"";
@@ -493,8 +580,16 @@ public class HuaHuaKa {
                                 "com.alipay.pcreditbfweb.promo.hhk.index.flopcard", flopBody);
                         if (flopResp == null || flopResp.isEmpty()) {
                             // 无响应可重试，但这张卡得先占个待处理：
-                            // 重试用尽时它不会再有别的结果
+                            // 重试过程只进运行，用尽时出待处理最终行
                             Log.reportTask("翻卡位置" + lineIndex, Log.Bucket.PENDING);
+                            retryPending.put("翻卡位置" + lineIndex, "翻卡");
+                            lastRetryStage = "翻卡合卡 · 翻卡";
+                            lastRetryApi = "com.alipay.pcreditbfweb.promo.hhk.index.flopcard";
+                            lastRetryParams = "lineIndex=" + lineIndex
+                                    + "；productCode=CARD_HUA_HUA_CARD_23Y06"
+                                    + "；sceneCode=CARD_HUA_HUA_CARD";
+                            MagicBoxLog.runtime("翻卡无响应（位置 " + lineIndex
+                                    + "），待重试（剩余重试 " + (retries - 1) + " 次）");
                             mergeOk = null;
                         } else {
                             JSONObject flopJo = new JSONObject(flopResp);
@@ -504,17 +599,26 @@ public class HuaHuaKa {
                             JSONObject first = playPrizeList == null || playPrizeList.length() == 0
                                     ? null : playPrizeList.optJSONObject(0);
                             String prizeName = first == null ? "" : first.optString("prizeName", "");
+                            retryPending.remove("翻卡位置" + lineIndex);
                             if (prizeName.isEmpty()) {
-                                Log.record("花花卡🌸翻卡响应里没奖品名，不算获得");
-                                Log.reportTask("翻卡位置" + lineIndex, Log.Bucket.PENDING);
+                                MagicBoxLog.task("翻卡位置" + lineIndex, "翻卡",
+                                        Log.Bucket.PENDING, "翻卡响应里没奖品名，不算获得");
+                                MagicBoxLog.sample("花花卡翻卡未确认", flopResp);
                             } else {
-                                Log.magicBox("花花卡🌸翻卡获得[" + prizeName + "]");
-                                Log.reportTask("翻卡位置" + lineIndex, true);
+                                MagicBoxLog.task("翻卡位置" + lineIndex, "翻卡",
+                                        Log.Bucket.SUCCESS, "获得[" + prizeName + "]");
+                                Log.addReward(prizeName, 1);
                             }
                             String refreshResp = requestString(
                                     "com.alipay.pcreditbfweb.promo.hhk.index.refreshFragments",
                                     "\"productCode\":\"HUA_HUA_CARD_NORMAL_23Y06\",\"sceneCode\":\"HUA_HUA_CARD\"");
                             if (refreshResp == null || refreshResp.isEmpty()) {
+                                lastRetryStage = "翻卡合卡 · 刷新碎片";
+                                lastRetryApi = "com.alipay.pcreditbfweb.promo.hhk.index.refreshFragments";
+                                lastRetryParams = "productCode=HUA_HUA_CARD_NORMAL_23Y06"
+                                        + "；sceneCode=HUA_HUA_CARD";
+                                MagicBoxLog.runtime("刷新碎片无响应，待重试（剩余重试 "
+                                        + (retries - 1) + " 次）");
                                 mergeOk = null;
                             } else {
                                 JSONObject refreshJo = new JSONObject(refreshResp);
@@ -529,16 +633,24 @@ public class HuaHuaKa {
                         Log.err("HuaHuaKa", "flopCard err:", t);
                         // 翻卡自己抛的异常，原来跟合卡失败共用 false，
                         // 日志记成「合卡失败」——合卡那一步压根还没走到
-                        Log.magicBox("花花卡🌸翻卡异常（" + describe(t) + "），本轮停翻");
+                        if (lineIndex >= 0) {
+                            retryPending.remove("翻卡位置" + lineIndex);
+                        }
+                        if (!(t instanceof TaskCancelledException)) {
+                            MagicBoxLog.task(lineIndex >= 0 ? "翻卡位置" + lineIndex : "翻卡",
+                                    "翻卡", Log.Bucket.FAILED,
+                                    "翻卡异常（" + describe(t) + "），本轮停翻");
+                        }
                         flopThrew = true;
                         mergeOk = null;
                     }
                     if (flopThrew) {
-                        Log.reportTask("翻卡", false);
+                        flushRetryPending(retryPending, "翻卡无响应，本轮未确认");
                         return state;
                     }
                     if (mergeOk != null && mergeOk != MergeOutcome.OK) {
                         reportMergeStop(mergeOk);
+                        flushRetryPending(retryPending, "翻卡无响应，本轮未确认");
                         return state;
                     }
                     if (mergeOk == null) {
@@ -546,19 +658,26 @@ public class HuaHuaKa {
                     }
                     remaining--;
                     if (remaining <= 0) {
+                        flushRetryPending(retryPending, "翻卡无响应，本轮未确认");
                         return state;
                     }
                 }
                 if (!flippedAny) {
-                    Log.reportTask("翻卡", Log.Bucket.SKIPPED);
+                    flushRetryPending(retryPending, "翻卡无响应，本轮未确认");
+                    MagicBoxLog.task("翻卡", Log.Bucket.SKIPPED,
+                            "还可翻 " + remaining + " 次，但卡全开着");
                     // 有次数但卡全开着：原循环会原地转圈重查（retries 不减），
                     // 这里直接收尾，次数进指纹、变化时记一行
                     return state;
                 }
             }
+            retriesExhausted = true;
         } catch (Throwable t) {
             Log.err("HuaHuaKa", "doFlopSection err:", t);
-            Log.reportTask("翻卡段", false);
+            if (!(t instanceof TaskCancelledException)) {
+                MagicBoxLog.task("翻卡段", Log.Bucket.FAILED,
+                        "翻卡段异常（" + describe(t) + "）");
+            }
             if (state == null) {
                 return new SectionState(
                         "remaining=FAIL:exception:" + t.getClass().getSimpleName(),
@@ -570,7 +689,28 @@ public class HuaHuaKa {
             state.fingerprint = state.fingerprint
                     + "|FAIL:exception:" + t.getClass().getSimpleName();
         }
-        return state != null ? state
-                : new SectionState("remaining=FAIL:retries", "翻卡重试用尽（连续无响应），本轮停翻");
+        if (!retriesExhausted) {
+            // 异常路径（state 非空时汇总已在 catch 里补过）：待重试位置只补最终行
+            flushRetryPending(retryPending, "翻卡无响应，本轮未确认");
+            return state;
+        }
+        // 重试用尽（连续无响应）：待处理逐个出最终行，诊断交一份
+        flushRetryPending(retryPending, "翻卡连续无响应，重试用尽，本轮停翻");
+        if (lastRetryApi.endsWith("refreshFragments")) {
+            MagicBoxLog.task("刷新碎片", Log.Bucket.PENDING,
+                    "刷新碎片连续无响应，重试用尽，本轮停翻");
+        }
+        if (!lastRetryApi.isEmpty()) {
+            MagicBoxLog.diagnose(lastRetryStage, lastRetryApi,
+                    "EMPTY_RESPONSE", "连续无响应，重试用尽（网络或服务端未返回）", "",
+                    "本轮停翻，下轮再试", false, lastRetryParams,
+                    "接口有响应并确认结果", "连续无响应");
+        }
+        if (state == null) {
+            return new SectionState("remaining=FAIL:retries", "翻卡重试用尽（连续无响应），本轮停翻");
+        }
+        state.summary = state.summary + "，翻卡重试用尽（连续无响应），本轮停翻";
+        state.fingerprint = state.fingerprint + "|FAIL:retries";
+        return state;
     }
 }
