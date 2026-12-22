@@ -77,14 +77,8 @@ public final class AccountLimitHook {
     };
     private static final String ACCOUNT_PACKAGE_PREFIX =
             "com.alipay.mobile.security.accountmanager";
-    /**
-     * dex 扫描前缀：混淆段的 getCount 类在 securityappbiz.obf 下
-     * （k 段 / l 段），只扫账号包会漏掉，故一并扫描。
-     */
-    private static final String[] ACCOUNT_SCAN_PREFIXES = {
-            ACCOUNT_PACKAGE_PREFIX,
-            "securityappbiz.obf"
-    };
+    // dex 扫描前缀改由 AlipayVersionProfile.accountScanPrefixes() 按版本段给出：
+    // LEGACY 只扫账号包，其余段一并扫 securityappbiz.obf（k 段 / l 段混淆类）。
     /** getCount 类上可能承载账号列表的字段。 */
     private static final String[] COUNT_LIST_FIELDS = {
             "d", "c", "queryAccountList"
@@ -140,6 +134,8 @@ public final class AccountLimitHook {
         if (installed || classLoader == null) {
             return;
         }
+        Log.i(TAG, "[AccountCompat] event=install_begin profile="
+                + AlipayVersionProfile.current().describe());
         // 每一段单独兜住异常：任一段抛异常都不该让后面的 Hook 装不上
         // （原实现里 hookCountClasses 抛异常会连带跳过适配器与诊断 Hook）
         runSafely("BaseAccountManagerActivity", () -> hookBaseActivity(classLoader));
@@ -162,6 +158,11 @@ public final class AccountLimitHook {
     }
 
     private static void hookBaseActivity(ClassLoader classLoader) {
+        AlipayVersionProfile profile = AlipayVersionProfile.current();
+        if (!profile.accountEntrySupported()) {
+            Log.i(TAG, "[AccountCompat] event=list_entry_unsupported segment="
+                    + profile.accountSegment + " action=service_fallback");
+        }
         try {
             Class<?> activityClass = XHelpers.findClass(BASE_ACTIVITY, classLoader);
             int[] counts = hookAccountListMethods(activityClass);
@@ -263,6 +264,7 @@ public final class AccountLimitHook {
      */
     private static List<Class<?>> scanCountClasses(ClassLoader classLoader) {
         ArrayList<Class<?>> result = new ArrayList<>();
+        String[] scanPrefixes = AlipayVersionProfile.current().accountScanPrefixes();
         Context context = ApplicationHook.getContext();
         if (context == null) {
             return result;
@@ -285,7 +287,7 @@ public final class AccountLimitHook {
                 Enumeration<String> entries = dexFile.entries();
                 while (entries.hasMoreElements()) {
                     String name = entries.nextElement();
-                    if (!matchesPrefix(name, ACCOUNT_SCAN_PREFIXES)) {
+                    if (!matchesPrefix(name, scanPrefixes)) {
                         continue;
                     }
                     scanned++;
@@ -558,8 +560,18 @@ public final class AccountLimitHook {
      */
     private static void applyFullListToAdapter(Object adapter) {
         List<?> full = sLastFullList;
-        if (full == null || full.isEmpty()) {
-            return;
+        if (full == null || full.isEmpty()
+                || System.currentTimeMillis() - sLastFullListTime > 60_000L) {
+            full = loadServiceFullList(adapter);
+            if (full == null || full.isEmpty()) {
+                Log.i(TAG, "[AccountCompat] event=adapter_skip reason=no_fresh_full_list class="
+                        + adapter.getClass().getName());
+                return;
+            }
+            sLastFullList = full;
+            sLastFullListTime = System.currentTimeMillis();
+            Log.i(TAG, "[AccountCompat] event=service_fallback class="
+                    + adapter.getClass().getName() + " count=" + full.size());
         }
         Field field = findAdapterListField(adapter);
         if (field == null) {
@@ -586,6 +598,59 @@ public final class AccountLimitHook {
             } catch (Throwable ignored) {
                 // 适配器没有该方法时忽略。
             }
+        }
+    }
+
+    /**
+     * 列表入口缺失（10.7.16 ~ 10.7.76）或适配器未命中时，
+     * 用 AccountService.getLoginedAlipayUser() 的原始对象补齐。
+     * <p>合并适配器现有列表时只认适配器自己的 d/c 字段（{@link #ADAPTER_LIST_FIELDS}），
+     * 不放宽到 CURRENT_LIST_FIELDS 的 l/t 等 Activity 版本字段。
+     */
+    private static List<?> loadServiceFullList(Object adapter) {
+        // TODO(真机校准): getLoginedAlipayUser 的对象类型需与账号页适配器一致；
+        // 若渲染异常，改为只补数量或从适配器现有对象克隆。
+        if (!AlipayVersionProfile.current().useAccountServiceFallback()) {
+            return null;
+        }
+        List<?> raw = AlipayAccountSwitchBridge.rawAccounts();
+        if (raw.isEmpty()) {
+            return null;
+        }
+        Field field = findAdapterListField(adapter);
+        Object value = field != null ? readFieldValue(adapter, field) : null;
+        List<?> current = value instanceof List ? (List<?>) value : null;
+        if (current == null || current.isEmpty()) {
+            return raw;
+        }
+        List<Object> merged = new ArrayList<>(raw);
+        for (Object item : current) {
+            if (!containsAccount(merged, item)) {
+                merged.add(item);
+            }
+        }
+        return merged;
+    }
+
+    private static boolean containsAccount(List<?> accounts, Object item) {
+        String uid = accountUid(item);
+        if (uid.isEmpty()) {
+            return accounts.contains(item);
+        }
+        for (Object account : accounts) {
+            if (uid.equals(accountUid(account))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String accountUid(Object account) {
+        try {
+            Object uid = XHelpers.callMethod(account, "getUserId");
+            return uid == null ? "" : String.valueOf(uid);
+        } catch (Throwable ignored) {
+            return "";
         }
     }
 
