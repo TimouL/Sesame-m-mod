@@ -30,6 +30,7 @@ import io.github.aw1y2z.sesame.hook.AuthCodeHelper;
 import io.github.aw1y2z.sesame.util.FileUtil;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
+import io.github.aw1y2z.sesame.util.TaskCancelledException;
 
 /**
  * 3小时公益（2026-12-11 原样移植自 XR 3小时公益.js，24 个函数）。
@@ -45,6 +46,18 @@ import io.github.aw1y2z.sesame.util.Status;
  * 时评论与写回复跳过。益起读的百度 TTS + OSS 上传用 HttpURLConnection
  * 复刻。无屏阅读的 15 分钟定时提交用进程内定时器 + 本地文件存会话，
  * 下轮到点也能补交（XR 两条路都有）。TaskRecord 当日标记对应 Status。
+ *
+ * <p>日志口径（2026-12-22 合规改造，只改日志不改任务逻辑/参数/请求/开关）：
+ * 每个内部任务一行带面包屑的最终结果（MagicBoxLog.task/fail，同键只算一次，
+ * 跳过原因进明细不再拆键）；过程判断/逐次循环只进运行；原始返回与解析失败
+ * 整包只进诊断/样本，不进专项；请求层失败材料（HTTP 状态/解析失败/异常）
+ * 暂存，交调用方定论时一并进长诊断。收益只认成功回包里带回的金额
+ * （公益时/爱能/爱豆），页面或配置里预告的金额只写明细、不计收益；
+ * 公益时带小数时按「公益时×100」缩放计入汇总（整数按原单位），
+ * 待实包确认形态后可统一。成功但回包数据不全记待处理不报完成；
+ * 服务端业务拒绝文案未实证，失败暂全按非预期交诊断（加入派对无社区
+ * 201 是已实证预期状态，记跳过不进异常）。登录回包带会话标识，
+ * 不进诊断/样本；标识类参数（心愿/问题/回复/书/用户/社区等）不进日志。
  */
 public class ThreeHours {
 
@@ -65,28 +78,110 @@ public class ThreeHours {
     private String csrf = "";
     private final Map<String, String> cookies = new LinkedHashMap<>();
 
+    /** 请求层最近一次失败材料：调用方出最终行时交诊断，原始返回不进专项。 */
+    private String lastReqApi = "";
+    private String lastReqCode = "";
+    private String lastReqMsg = "";
+    private String lastReqRaw = "";
+
+    /** 登录失败材料（回包带会话标识，原始返回不记录，只留码与文案）。 */
+    private String loginFailStage = "";
+    private String loginFailApi = "";
+    private String loginFailCode = "";
+    private String loginFailMsg = "";
+
+    /** 派对偷爱能整段聚合：一计数一行，逐次只进运行。 */
+    private int stealAttempts;
+    private int stealOk;
+    private double stealTotal;
+    private boolean stealQueryOk;
+    private JSONObject stealFailJo;
+    private JSONObject stealUnconfirmedJo;
+
     public ThreeHours(String ttsUrl) {
         this.ttsUrl = ttsUrl == null || ttsUrl.trim().isEmpty()
                 ? "https://fanyi.baidu.com/gettts?lan=zh&text={text}&spd=3&source=web"
                 : ttsUrl.trim();
     }
 
-    private void log(String msg) {
-        Log.magicBox("3小时公益🕒" + msg);
+    /** 异常的人话说明，直接写进最终行/运行行；完整堆栈照旧走 Log.err。 */
+    private static String describe(Throwable t) {
+        String msg = t.getMessage();
+        String text = t.getClass().getSimpleName()
+                + (msg == null || msg.trim().isEmpty() ? "" : "：" + msg.trim());
+        return text.length() > 140 ? text.substring(0, 140) + "…" : text;
     }
 
-    private void logError(String msg) {
-        Log.magicBox("3小时公益🕒" + msg);
+    private void stashReqFail(String api, String code, String msg, String raw) {
+        lastReqApi = api == null ? "" : api;
+        lastReqCode = code;
+        lastReqMsg = msg;
+        lastReqRaw = raw == null ? "" : raw;
     }
 
-    private static JSONObject parse(String text, String label) {
+    /**
+     * 内部任务失败定论：专项一行最终结果 + 长诊断（原始返回只经诊断进异常）。
+     * jo 为空时用请求层暂存材料（HTTP/解析/异常），对不上接口就记空回包。
+     * 服务端业务拒绝文案未实证，暂全按非预期交诊断。
+     */
+    private void failTask(String key, String display, String stage, String api,
+                          JSONObject jo, String decision, String params) {
+        if (jo != null) {
+            if (!success(jo)) {
+                MagicBoxLog.success(jo);
+            }
+            MagicBoxLog.failRaw(key, display, stage, api, MagicBoxLog.codeOf(jo),
+                    reason(jo), jo.toString(), decision, false, params);
+        } else if (api.equals(lastReqApi) && !lastReqCode.isEmpty()) {
+            MagicBoxLog.failRaw(key, display, stage, api, lastReqCode,
+                    lastReqMsg, lastReqRaw, decision, false, params);
+        } else {
+            MagicBoxLog.failRaw(key, display, stage, api, "EMPTY_RESPONSE",
+                    "没回包", "", decision, false, params);
+        }
+    }
+
+    /** 成功但数据不全/未确认：记待处理不报完成，原始回包走样本留档。 */
+    private void pendingTask(String key, String display, String detail, JSONObject jo) {
+        MagicBoxLog.task(key, display, Log.Bucket.PENDING, detail);
+        if (jo != null) {
+            MagicBoxLog.sample(display + "未确认", jo.toString());
+        }
+    }
+
+    private void skipTask(String key, String display, String detail) {
+        MagicBoxLog.task(key, display, Log.Bucket.SKIPPED, detail);
+    }
+
+    /** 收益只认成功回包带回的金额；小数按「币种×100」缩放，整数按原单位。 */
+    private static void reward(String currency, Object value) {
+        double d = num(value);
+        if (!Double.isFinite(d) || d <= 0) {
+            return;
+        }
+        if (d == Math.rint(d)) {
+            Log.addReward(currency, (long) d);
+        } else {
+            Log.addReward(currency + "×100", Math.round(d * 100));
+        }
+    }
+
+    /** 金额明细：回包没带金额就明说，不写 undefined。 */
+    private static String amountText(Object value, String unit) {
+        return value == null || value == JSONObject.NULL
+                ? "（回包没带金额）" : "+" + value + unit;
+    }
+
+    private JSONObject parse(String text, String label) {
         if (text == null || text.isEmpty()) {
+            stashReqFail(label, "EMPTY_RESPONSE", "回包为空", "");
             return null;
         }
         try {
             return new JSONObject(text);
         } catch (Throwable t) {
-            Log.magicBox("3小时公益🕒响应解析失败[" + label + "]" + text);
+            stashReqFail(label, "PARSE_FAILED", "响应解析失败", text);
+            MagicBoxLog.runtime("响应解析失败[" + label + "]，原始返回交诊断");
             return null;
         }
     }
@@ -304,12 +399,17 @@ public class ThreeHours {
                 }
             }
             if (resp.status < 200 || resp.status >= 300) {
-                logError("请求失败: " + path + " (" + resp.status + ")");
+                stashReqFail(path, "HTTP_" + resp.status,
+                        "请求失败（HTTP " + resp.status + "）", resp.body);
+                MagicBoxLog.runtime("请求失败: " + path + " (" + resp.status
+                        + ")，原始返回交诊断");
                 return null;
             }
             Thread.sleep(1200);
             return parse(resp.body, path);
         } catch (Throwable t) {
+            stashReqFail(path, "EXCEPTION", "请求异常（" + describe(t) + "）", "");
+            MagicBoxLog.runtime("请求异常: " + path + "（" + describe(t) + "）");
             Log.err("ThreeHours", path + " err:", t);
             return null;
         }
@@ -375,23 +475,51 @@ public class ThreeHours {
         return o;
     }
 
-    /** XR fa()：登录。 */
+    private void loginFail(String stage, String api, JSONObject jo, String fallbackMsg) {
+        loginFailStage = stage;
+        loginFailApi = api;
+        if (jo != null) {
+            if (!success(jo)) {
+                MagicBoxLog.success(jo);
+            }
+            loginFailCode = MagicBoxLog.codeOf(jo);
+            loginFailMsg = reason(jo);
+        } else if (api.equals(lastReqApi) && !lastReqCode.isEmpty()) {
+            loginFailCode = lastReqCode;
+            loginFailMsg = lastReqMsg;
+        } else {
+            loginFailCode = "EMPTY_RESPONSE";
+            loginFailMsg = fallbackMsg;
+        }
+        MagicBoxLog.runtime(stage + "失败：" + loginFailMsg);
+    }
+
+    /** XR fa()：登录。失败材料暂存，run 出一行最终结果（回包不进日志）。 */
     private boolean login() {
         String authCode = AuthCodeHelper.getAuthCode(APP_ID);
         if (authCode == null || authCode.isEmpty()) {
-            logError("未获取到登录授权");
+            loginFailStage = "3小时登录 · 取登录授权";
+            loginFailApi = "authCode";
+            loginFailCode = "AUTH_CODE_EMPTY";
+            loginFailMsg = "未获取到登录授权";
+            MagicBoxLog.runtime("未获取到登录授权");
             return false;
         }
         JSONObject jo = post("/user/v2/login",
                 obj("authCode", authCode, "namespace", 50), false, BASE_WWW);
         if (!success(jo)) {
+            loginFail("3小时登录 · 登录", "/user/v2/login", jo, "登录没回包");
             return false;
         }
         JSONObject data = dataOf(jo);
         sid = data == null ? "" : data.optString("sid", "");
         csrf = data == null ? "" : data.optString("token", "");
         if (sid.isEmpty()) {
-            logError("登录未返回 SID");
+            loginFailStage = "3小时登录 · 登录";
+            loginFailApi = "/user/v2/login";
+            loginFailCode = "SID_MISSING";
+            loginFailMsg = "登录未返回 SID";
+            MagicBoxLog.runtime("登录未返回 SID");
             return false;
         }
         if (csrf.isEmpty()) {
@@ -403,9 +531,19 @@ public class ThreeHours {
             }
         }
         if (!csrf.isEmpty()) {
-            return success(get("/user/userIndex", new JSONObject(), true));
+            JSONObject index = get("/user/userIndex", new JSONObject(), true);
+            if (!success(index)) {
+                loginFail("3小时登录 · 登录后查首页", "/user/userIndex", index,
+                        "登录后查首页没回包");
+                return false;
+            }
+            return true;
         }
-        logError("未获取到 CSRF");
+        loginFailStage = "3小时登录 · 刷新 CSRF";
+        loginFailApi = "/user/v2/refreshCsrf";
+        loginFailCode = "CSRF_MISSING";
+        loginFailMsg = "未获取到 CSRF";
+        MagicBoxLog.runtime("未获取到 CSRF");
         return false;
     }
 
@@ -434,7 +572,8 @@ public class ThreeHours {
     private void initWish() {
         JSONObject jo = postMarket("/udc/wish/choose", new JSONObject(), BASE_WWW);
         if (!success(jo)) {
-            Log.taskResult("初始化心愿", false, reason(jo));
+            failTask("初始化心愿", "初始化心愿", "初始化心愿 · 选心愿",
+                    "/udc/wish/choose", jo, "本轮停这一步，下轮再试", "标识参数不记录");
             return;
         }
         JSONObject data = dataOf(jo);
@@ -442,20 +581,19 @@ public class ThreeHours {
         String name = null;
         if (wish != null) {
             JSONObject material = wish.optJSONObject("wishMaterial");
+            // 只写心愿名，wishId 是标识不进日志
             name = material == null ? null : material.optString("wishItemName", null);
-            if (name == null) {
-                name = wish.optString("wishId", null);
-            }
         }
-        log("初始化心愿" + (name == null ? "成功" : "[" + name + "]"));
-        Log.reportTask("初始化心愿", true);
+        MagicBoxLog.task("初始化心愿", Log.Bucket.SUCCESS,
+                name == null ? "" : "[" + name + "]");
     }
 
     /** XR ka()：心愿完成检查。 */
     private void checkWish() {
         JSONObject jo = getMarket("/udc/wish/current", new JSONObject(), BASE_WWW);
         if (!success(jo)) {
-            Log.taskResult("心愿查询", false, reason(jo));
+            failTask("心愿查询", "心愿查询", "心愿查询 · 查当前心愿",
+                    "/udc/wish/current", jo, "本轮停这一步，下轮再试", "标识参数不记录");
             return;
         }
         JSONObject data = dataOf(jo);
@@ -465,10 +603,17 @@ public class ThreeHours {
             return;
         }
         if (!Boolean.TRUE.equals(currentWish)) {
-            Log.taskResult("心愿查询", false, "回包 currentWish 不是真也不是假，判不了有没有心愿");
+            pendingTask("心愿查询", "心愿查询",
+                    "回包 currentWish 不是真也不是假，判不了有没有心愿", jo);
             return;
         }
         JSONObject space = postMarket("/love_energy/space/index", new JSONObject());
+        if (!success(space)) {
+            failTask("完成心愿", "完成心愿", "完成心愿 · 查心愿进度",
+                    "/love_energy/space/index", space,
+                    "本轮停这一步，下轮再试", "标识参数不记录");
+            return;
+        }
         JSONObject spaceData = dataOf(space);
         JSONObject wishInfo = spaceData == null ? null : spaceData.optJSONObject("wishInfo");
         double target = num(wishInfo == null ? null : wishInfo.opt("targetValue"));
@@ -477,7 +622,7 @@ public class ThreeHours {
                 || target <= 0 || process < target);
         if (!done) {
             // 心愿还没攒满是条件不满足：记跳过，记待处理会让入口天天部分完成
-            Log.reportTask("完成心愿（还没攒满）", Log.Bucket.SKIPPED);
+            skipTask("完成心愿", "完成心愿", "还没攒满");
             return;
         }
         Object wishId = data.opt("wishId");
@@ -486,6 +631,9 @@ public class ThreeHours {
                 && String.valueOf(wishInfo.opt("id")).equals(String.valueOf(wishId))) {
             JSONObject list = getMarket("/udc/wish/beneficiary",
                     obj("wishId", wishId, "pageIndex", 1, "pageSize", 30), BASE_WWW);
+            if (!success(list)) {
+                MagicBoxLog.runtime("完成心愿受助人查询失败：" + reason(list));
+            }
             if (success(list)) {
                 JSONObject ld = dataOf(list);
                 JSONObject page = ld == null ? null
@@ -503,7 +651,7 @@ public class ThreeHours {
         }
         if (beneficiary == null) {
             // 攒满了却查不到受助人：这一步没做成，不是没得做
-            Log.reportTask("完成心愿", Log.Bucket.PENDING);
+            MagicBoxLog.task("完成心愿", Log.Bucket.PENDING, "攒满了却查不到受助人");
             return;
         }
         JSONObject finish = postMarket("/udc/wish/finish",
@@ -511,13 +659,14 @@ public class ThreeHours {
                         "secondBeneficiaryId", beneficiary.opt("secondBeneficiaryId")),
                 BASE_WWW);
         if (!success(finish)) {
-            Log.taskResult("完成心愿", false, reason(finish));
+            failTask("完成心愿", "完成心愿", "完成心愿 · 完成心愿",
+                    "/udc/wish/finish", finish, "本轮停这一步，下轮再试", "标识参数不记录");
             return;
         }
         JSONObject fd = dataOf(finish);
         Object consume = fd == null ? null : fd.opt("consumeValue");
-        log("完成心愿" + (consume == null || consume == JSONObject.NULL ? "" : "-" + consume));
-        Log.reportTask("完成心愿", true);
+        MagicBoxLog.task("完成心愿", Log.Bucket.SUCCESS,
+                consume == null || consume == JSONObject.NULL ? "" : "消耗" + consume);
         initWish();
     }
 
@@ -550,15 +699,27 @@ public class ThreeHours {
                     continue;
                 }
                 seen.add(id);
+                stealAttempts++;
                 JSONObject jo = postMarket("/love_energy/energy/party_batch_steal",
                         obj("leftLoveEnergyBallNum", 5, "beStealUserId", userId));
                 JSONObject data = dataOf(jo);
                 if (success(jo) && data != null) {
-                    log("派对偷爱能+" + str(data.opt("loveEnergyValue")));
-                    Log.reportTask(null, true);
+                    stealOk++;
+                    double gained = num(data.opt("loveEnergyValue"));
+                    if (Double.isFinite(gained) && gained > 0) {
+                        stealTotal += gained;
+                    }
+                    MagicBoxLog.runtime("派对偷爱能"
+                            + amountText(data.opt("loveEnergyValue"), "爱能"));
                     if (data.optBoolean("isStealNumUpLimit", false)) {
                         return true;
                     }
+                } else if (success(jo)) {
+                    stealUnconfirmedJo = jo;
+                    MagicBoxLog.runtime("派对偷爱能回包没数据，偷没偷到没确认");
+                } else {
+                    stealFailJo = jo;
+                    MagicBoxLog.runtime("派对偷爱能失败：" + reason(jo));
                 }
             }
             return false;
@@ -584,10 +745,13 @@ public class ThreeHours {
                 obj("inviteToken", "timestamp", "neighborhoodCode", "",
                         "inviterId", "", "projectCode", "null"));
         if (!success(jo)) {
-            // 重试也走这里，同键覆盖不重复计数；偷到的匿名成功另计
-            Log.taskResult("派对互动查询", false, reason(jo));
+            // 重试也走这里，同键覆盖不重复计数；偷爱能整段在 partySection 末尾定论
+            failTask("派对互动查询", "派对互动查询", "派对偷爱能 · 查派对互动",
+                    "/love_energy/community/party_interaction_info", jo,
+                    "本轮停这一步，下轮再试", "标识参数不记录");
             return;
         }
+        stealQueryOk = true;
         JSONObject data = dataOf(jo);
         JSONArray groups = data == null ? null : data.optJSONArray("eventGroups");
         if (!stealFromGroups(groups, seen) && retries > 0) {
@@ -602,10 +766,12 @@ public class ThreeHours {
                         "opportunityName", name));
         if (success(jo)) {
             JSONObject data = dataOf(jo);
-            log(name + "+" + str(data == null ? null : data.opt("charityTimeHour")) + "公益时");
-            Log.reportTask(name, true);
+            Object amount = data == null ? null : data.opt("charityTimeHour");
+            reward("公益时", amount);
+            MagicBoxLog.task(name, Log.Bucket.SUCCESS, amountText(amount, "公益时"));
         } else {
-            Log.taskResult(name, false, reason(jo));
+            failTask(name, name, name + " · 分享页面", "/user_action/share_page",
+                    jo, "本轮停这一步，下轮再试", "标识参数不记录");
         }
     }
 
@@ -619,6 +785,8 @@ public class ThreeHours {
         JSONObject data = dataOf(jo);
         if (data == null || data.optString("accessId", "").isEmpty()
                 || data.optString("key", "").isEmpty()) {
+            // 上传凭证类回包不进日志，只记人话原因
+            MagicBoxLog.runtime("音频上传凭证没拿到：" + reason(jo));
             return null;
         }
         String host = String.valueOf(data.opt("host"))
@@ -661,12 +829,13 @@ public class ThreeHours {
             int status = conn.getResponseCode();
             conn.disconnect();
             if (status != 200) {
-                logError("音频上传失败(" + status + ")");
+                MagicBoxLog.runtime("音频上传失败(" + status + ")");
                 return null;
             }
             return host + data.optString("key", "");
         } catch (Throwable t) {
-            logError("音频上传失败: " + t);
+            MagicBoxLog.runtime("音频上传失败：" + describe(t));
+            Log.err("ThreeHours", "uploadAudio err:", t);
             return null;
         }
     }
@@ -677,20 +846,28 @@ public class ThreeHours {
         double process = num(task.opt("processValue"));
         int need = process == 0 ? 5 : (int) (target - process);
         if (need <= 0) {
-            Log.reportTask("益起读", Log.Bucket.SKIPPED);
+            skipTask("益起读", "益起读", "进度已满");
             return;
         }
+        int needTotal = need;
         int submitted = 0;
+        JSONObject donateFailJo = null;
+        String subFailDetail = "";
         JSONObject subjects = get("/read/get_subject_text",
                 obj("pageSize", 20, "pageIndex", 1, "topicCode", ""), false);
         JSONObject sd = dataOf(subjects);
         JSONArray list = sd == null ? null : sd.optJSONArray("list");
         if (list == null) {
-            Log.taskResult("益起读", false, "没拿到题单列表，" + reason(subjects));
+            if (success(subjects)) {
+                pendingTask("益起读", "益起读", "题单回包没带列表，判不了读哪本", subjects);
+            } else {
+                failTask("益起读", "益起读", "益起读 · 查题单", "/read/get_subject_text",
+                        subjects, "本轮停这一步，下轮再试", "标识参数不记录");
+            }
             return;
         }
         if (list.length() == 0) {
-            Log.reportTask("益起读（没有可读的书）", Log.Bucket.SKIPPED);
+            skipTask("益起读", "益起读", "没有可读的书");
             return;
         }
         Set<String> doneBooks = new HashSet<>();
@@ -698,6 +875,10 @@ public class ThreeHours {
                 obj("pageIndex", 1, "pageSize", 50), false);
         JSONObject rd = dataOf(records);
         JSONArray recordList = rd == null ? null : rd.optJSONArray("list");
+        if (!success(records)) {
+            MagicBoxLog.runtime("益起读捐赠记录查询失败：" + reason(records)
+                    + "，已读记录判不了，照常读");
+        }
         if (success(records) && recordList != null) {
             for (JSONObject record : toList(recordList)) {
                 Object bookId = record.opt("bookId");
@@ -760,16 +941,20 @@ public class ThreeHours {
                             ? new String(bytes, 0, 3, StandardCharsets.ISO_8859_1) : "";
                     if (bytes.length < 1024 || (!head.startsWith("ID3")
                             && !(bytes.length > 1 && (bytes[0] & 0xFF) == 0xFF))) {
-                        logError("文字转语音失败: "
-                                + new String(bytes, 0, Math.min(bytes.length, 200),
-                                StandardCharsets.UTF_8));
+                        MagicBoxLog.runtime("文字转语音失败，原始返回走样本留档");
+                        MagicBoxLog.sample("文字转语音失败",
+                                new String(bytes, 0, Math.min(bytes.length, 200),
+                                        StandardCharsets.UTF_8));
+                        subFailDetail = "文字转语音没合成出音频";
                         ttsFailed = true;
                         break;
                     }
                     audioParts.add(bytes);
                     Thread.sleep(1200);
                 } catch (Throwable t) {
-                    logError("文字转语音失败: " + t);
+                    MagicBoxLog.runtime("文字转语音失败：" + describe(t));
+                    Log.err("ThreeHours", "tts err:", t);
+                    subFailDetail = "文字转语音异常（" + describe(t) + "）";
                     ttsFailed = true;
                     break;
                 }
@@ -785,6 +970,7 @@ public class ThreeHours {
             }
             String audioLink = uploadAudio(Base64.getEncoder().encodeToString(all.toByteArray()));
             if (audioLink == null) {
+                subFailDetail = "音频上传没成";
                 continue;
             }
             double minTime = num(book.opt("minTime"));
@@ -797,18 +983,30 @@ public class ThreeHours {
             if (success(donate)) {
                 need--;
                 submitted++;
-                log("益起读[" + book.optString("title", "") + "]已提交");
-                Log.reportTask("益起读", true);
+                MagicBoxLog.runtime("益起读[" + book.optString("title", "") + "]已提交");
                 try {
                     Thread.sleep(1200);
                 } catch (Throwable ignored) { /* 预期失败，不影响主流程 */ }
+            } else {
+                donateFailJo = donate;
+                subFailDetail = "提交没成，" + reason(donate);
+                MagicBoxLog.runtime("益起读提交失败：" + reason(donate));
             }
         }
-        if (submitted == 0) {
-            // 书都读过、语音合成/上传/提交全失败，都会走到这里：一本没交上就是没做成
-            Log.reportTask("益起读", Log.Bucket.PENDING);
-        } else if (need > 0) {
-            Log.reportTask("益起读剩余", Log.Bucket.PENDING);
+        // 整段一计数一行：交满才完成，交了一部分记待处理，一本没交上也待处理
+        if (submitted > 0 && need <= 0) {
+            MagicBoxLog.task("益起读", Log.Bucket.SUCCESS, "已提交" + submitted + "本");
+        } else {
+            String detail = submitted == 0
+                    ? "一本没交上" + (subFailDetail.isEmpty()
+                            ? "（书都读过或没有能读的）" : "：" + subFailDetail)
+                    : "已提交" + submitted + "/" + needTotal + "本，还差" + need + "本"
+                            + (subFailDetail.isEmpty() ? "" : "（" + subFailDetail + "）");
+            MagicBoxLog.task("益起读", Log.Bucket.PENDING, detail);
+            if (donateFailJo != null) {
+                MagicBoxLog.diagnose("益起读 · 提交朗读", "/read/donate",
+                        donateFailJo, "本轮停这一步，下轮再试", false, "标识参数不记录");
+            }
         }
     }
 
@@ -848,18 +1046,24 @@ public class ThreeHours {
                 obj("sessionId", sessionId));
         JSONObject data = dataOf(jo);
         if (success(jo) && data != null && data.optBoolean("success", false)) {
-            log("无屏阅读+" + str(data.opt("charityTime")) + "公益时");
-            Log.reportTask("无屏阅读", true);
+            reward("公益时", data.opt("charityTime"));
+            MagicBoxLog.task("无屏阅读", Log.Bucket.SUCCESS,
+                    amountText(data.opt("charityTime"), "公益时"));
             Status.flagToday("无屏阅读完成");
+        } else if (success(jo)) {
+            pendingTask("无屏阅读", "无屏阅读",
+                    "提交有响应但服务端未确认完成，下轮再补交", jo);
         } else {
-            Log.reportTask("无屏阅读", Log.Bucket.PENDING);
+            failTask("无屏阅读", "无屏阅读", "无屏阅读 · 提交会话",
+                    "/screenless-reading/session/complete", jo,
+                    "本轮停这一步，下轮再补交", "标识参数不记录");
         }
     }
 
     /** 无屏阅读：开始会话，15 分钟后定时提交（下轮到点也可补交）。 */
     private void screenlessReading() {
         if (Status.hasFlagToday("无屏阅读完成")) {
-            Log.reportTask("无屏阅读", Log.Bucket.SKIPPED);
+            skipTask("无屏阅读", "无屏阅读", "今日已完成");
             return;
         }
         JSONObject saved = loadScreenless();
@@ -870,8 +1074,14 @@ public class ThreeHours {
             JSONObject jo = postMarket("/screenless-reading/session/start",
                     obj("durationMinutes", 15));
             JSONObject data = dataOf(jo);
-            if (!success(jo) || data == null) {
-                Log.taskResult("无屏阅读", false, "开会话没成，" + reason(jo));
+            if (!success(jo)) {
+                failTask("无屏阅读", "无屏阅读", "无屏阅读 · 开会话",
+                        "/screenless-reading/session/start", jo,
+                        "本轮停这一步，下轮再试", "时长分钟=15；标识参数不记录");
+                return;
+            }
+            if (data == null) {
+                pendingTask("无屏阅读", "无屏阅读", "开会话回包没数据，判不了开没开成", jo);
                 return;
             }
             sessionId = data.optString("sessionId", "");
@@ -881,7 +1091,7 @@ public class ThreeHours {
         long delay = startMillis + 900000 - System.currentTimeMillis() + 10000;
         if (delay > 0) {
             // 本轮只开了会话、还没交：待处理。15 分钟后那次提交走轮外汇总另行定论
-            Log.reportTask("无屏阅读（15分钟后提交）", Log.Bucket.PENDING);
+            MagicBoxLog.task("无屏阅读", Log.Bucket.PENDING, "会话已开，15分钟后提交");
             String sidCopy = sessionId;
             String csrfCopy = csrf;
             String sidTokenCopy = sid;
@@ -902,14 +1112,15 @@ public class ThreeHours {
     private void voteSection() {
         JSONObject jo = post("/index/mergerIndex", new JSONObject(), true);
         if (!success(jo)) {
-            Log.taskResult("投票查询", false, reason(jo));
+            failTask("投票查询", "投票查询", "投票 · 查热议话题", "/index/mergerIndex",
+                    jo, "本轮停这一步，下轮再试", "标识参数不记录");
             return;
         }
         JSONObject data = dataOf(jo);
         JSONObject hotVote = data == null ? null : data.optJSONObject("hotVote");
         if (hotVote == null || hotVote.opt("voteId") == null
                 || hotVote.opt("voteId") == JSONObject.NULL) {
-            Log.reportTask("投票（没有热议话题）", Log.Bucket.SKIPPED);
+            skipTask("投票", "投票", "没有热议话题");
             return;
         }
         int userOption = (int) num(hotVote.opt("userOption"));
@@ -918,15 +1129,21 @@ public class ThreeHours {
             JSONObject vote = post("/content/vote/create",
                     obj("voteId", hotVote.opt("voteId"), "userOption", userOption), true);
             JSONObject vd = dataOf(vote);
-            if (!success(vote) || vd == null) {
-                Log.taskResult("投票", false, reason(vote));
+            if (!success(vote)) {
+                failTask("投票", "投票", "投票 · 提交投票", "/content/vote/create",
+                        vote, "本轮停这一步，下轮再试", "标识参数不记录");
+                return;
+            }
+            if (vd == null) {
+                pendingTask("投票", "投票", "投票回包没数据，判不了投没投上", vote);
                 return;
             }
             JSONObject award = vd.optJSONObject("sendAwardResponse");
-            log("投票+" + str(award == null ? null : award.opt("charityTimeHour")) + "公益时");
-            Log.reportTask("投票", true);
+            Object amount = award == null ? null : award.opt("charityTimeHour");
+            reward("公益时", amount);
+            MagicBoxLog.task("投票", Log.Bucket.SUCCESS, amountText(amount, "公益时"));
         } else {
-            Log.reportTask("投票（今日已投）", Log.Bucket.SKIPPED);
+            skipTask("投票", "投票", "今日已投");
         }
         JSONObject awardConfig = hotVote.optJSONObject("awardConfig");
         JSONObject share = awardConfig == null ? null : awardConfig.optJSONObject("share");
@@ -936,7 +1153,7 @@ public class ThreeHours {
         boolean openComment = hotVote.optBoolean("openComment", false);
         JSONArray commentByMe = hotVote.optJSONArray("commentByMe");
         if (!openComment || (commentByMe != null && commentByMe.length() > 0)) {
-            Log.reportTask("发表观点（评论没开或已发表）", Log.Bucket.SKIPPED);
+            skipTask("发表观点", "发表观点", "评论没开或已发表");
             return;
         }
         boolean red = userOption == 1;
@@ -966,34 +1183,47 @@ public class ThreeHours {
         String comment = aiGenerate(prompt, 0.85, 0.9);
         if (comment.isEmpty()) {
             // AI 没配/没通：这一项跳过，其余照跑（aiGenerate 的原约定）
-            Log.reportTask("发表观点（AI没生成出文本）", Log.Bucket.SKIPPED);
+            skipTask("发表观点", "发表观点", "AI没生成出文本");
             return;
         }
         JSONObject create = post("/content/vote/comment/create",
                 obj("voteId", hotVote.opt("voteId"), "userComment", comment), true);
-        if (!success(create) || dataOf(create) == null) {
-            Log.taskResult("发表观点", false, reason(create));
+        if (!success(create)) {
+            failTask("发表观点", "发表观点", "发表观点 · 发表评论",
+                    "/content/vote/comment/create", create,
+                    "本轮停这一步，下轮再试", "标识参数不记录；评论正文不记录");
+            return;
+        }
+        if (dataOf(create) == null) {
+            pendingTask("发表观点", "发表观点", "发表回包没数据，判不了发没发上", create);
             return;
         }
         JSONObject commentAward = awardConfig == null ? null
                 : awardConfig.optJSONObject("comment");
         Object charityTime = commentAward == null ? null : commentAward.opt("charityTime");
-        log("发表观点" + (charityTime == null || charityTime == JSONObject.NULL
-                ? "" : "+" + charityTime + "公益时"));
-                Log.reportTask("发表观点", true);
+        // 金额是页面奖励配置预告的、回包没带：只写明细，不计收益
+        MagicBoxLog.task("发表观点", Log.Bucket.SUCCESS,
+                charityTime == null || charityTime == JSONObject.NULL
+                        ? "" : "+" + charityTime + "公益时（页面标示）");
     }
 
     private void opportunitySection() {
         JSONObject jo = getMarket("/public_welfare_account/query_opportunity",
                 obj("unSupportDonateStep", false));
         JSONObject data = dataOf(jo);
-        if (!success(jo) || data == null) {
-            Log.taskResult("公益机会查询", false, reason(jo));
+        if (!success(jo)) {
+            failTask("公益机会查询", "公益机会查询", "公益机会 · 查机会列表",
+                    "/public_welfare_account/query_opportunity", jo,
+                    "本轮停这一步，下轮再试", "标识参数不记录");
+            return;
+        }
+        if (data == null) {
+            pendingTask("公益机会查询", "公益机会查询", "回包没数据，判不了有没有可做的", jo);
             return;
         }
         JSONArray names = data.names();
         if (names == null) {
-            Log.reportTask("公益机会（没有可做的）", Log.Bucket.SKIPPED);
+            skipTask("公益机会", "公益机会", "没有可做的");
             return;
         }
         int acted = 0;
@@ -1021,64 +1251,83 @@ public class ThreeHours {
         }
         if (acted == 0) {
             // 机会列表里没有认得的未完成项（或全完成了）
-            Log.reportTask("公益机会（没有可做的）", Log.Bucket.SKIPPED);
+            skipTask("公益机会", "公益机会", "没有可做的");
         }
     }
 
     private void wishLike() {
         JSONObject jo = get("/apittznl/currentWish", new JSONObject(), true);
         JSONObject data = dataOf(jo);
-        if (!success(jo) || data == null) {
-            Log.taskResult("心愿助力", false, "心愿查询没成，" + reason(jo));
+        if (!success(jo)) {
+            failTask("心愿助力", "心愿助力", "心愿助力 · 查当前心愿",
+                    "/apittznl/currentWish", jo, "本轮停这一步，下轮再试", "标识参数不记录");
+            return;
+        }
+        if (data == null) {
+            pendingTask("心愿助力", "心愿助力", "心愿查询回包没数据，判不了能不能助力", jo);
             return;
         }
         if (data.optBoolean("todayLiked", true)
                 || data.opt("wishId") == null || data.opt("wishId") == JSONObject.NULL) {
-            Log.reportTask("心愿助力（今日已助力或无心愿）", Log.Bucket.SKIPPED);
+            skipTask("心愿助力", "心愿助力", "今日已助力或无心愿");
             return;
         }
         JSONObject like = post("/apittznl/like", obj("wishId", data.opt("wishId")), true);
         JSONObject ld = dataOf(like);
         if (success(like) && ld != null) {
-            log("心愿助力+" + str(ld.opt("awardCharityTime")) + "公益时");
-            Log.reportTask("心愿助力", true);
+            reward("公益时", ld.opt("awardCharityTime"));
+            MagicBoxLog.task("心愿助力", Log.Bucket.SUCCESS,
+                    amountText(ld.opt("awardCharityTime"), "公益时"));
+        } else if (success(like)) {
+            pendingTask("心愿助力", "心愿助力", "助力回包没数据，判不了助没助上", like);
         } else {
-            Log.taskResult("心愿助力", false, reason(like));
+            failTask("心愿助力", "心愿助力", "心愿助力 · 助力", "/apittznl/like",
+                    like, "本轮停这一步，下轮再试", "标识参数不记录");
         }
     }
 
     private void donateSteps() {
         String authCode = AuthCodeHelper.getAuthCode(APP_ID);
         if (authCode == null || authCode.isEmpty()) {
-            Log.taskResult("捐步", false, "拿不到 authCode");
+            MagicBoxLog.failRaw("捐步", "捐步", "捐步 · 取登录授权", "authCode",
+                    "AUTH_CODE_EMPTY", "拿不到 authCode", "",
+                    "本轮停这一步，下轮再试", false, "标识参数不记录");
             return;
         }
         JSONObject jo = get("/donateStep/v2/getTodayRemainStep",
                 obj("authCode", authCode, "timeZone", "Asia/Shanghai"), true);
         JSONObject data = dataOf(jo);
-        if (!success(jo) || data == null) {
-            Log.taskResult("捐步", false, "步数查询没成，" + reason(jo));
+        if (!success(jo)) {
+            failTask("捐步", "捐步", "捐步 · 查今日步数",
+                    "/donateStep/v2/getTodayRemainStep", jo,
+                    "本轮停这一步，下轮再试", "标识参数不记录");
+            return;
+        }
+        if (data == null) {
+            pendingTask("捐步", "捐步", "步数查询回包没数据，判不了有没有步数可捐", jo);
             return;
         }
         if (num(data.opt("remainSteps")) <= 0 || num(data.opt("todaySteps")) <= 0) {
-            Log.reportTask("捐步（今日没步数可捐）", Log.Bucket.SKIPPED);
+            skipTask("捐步", "捐步", "今日没步数可捐");
             return;
         }
         JSONObject donate = post("/donateStep/v2/donate",
                 obj("todayExerciseSteps", data.opt("todaySteps"), "donateSource", "web"), true);
         if (!success(donate)) {
-            Log.taskResult("捐步", false, reason(donate));
+            failTask("捐步", "捐步", "捐步 · 捐步", "/donateStep/v2/donate",
+                    donate, "本轮停这一步，下轮再试", "标识参数不记录");
             return;
         }
         JSONObject dd = dataOf(donate);
         Object amount = dd == null ? null : dd.opt("charityTimeAmount");
         if (dd == null) {
-            Log.reportTask("捐步", Log.Bucket.PENDING);
+            pendingTask("捐步", "捐步", "捐步回包没数据，判不了捐没捐上", donate);
         } else {
-            log("捐步[" + str(dd.opt("donatedSteps")) + "]"
-                    + (amount == null || amount == JSONObject.NULL
-                    ? "" : "+" + amount + "公益时"));
-                    Log.reportTask("捐步", true);
+            reward("公益时", amount);
+            MagicBoxLog.task("捐步", Log.Bucket.SUCCESS,
+                    "捐了" + str(dd.opt("donatedSteps")) + "步"
+                            + (amount == null || amount == JSONObject.NULL
+                            ? "（回包没带金额）" : "，+" + amount + "公益时"));
         }
     }
 
@@ -1090,7 +1339,14 @@ public class ThreeHours {
                         "userActionType", "", "subUserActionType", ""), true);
         JSONArray tasks = jo == null ? null : jo.optJSONArray("data");
         if (tasks == null) {
-            Log.taskResult("爱豆任务查询", false, "没拿到任务列表，" + reason(jo));
+            if (success(jo)) {
+                pendingTask("爱豆任务查询", "爱豆任务查询",
+                        "回包没带任务列表，判不了有哪些任务", jo);
+            } else {
+                failTask("爱豆任务查询", "爱豆任务查询", "爱豆任务 · 查任务列表",
+                        "/task/get_task_list", jo, "本轮停这一步，下轮再试",
+                        "场景=bean_page_task；标识参数不记录");
+            }
             return new int[]{0, 0};
         }
         int seen = 0;
@@ -1098,14 +1354,17 @@ public class ThreeHours {
             String code = task.optString("taskCode", "");
             if ("e_read".equals(code) || "e_write".equals(code)
                     || "public_review".equals(code) || "page_view_fu_li_gou".equals(code)) {
-                log("爱豆任务[" + code + "]状态" + task.optString("taskStatus", "")
+                MagicBoxLog.runtime("爱豆任务[" + code + "]状态"
+                        + task.optString("taskStatus", "")
                         + "进度" + str(task.opt("processValue"))
                         + "/" + str(task.opt("targetValue")));
             }
             seen++;
+            String title = task.optString("taskTitle", "");
+            String display = title.isEmpty() ? "爱豆任务[" + code + "]" : title;
             if ("COMPLETED".equals(task.optString("taskStatus", ""))) {
                 if (!code.isEmpty()) {
-                    Log.reportTask("爱豆::" + code, Log.Bucket.SKIPPED);
+                    skipTask("爱豆::" + code, display, "今日已完成");
                 }
                 continue;
             }
@@ -1113,13 +1372,13 @@ public class ThreeHours {
                 case "e_write":
                     writeNeed = Math.max(writeNeed, remaining(task));
                     if (writeNeed <= 0) {
-                        Log.reportTask("写回复", Log.Bucket.SKIPPED);
+                        skipTask("写回复", "写回复", "进度已满");
                     }
                     break;
                 case "public_review":
                     reviewNeed = Math.max(reviewNeed, remaining(task));
                     if (reviewNeed <= 0) {
-                        Log.reportTask("推荐回复", Log.Bucket.SKIPPED);
+                        skipTask("推荐回复", "推荐回复", "进度已满");
                     }
                     break;
                 case "marketing_alipay_index":
@@ -1128,16 +1387,17 @@ public class ThreeHours {
                             obj("taskId", task.opt("id"), "deliverId", task.opt("deliverId")),
                             true);
                     if (!success(done)) {
-                        Log.taskResult("爱豆::" + code, false, "完成任务没成，" + reason(done));
+                        failTask("爱豆::" + code, display, display + " · 完成任务",
+                                "/task/complete_task", done,
+                                "本轮停这一步，下轮再试", "标识参数不记录");
                         break;
                     }
                     JSONObject dd = dataOf(done);
                     JSONObject loveBean = dd == null ? null : dd.optJSONObject("loveBean");
                     Object awardNum = loveBean == null ? null : loveBean.opt("awardNum");
-                    log("完成[" + task.optString("taskTitle", "") + "]"
-                            + (awardNum == null || awardNum == JSONObject.NULL
-                            ? "" : "+" + awardNum));
-                    Log.reportTask("爱豆::" + code, true);
+                    reward("爱豆", awardNum);
+                    MagicBoxLog.task("爱豆::" + code, display, Log.Bucket.SUCCESS,
+                            amountText(awardNum, "爱豆"));
                     break;
                 }
                 case "e_read":
@@ -1149,13 +1409,13 @@ public class ThreeHours {
                 default:
                     // 不认得的爱豆任务不碰：记跳过，整表这类时这一段不再是空的
                     if (!code.isEmpty()) {
-                        Log.reportTask("爱豆::" + code, Log.Bucket.SKIPPED);
+                        skipTask("爱豆::" + code, display, "不认得的任务类型，不做");
                     }
                     break;
             }
         }
         if (seen == 0) {
-            Log.reportTask("爱豆任务（本轮列表为空）", Log.Bucket.SKIPPED);
+            skipTask("爱豆任务", "爱豆任务", "本轮列表为空");
         }
         return new int[]{writeNeed, reviewNeed};
     }
@@ -1166,8 +1426,18 @@ public class ThreeHours {
         }
         JSONObject jo = post("/e_write/index", new JSONObject(), true);
         if (!success(jo)) {
-            if (writeNeed > 0) Log.taskResult("写回复", false, "益起写页面查询没成，" + reason(jo));
-            if (reviewNeed > 0) Log.taskResult("推荐回复", false, "益起写页面查询没成，" + reason(jo));
+            // 两个任务共用这一步查询：各出自己的最终行，诊断只交一份不双刷
+            if (writeNeed > 0) {
+                failTask("写回复", "写回复", "写回复 · 查益起写页面", "/e_write/index",
+                        jo, "本轮停这一步，下轮再试", "标识参数不记录");
+                if (reviewNeed > 0) {
+                    MagicBoxLog.task("推荐回复", Log.Bucket.FAILED,
+                            "益起写页面查询没成，" + reason(jo));
+                }
+            } else if (reviewNeed > 0) {
+                failTask("推荐回复", "推荐回复", "推荐回复 · 查益起写页面",
+                        "/e_write/index", jo, "本轮停这一步，下轮再试", "标识参数不记录");
+            }
             return;
         }
         JSONObject data = dataOf(jo);
@@ -1184,8 +1454,16 @@ public class ThreeHours {
             questionId = data.opt("questionId");
         }
         if (questionId == null || questionId == JSONObject.NULL) {
-            if (writeNeed > 0) Log.taskResult("写回复", false, "益起写页面上取不到 questionId");
-            if (reviewNeed > 0) Log.taskResult("推荐回复", false, "益起写页面上取不到 questionId");
+            if (writeNeed > 0) {
+                pendingTask("写回复", "写回复", "益起写页面上取不到问题，判不了能不能写", jo);
+                if (reviewNeed > 0) {
+                    MagicBoxLog.task("推荐回复", Log.Bucket.PENDING,
+                            "益起写页面上取不到问题，判不了能不能评");
+                }
+            } else if (reviewNeed > 0) {
+                pendingTask("推荐回复", "推荐回复",
+                        "益起写页面上取不到问题，判不了能不能评", jo);
+            }
             return;
         }
         Object replyAward = participate == null ? null
@@ -1225,34 +1503,39 @@ public class ThreeHours {
                     + "只输出回复正文，不输出标题、分析过程或规则说明。";
             String reply = aiGenerate(prompt, 0.85, 0.9);
             if (reply.isEmpty()) {
-                Log.reportTask("写回复（AI没生成出文本）", Log.Bucket.SKIPPED);
+                skipTask("写回复", "写回复", "AI没生成出文本");
             } else {
                 JSONObject submit = post("/e_write/reply",
                         obj("questionId", question == null ? null : question.opt("questionId"),
                                 "reply", reply), true);
                 if (success(submit)) {
-                    log("写回复+" + replyAward + "公益时");
-                    Log.reportTask("写回复", true);
+                    // 金额是页面预告的、回包没带：只写明细，不计收益
+                    MagicBoxLog.task("写回复", Log.Bucket.SUCCESS,
+                            "+" + replyAward + "公益时（页面标示）");
                 } else {
-                    Log.taskResult("写回复", false, "提交回复没成，" + reason(submit));
+                    failTask("写回复", "写回复", "写回复 · 提交回复", "/e_write/reply",
+                            submit, "本轮停这一步，下轮再试",
+                            "标识参数不记录；回复正文不记录");
                 }
             }
         } else if (writeNeed > 0) {
             // 任务还差着，但页面上没有可回的问题/已经回过
-            Log.reportTask("写回复（没有可回的问题）", Log.Bucket.SKIPPED);
+            skipTask("写回复", "写回复", "没有可回的问题");
         }
         if (reviewNeed <= 0) {
             return;
         }
         int remain = reviewNeed;
         int reviewed = 0;
-        String reviewFailReason = null;
+        JSONObject reviewFailJo = null;
+        JSONObject saveFailJo = null;
         Set<String> seen = new HashSet<>();
         for (int round = 0; round < 3 && remain > 0; round++) {
             JSONObject recommend = post("/e_write/recommend_reply",
                     obj("questionId", questionId), true);
             if (!success(recommend)) {
-                reviewFailReason = reason(recommend);
+                reviewFailJo = recommend;
+                MagicBoxLog.runtime("推荐回复列表查询失败：" + reason(recommend));
                 break;
             }
             JSONArray replies = recommend.optJSONArray("data");
@@ -1274,6 +1557,8 @@ public class ThreeHours {
                         obj("questionId", questionId, "replyId", replyId,
                                 "option", RANDOM.nextDouble() > 0.5 ? 0 : 2), true);
                 if (!success(review)) {
+                    saveFailJo = review;
+                    MagicBoxLog.runtime("推荐回复提交失败：" + reason(review));
                     continue;
                 }
                 doneThisRound++;
@@ -1281,29 +1566,41 @@ public class ThreeHours {
                 JSONObject rd = dataOf(review);
                 double remind = num(rd == null ? null : rd.opt("remindAwardNum"));
                 remain = Double.isFinite(remind) ? (int) remind : remain - 1;
-                log("推荐回复剩" + remain + "次");
+                MagicBoxLog.runtime("推荐回复剩" + remain + "次");
             }
             if (doneThisRound <= 0) {
                 break;
             }
         }
-        if (reviewed > 0) {
-            Log.reportTask("推荐回复", true);
-            if (remain > 0) {
-                Log.reportTask("推荐回复剩余", Log.Bucket.PENDING);
+        // 整段一计数一行：评满才完成，评了一部分记待处理
+        if (reviewed > 0 && remain <= 0) {
+            MagicBoxLog.task("推荐回复", Log.Bucket.SUCCESS, "已评" + reviewed + "条");
+        } else if (reviewed > 0) {
+            MagicBoxLog.task("推荐回复", Log.Bucket.PENDING,
+                    "已评" + reviewed + "条，还差" + remain + "次");
+            if (saveFailJo != null) {
+                MagicBoxLog.diagnose("推荐回复 · 提交推荐", "/e_write/save_review",
+                        saveFailJo, "本轮停这一步，下轮再试", false, "标识参数不记录");
+            } else if (reviewFailJo != null) {
+                MagicBoxLog.diagnose("推荐回复 · 查推荐列表", "/e_write/recommend_reply",
+                        reviewFailJo, "本轮停这一步，下轮再试", false, "标识参数不记录");
             }
+        } else if (reviewFailJo != null) {
+            failTask("推荐回复", "推荐回复", "推荐回复 · 查推荐列表",
+                    "/e_write/recommend_reply", reviewFailJo,
+                    "本轮停这一步，下轮再试", "标识参数不记录");
+        } else if (saveFailJo != null) {
+            failTask("推荐回复", "推荐回复", "推荐回复 · 提交推荐",
+                    "/e_write/save_review", saveFailJo,
+                    "本轮停这一步，下轮再试", "标识参数不记录");
         } else {
-            if (reviewFailReason != null) {
-                Log.taskResult("推荐回复", false, "推荐列表查询没成，" + reviewFailReason);
-            } else {
-                Log.taskPending("推荐回复", "推荐列表里没有能评的回复");
-            }
+            MagicBoxLog.task("推荐回复", Log.Bucket.PENDING, "推荐列表里没有能评的回复");
         }
     }
 
     private void pokeSection() {
         if (Status.hasFlagToday("戳一戳")) {
-            Log.reportTask("戳一戳", Log.Bucket.SKIPPED);
+            skipTask("戳一戳", "戳一戳", "今日已戳");
             return;
         }
         JSONObject jo = post("/love_energy/send_action_love_energy",
@@ -1311,10 +1608,12 @@ public class ThreeHours {
         if (success(jo)) {
             JSONObject data = dataOf(jo);
             Object num = data == null ? null : data.opt("loveBeanNum");
-            log("戳一戳+" + (num == null || num == JSONObject.NULL ? 0 : num));
-            Log.reportTask("戳一戳", true);
+            reward("爱豆", num);
+            MagicBoxLog.task("戳一戳", Log.Bucket.SUCCESS, amountText(num, "爱豆"));
         } else {
-            Log.taskResult("戳一戳", false, reason(jo));
+            failTask("戳一戳", "戳一戳", "戳一戳 · 戳一戳",
+                    "/love_energy/send_action_love_energy", jo,
+                    "本轮停这一步，下轮再试", "动作=poke_love_bean；标识参数不记录");
         }
         Status.flagToday("戳一戳");
     }
@@ -1324,7 +1623,9 @@ public class ThreeHours {
                 obj("inviteToken", "timestamp", "neighborhoodCode", "",
                         "inviterId", "", "projectCode", "null"));
         if (!success(jo)) {
-            Log.taskResult("派对查询", false, reason(jo));
+            failTask("派对查询", "派对查询", "派对 · 查派对信息",
+                    "/love_energy/community/party_base_info", jo,
+                    "本轮停这一步，下轮再试", "标识参数不记录");
             return;
         }
         JSONObject data = dataOf(jo);
@@ -1339,11 +1640,18 @@ public class ThreeHours {
                     obj("targetId", community.opt("targetId"), "loveEnergyNum", 10,
                             "againDonate", false));
             if (success(donate)) {
-                postMarket("/love_energy/community/party_play", new JSONObject());
-                log("捐赠爱能+" + awardCharityTime + "公益时");
-                Log.reportTask("捐赠爱能", true);
+                JSONObject play = postMarket("/love_energy/community/party_play",
+                        new JSONObject());
+                if (!success(play)) {
+                    MagicBoxLog.runtime("派对游玩上报失败：" + reason(play));
+                }
+                // 金额是社区信息里预告的、回包没带：只写明细，不计收益
+                MagicBoxLog.task("捐赠爱能", Log.Bucket.SUCCESS,
+                        "+" + awardCharityTime + "公益时（页面标示）");
             } else {
-                Log.taskResult("捐赠爱能", false, reason(donate));
+                failTask("捐赠爱能", "捐赠爱能", "捐赠爱能 · 捐赠",
+                        "/love_energy/target/party_donate", donate,
+                        "本轮停这一步，下轮再试", "捐赠爱能数=10；标识参数不记录");
             }
         }
         if (hasValue(neighborhoodCode) && !Status.hasFlagToday("派对收爱能")) {
@@ -1352,38 +1660,78 @@ public class ThreeHours {
             JSONObject sd = dataOf(steal);
             Object value = sd == null ? null : sd.opt("loveEnergyValue");
             if (success(steal) && value != null && value != JSONObject.NULL) {
-                log("派对收爱能+" + value);
-                Log.reportTask("派对收爱能", true);
+                reward("爱能", value);
+                MagicBoxLog.task("派对收爱能", Log.Bucket.SUCCESS,
+                        amountText(value, "爱能"));
                 Status.flagToday("派对收爱能");
+            } else if (success(steal)) {
+                pendingTask("派对收爱能", "派对收爱能",
+                        "收爱能回包没带金额，判不了收没收上", steal);
             } else {
-                Log.taskResult("派对收爱能", false, "收爱能没确认，" + reason(steal));
+                failTask("派对收爱能", "派对收爱能", "派对收爱能 · 收爱能",
+                        "/love_energy/community/steal_love_energy", steal,
+                        "本轮停这一步，下轮再试", "标识参数不记录");
             }
         }
         Set<String> seen = new HashSet<>();
         if (!ExecContext.isForce()
                 && Status.hasFlagToday("加入派对无社区")) {
-            Log.taskSkipped("加入派对", "今天已查过：账号没有社区信息，今天不再打");
+            skipTask("加入派对", "加入派对", "今天已查过：账号没有社区信息，今天不再打");
             return;
         }
         JSONObject join = postMarket("/love_energy/community/change_location",
                 obj("location", 1));
         if (success(join)) {
-            log("加入派对");
-            Log.reportTask("加入派对", true);
+            MagicBoxLog.task("加入派对", Log.Bucket.SUCCESS, "");
             JSONObject jd = dataOf(join);
             JSONArray groups = jd == null ? null : jd.optJSONArray("eventGroups");
             if (!stealFromGroups(groups, seen)) {
                 partySteal(seen, 3);
             }
+            // 偷爱能整段一计数一行：逐次只进运行，收益按成功回包金额合计
+            if (stealOk > 0) {
+                if (stealTotal > 0) {
+                    reward("爱能", stealTotal);
+                }
+                MagicBoxLog.task("派对偷爱能", Log.Bucket.SUCCESS,
+                        "偷到" + stealOk + "次"
+                                + (stealTotal > 0 ? "，+" + trimNum(stealTotal) + "爱能"
+                                        : "（回包没带金额）"));
+                if (stealFailJo != null) {
+                    MagicBoxLog.diagnose("派对偷爱能 · 偷爱能",
+                            "/love_energy/energy/party_batch_steal", stealFailJo,
+                            "偷到一部分，失败的本轮停手", false,
+                            "尝试次数=" + stealAttempts + "；标识参数不记录");
+                }
+            } else if (stealAttempts > 0 && stealUnconfirmedJo != null
+                    && stealFailJo == null) {
+                pendingTask("派对偷爱能", "派对偷爱能",
+                        "试了" + stealAttempts + "次，回包没数据，偷没偷到没确认",
+                        stealUnconfirmedJo);
+            } else if (stealAttempts > 0) {
+                failTask("派对偷爱能", "派对偷爱能", "派对偷爱能 · 偷爱能",
+                        "/love_energy/energy/party_batch_steal", stealFailJo,
+                        "本轮停这一步，下轮再试",
+                        "尝试次数=" + stealAttempts + "；标识参数不记录");
+            } else if (stealQueryOk) {
+                skipTask("派对偷爱能", "派对偷爱能", "没有可偷的爱能");
+            }
         } else if (join != null && join.optInt("code", -1) == 201) {
             // 2026-12-19 审计：XR 两份实包都回 201 用户社区信息不存在（账号没进过
             // 社区/没定位），XR 静默跳过。没社区一天之内不会变，记跳过+当日标记，
-            // 别再每轮固定失败1；其他错误码照旧记失败。
+            // 别再每轮固定失败1；其他错误码照旧记失败。已实证预期状态，不进异常。
             Status.flagToday("加入派对无社区");
-            Log.taskSkipped("加入派对", "账号没有社区信息（" + reason(join) + "），今天不再打");
+            skipTask("加入派对", "加入派对",
+                    "账号没有社区信息（" + reason(join) + "），今天不再打");
         } else {
-            Log.taskResult("加入派对", false, reason(join));
+            failTask("加入派对", "加入派对", "加入派对 · 加入派对",
+                    "/love_energy/community/change_location", join,
+                    "本轮停这一步，下轮再试", "标识参数不记录");
         }
+    }
+
+    private static String trimNum(double d) {
+        return d == Math.rint(d) ? String.valueOf((long) d) : String.valueOf(d);
     }
 
     private void collectSection() {
@@ -1391,7 +1739,14 @@ public class ThreeHours {
                 obj("channelCode", "alipay_index"), true);
         JSONArray list = jo == null ? null : jo.optJSONArray("data");
         if (list == null) {
-            Log.taskResult("收取爱能查询", false, "没拿到可收列表，" + reason(jo));
+            if (success(jo)) {
+                pendingTask("收取爱能查询", "收取爱能查询",
+                        "回包没带可收列表，判不了有没有可收的", jo);
+            } else {
+                failTask("收取爱能查询", "收取爱能查询", "收取爱能 · 查可收列表",
+                        "/love_energy/space/uncollected_energy_list", jo,
+                        "本轮停这一步，下轮再试", "标识参数不记录");
+            }
             return;
         }
         double total = 0;
@@ -1405,27 +1760,30 @@ public class ThreeHours {
             }
         }
         if (total <= 0) {
-            Log.reportTask("收取爱能（没有可收的）", Log.Bucket.SKIPPED);
+            skipTask("收取爱能", "收取爱能", "没有可收的");
             return;
         }
         JSONObject collect = post("/love_energy/energy/collect_all_love_energy",
                 new JSONObject(), true);
         if (!success(collect)) {
-            Log.taskResult("收取爱能", false, reason(collect));
+            failTask("收取爱能", "收取爱能", "收取爱能 · 收取",
+                    "/love_energy/energy/collect_all_love_energy", collect,
+                    "本轮停这一步，下轮再试", "标识参数不记录");
             return;
         }
         JSONObject data = dataOf(collect);
         if (data != null) {
-            log("收取爱能+" + str(data.opt("loveEnergyValue")));
-            Log.reportTask("收取爱能", true);
+            reward("爱能", data.opt("loveEnergyValue"));
+            MagicBoxLog.task("收取爱能", Log.Bucket.SUCCESS,
+                    amountText(data.opt("loveEnergyValue"), "爱能"));
         } else {
-            Log.reportTask("收取爱能", Log.Bucket.PENDING);
+            pendingTask("收取爱能", "收取爱能", "收取回包没数据，判不了收没收上", collect);
         }
     }
 
     private void healthDonateSection() {
         if (Status.hasFlagToday("捐赠健康能量")) {
-            Log.reportTask("捐赠健康能量", Log.Bucket.SKIPPED);
+            skipTask("捐赠健康能量", "捐赠健康能量", "今日已捐");
             return;
         }
         JSONObject jo = get("/udc/donate/labelList",
@@ -1433,12 +1791,19 @@ public class ThreeHours {
         JSONArray data = jo == null ? null : jo.optJSONArray("data");
         JSONObject first = data == null || data.length() == 0 ? null : data.optJSONObject(0);
         JSONArray projects = first == null ? null : first.optJSONArray("projectList");
-        if (!success(jo) || projects == null) {
-            Log.taskResult("捐赠健康能量查询", false, reason(jo));
+        if (!success(jo)) {
+            failTask("捐赠健康能量查询", "捐赠健康能量查询",
+                    "捐赠健康能量 · 查项目列表", "/udc/donate/labelList", jo,
+                    "本轮停这一步，下轮再试", "标识参数不记录");
+            return;
+        }
+        if (projects == null) {
+            pendingTask("捐赠健康能量查询", "捐赠健康能量查询",
+                    "回包没带项目列表，判不了有没有项目", jo);
             return;
         }
         if (projects.length() == 0) {
-            Log.reportTask("捐赠健康能量（没有项目）", Log.Bucket.SKIPPED);
+            skipTask("捐赠健康能量", "捐赠健康能量", "没有项目");
             return;
         }
         JSONObject project = projects.optJSONObject(0);
@@ -1447,15 +1812,18 @@ public class ThreeHours {
                 : variables.opt("actionTypeAwardCharityTime");
         double remainPoints = num(project == null ? null : project.opt("remainPoints"));
         if (project == null || award == null || award == JSONObject.NULL) {
-            Log.taskResult("捐赠健康能量查询", false, "项目数据不全（没奖励字段）");
+            pendingTask("捐赠健康能量查询", "捐赠健康能量查询",
+                    "项目数据不全（没奖励字段），判不了能不能捐", jo);
             return;
         }
         if (!(remainPoints >= 50)) {
-            Log.reportTask("捐赠健康能量（能量不够50）", Log.Bucket.SKIPPED);
+            skipTask("捐赠健康能量", "捐赠健康能量", "能量不够50");
             return;
         }
         int donated = 0;
-        String donateFailReason = null;
+        double donatedPoints = 0;
+        JSONObject donateFailJo = null;
+        boolean donateUnconfirmed = false;
         for (int i = 0; i < 4 && remainPoints >= 50; i++) {
             JSONObject donate = post("/donate/project/donate",
                     obj("openBizCode", "alipay_health_donate",
@@ -1464,24 +1832,45 @@ public class ThreeHours {
                             "features", "{\"sourceSceneCode\":\"zfb_energy_donation\"}"),
                     true, "https://ef.3hours.taobao.com");
             if (!success(donate)) {
-                donateFailReason = reason(donate);
+                donateFailJo = donate;
+                MagicBoxLog.runtime("捐赠健康能量失败：" + reason(donate));
                 break;
             }
             JSONObject dd = dataOf(donate);
             if (dd != null) {
                 donated++;
-                log("捐赠健康能量-" + str(dd.opt("userDonatedPoints")));
-                Log.reportTask("捐赠健康能量", true);
+                double points = num(dd.opt("userDonatedPoints"));
+                if (Double.isFinite(points) && points > 0) {
+                    donatedPoints += points;
+                }
+                MagicBoxLog.runtime("捐赠健康能量-" + str(dd.opt("userDonatedPoints")));
+            } else {
+                donateUnconfirmed = true;
+                MagicBoxLog.runtime("捐赠健康能量回包没数据，捐没捐上没确认");
             }
             remainPoints -= 50;
         }
-        if (donated == 0) {
-            // 被拒是失败；接口说成功却没回捐赠数据，捐没捐上没确认
-            if (donateFailReason != null) {
-                Log.taskResult("捐赠健康能量", false, donateFailReason);
-            } else {
-                Log.taskPending("捐赠健康能量", "接口说成功却没回捐赠数据，捐没捐上没确认");
+        // 整段一计数一行；公益时金额是项目预告的、回包没带，只写明细不计收益
+        if (donated > 0) {
+            double awardNum = num(award);
+            MagicBoxLog.task("捐赠健康能量", Log.Bucket.SUCCESS,
+                    "捐了" + donated + "次"
+                            + (donatedPoints > 0 ? "共" + trimNum(donatedPoints) + "能量" : "")
+                            + (Double.isFinite(awardNum) && awardNum > 0
+                            ? "，+" + trimNum(awardNum * donated) + "公益时（页面标示）" : ""));
+            if (donateFailJo != null) {
+                MagicBoxLog.diagnose("捐赠健康能量 · 捐赠", "/donate/project/donate",
+                        donateFailJo, "本轮停这一步，下轮再试", false, "标识参数不记录");
             }
+        } else if (donateFailJo != null) {
+            // 被拒是失败；接口说成功却没回捐赠数据，捐没捐上没确认
+            failTask("捐赠健康能量", "捐赠健康能量", "捐赠健康能量 · 捐赠",
+                    "/donate/project/donate", donateFailJo,
+                    "本轮停这一步，下轮再试", "每份能量=50；标识参数不记录");
+        } else {
+            MagicBoxLog.task("捐赠健康能量", Log.Bucket.PENDING,
+                    donateUnconfirmed ? "接口说成功却没回捐赠数据，捐没捐上没确认"
+                            : "没捐上，原因没确认");
         }
         Status.flagToday("捐赠健康能量");
     }
@@ -1499,9 +1888,21 @@ public class ThreeHours {
                 checkWish();
                 healthDonateSection();
             } else {
-                Log.taskResult("3小时登录", false, "authCode 登录没成，本轮各段都没跑");
+                // 登录回包带会话标识：诊断只交码与文案，原始返回不记录
+                MagicBoxLog.failRaw("3小时登录", "3小时登录",
+                        loginFailStage.isEmpty() ? "3小时登录" : loginFailStage,
+                        loginFailApi.isEmpty() ? "/user/v2/login" : loginFailApi,
+                        loginFailCode.isEmpty() ? "LOGIN_FAILED" : loginFailCode,
+                        (loginFailMsg.isEmpty() ? "登录没成" : loginFailMsg)
+                                + "，本轮各段都没跑",
+                        "", "本轮停这一步，下轮再试", false,
+                        "登录回包不记录（带会话标识）；标识参数不记录");
             }
         } catch (Throwable t) {
+            if (!(t instanceof TaskCancelledException)) {
+                MagicBoxLog.task("3小时公益", Log.Bucket.FAILED,
+                        "执行异常（" + describe(t) + "），本轮结果未确认");
+            }
             Log.err("ThreeHours", "run err:", t);
             MagicBox.reportCatch("3小时公益", t);
         } finally {
