@@ -45,13 +45,66 @@ import java.util.concurrent.TimeUnit;
 public class AntOcean extends ModelTask {
     private static final String TAG = AntOcean.class.getSimpleName();
 
-    /** 顶层异常计数：轮次被打断记中断，其余记一条失败（Log.err 已记错误，这条让计数不留空）。 */
+    /** 异常定论：轮次被打断记中断，其余出一条带面包屑的失败最终行（堆栈由 Log.err 进异常）。 */
     private static void reportException(String key, Throwable t) {
+        reportException(key, key, t);
+    }
+
+    private static void reportException(String key, String display, Throwable t) {
         if (t instanceof TaskCancelledException) {
             Log.markScopeInterrupted();
         } else {
-            Log.reportTask(key, Log.Bucket.FAILED);
+            OceanLog.task(key, display, Log.Bucket.FAILED,
+                    "异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
         }
+    }
+
+    /** 内部任务失败定论：专项一行最终结果 + 长诊断；预期业务失败不进异常。 */
+    private static void fail(String key, String display, String stage, String api,
+                             JSONObject jo, String decision, String params) {
+        OceanLog.fail(key, display, stage, api, jo, decision,
+                OceanLog.expectedBusiness(jo), params);
+    }
+
+    private static void failRaw(String key, String display, String stage, String api,
+                                String errorCode, String message, String rawText,
+                                String decision, String params) {
+        OceanLog.failRaw(key, display, stage, api, errorCode, message, rawText,
+                decision, false, params);
+    }
+
+    /**
+     * 中间步失败：最终行由调用方聚合后出，这里只交诊断材料——
+     * 预期业务失败只记运行过程行，非预期原始返回经长诊断进异常。
+     */
+    private static String diagnoseIntermediate(String stage, String api, JSONObject jo,
+                                               String decision, String params) {
+        String message = OceanLog.messageOf(jo);
+        if (OceanLog.expectedBusiness(jo)) {
+            OceanLog.runtime(stage + "失败：" + message + "；" + decision);
+        } else {
+            OceanLog.diagnose(stage, api, jo, decision, false, params);
+        }
+        return message;
+    }
+
+    private static String diagnoseIntermediateRaw(String stage, String api, String errorCode,
+                                                  String message, String rawText,
+                                                  String decision, String params) {
+        OceanLog.diagnose(stage, api, errorCode, message, rawText, decision, false,
+                params, "", "");
+        return message;
+    }
+
+    /** 循环合并计数定论桶：有失败记失败（部分完成写进明细），只有待处理记待处理。 */
+    private static Log.Bucket aggregateBucket(int success, int failed, int pending) {
+        if (failed > 0) {
+            return Log.Bucket.FAILED;
+        }
+        if (pending > 0) {
+            return Log.Bucket.PENDING;
+        }
+        return success > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED;
     }
 
     /**
@@ -111,7 +164,7 @@ public class AntOcean extends ModelTask {
     @Override
     public Boolean check() {
         if (TaskCommon.IS_ENERGY_TIME) {
-            Log.i("任务暂停⏸️神奇海洋:当前为仅收能量时间");
+            OceanLog.runtime("任务暂停：当前为仅收能量时间");
             return false;
         }
         return true;
@@ -168,16 +221,20 @@ public class AntOcean extends ModelTask {
     private Boolean queryOceanStatus() {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryOceanStatus());
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            if (OceanLog.resultCodeOk(jo)) {
                 if (!jo.getBoolean("opened")) {
                     getEnableField().setValue(false);
-                    Log.record("请先开启神奇海洋，并完成引导教程");
+                    OceanLog.task("海洋状态", Log.Bucket.SKIPPED,
+                            "请先开启神奇海洋，并完成引导教程");
                     return false;
                 }
                 return true;
             }
+            fail("海洋状态", "海洋状态", "海洋状态 · 查询", "queryOceanStatus", jo,
+                    "本轮海洋流程结束，下轮再试", "source=chInfo_ch_appcenter__chsub_9patch");
         } catch (Throwable t) {
             Log.err(TAG, "queryOceanStatus err:", t);
+            reportException("海洋状态", t);
         }
         return false;
     }
@@ -202,7 +259,10 @@ public class AntOcean extends ModelTask {
 
             if (queryTaskList) {
                 JSONObject jo = new JSONObject(AntOceanRpcCall.queryTaskList());
-                if (MessageUtil.checkResultCode(TAG, jo)) {
+                if (!OceanLog.resultCodeOk(jo)) {
+                    diagnoseIntermediate("海洋普通任务列表同步", "queryTaskList", jo,
+                            "任务列表同步未完成，下轮再同步", "sceneCode=ANTOCEAN_TASK");
+                } else {
 
                     JSONArray ja = jo.optJSONArray("antOceanTaskVOList");
                     if (ja != null) {
@@ -225,7 +285,7 @@ public class AntOcean extends ModelTask {
                 }
                 //保存任务到配置文件
                 AntOceanAntiepTaskListMap.save();
-                Log.record("同步任务🉑海洋普通任务列表");
+                OceanLog.runtime("同步任务：海洋普通任务列表");
 
                 //自动按模块初始化设定调整黑名单和白名单
                 if (AutoAntOceanAntiepTaskList) {
@@ -258,7 +318,9 @@ public class AntOcean extends ModelTask {
             //初始化AntOceanFishBlackListMap
             if (antfishAutoTask) {
                 JSONObject jo = new JSONObject(AntOceanRpcCall.antfishListTask());
-                    if (!MessageUtil.checkResultCode(TAG, jo)) {
+                    if (!OceanLog.resultCodeOk(jo)) {
+                        diagnoseIntermediate("海洋摸鱼任务列表同步", "antfishListTask", jo,
+                                "任务列表同步未完成，下轮再同步", "sceneCode=ANTAIFISH");
                         return;
                     }
                     JSONArray taskInfoList = jo.optJSONArray("taskInfoList");
@@ -276,7 +338,7 @@ public class AntOcean extends ModelTask {
                     }
 
                 AntOceanFishBlackListMap.save();
-                Log.record("同步任务🉑海洋去摸鱼任务列表");
+                OceanLog.runtime("同步任务：海洋去摸鱼任务列表");
                 //自动按模块初始化设定调整黑名单和白名单
                 if (AutoAntOceanFishBlackList) {
                     // 初始化黑白名单（使用集合统一操作）
@@ -300,8 +362,8 @@ public class AntOcean extends ModelTask {
      * 海洋主页一趟：收自己能量、清理自己海域、惊喜拼图，再看有没有鱼可迎回/海域可修复。
      * 这一串没开关、每轮都跑，蹲点子任务还会再跑（+10 秒和到可清理时间各一次），
      * 所以配置项包在方法里而不是调用处——蹲点那趟也带归属，不再匿名报分组。
-     * 同一轮里再跑是同一项的下一段：泡泡和鱼按个体键、不会串；「没得收」这类跳过
-     * 用单独的键，免得后一趟的跳过把前一趟真收到的成功覆盖掉。
+     * 同一轮里再跑是同一项的下一段：逐泡/逐鱼合并计数，「没得收」只记运行过程，
+     * 整项没活才由 currentScopeEmpty 兜底一条跳过，免得后一趟跳过覆盖前一趟成功。
      */
     private void queryHomePage() {
         Log.configItem("海洋主页", "queryHomePage", this::queryHomePageOnce);
@@ -311,52 +373,62 @@ public class AntOcean extends ModelTask {
         try {
             String homePage = AntOceanRpcCall.queryHomePage();
             if (StringUtil.isEmpty(homePage)) {
-                Log.record(TAG + "queryHomePage返回为空");
-                Log.reportTask("海洋主页查询", Log.Bucket.FAILED);
+                failRaw("海洋主页", "海洋主页", "海洋主页 · 查询", "queryHomePage",
+                        "EMPTY_RESPONSE", "服务端没响应", "",
+                        "本轮主页流程结束，下轮再试", "source=ANT_FOREST");
                 return;
             }
             JSONObject joHomePage = new JSONObject(homePage);
-            if (!MessageUtil.checkResultCode(TAG, joHomePage)) {
-                Log.reportTask("海洋主页查询", Log.Bucket.FAILED);
+            if (!OceanLog.resultCodeOk(joHomePage)) {
+                fail("海洋主页", "海洋主页", "海洋主页 · 查询", "queryHomePage", joHomePage,
+                        "本轮主页流程结束，下轮再试", "source=ANT_FOREST");
                 return;
             }
-
             if (joHomePage.has("bubbleVOList")) {
                 collectEnergy(joHomePage.getJSONArray("bubbleVOList"));
             } else {
-                Log.reportTask("收海洋能量", Log.Bucket.SKIPPED);
+                OceanLog.runtime("收海洋能量：主页没给泡泡列表，本轮没得收");
             }
-
             JSONObject userInfoVO = joHomePage.optJSONObject("userInfoVO");
             if (userInfoVO == null) {
-                Log.reportTask("海洋主页查询", Log.Bucket.FAILED);
+                failRaw("海洋主页", "海洋主页", "海洋主页 · 查询", "queryHomePage",
+                        "MISSING_USER_INFO", "主页响应里没有用户信息", homePage,
+                        "清理海域/惊喜拼图/迎回鱼本轮没跑，下轮再试", "source=ANT_FOREST");
                 return;
             }
             int rubbishNumber = userInfoVO.optInt("rubbishNumber", 0);
             String userId = userInfoVO.optString("userId", "");
             if (userId.isEmpty()) {
-                Log.reportTask("海洋主页查询", Log.Bucket.FAILED);
+                failRaw("海洋主页", "海洋主页", "海洋主页 · 查询", "queryHomePage",
+                        "MISSING_USER_ID", "主页响应里没有用户标识", homePage,
+                        "清理海域/惊喜拼图/迎回鱼本轮没跑，下轮再试", "source=ANT_FOREST");
                 return;
             }
             cleanOcean(userId, rubbishNumber);
-
             JSONObject ipVO = userInfoVO.optJSONObject("ipVO");
             if (ipVO != null && ipVO.optInt("surprisePieceNum", 0) > 0) {
                 ipOpenSurprise();
             } else {
-                // 没给 ipVO 也按没有惊喜拼图算（没实包证实它缺席是异常）
-                Log.reportTask("惊喜拼图（无）", Log.Bucket.SKIPPED);
+                // 没给 ipVO 也按没有惊喜拼图算（没实包证实它缺席是异常）；没活只记过程
+                OceanLog.runtime("惊喜拼图：没有可开的惊喜拼图");
             }
-
             queryMiscInfo();
+            if (Log.currentScopeEmpty()) {
+                OceanLog.task("海洋主页", Log.Bucket.SKIPPED,
+                        "没有可收的海洋能量、可清理的垃圾、惊喜拼图或可迎回的鱼");
+            }
         } catch (Throwable t) {
             Log.err(TAG, "queryHomePage err:", t);
-            reportException("海洋主页异常", t);
+            reportException("海洋主页", t);
         }
     }
 
     private static void collectEnergy(JSONArray bubbleVOList) {
         int available = 0;
+        int success = 0;
+        int failed = 0;
+        int pending = 0;
+        int totalEnergy = 0;
         try {
             for (int i = 0; i < bubbleVOList.length(); i++) {
                 JSONObject bubble = bubbleVOList.getJSONObject(i);
@@ -368,64 +440,105 @@ public class AntOcean extends ModelTask {
                     long bubbleId = bubble.getLong("id");
                     String userId = bubble.getString("userId");
                     JSONObject jo = new JSONObject(AntForestRpcCall.collectEnergy(null, userId, bubbleId));
-                    if (!MessageUtil.checkResultCode(TAG, jo)) {
-                        Log.reportTask("收海洋能量::" + bubbleId, Log.Bucket.FAILED);
+                    if (!OceanLog.resultCodeOk(jo)) {
+                        failed++;
+                        diagnoseIntermediate("收海洋能量 · 收取", "collectEnergy", jo,
+                                "这个泡泡本轮没收成，下轮再看", "channel=ocean");
                         continue;
                     }
                     JSONArray retBubbles = jo.optJSONArray("bubbles");
                     int collected = 0;
+                    int bubbleEnergy = 0;
                     if (retBubbles != null) {
                         for (int j = 0; j < retBubbles.length(); j++) {
                             JSONObject retBubble = retBubbles.optJSONObject(j);
                             if (retBubble != null) {
                                 collected++;
-                                int collectedEnergy = retBubble.getInt("collectedEnergy");
-                                Log.other("神奇海洋🐳收取[" + UserIdMap.getMaskName(userId) + "]的海洋能量#" + collectedEnergy + "g");
-                                Log.addReward("海洋能量g", collectedEnergy);
-                                Statistics.addData(Statistics.DataType.COLLECTED, collectedEnergy);
+                                bubbleEnergy += retBubble.getInt("collectedEnergy");
                             }
                         }
+                        Statistics.addData(Statistics.DataType.COLLECTED, bubbleEnergy);
                         Statistics.save();
                     }
-                    // 一个泡泡一条任务（回包里拆成几个 bubbles 也不数成几个）；
-                    // 服务端认了却没给能量明细的记待处理，收益不猜
-                    Log.reportTask("收海洋能量::" + bubbleId,
-                            collected > 0 ? Log.Bucket.SUCCESS : Log.Bucket.PENDING);
+                    if (collected > 0) {
+                        success++;
+                        totalEnergy += bubbleEnergy;
+                        OceanLog.runtime("收取[" + UserIdMap.getMaskName(userId)
+                                + "]的海洋能量 " + bubbleEnergy + "g");
+                    } else {
+                        // 服务端认了却没给能量明细：记待处理，收益不猜
+                        pending++;
+                        OceanLog.runtime("收取海洋能量：服务端认了收取但没给能量明细，记待处理");
+                    }
                 }
             }
             if (available == 0) {
-                Log.reportTask("收海洋能量", Log.Bucket.SKIPPED);
+                OceanLog.runtime("收海洋能量：没有可收的海洋能量泡泡");
+                return;
             }
+            // 逐泡合并计数：一趟收能量只算一个内部任务，最终行汇总
+            Log.addReward("海洋能量g", totalEnergy);
+            String detail = (success > 0 && (failed > 0 || pending > 0) ? "部分完成：" : "")
+                    + "收取 " + success + " 个泡泡，获得 " + totalEnergy + "g 海洋能量"
+                    + (failed > 0 ? "，失败 " + failed + " 个" : "")
+                    + (pending > 0 ? "，待处理 " + pending + " 个" : "");
+            OceanLog.task("收海洋能量", aggregateBucket(success, failed, pending), detail);
         } catch (Throwable t) {
             Log.err(TAG, "collectEnergy err:", t);
-            reportException("收海洋能量异常", t);
+            if (success > 0 || failed > 0 || pending > 0) {
+                Log.addReward("海洋能量g", totalEnergy);
+                OceanLog.task("收海洋能量", Log.Bucket.FAILED,
+                        "部分完成：已收取 " + success + " 个泡泡，获得 " + totalEnergy
+                                + "g 海洋能量后异常（" + t.getClass().getSimpleName() + "）");
+            } else {
+                reportException("收海洋能量", t);
+            }
         }
     }
 
     private static void cleanOcean(String userId, int rubbishNumber) {
         if (rubbishNumber <= 0) {
-            Log.reportTask("清理自己海域（无垃圾）", Log.Bucket.SKIPPED);
+            OceanLog.runtime("清理自己海域：没有垃圾可清理");
             return;
         }
+        int success = 0;
+        int failed = 0;
+        StringBuilder pieces = new StringBuilder();
         try {
             for (int i = 0; i < rubbishNumber; i++) {
                 JSONObject jo = new JSONObject(AntOceanRpcCall.cleanOcean(userId));
-                if (MessageUtil.checkResultCode(TAG, jo)) {
+                if (OceanLog.resultCodeOk(jo)) {
+                    success++;
                     JSONArray cleanRewardVOS = jo.optJSONArray("cleanRewardVOS");
                     if (cleanRewardVOS != null) {
-                        checkReward(cleanRewardVOS);
+                        String piece = checkReward(cleanRewardVOS);
+                        if (!piece.isEmpty()) {
+                            pieces.append(pieces.length() == 0 ? "" : "；").append(piece);
+                        }
                     }
-                    Log.other("神奇海洋🐳清理[" + UserIdMap.getMaskName(userId) + "]海域");
-                    // 垃圾没个体 id，按这一趟的第几堆记（收潘多拉能量也是这样）；
-                    // 同轮蹲点再跑会同键覆盖，堆数可能少计，但成败不假
-                    Log.reportTask("清理自己海域::" + i, true);
+                    OceanLog.runtime("清理[" + UserIdMap.getMaskName(userId) + "]海域一堆垃圾");
                 } else {
-                    Log.reportTask("清理自己海域::" + i, false);
+                    failed++;
+                    diagnoseIntermediate("清理自己海域 · 清理", "cleanOcean", jo,
+                            "这堆垃圾本轮没清成，下轮再看", "source=ANT_FOREST");
                 }
             }
+            // 逐堆合并计数：一趟清理只算一个内部任务
+            String detail = (success > 0 && failed > 0 ? "部分完成：" : "")
+                    + "清理 " + success + " 堆垃圾"
+                    + (failed > 0 ? "，失败 " + failed + " 堆" : "")
+                    + (pieces.length() == 0 ? "" : "；" + pieces);
+            OceanLog.task("清理自己海域", aggregateBucket(success, failed, 0), detail);
         } catch (Throwable t) {
             Log.err(TAG, "cleanOcean err:", t);
-            reportException("清理自己海域异常", t);
+            if (success > 0 || failed > 0) {
+                OceanLog.task("清理自己海域", Log.Bucket.FAILED,
+                        "部分完成：已清理 " + success + " 堆垃圾后异常（"
+                                + t.getClass().getSimpleName() + "）"
+                                + (pieces.length() == 0 ? "" : "；" + pieces));
+            } else {
+                reportException("清理自己海域", t);
+            }
         }
     }
 
@@ -438,21 +551,24 @@ public class AntOcean extends ModelTask {
         try {
             String homePage = AntOceanRpcCall.queryHomePage();
             if (StringUtil.isEmpty(homePage)) {
-                Log.record(TAG + "queryHomePage返回为空");
-                Log.taskResult("蹲点清理自己海洋", false,
-                        "查主页时服务端没响应，这轮的蹲点没排上，下轮再排");
+                failRaw("蹲点清理自己海洋", "蹲点清理自己海洋", "蹲点清理自己海洋 · 查主页",
+                        "queryHomePage", "EMPTY_RESPONSE", "查主页时服务端没响应", "",
+                        "这轮的蹲点没排上，下轮再排", "source=ANT_FOREST");
                 return;
             }
             JSONObject joHomePage = new JSONObject(homePage);
-            if (!MessageUtil.checkResultCode(TAG, joHomePage)) {
-                Log.taskResult("蹲点清理自己海洋", false,
-                        "查主页时服务端没给成功响应，这轮的蹲点没排上，下轮再排");
+            if (!OceanLog.resultCodeOk(joHomePage)) {
+                fail("蹲点清理自己海洋", "蹲点清理自己海洋", "蹲点清理自己海洋 · 查主页",
+                        "queryHomePage", joHomePage,
+                        "这轮的蹲点没排上，下轮再排", "source=ANT_FOREST");
                 return;
             }
             JSONObject userInfoVO = joHomePage.optJSONObject("userInfoVO");
             if (userInfoVO == null) {
-                Log.taskResult("蹲点清理自己海洋", false,
-                        "主页响应里没有用户信息，拿不到可清理时间，这轮的蹲点没排上");
+                failRaw("蹲点清理自己海洋", "蹲点清理自己海洋", "蹲点清理自己海洋 · 查主页",
+                        "queryHomePage", "MISSING_USER_INFO",
+                        "主页响应里没有用户信息，拿不到可清理时间", homePage,
+                        "这轮的蹲点没排上，下轮再排", "source=ANT_FOREST");
                 return;
             }
             long canCleanLaterTime = userInfoVO.optLong("canCleanLaterTime", 0L);
@@ -461,7 +577,8 @@ public class AntOcean extends ModelTask {
             String taskId = "Ocean|" + UserId;
             if (!hasChildTask(taskId)) {
                 addChildTask(new ChildModelTask(taskId, "Ocean", this::queryHomePage, canCleanLaterTime));
-                Log.i(TAG + "神奇海洋🐳蹲添加蹲点在[" + TimeUtil.getCommonDate(canCleanLaterTime) + "]执行清理海洋");
+                OceanLog.runtime("蹲点清理自己海洋：已排蹲点在["
+                        + TimeUtil.getCommonDate(canCleanLaterTime) + "]执行清理海洋");
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryHomePage err:", t);
@@ -472,16 +589,19 @@ public class AntOcean extends ModelTask {
     private static void ipOpenSurprise() {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.ipOpenSurprise());
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                // 惊喜拼图一条任务；开出哪几块拼图是奖励明细（checkReward 记名字，
-                // 原代码没解析数量，不编收益），凑齐迎回的鱼在 combineFish 里单记
-                Log.reportTask("惊喜拼图", true);
+            if (OceanLog.resultCodeOk(jo)) {
+                // 惊喜拼图一条任务；开出哪几块拼图是奖励明细（checkReward 汇总名字，
+                // 原代码没解析数量，不编收益），凑齐迎回的鱼并进这一条最终行
+                String piece = "";
                 JSONArray rewardVOS = jo.optJSONArray("surpriseRewardVOS");
                 if (rewardVOS != null) {
-                    checkReward(rewardVOS);
+                    piece = checkReward(rewardVOS);
                 }
+                OceanLog.task("惊喜拼图", Log.Bucket.SUCCESS,
+                        piece.isEmpty() ? "已开启惊喜拼图" : piece);
             } else {
-                Log.reportTask("惊喜拼图", false);
+                fail("惊喜拼图", "惊喜拼图", "惊喜拼图 · 开启", "ipOpenSurprise", jo,
+                        "本轮没开成，下轮再看", "source=chInfo_ch_appcenter__chsub_9patch");
             }
         } catch (Throwable t) {
             Log.err(TAG, "ipOpenSurprise err:", t);
@@ -490,26 +610,30 @@ public class AntOcean extends ModelTask {
     }
 
     /**
-     * 迎回一条鱼，计数记在当前作用域：主页（拼图凑齐/海域详情）、清理海域和
-     * 日常任务帮清理时凑齐的都走这里，哪儿触发的算哪儿的，不另包配置项。
+     * 迎回一条鱼：逐条结果只记运行过程，计数由调用方聚合后报（不逐鱼拆计数）；
+     * 哪儿触发的算哪儿的，不另包配置项。@return 结果明细，失败为以「失败」开头的明细
      */
-    private static void combineFish(String fishId) {
+    private static String combineFish(String fishId) {
+        String detail;
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.combineFish(fishId));
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            if (OceanLog.resultCodeOk(jo)) {
                 JSONObject fishDetailVO = jo.getJSONObject("fishDetailVO");
                 String name = fishDetailVO.getString("name");
-                Log.other("神奇海洋🐳迎回[" + name + "]");
-                Log.reportTask("迎回鱼::" + fishId, true);
+                OceanLog.runtime("迎回[" + name + "]");
+                detail = "迎回[" + name + "]";
             } else {
-                Log.reportTask("迎回鱼::" + fishId, false);
+                String message = diagnoseIntermediate("迎回鱼 · 迎回", "combineFish", jo,
+                        "这条鱼本轮没迎回，下轮再看", "source=ANT_FOREST");
+                detail = "失败：迎回鱼未确认（" + message + "）";
             }
             //检测是否能开启限时挑战
             createSeaAreaExtraCollect();
         } catch (Throwable t) {
             Log.err(TAG, "combineFish err:", t);
-            reportException("迎回鱼::" + fishId, t);
+            detail = "失败：迎回鱼异常（" + t.getClass().getSimpleName() + "）";
         }
+        return detail;
     }
 
     /**
@@ -517,15 +641,17 @@ public class AntOcean extends ModelTask {
      * 服务端认了又给了 seaAreaExtraCollectVO 才算开成，认了没给的记待处理。
      */
     private static void reportExtraCollect(JSONObject extraJo) {
-        if (!MessageUtil.checkResultCode(TAG, extraJo)) {
-            Log.reportTask("神秘海域", Log.Bucket.FAILED);
+        if (!OceanLog.resultCodeOk(extraJo)) {
+            fail("神秘海域", "神秘海域", "神秘海域 · 开启", "createSeaAreaExtraCollect",
+                    extraJo, "本轮没开成，下轮再看",
+                    "source=chInfo_ch_appcollect__chsub_my-recentlyUsed");
             return;
         }
         if (extraJo.has("seaAreaExtraCollectVO")) {
-            Log.other("神奇海洋🐳开启了神秘海域");
-            Log.reportTask("神秘海域", true);
+            OceanLog.task("神秘海域", Log.Bucket.SUCCESS, "已开启神秘海域");
         } else {
-            Log.reportTask("神秘海域", Log.Bucket.PENDING);
+            OceanLog.task("神秘海域", Log.Bucket.PENDING,
+                    "服务端认了开启请求但没给神秘海域信息，下轮再看");
         }
     }
 
@@ -535,43 +661,52 @@ public class AntOcean extends ModelTask {
      */
     private static void repairSeaArea() {
         AntOceanRpcCall.repairSeaArea();
-        Log.reportTask("修复海域", Log.Bucket.PENDING);
+        OceanLog.task("修复海域", Log.Bucket.PENDING,
+                "已发修复请求，服务端回包未核实，下轮看海域状态");
     }
 
-    private static void checkReward(JSONArray rewards) {
+    /** @return 拼图/迎回鱼明细汇总（并进调用方最终行），没有明细返回空串 */
+    private static String checkReward(JSONArray rewards) {
+        StringBuilder detail = new StringBuilder();
         try {
             for (int i = 0; i < rewards.length(); i++) {
                 JSONObject reward = rewards.getJSONObject(i);
                 String name = reward.getString("name");
                 JSONArray attachReward = reward.getJSONArray("attachRewardBOList");
                 if (attachReward.length() > 0) {
-                    Log.other("神奇海洋🐳获得[" + name + "]拼图");
+                    OceanLog.runtime("获得[" + name + "]拼图");
+                    detail.append(detail.length() == 0 ? "" : "；")
+                            .append("获得[").append(name).append("]拼图");
                     boolean canCombine = true;
                     for (int j = 0; j < attachReward.length(); j++) {
-                        JSONObject detail = attachReward.getJSONObject(j);
-                        if (detail.optInt("count", 0) == 0) {
+                        JSONObject detailJo = attachReward.getJSONObject(j);
+                        if (detailJo.optInt("count", 0) == 0) {
                             canCombine = false;
                             break;
                         }
                     }
                     if (canCombine && reward.optBoolean("unlock", false)) {
                         String fishId = reward.getString("id");
-                        combineFish(fishId);
+                        detail.append("；").append(combineFish(fishId));
                     }
                 }
             }
         } catch (Throwable t) {
             Log.err(TAG, "checkReward err:", t);
-            reportException("拼图奖励异常", t);
+            detail.append(detail.length() == 0 ? "" : "；")
+                    .append("失败：拼图奖励处理异常（")
+                    .append(t.getClass().getSimpleName()).append("）");
         }
+        return detail.toString();
     }
 
     private static void queryReplicaHome() {
         int reported = 0;
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryReplicaHome());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("潘多拉海域", Log.Bucket.FAILED);
+            if (!OceanLog.resultCodeOk(jo)) {
+                fail("潘多拉海域", "潘多拉海域", "潘多拉海域 · 主页查询", "queryReplicaHome",
+                        jo, "本轮潘多拉流程结束，下轮再试", "replicaCode=avatar");
                 return;
             }
 
@@ -593,49 +728,63 @@ public class AntOcean extends ModelTask {
             reported += queryReplicaTaskList();
             if (reported == 0) {
                 // 没完成的潘多拉任务模块本来就不做（只领已完成的），不按待处理刷计数
-                Log.taskSkipped("潘多拉海域", "没有可收的潘多拉能量，也没有已完成可领的任务");
+                OceanLog.task("潘多拉海域", Log.Bucket.SKIPPED,
+                        "没有可收的潘多拉能量，也没有已完成可领的任务");
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryReplicaHome err:", t);
-            reportException("潘多拉海域异常", t);
+            reportException("潘多拉海域", t);
         }
     }
 
     private static int collectReplicaAsset(int canCollectAssetNum) {
-        int reported = 0;
+        if (canCollectAssetNum <= 0) {
+            return 0;
+        }
+        int success = 0;
+        int failed = 0;
         try {
             for (int i = 0; i < canCollectAssetNum; i++) {
                 JSONObject jo = new JSONObject(AntOceanRpcCall.collectReplicaAsset());
-                if (MessageUtil.checkResultCode(TAG, jo)) {
-                    Log.other("神奇海洋🐳[学习海洋科普知识]#获得[潘多拉能量*1]");
-                    Log.reportTask("收潘多拉能量::" + i, true);
-                    Log.addReward("潘多拉能量", 1);
+                if (OceanLog.resultCodeOk(jo)) {
+                    success++;
+                    OceanLog.runtime("学习海洋科普知识：获得潘多拉能量*1");
                 } else {
-                    Log.reportTask("收潘多拉能量::" + i, false);
+                    failed++;
+                    diagnoseIntermediate("收潘多拉能量 · 收取", "collectReplicaAsset", jo,
+                            "这份潘多拉能量本轮没收成，下轮再看", "replicaCode=avatar");
                 }
-                reported++;
             }
+            // 逐份合并计数；每份面额 1 由服务端逐次确认收取后计
+            Log.addReward("潘多拉能量", success);
+            OceanLog.task("收潘多拉能量", aggregateBucket(success, failed, 0),
+                    (success > 0 && failed > 0 ? "部分完成：" : "")
+                            + "获得潘多拉能量*" + success
+                            + (failed > 0 ? "，失败 " + failed + " 份" : ""));
         } catch (Throwable t) {
             Log.err(TAG, "collectReplicaAsset err:", t);
-            reportException("收潘多拉能量异常", t);
-            reported++;
+            Log.addReward("潘多拉能量", success);
+            OceanLog.task("收潘多拉能量", Log.Bucket.FAILED,
+                    "部分完成：已获得潘多拉能量*" + success + " 后异常（"
+                            + t.getClass().getSimpleName() + "）");
         }
-        return reported;
+        return 1;
     }
 
     private static int unLockReplicaPhase(String replicaCode, String replicaPhaseCode) {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.unLockReplicaPhase(replicaCode, replicaPhaseCode));
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            if (OceanLog.resultCodeOk(jo)) {
                 String name = jo.getJSONObject("currentPhaseInfo").getJSONObject("extInfo").getString("name");
-                Log.other("神奇海洋🐳迎回[" + name + "]");
-                Log.reportTask("解锁潘多拉阶段::" + replicaPhaseCode, true);
+                OceanLog.task("解锁潘多拉阶段", Log.Bucket.SUCCESS, "迎回[" + name + "]");
             } else {
-                Log.reportTask("解锁潘多拉阶段::" + replicaPhaseCode, false);
+                fail("解锁潘多拉阶段", "解锁潘多拉阶段", "解锁潘多拉阶段 · 解锁",
+                        "unLockReplicaPhase", jo, "本轮没解锁成，下轮再看",
+                        "replicaPhaseCode=" + replicaPhaseCode);
             }
         } catch (Throwable t) {
             Log.err(TAG, "unLockReplicaPhase err:", t);
-            reportException("解锁潘多拉阶段::" + replicaPhaseCode, t);
+            reportException("解锁潘多拉阶段", t);
         }
         return 1;
     }
@@ -644,8 +793,10 @@ public class AntOcean extends ModelTask {
         int reported = 0;
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryReplicaTaskList());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("潘多拉任务查询", Log.Bucket.FAILED);
+            if (!OceanLog.resultCodeOk(jo)) {
+                fail("潘多拉任务", "潘多拉任务", "潘多拉任务 · 列表查询", "queryTaskList",
+                        jo, "本轮没领到潘多拉任务奖励，下轮再试",
+                        "sceneCode=ANTOCEAN_AVATAR_TASK");
                 return 1;
             }
             JSONArray ja = jo.getJSONArray("antOceanTaskVOList");
@@ -663,7 +814,7 @@ public class AntOcean extends ModelTask {
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryReplicaTaskList err:", t);
-            reportException("潘多拉任务异常", t);
+            reportException("潘多拉任务", t);
             reported++;
         }
         return reported;
@@ -672,25 +823,28 @@ public class AntOcean extends ModelTask {
     private static void receiveReplicaTaskAward(String taskType, String taskTitle) {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.receiveReplicaTaskAward(taskType));
-            if (MessageUtil.checkSuccess(TAG, jo)) {
+            if (OceanLog.success(jo)) {
                 int incAwardCount = jo.getInt("incAwardCount");
-                Log.other("神奇海洋🐳领取[" + taskTitle + "]奖励#获得[潘多拉能量*" + incAwardCount + "]");
-                Log.reportTask("replica::" + taskType, true);
+                OceanLog.task("replica::" + taskType, "潘多拉任务[" + taskTitle + "]",
+                        Log.Bucket.SUCCESS, "获得潘多拉能量*" + incAwardCount);
                 Log.addReward("潘多拉能量", incAwardCount);
             } else {
-                Log.reportTask("replica::" + taskType, false);
+                fail("replica::" + taskType, "潘多拉任务[" + taskTitle + "]",
+                        "潘多拉任务[" + taskTitle + "] · 领奖", "receiveTaskAward", jo,
+                        "本轮没领到，下轮再看", "sceneCode=ANTOCEAN_AVATAR_TASK；taskType=" + taskType);
             }
         } catch (Throwable t) {
             Log.err(TAG, "receiveReplicaTaskAward err:", t);
-            reportException("replica::" + taskType, t);
+            reportException("replica::" + taskType, "潘多拉任务[" + taskTitle + "]", t);
         }
     }
 
     private static void queryMiscInfo() {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryMiscInfo());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("迎回鱼查询", Log.Bucket.FAILED);
+            if (!OceanLog.resultCodeOk(jo)) {
+                fail("迎回鱼", "迎回鱼", "迎回鱼 · 主页提示查询", "queryMiscInfo", jo,
+                        "本轮没查到可迎回的鱼，下轮再试", "queryBizTypes=HOME_TIPS_REFRESH");
                 return;
             }
             JSONObject miscHandlerVOMap = jo.getJSONObject("miscHandlerVOMap");
@@ -698,21 +852,22 @@ public class AntOcean extends ModelTask {
             if (homeTipsRefresh.optBoolean("fishCanBeCombined") || homeTipsRefresh.optBoolean("canBeRepaired")) {
                 querySeaAreaDetailList();
             } else {
-                // 服务端说现在没鱼可迎回、也没海域可修复，连海域详情都不用查
-                Log.reportTask("迎回鱼（无）", Log.Bucket.SKIPPED);
+                // 服务端说现在没鱼可迎回、也没海域可修复，连海域详情都不用查；没活只记过程
+                OceanLog.runtime("迎回鱼：没有可迎回的鱼，也没有可修复的海域");
             }
             switchOceanChapter();
         } catch (Throwable t) {
             Log.err(TAG, "queryMiscInfo err:", t);
-            reportException("迎回鱼查询", t);
+            reportException("迎回鱼", t);
         }
     }
 
     private static void createSeaAreaExtraCollect() {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.querySeaAreaDetailList());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("神秘海域查询", Log.Bucket.FAILED);
+            if (!OceanLog.resultCodeOk(jo)) {
+                fail("神秘海域", "神秘海域", "神秘海域 · 海域详情查询",
+                        "querySeaAreaDetailList", jo, "本轮没开成，下轮再看", "seaAreaCode=");
                 return;
             }
             //判断神秘海域
@@ -720,7 +875,7 @@ public class AntOcean extends ModelTask {
             if (awardSeaAreaCanCreateExtraCollect) {
                 reportExtraCollect(new JSONObject(AntOceanRpcCall.createSeaAreaExtraCollect()));
             } else {
-                Log.reportTask("神秘海域（不能开）", Log.Bucket.SKIPPED);
+                OceanLog.runtime("神秘海域：现在不能开启");
             }
         } catch (Throwable t) {
             Log.err(TAG, "createSeaAreaExtraCollect err:", t);
@@ -730,10 +885,14 @@ public class AntOcean extends ModelTask {
 
     private static void querySeaAreaDetailList() {
         int fish = 0;
+        int fishSuccess = 0;
+        int fishFailed = 0;
+        StringBuilder fishDetail = new StringBuilder();
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.querySeaAreaDetailList());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("海域详情查询", Log.Bucket.FAILED);
+            if (!OceanLog.resultCodeOk(jo)) {
+                fail("迎回鱼", "迎回鱼", "迎回鱼 · 海域详情查询",
+                        "querySeaAreaDetailList", jo, "本轮没迎回鱼，下轮再试", "seaAreaCode=");
                 return;
             }
             //判断神秘海域
@@ -741,7 +900,7 @@ public class AntOcean extends ModelTask {
             if (awardSeaAreaCanCreateExtraCollect) {
                 reportExtraCollect(new JSONObject(AntOceanRpcCall.createSeaAreaExtraCollect()));
             } else {
-                Log.reportTask("神秘海域（不能开）", Log.Bucket.SKIPPED);
+                OceanLog.runtime("神秘海域：现在不能开启");
             }
             int seaAreaNum = jo.getInt("seaAreaNum");
             int fixSeaAreaNum = jo.getInt("fixSeaAreaNum");
@@ -758,7 +917,9 @@ public class AntOcean extends ModelTask {
                     if (!fishVO.getBoolean("unlock") && "COMPLETED".equals(fishVO.getString("status"))) {
                         fish++;
                         String fishId = fishVO.getString("id");
-                        combineFish(fishId);
+                        String combined = combineFish(fishId);
+                        if (combined.startsWith("失败")) { fishFailed++; } else { fishSuccess++; }
+                        fishDetail.append(fishDetail.length() == 0 ? "" : "；").append(combined);
                     }
                 }
                 if (seaAreaVO.has("seaAreaExtraCollectVO")) {
@@ -774,7 +935,9 @@ public class AntOcean extends ModelTask {
                             if (!ExtrafishVO.getBoolean("unlock") && "COMPLETED".equals(ExtrafishVO.getString("status"))) {
                                 fish++;
                                 String ExtrafishId = ExtrafishVO.getString("id");
-                                combineFish(ExtrafishId);
+                                String combined = combineFish(ExtrafishId);
+                                if (combined.startsWith("失败")) { fishFailed++; } else { fishSuccess++; }
+                                fishDetail.append(fishDetail.length() == 0 ? "" : "；").append(combined);
                             }
                         }
                     }
@@ -788,12 +951,22 @@ public class AntOcean extends ModelTask {
                 }
             }
             if (fish == 0) {
-                // 主页提示说有得迎回/修复，详情里却一条凑齐的鱼都没有（多半是来修复的）
-                Log.reportTask("迎回鱼（无）", Log.Bucket.SKIPPED);
+                // 主页提示说有得迎回/修复，详情里却一条凑齐的鱼都没有（多半是来修复的）；没活只记过程
+                OceanLog.runtime("迎回鱼：海域详情里没有凑齐拼图的鱼");
+            } else {
+                // 逐鱼合并计数：一趟迎回只算一个内部任务
+                OceanLog.task("迎回鱼", aggregateBucket(fishSuccess, fishFailed, 0),
+                        (fishSuccess > 0 && fishFailed > 0 ? "部分完成：" : "") + fishDetail);
             }
         } catch (Throwable t) {
             Log.err(TAG, "querySeaAreaDetailList err:", t);
-            reportException("海域详情异常", t);
+            if (fish > 0) {
+                OceanLog.task("迎回鱼", Log.Bucket.FAILED,
+                        "部分完成：" + fishDetail + "；后异常（"
+                                + t.getClass().getSimpleName() + "）");
+            } else {
+                reportException("迎回鱼", t);
+            }
         }
     }
 
@@ -806,8 +979,9 @@ public class AntOcean extends ModelTask {
             int acted = 0;
             try {
                 JSONObject jo = new JSONObject(AntOceanRpcCall.querySeaAreaDetailList());
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
-                    Log.reportTask("海域详情查询", Log.Bucket.FAILED);
+                if (!OceanLog.resultCodeOk(jo)) {
+                    fail("开启新海域", "开启新海域", "开启新海域 · 海域详情查询",
+                            "querySeaAreaDetailList", jo, "本轮没开成，下轮再看", "seaAreaCode=");
                     return;
                 }
                 //判断神秘海域
@@ -826,11 +1000,11 @@ public class AntOcean extends ModelTask {
                     repairSeaArea();
                 }
                 if (acted == 0) {
-                    Log.taskSkipped("新海域", "没有可开的神秘海域，最后一片也没待解锁");
+                    OceanLog.task("开启新海域", Log.Bucket.SKIPPED, "没有可开的神秘海域，最后一片也没待解锁");
                 }
             } catch (Throwable t) {
                 Log.err(TAG, "querySeaAreaDetailList err:", t);
-                reportException("开启新海域异常", t);
+                reportException("开启新海域", t);
             }
         });
     }
@@ -838,10 +1012,11 @@ public class AntOcean extends ModelTask {
     private static void queryOceanPropList() {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryOceanPropList());
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            if (OceanLog.resultCodeOk(jo)) {
                 repairSeaArea();
             } else {
-                Log.reportTask("修复海域", Log.Bucket.FAILED);
+                fail("修复海域", "修复海域", "修复海域 · 道具查询", "queryOceanPropList",
+                        jo, "本轮没修复成，下轮再看", "source=ANT_FOREST");
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryOceanPropList err:", t);
@@ -852,8 +1027,9 @@ public class AntOcean extends ModelTask {
     private static void switchOceanChapter() {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryOceanChapterList());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("章节查询", Log.Bucket.FAILED);
+            if (!OceanLog.resultCodeOk(jo)) {
+                fail("切换章节", "切换章节", "切换章节 · 章节查询", "queryOceanChapterList",
+                        jo, "本轮没切换章节，下轮再看", "source=atlasOcean");
                 return;
             }
             String currentChapterCode = jo.getString("currentChapterCode");
@@ -878,36 +1054,55 @@ public class AntOcean extends ModelTask {
             // 当前系列没修完就不切，也不报——那不是一轮的活，报了每轮多一条跳过
             if (isFinish && !StringUtil.isEmpty(dstChapterCode)) {
                 jo = new JSONObject(AntOceanRpcCall.switchOceanChapter(dstChapterCode));
-                if (MessageUtil.checkResultCode(TAG, jo)) {
-                    Log.i("神奇海洋🐳切换到[" + dstChapterName + "]系列");
-                    Log.reportTask("切换章节::" + dstChapterCode, true);
+                if (OceanLog.resultCodeOk(jo)) {
+                    OceanLog.task("切换章节", Log.Bucket.SUCCESS,
+                            "已切换到[" + dstChapterName + "]系列");
                 } else {
-                    Log.reportTask("切换章节::" + dstChapterCode, false);
+                    fail("切换章节", "切换章节", "切换章节 · 切换", "switchOceanChapter",
+                            jo, "本轮没切换成，下轮再看", "chapterCode=" + dstChapterCode);
                 }
             }
         } catch (Throwable t) {
             Log.err(TAG, "switchOceanChapter err:", t);
-            reportException("切换章节异常", t);
+            reportException("切换章节", t);
         }
     }
 
+    /** 帮清理聚合最终行：逐好友合并计数，只算一个内部任务。tally=[成功,跳过,失败] */
+    private static void finishCleanOcean(int[] tally, String extraDetail) {
+        int attempted = tally[0] + tally[1] + tally[2];
+        if (attempted == 0 && extraDetail == null) {
+            OceanLog.task("清理海域", Log.Bucket.SKIPPED, "没有可清理的好友海域");
+            return;
+        }
+        Log.Bucket bucket = tally[2] > 0 || extraDetail != null ? Log.Bucket.FAILED
+                : tally[0] > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED;
+        String detail = (tally[0] > 0 && bucket == Log.Bucket.FAILED ? "部分完成：" : "")
+                + "帮清理成功 " + tally[0] + " 位好友"
+                + (tally[1] > 0 ? "，达上限跳过 " + tally[1] + " 位" : "")
+                + (tally[2] > 0 ? "，失败 " + tally[2] + " 位" : "")
+                + (extraDetail == null ? "" : "；" + extraDetail);
+        OceanLog.task("清理海域", bucket, detail);
+    }
+
     private void queryUserRanking() {
-        int reported = 0;
+        int[] tally = new int[3];
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryUserRanking());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("清理海域", Log.Bucket.FAILED);
+            if (!OceanLog.resultCodeOk(jo)) {
+                fail("清理海域", "清理海域", "清理海域 · 好友排行查询", "queryUserRanking",
+                        jo, "本轮没帮好友清理，下轮再试", "source=ANT_FOREST");
                 return;
             }
             if (Status.hasFlagToday("Ocean::HELP_CLEAN_ALL_FRIEND_LIMIT")) {
-                Log.taskSkipped("清理海域", "今天帮好友清理已达上限");
+                OceanLog.task("清理海域", Log.Bucket.SKIPPED, "今天帮好友清理已达上限");
                 return;
             }
             JSONArray fillFlagVOList = jo.getJSONArray("fillFlagVOList");
             for (int i = 0; i < fillFlagVOList.length(); i++) {
                 JSONObject fillFlag = fillFlagVOList.getJSONObject(i);
                 if (cleanOceanType.getValue() != CleanOceanType.NONE) {
-                    reported += cleanFriendOcean(fillFlag);
+                    cleanFriendOcean(fillFlag, tally);
                 }
             }
             int pos = 20;
@@ -924,16 +1119,26 @@ public class AntOcean extends ModelTask {
                 pos++;
                 if (pos % 20 == 0) {
                     jo = new JSONObject(AntOceanRpcCall.fillUserFlag(new JSONArray(idList).toString()));
-                    if (!MessageUtil.checkResultCode(TAG, jo)) {
-                        Log.reportTask("清理海域好友查询", Log.Bucket.FAILED);
+                    if (!OceanLog.resultCodeOk(jo)) {
+                        if (tally[0] + tally[1] + tally[2] > 0) {
+                            String message = diagnoseIntermediate("清理海域 · 好友标记查询",
+                                    "fillUserFlag", jo, "后续好友本轮没查到，下轮再看",
+                                    "batchSize=" + idList.size());
+                            finishCleanOcean(tally, "后续好友查询失败：" + message);
+                        } else {
+                            fail("清理海域", "清理海域", "清理海域 · 好友标记查询",
+                                    "fillUserFlag", jo, "本轮没帮好友清理，下轮再试",
+                                    "batchSize=" + idList.size());
+                        }
                         return;
                     }
                     fillFlagVOList = jo.getJSONArray("fillFlagVOList");
                     for (int i = 0; i < fillFlagVOList.length(); i++) {
                         JSONObject fillFlag = fillFlagVOList.getJSONObject(i);
                         if (cleanOceanType.getValue() != CleanOceanType.NONE) {
-                            reported += cleanFriendOcean(fillFlag);
+                            cleanFriendOcean(fillFlag, tally);
                             if (Status.hasFlagToday("Ocean::HELP_CLEAN_ALL_FRIEND_LIMIT")) {
+                                finishCleanOcean(tally, null);
                                 return;
                             }
                         }
@@ -943,34 +1148,46 @@ public class AntOcean extends ModelTask {
             }
             if (!idList.isEmpty()) {
                 jo = new JSONObject(AntOceanRpcCall.fillUserFlag(new JSONArray(idList).toString()));
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
-                    Log.reportTask("清理海域好友查询", Log.Bucket.FAILED);
+                if (!OceanLog.resultCodeOk(jo)) {
+                    if (tally[0] + tally[1] + tally[2] > 0) {
+                        String message = diagnoseIntermediate("清理海域 · 好友标记查询",
+                                "fillUserFlag", jo, "后续好友本轮没查到，下轮再看",
+                                "batchSize=" + idList.size());
+                        finishCleanOcean(tally, "后续好友查询失败：" + message);
+                    } else {
+                        fail("清理海域", "清理海域", "清理海域 · 好友标记查询",
+                                "fillUserFlag", jo, "本轮没帮好友清理，下轮再试",
+                                "batchSize=" + idList.size());
+                    }
                     return;
                 }
                 fillFlagVOList = jo.getJSONArray("fillFlagVOList");
                 for (int i = 0; i < fillFlagVOList.length(); i++) {
                     JSONObject fillFlag = fillFlagVOList.getJSONObject(i);
                     if (cleanOceanType.getValue() != CleanOceanType.NONE) {
-                        reported += cleanFriendOcean(fillFlag);
+                        cleanFriendOcean(fillFlag, tally);
                         if (Status.hasFlagToday("Ocean::HELP_CLEAN_ALL_FRIEND_LIMIT")) {
+                            finishCleanOcean(tally, null);
                             return;
                         }
                     }
                 }
             }
-            if (reported == 0) {
-                Log.taskSkipped("清理海域", "没有可清理的好友海域");
-            }
+            finishCleanOcean(tally, null);
         } catch (Throwable t) {
             Log.err(TAG, "queryUserRanking err:", t);
-            reportException("清理海域异常", t);
+            if (tally[0] + tally[1] + tally[2] > 0) {
+                finishCleanOcean(tally, "后异常（" + t.getClass().getSimpleName() + "）");
+            } else {
+                reportException("清理海域", t);
+            }
         }
     }
 
-    /** @return 这个好友上报了没有（不能清、不在名单里都不算任务） */
-    private int cleanFriendOcean(JSONObject fillFlag) {
+    /** 逐好友结果进 tally 聚合（不能清、不在名单里都不算任务），最终行由调用方出。 */
+    private void cleanFriendOcean(JSONObject fillFlag, int[] tally) {
         if (!fillFlag.optBoolean("canClean")) {
-            return 0;
+            return;
         }
         try {
             String userId = fillFlag.getString("userId");
@@ -979,25 +1196,28 @@ public class AntOcean extends ModelTask {
                 isCleanOcean = !isCleanOcean;
             }
             if (!isCleanOcean) {
-                return 0;
+                return;
             }
             int cleaned = cleanFriendOcean(userId);
             if (cleaned > 0) {
                 TimeUtil.sleep(1000);
+                tally[0]++;
+            } else if (cleaned == 0) {
+                tally[1]++;
+            } else {
+                tally[2]++;
             }
-            // 达上限记跳过（服务端文案已记一行），其余没清成才算失败
-            Log.reportTask("帮清理::" + userId, cleaned > 0 ? Log.Bucket.SUCCESS
-                    : cleaned == 0 ? Log.Bucket.SKIPPED : Log.Bucket.FAILED);
-            return 1;
         } catch (Throwable t) {
             Log.err(TAG, "cleanFriendOcean err:", t);
-            reportException("清理海域异常", t);
-            return 1;
+            if (t instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            }
+            tally[2]++;
         }
     }
 
     /**
-     * 清一个好友的海域，自己不报计数——批量清理按好友报，
+     * 清一个好友的海域，自己不报计数——批量清理聚合后报，
      * 日常任务「帮好友清理垃圾」按任务报（试几个好友是过程，不是几个任务）。
      * 清理给的拼图在 cleanRewardVOS 里，原代码只记名字没解析数量，不编收益。
      * @return 1=清了，0=今天达上限，-1=失败
@@ -1005,7 +1225,9 @@ public class AntOcean extends ModelTask {
     private int cleanFriendOcean(String userId) {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryFriendPage(userId));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!OceanLog.resultCodeOk(jo)) {
+                diagnoseIntermediate("帮清理海域 · 好友主页查询", "queryFriendPage", jo,
+                        "这位好友本轮没清成", "source=ANT_FOREST");
                 return -1;
             }
             if (Status.hasFlagToday("Ocean::HELP_CLEAN_ALL_FRIEND_LIMIT")) {
@@ -1014,18 +1236,23 @@ public class AntOcean extends ModelTask {
             jo = new JSONObject(AntOceanRpcCall.cleanFriendOcean(userId));
             if (jo.has("resultDesc")) {
                 if (jo.getString("resultDesc").contains("上限")) {
-                    Log.other("神奇海洋🐳" + jo.getString("resultDesc"));
+                    OceanLog.runtime("帮清理海域：" + jo.getString("resultDesc"));
                     Status.flagToday("Ocean::HELP_CLEAN_ALL_FRIEND_LIMIT");
                     return 0;
                 }
+                diagnoseIntermediate("帮清理海域 · 清理好友", "cleanFriendOcean", jo,
+                        "这位好友本轮没清成", "source=ANT_FOREST");
                 return -1;
             }
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                Log.other("神奇海洋🐳帮助[" + UserIdMap.getMaskName(userId) + "]清理海域");
+            if (OceanLog.resultCodeOk(jo)) {
                 JSONArray cleanRewardVOS = jo.getJSONArray("cleanRewardVOS");
-                checkReward(cleanRewardVOS);
+                String piece = checkReward(cleanRewardVOS);
+                OceanLog.runtime("帮助[" + UserIdMap.getMaskName(userId) + "]清理海域"
+                        + (piece.isEmpty() ? "" : "；" + piece));
                 return 1;
             }
+            diagnoseIntermediate("帮清理海域 · 清理好友", "cleanFriendOcean", jo,
+                    "这位好友本轮没清成", "source=ANT_FOREST");
         } catch (Throwable t) {
             Log.err(TAG, "cleanFriendOcean err:", t);
             if (t instanceof TaskCancelledException) {
@@ -1045,7 +1272,9 @@ public class AntOcean extends ModelTask {
     private int helpCleanOneFriend() {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryUserRanking());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!OceanLog.resultCodeOk(jo)) {
+                diagnoseIntermediate("帮好友清理垃圾 · 好友排行查询", "queryUserRanking", jo,
+                        "本轮没找到可清理的好友", "source=ANT_FOREST");
                 return -1;
             }
             int cleaned = cleanOneFromFillFlagList(jo.optJSONArray("fillFlagVOList"));
@@ -1069,7 +1298,9 @@ public class AntOcean extends ModelTask {
                 return cleaned;
             }
             jo = new JSONObject(AntOceanRpcCall.fillUserFlag(new JSONArray(idList).toString()));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!OceanLog.resultCodeOk(jo)) {
+                diagnoseIntermediate("帮好友清理垃圾 · 好友标记查询", "fillUserFlag", jo,
+                        "本轮没找到可清理的好友", "batchSize=" + idList.size());
                 return -1;
             }
             int second = cleanOneFromFillFlagList(jo.optJSONArray("fillFlagVOList"));
@@ -1126,8 +1357,9 @@ public class AntOcean extends ModelTask {
         int received = 0;
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryTaskList());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("海洋任务查询", Log.Bucket.FAILED);
+            if (!OceanLog.resultCodeOk(jo)) {
+                fail("海洋任务", "海洋任务", "海洋任务 · 任务列表查询", "queryTaskList",
+                        jo, "本轮海洋任务没跑，下轮再试", "sceneCode=ANTOCEAN_TASK");
                 return;
             }
             JSONArray ja = jo.getJSONArray("antOceanTaskVOList");
@@ -1157,11 +1389,11 @@ public class AntOcean extends ModelTask {
                 receiveTaskAward(sceneCode, taskType, taskTitle, doneKeys);
             }
             if (reported == 0) {
-                Log.taskSkipped("海洋任务", received > 0 ? "任务都已领取" : "服务端没下发任务");
+                OceanLog.task("海洋任务", Log.Bucket.SKIPPED, received > 0 ? "任务都已领取" : "服务端没下发任务");
             }
         } catch (Throwable t) {
             Log.err(TAG, "queryTaskList err:", t);
-            reportException("海洋任务异常", t);
+            reportException("海洋任务", t);
         }
     }
 
@@ -1178,34 +1410,58 @@ public class AntOcean extends ModelTask {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.receiveTaskAward(sceneCode, taskType));
             TimeUtil.sleep(500);
-            if (MessageUtil.checkSuccess(TAG, jo)) {
+            if (OceanLog.success(jo)) {
                 String awardCount = jo.optString("incAwardCount");
-                Log.other("海洋任务🎖️领取[" + taskTitle + "]奖励#获得[" + awardCount + "块拼图]");
-                try { Log.addReward("拼图", Long.parseLong(awardCount.trim())); } catch (Throwable ignored) { }
                 for (String key : doneKeys.keySet()) {
                     Log.reportTask(key, true);
                 }
+                OceanLog.result("海洋任务[" + taskTitle + "] 完成：获得 " + awardCount + " 块拼图");
+                try { Log.addReward("拼图", Long.parseLong(awardCount.trim())); } catch (Throwable ignored) { }
                 return;
             }
             // 领奖收口：先按任务列表复核"已领到"，未确认才交自动拉黑（顺序由 TaskAward 固定）。
             // 复核确认的没拿到拼图数，不编收益
             TimeUtil.sleep(800);
-            boolean claimed = TaskAward.confirmReceivedOrBlackList("海洋任务🎖️领取",
+            boolean claimed = TaskAward.confirmReceivedOrBlackList("海洋任务领取",
                     k -> probeOceanStatus(sceneCode, taskType), taskTitle, taskTitle,
                     () -> MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOceanAntiepTaskList", taskTitle, jo),
-                    msg -> Log.other(msg));
+                    OceanLog::runtime);
+            boolean anyConfirmed = false;
             for (Map.Entry<String, Boolean> e : doneKeys.entrySet()) {
+                anyConfirmed = anyConfirmed || e.getValue();
                 Log.reportTask(e.getKey(), claimed ? Log.Bucket.SUCCESS
                         : e.getValue() ? Log.Bucket.FAILED : Log.Bucket.PENDING);
+            }
+            if (claimed) {
+                OceanLog.result("海洋任务[" + taskTitle
+                        + "] 完成：复核已领取，拼图数领奖回包未确认，不计收益");
+            } else if (anyConfirmed) {
+                // 计数已按档位键报过，这里只补最终行与诊断，不再同键重复定论
+                OceanLog.result("海洋任务[" + taskTitle + "] 失败：领奖未确认（"
+                        + OceanLog.messageOf(jo) + "）");
+                diagnoseIntermediate("海洋任务[" + taskTitle + "] · 领奖", "receiveTaskAward",
+                        jo, "已交自动拉黑判定，下轮再看",
+                        "sceneCode=" + sceneCode + "；taskType=" + taskType);
+            } else {
+                OceanLog.result("海洋任务[" + taskTitle + "] 待处理：伪申报后领奖未确认（"
+                        + OceanLog.messageOf(jo) + "），下轮复核");
+                diagnoseIntermediate("海洋任务[" + taskTitle + "] · 领奖", "receiveTaskAward",
+                        jo, "已交自动拉黑判定，下轮复核",
+                        "sceneCode=" + sceneCode + "；taskType=" + taskType);
             }
         } catch (Throwable t) {
             Log.err(TAG, "receiveTaskAward err:", t);
             if (t instanceof TaskCancelledException) {
                 Log.markScopeInterrupted();
             } else {
+                boolean anyConfirmed = false;
                 for (Map.Entry<String, Boolean> e : doneKeys.entrySet()) {
+                    anyConfirmed = anyConfirmed || e.getValue();
                     Log.reportTask(e.getKey(), e.getValue() ? Log.Bucket.FAILED : Log.Bucket.PENDING);
                 }
+                OceanLog.result("海洋任务[" + taskTitle + "] "
+                        + (anyConfirmed ? "失败" : "待处理") + "：领奖异常（"
+                        + t.getClass().getSimpleName() + "），本轮结果未确认");
             }
         }
     }
@@ -1241,12 +1497,14 @@ public class AntOcean extends ModelTask {
             if (taskTitle.equals("每日任务：答题学海洋知识")) {
                 int answered = answerQuestion();
                 if (answered > 0) {
-                    Log.other("海洋任务🧾完成[" + taskTitle + "]");
+                    OceanLog.runtime("海洋任务[" + taskTitle + "]答题已提交，去领奖");
                     Log.reportTask(key, true);
                     doneKeys.put(key, true);
                     return true;
                 }
-                Log.reportTask(key, answered == 0 ? Log.Bucket.SKIPPED : Log.Bucket.FAILED);
+                OceanLog.task(key, "海洋任务[" + taskTitle + "]",
+                        answered == 0 ? Log.Bucket.SKIPPED : Log.Bucket.FAILED,
+                        answered == 0 ? "今天已答过" : "答题未完成，下轮再试");
                 return false;
             }
             // 帮好友清理垃圾：服务端 bizInfo.autoCompleteTask=false ⇒ finishTask 必被拒（400000040 不支持rpc调用）。
@@ -1256,20 +1514,22 @@ public class AntOcean extends ModelTask {
             if ("FRIENDRUBBISCLEAN_EVERYDAY_NEW".equals(taskType) || taskTitle.contains("帮好友清理垃圾")) {
                 int cleaned = helpCleanOneFriend();
                 if (cleaned > 0) {
-                    Log.other("海洋任务🧾完成[" + taskTitle + "]#帮好友清理垃圾");
+                    OceanLog.runtime("海洋任务[" + taskTitle + "]已帮好友清理垃圾，去领奖");
                     Log.reportTask(key, true);
                     doneKeys.put(key, true);
                     return true;
                 }
-                Log.other("海洋任务⚠️未完成[" + taskTitle + "]，本次没找到可清理的好友");
                 // 没好友可清是条件不满足；排行榜查询失败或试的好友都被拒才是失败
-                Log.reportTask(key, cleaned == 0 ? Log.Bucket.SKIPPED : Log.Bucket.FAILED);
+                OceanLog.task(key, "海洋任务[" + taskTitle + "]",
+                        cleaned == 0 ? Log.Bucket.SKIPPED : Log.Bucket.FAILED,
+                        cleaned == 0 ? "本次没找到可清理的好友或今天已达上限"
+                                : "帮好友清理未完成，下轮再试");
                 return false;
             }
             // 限时任务不自动完成（自动完成易触发风控），显式记录而不是静默跳过
             if (taskTitle.startsWith("限时任务：")) {
-                Log.other("海洋任务⏭️跳过[" + taskTitle + "]，限时任务不自动完成");
-                Log.reportTask(key, Log.Bucket.SKIPPED);
+                OceanLog.task(key, "海洋任务[" + taskTitle + "]", Log.Bucket.SKIPPED,
+                        "限时任务不自动完成");
                 return false;
             }
             // 其余 TODO 一律尝试完成：原先按中文文案 + taskType 白名单精确分派，服务端一改文案
@@ -1286,7 +1546,7 @@ public class AntOcean extends ModelTask {
                 String tierKey = "ocean::" + sceneCode + "/" + taskType + "#" + (rightsTimes + cnt);
                 Outcome outcome = TaskAttemptPolicy.handle(
                         tierKey, taskTitle, null,
-                        () -> attemptFinishOceanTask(sceneCode, taskType, taskTitle), Log::other,
+                        () -> attemptFinishOceanTask(sceneCode, taskType, taskTitle), OceanLog::result,
                         new TaskAttemptPolicy.Site("AntOceanAntiepTaskList", "海洋任务", taskType, sceneCode,
                                 (k) -> probeOceanStatus(sceneCode, taskType))
                                 // 本家值：任务场景 + ANTFOCEAN
@@ -1306,7 +1566,7 @@ public class AntOcean extends ModelTask {
             return progressed;
         } catch (Throwable t) {
             Log.err(TAG, "finishOceanTask err:", t);
-            reportException(key, t);
+            reportException(key, "海洋任务", t);
         }
         return false;
     }
@@ -1317,18 +1577,25 @@ public class AntOcean extends ModelTask {
             JSONObject jo = new JSONObject(AntOceanRpcCall.finishTask(sceneCode, taskType));
             //检查并标记黑名单任务
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOceanAntiepTaskList", taskTitle, jo);
-            if (MessageUtil.checkSuccess(TAG, jo)) {
-                Log.other("海洋任务🧾完成[" + taskTitle + "]");
+            if (OceanLog.success(jo)) {
+                OceanLog.runtime("海洋任务[" + taskTitle + "]完成上报已确认");
                 return Outcome.DONE;
             }
             if (MessageUtil.isRetryable(jo) || MessageUtil.isServerBusy(jo)) {
+                OceanLog.runtime("海洋任务[" + taskTitle + "]完成上报遇临时故障（"
+                        + OceanLog.messageOf(jo) + "），下轮重试");
                 return Outcome.RETRY;
             }
             // 不支持rpc调用（400000040）→ 由 TaskAttemptPolicy 代为伪申报
             if (TaskAlternative.hit(jo, sceneCode)) {
+                OceanLog.runtime("海洋任务[" + taskTitle + "]不支持直接完成上报，转伪申报");
                 return Outcome.UNSUPPORTED;
             }
-            Log.other("海洋任务⚠️未完成[" + taskTitle + "]，需在支付宝内手动完成");
+            OceanLog.runtime("海洋任务[" + taskTitle + "]未完成，需在支付宝内手动完成（"
+                    + OceanLog.messageOf(jo) + "）");
+            diagnoseIntermediate("海洋任务[" + taskTitle + "] · 完成上报", "finishTask", jo,
+                    "已交自动拉黑判定，今天不再试",
+                    "sceneCode=" + sceneCode + "；taskType=" + taskType);
             return Outcome.UNABLE;
         } catch (Throwable t) {
             Log.err(TAG, "finishOceanTask err:", t);
@@ -1340,7 +1607,7 @@ public class AntOcean extends ModelTask {
     private static TaskAttemptPolicy.ProbeResult probeOceanStatus(String sceneCode, String taskType) {
         // statusOf 返回 null 表示该项不匹配
         return TaskAttemptPolicy.probeByList(TAG, AntOceanRpcCall::queryTaskList, "antOceanTaskVOList",
-                jo -> MessageUtil.checkResultCode(TAG, jo),
+                jo -> OceanLog.resultCodeOk(jo),
                 t -> sceneCode.equals(t.optString("sceneCode")) && taskType.equals(t.optString("taskType"))
                         ? t.optString("taskStatus") : null);
     }
@@ -1354,17 +1621,21 @@ public class AntOcean extends ModelTask {
         }
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.getQuestion());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!OceanLog.resultCodeOk(jo)) {
+                diagnoseIntermediate("海洋答题 · 取题", "getQuestion", jo,
+                        "本轮没答成，下轮再试", "activityId=363");
                 return -1;
             }
             if (jo.getBoolean("answered")) {
-                Log.record("问题已经被回答过，跳过答题流程");
+                OceanLog.runtime("海洋答题：问题已经被回答过，跳过答题流程");
                 return 0;
             }
             String questionId = jo.getString("questionId");
             JSONArray options = jo.getJSONArray("options");
             if (options.length() == 0) {
-                Log.record("海洋答题：选项为空，跳过");
+                diagnoseIntermediateRaw("海洋答题 · 取题", "getQuestion", "EMPTY_OPTIONS",
+                        "服务端没给答题选项", jo.toString(),
+                        "本轮没答成，下轮再试", "activityId=363");
                 return -1;
             }
             // 与蚂蚁新村每日答题用的是同一个 dada 接口，这里同样交给 AI 作答
@@ -1374,11 +1645,13 @@ public class AntOcean extends ModelTask {
             TimeUtil.sleep(500);
             jo = new JSONObject(AntOceanRpcCall.submitAnswer(answer, questionId));
             AnswerAI.reportResult(title, optionList, answer, AnswerAI.probeCorrect(jo, "海洋答题"), "海洋答题");
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                Log.other("海洋答题📝成功");
+            if (OceanLog.resultCodeOk(jo)) {
+                OceanLog.runtime("海洋答题：答案已提交");
                 Status.flagToday("Ocean::ANSWER_QUESTION");
                 return 1;
             }
+            diagnoseIntermediate("海洋答题 · 提交", "submitAnswer", jo,
+                    "本轮没答成，下轮再试", "activityId=363");
         } catch (Throwable t) {
             Log.err(TAG, "answerQuestion err:", t);
             if (t instanceof TaskCancelledException) {
@@ -1390,68 +1663,110 @@ public class AntOcean extends ModelTask {
 
     // 制作万能拼图
     private static void exchangeUniversalPiece() {
+        int batch = 0;
+        int successBatch = 0;
+        int totalExchanged = 0;
+        boolean failed = false;
         try {
-            // 获取道具兑换列表的JSON数据
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryOceanPropList());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("万能拼图制作", Log.Bucket.FAILED);
+            if (!OceanLog.resultCodeOk(jo)) {
+                fail("万能拼图制作", "万能拼图制作", "万能拼图制作 · 道具查询",
+                        "queryOceanPropList", jo, "本轮没制作，下轮再试", "source=ANT_FOREST");
                 return;
             }
-            // 获取重复拼图数量
             int duplicatePieceNum = jo.getInt("duplicatePieceNum");
             if (duplicatePieceNum < 10) {
-                Log.taskSkipped("万能拼图制作", "重复拼图不到10块（现" + duplicatePieceNum + "块）");
+                OceanLog.task("万能拼图制作", Log.Bucket.SKIPPED,
+                        "重复拼图不到10块（现" + duplicatePieceNum + "块）");
                 return;
             }
-            int batch = 0;
             while (duplicatePieceNum >= 10) {
-                // 如果重复拼图数量大于等于10，则执行道具兑换操作
                 int exchangeNum = Math.min(duplicatePieceNum / 10, 50);
                 batch++;
-                boolean exchanged = exchangeUniversalPiece(exchangeNum);
-                Log.reportTask("万能拼图制作::批次" + batch, exchanged);
-                if (!exchanged) {
+                int exchanged = exchangeUniversalPiece(exchangeNum);
+                if (exchanged < 0) {
+                    failed = true;
                     break;
                 }
+                successBatch++;
+                totalExchanged += exchanged;
                 TimeUtil.sleep(1000);
                 duplicatePieceNum -= exchangeNum * 10;
             }
+            // 逐批合并计数；收益按每批回包 exchangeNum 累计后一次记
+            Log.addReward("万能拼图", totalExchanged);
+            OceanLog.task("万能拼图制作", failed ? Log.Bucket.FAILED : Log.Bucket.SUCCESS,
+                    (successBatch > 0 && failed ? "部分完成：" : "")
+                            + "制作万能拼图*" + totalExchanged + "（" + successBatch + " 批）"
+                            + (failed ? "，后续批次失败" : ""));
         } catch (Throwable t) {
             Log.err(TAG, "exchangeUniversalPiece error:", t);
-            reportException("万能拼图制作异常", t);
+            if (batch > 0) {
+                Log.addReward("万能拼图", totalExchanged);
+                OceanLog.task("万能拼图制作", Log.Bucket.FAILED,
+                        "部分完成：已制作万能拼图*" + totalExchanged + " 后异常（"
+                                + t.getClass().getSimpleName() + "）");
+            } else {
+                reportException("万能拼图制作", t);
+            }
         }
     }
 
-    private static Boolean exchangeUniversalPiece(int number) {
+    /** @return 本批回包确认的制作数，失败 -1 */
+    private static int exchangeUniversalPiece(int number) {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.exchangeUniversalPiece(number));
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            if (OceanLog.resultCodeOk(jo)) {
                 String duplicatePieceNum = jo.getString("duplicatePieceNum");
                 String exchangeNum = jo.getString("exchangeNum");
-                Log.other("神奇海洋🐳制作[万能拼图*" + exchangeNum + "]#剩余[重复拼图*" + duplicatePieceNum + "]");
-                try { Log.addReward("万能拼图", Long.parseLong(exchangeNum.trim())); } catch (Throwable ignored) { }
-                return true;
+                OceanLog.runtime("制作万能拼图*" + exchangeNum
+                        + "，剩余重复拼图*" + duplicatePieceNum);
+                try {
+                    return Integer.parseInt(exchangeNum.trim());
+                } catch (Throwable ignored) {
+                    return 0;
+                }
             }
+            diagnoseIntermediate("万能拼图制作 · 制作", "exchangeProp", jo,
+                    "这批没制作成，本轮停手", "exchangeNum=" + number + "；propCode=UNIVERSAL_PIECE");
         } catch (Throwable t) {
             Log.err(TAG, "exchangeUniversalPiece error:", t);
+            if (t instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            }
         }
-        return false;
+        return -1;
+    }
+
+    /** 万能拼图使用聚合最终行。tally=[迎回成功鱼数,失败鱼数,已用拼图数] */
+    private static void finishUseUniversalPiece(int[] tally, int totalHolds, String extraDetail) {
+        if (tally[0] + tally[1] == 0 && extraDetail == null) {
+            OceanLog.task("万能拼图使用", Log.Bucket.SKIPPED,
+                    totalHolds <= 0 ? "没有万能拼图" : "没有缺拼图的鱼");
+            return;
+        }
+        Log.Bucket bucket = tally[1] > 0 || extraDetail != null
+                ? Log.Bucket.FAILED : Log.Bucket.SUCCESS;
+        OceanLog.task("万能拼图使用", bucket,
+                (tally[0] > 0 && bucket == Log.Bucket.FAILED ? "部分完成：" : "")
+                        + "使用万能拼图*" + tally[2] + "，迎回 " + tally[0] + " 条鱼"
+                        + (tally[1] > 0 ? "，失败 " + tally[1] + " 条" : "")
+                        + (extraDetail == null ? "" : "；" + extraDetail));
     }
 
     // 使用万能拼图
     private static void useUniversalPiece() {
+        int[] tally = new int[3];
+        int totalHolds = 0;
         try {
-            // 获取道具使用类型列表的JSON数据
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryOceanPropList("UNIVERSAL_PIECE"));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("万能拼图使用", Log.Bucket.FAILED);
+            if (!OceanLog.resultCodeOk(jo)) {
+                fail("万能拼图使用", "万能拼图使用", "万能拼图使用 · 道具查询",
+                        "queryOceanPropList", jo, "本轮没使用，下轮再试",
+                        "propTypeList=UNIVERSAL_PIECE");
                 return;
             }
-            int[] reported = {0};
-            int totalHolds = 0;
-            // 获取道具类型列表中的holdsNum值
             JSONArray oceanPropVOByTypeList = jo.getJSONArray("oceanPropVOByTypeList");
-            // 遍历每个道具类型信息
             for (int i = 0; i < oceanPropVOByTypeList.length(); i++) {
                 JSONObject oceanPropVO = oceanPropVOByTypeList.getJSONObject(i);
                 int holdsNum = oceanPropVO.getInt("holdsNum");
@@ -1460,23 +1775,38 @@ public class AntOcean extends ModelTask {
                 boolean hasMore = true;
                 // 兜底：最多翻 50 页。原先只看 hasMore，服务端若恒返回 true 且每页都没消耗，会无限翻页发 RPC
                 while (holdsNum > 0 && hasMore && pageNum < 50) {
-                    // 查询鱼列表的JSON数据
                     pageNum++;
                     jo = new JSONObject(AntOceanRpcCall.queryFishList(pageNum));
-                    // 检查是否成功获取到鱼列表并且 hasMore 为 true
-                    if (!MessageUtil.checkResultCode(TAG, jo)) {
-                        // 如果没有成功获取到鱼列表或者 hasMore 为 false，则停止后续操作
-                        Log.reportTask("鱼列表查询", Log.Bucket.FAILED);
+                    if (!OceanLog.resultCodeOk(jo)) {
+                        if (tally[0] + tally[1] > 0) {
+                            String message = diagnoseIntermediate("万能拼图使用 · 鱼列表查询",
+                                    "queryFishList", jo, "后续页本轮没查到，下轮再看",
+                                    "pageNum=" + pageNum);
+                            finishUseUniversalPiece(tally, totalHolds,
+                                    "后续鱼列表查询失败：" + message);
+                        } else {
+                            fail("万能拼图使用", "万能拼图使用", "万能拼图使用 · 鱼列表查询",
+                                    "queryFishList", jo, "本轮没使用，下轮再试",
+                                    "pageNum=" + pageNum);
+                        }
                         return;
                     }
                     hasMore = jo.optBoolean("hasMore");
-                    // 获取鱼列表中的fishVOS数组
                     if (!jo.has("fishVOS")) {
-                        Log.taskResult("鱼列表查询", false, "服务端没给鱼列表");
+                        if (tally[0] + tally[1] > 0) {
+                            diagnoseIntermediateRaw("万能拼图使用 · 鱼列表查询", "queryFishList",
+                                    "MISSING_FISH_LIST", "服务端没给鱼列表", jo.toString(),
+                                    "后续页本轮没查到，下轮再看", "pageNum=" + pageNum);
+                            finishUseUniversalPiece(tally, totalHolds, "后续鱼列表查询失败：服务端没给鱼列表");
+                        } else {
+                            failRaw("万能拼图使用", "万能拼图使用", "万能拼图使用 · 鱼列表查询",
+                                    "queryFishList", "MISSING_FISH_LIST", "服务端没给鱼列表",
+                                    jo.toString(), "本轮没使用，下轮再试", "pageNum=" + pageNum);
+                        }
                         return;
                     }
                     JSONArray fishVOS = jo.getJSONArray("fishVOS");
-                    int used = useUniversalPiece(fishVOS, holdsNum, reported);
+                    int used = useUniversalPiece(fishVOS, holdsNum, tally);
                     if (used <= 0) {
                         // 本页没有可用拼图（或替换失败）：持有数不会减少，继续翻页也是空转，直接结束
                         break;
@@ -1484,16 +1814,19 @@ public class AntOcean extends ModelTask {
                     holdsNum -= used;
                 }
             }
-            if (reported[0] == 0) {
-                Log.taskSkipped("万能拼图使用", totalHolds <= 0 ? "没有万能拼图" : "没有缺拼图的鱼");
-            }
+            finishUseUniversalPiece(tally, totalHolds, null);
         } catch (Throwable t) {
             Log.err(TAG, "useUniversalPiece error:", t);
-            reportException("万能拼图使用异常", t);
+            if (tally[0] + tally[1] > 0) {
+                finishUseUniversalPiece(tally, totalHolds,
+                        "后异常（" + t.getClass().getSimpleName() + "）");
+            } else {
+                reportException("万能拼图使用", t);
+            }
         }
     }
 
-    private static int useUniversalPiece(JSONArray fishVOS, int holdsNum, int[] reported) {
+    private static int useUniversalPiece(JSONArray fishVOS, int holdsNum, int[] tally) {
         int count = 0;
         try {
             for (int i = 0; i < fishVOS.length() && count < holdsNum; i++) {
@@ -1501,17 +1834,19 @@ public class AntOcean extends ModelTask {
                 if (!fishVO.has("pieces")) {
                     continue;
                 }
-                count += useUniversalPiece(fishVO, holdsNum - count, reported);
+                count += useUniversalPiece(fishVO, holdsNum - count, tally);
             }
         } catch (Throwable t) {
             Log.err(TAG, "useUniversalPiece error:", t);
-            reportException("万能拼图使用异常", t);
-            reported[0]++;
+            if (t instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            }
+            tally[1]++;
         }
         return count;
     }
 
-    private static int useUniversalPiece(JSONObject fishVO, int holdsNum, int[] reported) {
+    private static int useUniversalPiece(JSONObject fishVO, int holdsNum, int[] tally) {
         JSONArray assetsDetails = new JSONArray();
         try {
             int order = fishVO.getInt("order");
@@ -1532,39 +1867,45 @@ public class AntOcean extends ModelTask {
                     break;
                 }
             }
-            if (useUniversalPiece(assetsDetails, name, holdsNum - assetsDetails.length(), reported)) {
+            if (useUniversalPiece(assetsDetails, name, holdsNum - assetsDetails.length(), tally)) {
                 TimeUtil.sleep(1000);
                 return assetsDetails.length();
             }
         } catch (Throwable t) {
             Log.err(TAG, "useUniversalPiece error:", t);
-            reportException("万能拼图使用异常", t);
-            reported[0]++;
+            if (t instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            }
+            tally[1]++;
         }
         return 0;
     }
 
-    private static Boolean useUniversalPiece(JSONArray assetsDetails, String name, int holdsNum, int[] reported) {
+    private static Boolean useUniversalPiece(JSONArray assetsDetails, String name, int holdsNum, int[] tally) {
         try {
             if (assetsDetails.length() == 0) {
                 // 这条鱼不缺拼图，不算任务
                 return false;
             }
             JSONObject jo = new JSONObject(AntOceanRpcCall.useUniversalPiece(assetsDetails));
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            if (OceanLog.resultCodeOk(jo)) {
                 int userCount = assetsDetails.length();
-                Log.other("神奇海洋🐳使用[万能拼图*" + userCount + "]迎回[" + name + "]#剩余[万能拼图*" + holdsNum + "]");
-                Log.reportTask("迎回::" + name, true);
+                OceanLog.runtime("使用万能拼图*" + userCount + "迎回[" + name
+                        + "]，剩余万能拼图*" + holdsNum);
                 Log.addSpending("万能拼图", userCount);
-                reported[0]++;
+                tally[0]++;
+                tally[2] += userCount;
                 return true;
             }
-            Log.reportTask("迎回::" + name, false);
-            reported[0]++;
+            diagnoseIntermediate("万能拼图使用 · 使用", "usePropByType", jo,
+                    "这条鱼本轮没迎回，下轮再看", "propCode=UNIVERSAL_PIECE；fish=" + name);
+            tally[1]++;
         } catch (Throwable t) {
             Log.err(TAG, "useUniversalPiece error:", t);
-            reportException("迎回::" + name, t);
-            reported[0]++;
+            if (t instanceof TaskCancelledException) {
+                Log.markScopeInterrupted();
+            }
+            tally[1]++;
         }
         return false;
     }
@@ -1588,7 +1929,6 @@ public class AntOcean extends ModelTask {
         try {
             // 1. 查询海洋状态
             if (!antfishQueryStatus()) {
-                Log.reportTask("摸鱼状态查询", Log.Bucket.FAILED);
                 return;
             }
 
@@ -1611,7 +1951,7 @@ public class AntOcean extends ModelTask {
 
         } catch (Throwable t) {
             Log.err(TAG, "antfishRun err:", t);
-            reportException("海洋摸鱼异常", t);
+            reportException("海洋摸鱼", t);
         }
     }
 
@@ -1623,16 +1963,20 @@ public class AntOcean extends ModelTask {
             String result = AntOceanRpcCall.antfishStatus();
             JSONObject jo = new JSONObject(result);
 
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            if (OceanLog.resultCodeOk(jo)) {
                 String fishStatus = jo.optString("fishStatus", "DEFAULT_AI_FISH");
                 int level = jo.optInt("level", 0);
+                OceanLog.runtime("摸鱼状态：鱼状态[" + fishStatus + "]等级 " + level);
                 if("DEFAULT_AI_FISH".equals(fishStatus)){
                     drawFish();
                 }
                 return true;
             }
+            fail("摸鱼状态", "摸鱼状态", "摸鱼状态 · 查询", "antfishStatus", jo,
+                    "本轮摸鱼流程结束，下轮再试", "source=chInfo_ch_appcollect__chsub_my-recentlyUsed");
         } catch (Throwable t) {
             Log.err(TAG, "antfishQueryStatus err:", t);
+            reportException("摸鱼状态", t);
         }
         return false;
     }
@@ -1645,7 +1989,7 @@ public class AntOcean extends ModelTask {
             String result = AntOceanRpcCall.antfishHomepage();
             JSONObject jo = new JSONObject(result);
 
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            if (OceanLog.resultCodeOk(jo)) {
                 // 获取当前赛季信息
                 String seasonTitle = "";
                 String seasonId = "";
@@ -1697,24 +2041,29 @@ public class AntOcean extends ModelTask {
                         JSONObject owner = interactVO.optJSONObject("owner");
                         if (owner != null) {
                             String ownerNickName = owner.optString("nickName", "");
-                            String ownerUserId = owner.optString("userId", "");
                             if (!ownerNickName.isEmpty()) {
-                                Log.i(TAG + "海洋摸鱼🐟当前鱼状态["+ fishInteractStatus +"]主人[" + ownerNickName + "](" + ownerUserId + ")");
+                                OceanLog.runtime("摸鱼主页：当前鱼状态[" + fishInteractStatus
+                                        + "]主人[" + ownerNickName + "]");
                             }
                         }
                     }
                 }
-                Log.i(TAG + "海洋摸鱼🐟当前赛季[" + seasonTitle + "](" + seasonId + ")项目[" + projectName + "](" + region + ")用户[" + nickName + "]鱼状态["+ fishInteractStatus +"]等级[" + fishLevelName + "]可摸鱼"+remainTouchChance+"累计摸" + touchTotal + "累计获得能量" + touchEnergy + "g(总"+energy+"g)");
+                OceanLog.runtime("摸鱼主页：当前赛季[" + seasonTitle + "](" + seasonId + ")项目[" + projectName
+                        + "](" + region + ")用户[" + nickName + "]鱼状态[" + fishInteractStatus
+                        + "]等级[" + fishLevelName + "]可摸鱼 " + remainTouchChance
+                        + " 次，累计摸 " + touchTotal + " 次，累计获得能量 "
+                        + touchEnergy + "g（总 " + energy + "g）");
                 //鱼被困了，解救鱼
                 if("CAPTURED".equals(fishInteractStatus)){
                     rescueFish();
                 }
             } else {
-                Log.reportTask("摸鱼主页查询", Log.Bucket.FAILED);
+                fail("摸鱼主页", "摸鱼主页", "摸鱼主页 · 查询", "antfishHomepage", jo,
+                        "本轮没查到摸鱼主页，后续摸鱼照常试", "source=ANT_OCEAN");
             }
         } catch (Throwable t) {
             Log.err(TAG, "antfishQueryHomePage err:", t);
-            reportException("摸鱼主页查询", t);
+            reportException("摸鱼主页", t);
         }
     }
 
@@ -1741,13 +2090,13 @@ public class AntOcean extends ModelTask {
             String result = AntOceanRpcCall.drawFish(imgId, imgUrl);
             JSONObject jo = new JSONObject(result);
 
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                Log.other("开通摸鱼🐟提交画鱼成功");
+            if (OceanLog.resultCodeOk(jo)) {
                 Toast.show("开通摸鱼🐟提交画鱼成功");
-                Log.reportTask("开通摸鱼", true);
+                OceanLog.task("开通摸鱼", Log.Bucket.SUCCESS, "提交画鱼成功");
                 return true;
             }
-            Log.reportTask("开通摸鱼", false);
+            fail("开通摸鱼", "开通摸鱼", "开通摸鱼 · 提交画鱼", "drawFish", jo,
+                    "本轮没开通成，下轮再试", "source=ANT_OCEAN");
         } catch (Throwable t) {
             Log.err(TAG, "antfishFinishTask err:", t);
             reportException("开通摸鱼", t);
@@ -1760,8 +2109,8 @@ public class AntOcean extends ModelTask {
         try {
             String result = AntOceanRpcCall.rescueFish();
             JSONObject jo = new JSONObject(result);
-            if (MessageUtil.checkResultCode(TAG, jo)) {
-                // 解析解救后的状态
+            if (OceanLog.resultCodeOk(jo)) {
+                String detail = "解救成功";
                 JSONObject myFish = jo.optJSONObject("myFish");
                 if (myFish != null) {
                     JSONObject interactVO = myFish.optJSONObject("interactVO");
@@ -1769,19 +2118,16 @@ public class AntOcean extends ModelTask {
                         String fishInteractStatus = interactVO.optString("fishInteractStatus", "");
                         int remainChance = interactVO.optInt("remainTouchChance", 0);
                         int touchTotal = interactVO.optInt("touchTotal", 0);
-                        
-                        Log.other("摸鱼解救🐟解救成功[" + fishInteractStatus + "]可摸鱼次数" + remainChance + "累计摸鱼" + touchTotal);
+                        detail = "解救成功[" + fishInteractStatus + "]，可摸鱼 "
+                                + remainChance + " 次，累计摸鱼 " + touchTotal + " 次";
                         Toast.show("摸鱼解救🐟解救成功[" + fishInteractStatus + "]");
-                    } else {
-                        Log.other("摸鱼任务🐟解救成功");
                     }
-                } else {
-                    Log.other("摸鱼任务🐟解救成功");
                 }
-                Log.reportTask("解救鱼", true);
+                OceanLog.task("解救鱼", Log.Bucket.SUCCESS, detail);
                 return true;
             }
-            Log.reportTask("解救鱼", false);
+            fail("解救鱼", "解救鱼", "解救鱼 · 解救", "rescueFish", jo,
+                    "本轮没解救成，下轮再试", "source=ANT_OCEAN");
         } catch (Throwable t) {
             Log.err(TAG, "rescueFish err:", t);
             reportException("解救鱼", t);
@@ -1797,20 +2143,26 @@ public class AntOcean extends ModelTask {
      */
     private void antfishAppraiseFish() {
         if (Status.hasFlagToday("Ocean::FISH_APPRAISE_LIMIT")) {
-            Log.taskSkipped("摸鱼点赞", "今天点赞次数已达上限");
+            OceanLog.task("摸鱼点赞", Log.Bucket.SKIPPED, "今天点赞次数已达上限");
             return;
         }
         int totalEnergy = 0;
         int count = 0;
         boolean failed = false;
+        JSONObject lastFailJo = null;
+        String lastFailStage = "";
+        String lastFailApi = "";
         try {
             // 护底：服务端若一直返回可评价的鱼（评价过却仍标 canAppraise），避免死循环
             final int MAX_APPRAISE = 40;
             outer:
             while (count < MAX_APPRAISE) {
                 JSONObject jo = new JSONObject(AntOceanRpcCall.antfishQueryNeedAppraiseFishList());
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
+                if (!OceanLog.resultCodeOk(jo)) {
                     failed = true;
+                    lastFailJo = jo;
+                    lastFailStage = "待评价鱼列表查询";
+                    lastFailApi = "antfishQueryNeedAppraiseFishList";
                     break;
                 }
                 // 剩余可评价次数：0 表示今日上限已到
@@ -1846,9 +2198,13 @@ public class AntOcean extends ModelTask {
                     }
 
                     JSONObject appraiseJo = new JSONObject(AntOceanRpcCall.antfishFishAppraise(imageId, seasonId, targetUserId));
-                    if (!MessageUtil.checkResultCode(TAG, appraiseJo)) {
-                        Log.other("海洋摸鱼🐟点赞失败");
+                    if (!OceanLog.resultCodeOk(appraiseJo)) {
+                        OceanLog.runtime("摸鱼点赞：点赞失败（"
+                                + OceanLog.messageOf(appraiseJo) + "）");
                         failed = true;
+                        lastFailJo = appraiseJo;
+                        lastFailStage = "点赞";
+                        lastFailApi = "antfishFishAppraise";
                         break outer;
                     }
                     // rightsNums 是字符串，按字符串取再转数值
@@ -1888,33 +2244,43 @@ public class AntOcean extends ModelTask {
                     break;
                 }
             }
-            // 点赞几十次合并成一条任务计数（原有汇总行已带次数和能量）
-            if (count > 0 && totalEnergy == 0) {
+            // 点赞几十次合并成一条任务计数，最终行汇总次数和能量；后续失败并进同一条
+            if (count > 0 && totalEnergy == 0 && !failed) {
                 // 点赞成功却无奖励：服务端剩余次数并未归零，仍会推出可评的鱼，据此认定今日已满额
                 Status.flagToday("Ocean::FISH_APPRAISE_LIMIT");
-                Log.i(TAG + "点赞摸鱼：今日已达上限（本轮点" + count + "次无奖励）");
-                Log.taskSkipped("摸鱼点赞", "今天点赞已满额，本轮点了" + count + "次没能量");
+                OceanLog.task("摸鱼点赞", Log.Bucket.SKIPPED,
+                        "今天点赞已满额，本轮点了 " + count + " 次没能量");
             } else if (count > 0) {
-                Log.other("海洋摸鱼🎖️点赞[" + count + "]次共获得" + totalEnergy + "g能量");
-                Log.reportTask("摸鱼点赞", true);
+                if (totalEnergy == 0) {
+                    Status.flagToday("Ocean::FISH_APPRAISE_LIMIT");
+                }
                 Log.addReward("能量g", totalEnergy);
+                OceanLog.task("摸鱼点赞", failed ? Log.Bucket.FAILED : Log.Bucket.SUCCESS,
+                        (failed ? "部分完成：" : "") + "点赞 " + count + " 次，共获得 "
+                                + totalEnergy + "g 能量"
+                                + (failed ? "，后续" + lastFailStage + "失败（"
+                                        + OceanLog.messageOf(lastFailJo) + "）" : ""));
+                if (failed) {
+                    diagnoseIntermediate("摸鱼点赞 · " + lastFailStage, lastFailApi,
+                            lastFailJo, "已点的能量已确认，断的这截下轮再看", "appraiseType=LIKE");
+                }
             } else if (failed) {
-                Log.reportTask("摸鱼点赞", false);
+                fail("摸鱼点赞", "摸鱼点赞", "摸鱼点赞 · " + lastFailStage, lastFailApi,
+                        lastFailJo, "本轮没点成，下轮再试", "appraiseType=LIKE");
             } else {
-                Log.i(TAG + "点赞摸鱼：今日无可点赞次数");
-                Log.taskSkipped("摸鱼点赞", "今天没有可点赞的鱼或次数已满");
-            }
-            if (failed && count > 0) {
-                // 点了一部分后查询或点赞被拒：已点的算成功，断的那截单独记失败
-                Log.reportTask("摸鱼点赞::后续", Log.Bucket.FAILED);
+                OceanLog.task("摸鱼点赞", Log.Bucket.SKIPPED,
+                        "今天没有可点赞的鱼或次数已满");
             }
         } catch (Throwable t) {
             Log.err(TAG, "antfishAppraiseFish err:", t);
-            if (count > 0 && totalEnergy > 0) {
-                Log.reportTask("摸鱼点赞", true);
+            if (count > 0) {
                 Log.addReward("能量g", totalEnergy);
+                OceanLog.task("摸鱼点赞", Log.Bucket.FAILED,
+                        "部分完成：已点赞 " + count + " 次，共获得 " + totalEnergy
+                                + "g 能量后异常（" + t.getClass().getSimpleName() + "）");
+            } else {
+                reportException("摸鱼点赞", t);
             }
-            reportException("摸鱼点赞异常", t);
         }
     }
 
@@ -1926,15 +2292,15 @@ public class AntOcean extends ModelTask {
             String result = AntOceanRpcCall.antfishListTask();
             JSONObject jo = new JSONObject(result);
 
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.reportTask("摸鱼任务查询", Log.Bucket.FAILED);
+            if (!OceanLog.resultCodeOk(jo)) {
+                fail("摸鱼任务", "摸鱼任务", "摸鱼任务 · 任务列表查询", "antfishListTask",
+                        jo, "本轮摸鱼任务没跑，下轮再试", "sceneCode=ANTAIFISH");
                 return;
             }
 
             JSONArray taskInfoList = jo.optJSONArray("taskInfoList");
             if (taskInfoList == null || taskInfoList.length() == 0) {
-                Log.i("海洋摸鱼🐟暂无任务");
-                Log.taskSkipped("摸鱼任务", "服务端没下发摸鱼任务");
+                OceanLog.task("摸鱼任务", Log.Bucket.SKIPPED, "服务端没下发摸鱼任务");
                 return;
             }
             int reported = 0;
@@ -1957,7 +2323,7 @@ public class AntOcean extends ModelTask {
                 JSONObject bizInfo = new JSONObject(taskBaseInfo.optString("bizInfo", "{}"));
                 String taskTitle = bizInfo.optString("taskTitle", "未知任务");
 
-                // 解析任务奖励信息
+                // 任务列表面额只作明细参考：领奖回包没确认次数，不拿它计收益
                 JSONObject taskRights = taskInfo.optJSONObject("taskRights");
                 int awardCount = taskRights != null ? taskRights.optInt("awardCount", 0) : 0;
 
@@ -1965,13 +2331,14 @@ public class AntOcean extends ModelTask {
                 // 已完成任务领取奖励
                 if ("FINISHED".equals(taskStatus)) {
                     int claimed = antfishReceiveTaskAward(taskType);
-                    if (claimed > 0) {
-                        Log.other("摸鱼任务🎖️领取[" + taskTitle + "]获得摸鱼次数*" + awardCount);
-                        Log.addReward("摸鱼次数", awardCount);
-                    }
-                    // 今天已停领奖的还欠着，算待处理
-                    Log.reportTask(key, claimed > 0 ? Log.Bucket.SUCCESS
-                            : claimed == 0 ? Log.Bucket.PENDING : Log.Bucket.FAILED);
+                    // 今天已停领奖的还欠着，算待处理；面额取自任务列表未确认，不计收益
+                    OceanLog.task(key, "摸鱼任务[" + taskTitle + "]",
+                            claimed > 0 ? Log.Bucket.SUCCESS
+                                    : claimed == 0 ? Log.Bucket.PENDING : Log.Bucket.FAILED,
+                            claimed > 0 ? "领奖完成，摸鱼次数面额领奖回包未确认"
+                                    + "（任务列表面额 " + awardCount + " 次），不计收益"
+                                    : claimed == 0 ? "今天已停领奖，奖励还欠着，下轮再领"
+                                    : "领奖未确认，下轮再看");
                     reported++;
                     continue;
                 }
@@ -1988,14 +2355,20 @@ public class AntOcean extends ModelTask {
                     if (outcome == Outcome.DONE || outcome == Outcome.TRIGGERED) {
                         int claimed = antfishReceiveTaskAward(taskType);
                         if (claimed > 0) {
-                            Log.other("摸鱼任务🎖️领取[" + taskTitle + "]获得摸鱼次数*" + awardCount);
-                            Log.addReward("摸鱼次数", awardCount);
-                            Log.reportTask(key, true);
+                            OceanLog.task(key, "摸鱼任务[" + taskTitle + "]",
+                                    Log.Bucket.SUCCESS,
+                                    "领奖完成，摸鱼次数面额领奖回包未确认"
+                                            + "（任务列表面额 " + awardCount + " 次），不计收益");
                         } else if (claimed == 0) {
-                            Log.reportTask(key, Log.Bucket.PENDING);
+                            OceanLog.task(key, "摸鱼任务[" + taskTitle + "]",
+                                    Log.Bucket.PENDING, "今天已停领奖，奖励还欠着，下轮再领");
                         } else if (outcome == Outcome.DONE) {
-                            // 伪申报刚发出的领奖没领到仍是待处理，不改判
-                            Log.reportTask(key, Log.Bucket.FAILED);
+                            OceanLog.task(key, "摸鱼任务[" + taskTitle + "]",
+                                    Log.Bucket.FAILED, "领奖未确认，下轮再看");
+                        } else {
+                            // 伪申报刚发出的领奖没领到仍是待处理，不改判（policy 已定论）
+                            OceanLog.runtime("摸鱼任务[" + taskTitle
+                                    + "]伪申报后领奖未确认，记待处理下轮复核");
                         }
                     }
                 } else {
@@ -2003,11 +2376,11 @@ public class AntOcean extends ModelTask {
                 }
             }
             if (reported == 0) {
-                Log.taskSkipped("摸鱼任务", received > 0 ? "摸鱼任务都已领取" : "服务端没下发摸鱼任务");
+                OceanLog.task("摸鱼任务", Log.Bucket.SKIPPED, received > 0 ? "摸鱼任务都已领取" : "服务端没下发摸鱼任务");
             }
         } catch (Throwable t) {
             Log.err(TAG, "antfishHandleTasks err:", t);
-            reportException("摸鱼任务异常", t);
+            reportException("摸鱼任务", t);
         }
     }
 
@@ -2017,7 +2390,7 @@ public class AntOcean extends ModelTask {
      */
     private Outcome antfishFinishTask(String taskTitle, String taskType) {
         Outcome outcome = TaskAttemptPolicy.handle("ocean::fish::" + taskType, taskTitle, null,
-                () -> attemptAntfishFinishTask(taskTitle, taskType), Log::other,
+                () -> attemptAntfishFinishTask(taskTitle, taskType), OceanLog::result,
                 new TaskAttemptPolicy.Site("AntOceanFishBlackList", "摸鱼任务", taskType, "ANTAIFISH",
                         (k) -> probeAntfishStatus(taskType))
                         // 本家值：ANTAIFISH
@@ -2029,16 +2402,24 @@ public class AntOcean extends ModelTask {
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.antfishFinishTask(taskType));
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntOceanFishBlackList", taskTitle, jo);
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            if (OceanLog.resultCodeOk(jo)) {
+                OceanLog.runtime("摸鱼任务[" + taskTitle + "]完成上报已确认");
                 return Outcome.DONE;
             }
             if (MessageUtil.isRetryable(jo) || MessageUtil.isServerBusy(jo)) {
+                OceanLog.runtime("摸鱼任务[" + taskTitle + "]完成上报遇临时故障（"
+                        + OceanLog.messageOf(jo) + "），下轮重试");
                 return Outcome.RETRY;
             }
             // 不支持rpc调用（400000040）→ 由 TaskAttemptPolicy 代为伪申报
             if (TaskAlternative.hit(jo, "ANTAIFISH")) {
+                OceanLog.runtime("摸鱼任务[" + taskTitle + "]不支持直接完成上报，转伪申报");
                 return Outcome.UNSUPPORTED;
             }
+            OceanLog.runtime("摸鱼任务[" + taskTitle + "]未完成（"
+                    + OceanLog.messageOf(jo) + "）");
+            diagnoseIntermediate("摸鱼任务[" + taskTitle + "] · 完成上报", "antfishFinishTask",
+                    jo, "已交自动拉黑判定，今天不再试", "sceneCode=ANTAIFISH；taskType=" + taskType);
         } catch (Throwable t) {
             Log.err(TAG, "attemptAntfishFinishTask err:", t);
             return Outcome.RETRY;
@@ -2050,7 +2431,7 @@ public class AntOcean extends ModelTask {
     private static TaskAttemptPolicy.ProbeResult probeAntfishStatus(String taskType) {
         // 摸鱼任务的状态在 taskBaseInfo 子对象内，故用 statusOf 形态：不匹配返回 null
         return TaskAttemptPolicy.probeByList(TAG, AntOceanRpcCall::antfishListTask, "taskInfoList",
-                jo -> MessageUtil.checkResultCode(TAG, jo),
+                jo -> OceanLog.resultCodeOk(jo),
                 taskInfo -> {
                     JSONObject base = taskInfo.optJSONObject("taskBaseInfo");
                     if (base == null || !taskType.equals(base.optString("taskType"))) {
@@ -2069,12 +2450,15 @@ public class AntOcean extends ModelTask {
             String result = AntOceanRpcCall.antfishReceiveTaskAward(taskType);
             JSONObject jo = new JSONObject(result);
             if (!jo.optBoolean("success", false)) {
-                Log.record("领取海洋摸鱼[" + jo.optString("desc", "无返回结果") + "]今天不再执行");
+                OceanLog.runtime("摸鱼任务领奖：" + jo.optString("desc", "无返回结果")
+                        + "，今天不再执行");
                 Status.flagToday("Ocean::ANTAIFISH_TaskAward_Limitid");
             }
-            if (MessageUtil.checkResultCode(TAG, jo)) {
+            if (OceanLog.resultCodeOk(jo)) {
                 return 1;
             }
+            diagnoseIntermediate("摸鱼任务 · 领奖", "antfishReceiveTaskAward", jo,
+                    "本轮没领到，下轮再看", "sceneCode=ANTAIFISH；taskType=" + taskType);
         } catch (Throwable t) {
             Log.err(TAG, "antfishReceiveTaskAward err:", t);
             if (t instanceof TaskCancelledException) {
@@ -2095,24 +2479,27 @@ public class AntOcean extends ModelTask {
             String homeResult = AntOceanRpcCall.antfishHomepage();
             JSONObject homeJo = new JSONObject(homeResult);
 
-            if (!MessageUtil.checkResultCode(TAG, homeJo)) {
-                Log.reportTask("摸鱼", Log.Bucket.FAILED);
+            if (!OceanLog.resultCodeOk(homeJo)) {
+                fail("摸鱼", "摸鱼", "摸鱼 · 主页查询", "antfishHomepage", homeJo,
+                        "本轮没摸成，下轮再试", "source=ANT_OCEAN");
                 return;
             }
 
             // 从主页响应中获取摸鱼相关信息
             JSONObject myFish = homeJo.optJSONObject("myFish");
             if (myFish == null) {
-                Log.record("海洋摸鱼未获取到[我的鱼信息]");
-                Log.reportTask("摸鱼", Log.Bucket.FAILED);
+                failRaw("摸鱼", "摸鱼", "摸鱼 · 主页查询", "antfishHomepage",
+                        "MISSING_MY_FISH", "主页响应里没有我的鱼信息", homeResult,
+                        "本轮没摸成，下轮再试", "source=ANT_OCEAN");
                 return;
             }
 
             // 获取交互状态
             JSONObject interactVO = myFish.optJSONObject("interactVO");
             if (interactVO == null) {
-                Log.i("海洋摸鱼🐟未获取到交互状态信息");
-                Log.reportTask("摸鱼", Log.Bucket.FAILED);
+                failRaw("摸鱼", "摸鱼", "摸鱼 · 主页查询", "antfishHomepage",
+                        "MISSING_INTERACT", "主页响应里没有交互状态信息", homeResult,
+                        "本轮没摸成，下轮再试", "source=ANT_OCEAN");
                 return;
             }
 
@@ -2120,7 +2507,7 @@ public class AntOcean extends ModelTask {
 
 
             if (remainTouchChance <= 0) {
-                Log.taskSkipped("摸鱼", "没有剩余摸鱼次数");
+                OceanLog.task("摸鱼", Log.Bucket.SKIPPED, "没有剩余摸鱼次数");
                 return;
             }
 
@@ -2128,15 +2515,18 @@ public class AntOcean extends ModelTask {
             // 护底：防止服务端未返回剩余摸鱼次数导致 while 永不退出（线程永久挂起，只能重启进程恢复）
             int touchGuard = 0;
             boolean failed = false;
+            JSONObject lastFailJo = null;
+            boolean remainMissing = false;
             final int MAX_TOUCH = 200;
             while (remainTouchChance > 0 && touchGuard < MAX_TOUCH) {
                 touchGuard++;
                 String touchResult = AntOceanRpcCall.antfishTouchfish();
                 JSONObject touchJo = new JSONObject(touchResult);
 
-                if (!MessageUtil.checkResultCode(TAG, touchJo)) {
-                    Log.other("海洋摸鱼🐟摸鱼失败");
+                if (!OceanLog.resultCodeOk(touchJo)) {
+                    OceanLog.runtime("摸鱼：摸鱼失败（" + OceanLog.messageOf(touchJo) + "）");
                     failed = true;
+                    lastFailJo = touchJo;
                     break;
                 }
 
@@ -2173,12 +2563,12 @@ public class AntOcean extends ModelTask {
                     JSONObject captureInfoVO = touchJo.optJSONObject("captureInfoVO");
                     if (captureInfoVO != null && "touchFish".equals(touchType)) {
                         String captureNickName = captureInfoVO.optString("nickName", "");
-                        String captureUserId = captureInfoVO.optString("userId", "未知ID");
-                        String displayName = captureNickName.isEmpty() ? captureUserId : captureNickName;
-                        Log.other("海洋摸鱼🐟摸到了[" + displayName + "]的鱼获得" + popup.optInt("rightsNums", 0) + "g能量");
+                        OceanLog.runtime("摸鱼：摸到了[" + captureNickName + "]的鱼，获得 "
+                                + popup.optInt("rightsNums", 0) + "g 能量");
                         Toast.show("海洋摸鱼🐟获得" + popup.optInt("rightsNums", 0) + "g能量");
                     } else {
-                        Log.other("海洋摸鱼🐟[" + popup.optString("name", "") + "]" + popup.optInt("rightsNums", 0) + "g");
+                        OceanLog.runtime("摸鱼：[" + popup.optString("name", "") + "] "
+                                + popup.optInt("rightsNums", 0) + "g");
                         Toast.show("海洋摸鱼🐟获得" + popup.optInt("rightsNums", 0) + "g能量");
                     }
 
@@ -2197,38 +2587,54 @@ public class AntOcean extends ModelTask {
                     }
                 }
                 if (!remainUpdated) {
-                    Log.record("海洋摸鱼🐟服务端未返回剩余摸鱼次数，结束摸鱼循环避免死循环");
+                    remainMissing = true;
+                    OceanLog.runtime("摸鱼：服务端未返回剩余摸鱼次数，结束摸鱼循环避免死循环");
                     break;
                 }
             }
 
             if (touchGuard >= MAX_TOUCH) {
-                Log.record("海洋摸鱼🐟摸鱼循环达到上限[" + MAX_TOUCH + "]，强制退出（疑似服务端未正确递减剩余次数）");
+                OceanLog.runtime("摸鱼：摸鱼循环达到上限 " + MAX_TOUCH
+                        + " 次，强制退出（疑似服务端未正确递减剩余次数）");
             }
 
-            // 摸几十次合并成一条任务计数（原有汇总行已带次数和能量）
+            // 摸几十次合并成一条任务计数，最终行汇总；后续失败/护底并进同一条
             if (touchCount > 0) {
-                Log.other("海洋摸鱼🐟[本次]#摸鱼" + touchCount + "次#获得" + totalEnergy + "g能量");
-                Log.reportTask("摸鱼", true);
                 Log.addReward("能量g", totalEnergy);
                 Toast.show("海洋摸鱼🐟获得" + totalEnergy + "g能量");
+                Log.Bucket bucket = failed ? Log.Bucket.FAILED
+                        : touchGuard >= MAX_TOUCH ? Log.Bucket.PENDING : Log.Bucket.SUCCESS;
+                OceanLog.task("摸鱼", bucket,
+                        (bucket != Log.Bucket.SUCCESS ? "部分完成：" : "")
+                                + "摸鱼 " + touchCount + " 次，获得 " + totalEnergy + "g 能量"
+                                + (failed ? "，后续摸鱼失败（"
+                                        + OceanLog.messageOf(lastFailJo) + "）" : "")
+                                + (!failed && touchGuard >= MAX_TOUCH
+                                        ? "，本轮摸满 " + MAX_TOUCH + " 次护底，剩下的下一轮再摸" : "")
+                                + (remainMissing ? "，服务端没给剩余次数已停" : ""));
                 if (failed) {
-                    Log.reportTask("摸鱼::后续", Log.Bucket.FAILED);
-                } else if (touchGuard >= MAX_TOUCH) {
-                    Log.taskPending("摸鱼剩余", "本轮摸满" + MAX_TOUCH + "次护底，剩下的下一轮再摸");
+                    diagnoseIntermediate("摸鱼 · 摸鱼", "antfishTouchfish", lastFailJo,
+                            "已摸到的能量已确认，断的这截下轮再看", "source=ANT_OCEAN");
                 }
+            } else if (failed) {
+                fail("摸鱼", "摸鱼", "摸鱼 · 摸鱼", "antfishTouchfish", lastFailJo,
+                        "本轮没摸成，下轮再试", "source=ANT_OCEAN");
             } else {
-                Log.reportTask("摸鱼", false);
+                OceanLog.task("摸鱼", Log.Bucket.FAILED,
+                        "本轮一次都没摸成" + (remainMissing ? "（服务端没给剩余次数）" : ""));
             }
 
         } catch (Throwable t) {
             Log.err(TAG, "antfishDrawFish err:", t);
             if (touchCount > 0) {
                 // 已经摸到的能量是服务端确认过的，异常不能把这截吞掉
-                Log.reportTask("摸鱼", true);
                 Log.addReward("能量g", totalEnergy);
+                OceanLog.task("摸鱼", Log.Bucket.FAILED,
+                        "部分完成：已摸鱼 " + touchCount + " 次，获得 " + totalEnergy
+                                + "g 能量后异常（" + t.getClass().getSimpleName() + "）");
+            } else {
+                reportException("摸鱼", t);
             }
-            reportException("摸鱼异常", t);
         }
     }
 
