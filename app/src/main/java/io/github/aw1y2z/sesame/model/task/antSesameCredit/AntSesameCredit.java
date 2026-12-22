@@ -12,7 +12,6 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectOneModelField;
 import io.github.aw1y2z.sesame.data.task.ExecContext;
-import io.github.aw1y2z.sesame.data.task.ExecUnit;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.entity.AlipayMemberCreditSesameTaskList;
 import io.github.aw1y2z.sesame.entity.AlipaySesameTreePrizeList;
@@ -148,39 +147,21 @@ public class AntSesameCredit extends ModelTask {
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
         // 字段顺序 = 分组页分块顺序（C2）：芝麻粒 → 芝麻树 → 芝麻分 → 芝麻炼金 → 芝麻积分
-        modelFields.addField(collectSesame = new BooleanModelField("collectSesame", "芝麻粒 | 领取", false).setDescription("做芝麻粒任务并领取奖励"));
+        modelFields.addField(collectSesame = new BooleanModelField("collectSesame", "芝麻粒 | 领取", false).execBypass().setDescription("做芝麻粒任务并领取奖励"));
         modelFields.addField(AutoMemberCreditSesameTaskList = new BooleanModelField("AutoMemberCreditSesameTaskList", "芝麻粒任务 | 自动黑名单", true).setDependsOn("collectSesame"));
         modelFields.addField(MemberCreditSesameTaskList = new SelectModelField("MemberCreditSesameTaskList", "芝麻粒任务 | 黑名单列表", new LinkedHashSet<>(), AlipayMemberCreditSesameTaskList::getList).setDependsOn("AutoMemberCreditSesameTaskList"));
-        modelFields.addField(sesameTravelogue = new BooleanModelField("sesameTravelogue", "芝麻粒 | 乐游记", false).setDescription("8500颗一个奖品/城市，每天可5个城市分别10次，每次消耗5颗"));
-        modelFields.addField(sesameTree = new BooleanModelField("sesameTree", "芝麻树 | 拯救计划", false).setDescription("芝麻树拯救计划"));
+        modelFields.addField(sesameTravelogue = new BooleanModelField("sesameTravelogue", "芝麻粒 | 乐游记", false).execRequireSwitch().setDescription("8500颗一个奖品/城市，每天可5个城市分别10次，每次消耗5颗"));
+        modelFields.addField(sesameTree = new BooleanModelField("sesameTree", "芝麻树 | 拯救计划", false).execBypass().setDescription("芝麻树拯救计划"));
         // 0.1851：自动兑换不再依赖拯救计划，始终可见（用户 2026-12-01 决定）
-        modelFields.addField(sesameTreeAutoExchange = new BooleanModelField("sesameTreeAutoExchange", "芝麻树 | 自动兑换", false).setDescription("自动兑换选中的商品，兑换后仍需手动购买付款"));
+        modelFields.addField(sesameTreeAutoExchange = new BooleanModelField("sesameTreeAutoExchange", "芝麻树 | 自动兑换", false).execNotListed().setDescription("自动兑换选中的商品，兑换后仍需手动购买付款"));
         modelFields.addField(sesameTreePrizeList = new SelectOneModelField("sesameTreePrizeList", "芝麻树 | 兑换商品", "", AlipaySesameTreePrizeList::getList).setDependsOn("sesameTreeAutoExchange").setDescription("树满 8 级时换选中的 1 份；有库存排前面"));
         modelFields.addField(sesameTreeExchangeStrategy = new SelectOneModelField("sesameTreeExchangeStrategy", "芝麻树 | 缺货策略", SesameTreeExchangeStrategy.NOTIFY, SesameTreeExchangeStrategy::getList).setDependsOn("sesameTreeAutoExchange").setDescription("首选商品缺货时怎么办"));
-        modelFields.addField(SesameGrowthBehavior = new BooleanModelField("SesameGrowthBehavior", "攒芝麻分进度", false).setDescription("领任务、做能做的任务"));
-        modelFields.addField(sesameAlchemy = new BooleanModelField("sesameAlchemy", "芝麻炼金 | 消耗芝麻粒炼金", false).setDescription("需消耗芝麻粒，每次6粒，每天可炼30次"));
-        modelFields.addField(sesameAlchemySign = new BooleanModelField("sesameAlchemySign", "芝麻炼金 | 签到", false).setDescription("炼金页每日签到"));
-        modelFields.addField(sesameAlchemyGrainTask = new BooleanModelField("sesameAlchemyGrainTask", "芝麻粒 | 芝麻炼金任务", false).setDescription("做炼金页的任务"));
-        modelFields.addField(pointTreasureBox = new BooleanModelField("pointTreasureBox", "芝麻积分 | 宝箱", false).setDescription("芝麻积分主页宝箱，待领取时打开"));
+        modelFields.addField(SesameGrowthBehavior = new BooleanModelField("SesameGrowthBehavior", "攒芝麻分进度", false).execBypass().setDescription("领任务、做能做的任务"));
+        modelFields.addField(sesameAlchemy = new BooleanModelField("sesameAlchemy", "芝麻炼金 | 消耗芝麻粒炼金", false).execRequireSwitch().setDescription("需消耗芝麻粒，每次6粒，每天可炼30次"));
+        modelFields.addField(sesameAlchemySign = new BooleanModelField("sesameAlchemySign", "芝麻炼金 | 签到", false).execBypass().setDescription("炼金页每日签到"));
+        modelFields.addField(sesameAlchemyGrainTask = new BooleanModelField("sesameAlchemyGrainTask", "芝麻粒 | 芝麻炼金任务", false).execBypass().setDescription("做炼金页的任务"));
+        modelFields.addField(pointTreasureBox = new BooleanModelField("pointTreasureBox", "芝麻积分 | 宝箱", false).execBypass().setDescription("芝麻积分主页宝箱，待领取时打开"));
         return modelFields;
-    }
-
-    /**
-     * 手动执行面板的子任务（0.1851）：照魔盒的模式逐个列出，显示名沿用各自字段的显示名。
-     * 未覆盖时整模块只显示一行，见 ModelTask.getExecUnits 默认实现。
-     */
-    @Override
-    public List<ExecUnit> getExecUnits() {
-        List<ExecUnit> units = new ArrayList<>();
-        units.add(new ExecUnit("collectSesame", "芝麻粒 | 领取", "做芝麻粒任务并领取奖励"));
-        units.add(new ExecUnit("SesameGrowthBehavior", "攒芝麻分进度", "领任务、做能做的任务"));
-        units.add(new ExecUnit("sesameTree", "芝麻树 | 拯救计划", "芝麻树拯救计划"));
-        units.add(new ExecUnit("sesameTravelogue", "芝麻粒 | 乐游记", "8500颗一个奖品/城市，每天可5个城市分别10次，每次消耗5颗"));
-        units.add(new ExecUnit("sesameAlchemy", "芝麻炼金 | 消耗芝麻粒炼金", "需消耗芝麻粒，每次6粒，每天可炼30次"));
-        units.add(new ExecUnit("sesameAlchemySign", "芝麻炼金 | 签到", "炼金页每日签到"));
-        units.add(new ExecUnit("sesameAlchemyGrainTask", "芝麻粒 | 芝麻炼金任务", "做炼金页的任务"));
-        units.add(new ExecUnit("pointTreasureBox", "芝麻积分 | 宝箱", "芝麻积分主页宝箱，待领取时打开"));
-        return units;
     }
 
     @Override
@@ -195,50 +176,118 @@ public class AntSesameCredit extends ModelTask {
     @Override
     public void run() {
         try {
+            // 每个分发点加选择门控：弹窗轮只跑勾选的 unit，✓ 强制绕其开关，
+            // △ 乐游记/消耗芝麻粒炼金强制不绕开关（switchOn 对 △ 字段读原始值），
+            // 选了开关没开逐项记跳过说明。非弹窗轮 unitSelected 全真、switchOn
+            // 读原始值，行为与改造前一致（炼金任务改独立分发，见下）。
+            boolean collectEnabled = unitSelected(collectSesame) && switchOn(collectSesame);
+            boolean grainEnabled = unitSelected(sesameAlchemyGrainTask) && switchOn(sesameAlchemyGrainTask);
+            boolean growthEnabled = unitSelected(SesameGrowthBehavior) && switchOn(SesameGrowthBehavior);
+            boolean treeEnabled = unitSelected(sesameTree) && switchOn(sesameTree);
+            boolean travelogueEnabled = unitSelected(sesameTravelogue) && switchOn(sesameTravelogue);
+            boolean alchemySignEnabled = unitSelected(sesameAlchemySign) && switchOn(sesameAlchemySign);
+            boolean alchemyEnabled = unitSelected(sesameAlchemy) && switchOn(sesameAlchemy);
+            boolean pointEnabled = unitSelected(pointTreasureBox) && switchOn(pointTreasureBox);
+            if (popupRound()) {
+                if (unitSelected(collectSesame) && !collectEnabled) {
+                    Log.configItemSkipped("芝麻粒领取", "collectSesame", "需先开开关：芝麻粒 | 领取");
+                }
+                if (unitSelected(sesameAlchemyGrainTask) && !grainEnabled) {
+                    Log.configItemSkipped("芝麻炼金任务", "sesameAlchemyGrainTask", "需先开开关：芝麻粒 | 芝麻炼金任务");
+                }
+                if (unitSelected(SesameGrowthBehavior) && !growthEnabled) {
+                    Log.configItemSkipped("攒芝麻分进度", "SesameGrowthBehavior", "需先开开关：攒芝麻分进度");
+                }
+                if (unitSelected(sesameTree) && !treeEnabled) {
+                    Log.configItemSkipped("芝麻树拯救计划", "sesameTree", "需先开开关：芝麻树 | 拯救计划");
+                }
+                if (unitSelected(sesameTravelogue) && !travelogueEnabled) {
+                    Log.configItemSkipped("芝麻粒乐游记", "sesameTravelogue", "需先开开关：芝麻粒 | 乐游记");
+                }
+                if (unitSelected(sesameAlchemySign) && !alchemySignEnabled) {
+                    Log.configItemSkipped("炼金签到", "sesameAlchemySign", "需先开开关：芝麻炼金 | 签到");
+                }
+                if (unitSelected(sesameAlchemy) && !alchemyEnabled) {
+                    Log.configItemSkipped("消耗芝麻粒炼金", "sesameAlchemy", "需先开开关：芝麻炼金 | 消耗芝麻粒炼金");
+                }
+                if (unitSelected(pointTreasureBox) && !pointEnabled) {
+                    Log.configItemSkipped("芝麻积分宝箱", "pointTreasureBox", "需先开开关：芝麻积分 | 宝箱");
+                }
+            }
             // 映射是进程内存态，重启后为空，每轮先按账号载入（当天不会重复拉列表）
             MemberCreditSesameTaskListMap.load();
-            //初始任务列表
-            if (!Status.hasFlagToday("BlackList::initSesameCredit")) {
-                initSesameTaskListMap(AutoMemberCreditSesameTaskList.getValue(), collectSesame.getValue(), ExecContext.switchOn(sesameAlchemyGrainTask.getValue(), "sesameAlchemyGrainTask"));
-                Status.flagToday("BlackList::initSesameCredit");
-            } else if (MemberCreditSesameTaskListMap.getMap().isEmpty() && !Status.hasFlagToday("BlackList::initSesameCreditRecover")) {
-                // 当天已初始化过、映射却为空：补拉一次，否则配置页候选项会一直是空的
-                Status.flagToday("BlackList::initSesameCreditRecover");
-                initSesameTaskListMap(AutoMemberCreditSesameTaskList.getValue(), collectSesame.getValue(), ExecContext.switchOn(sesameAlchemyGrainTask.getValue(), "sesameAlchemyGrainTask"));
+            // 初始任务列表：基础设施，非弹窗轮照旧；弹窗轮只随芝麻粒领取/
+            // 炼金任务勾选跑对应那半，选其他项不顺带同步。弹窗轮不落当日
+            // 标记：只勾一项时另一半还没同步，落了标记后续轮次整天不再补。
+            if (!popupRound() || collectEnabled || grainEnabled) {
+                if (!Status.hasFlagToday("BlackList::initSesameCredit")) {
+                    initSesameTaskListMap(AutoMemberCreditSesameTaskList.getValue(), collectEnabled, grainEnabled);
+                    if (!popupRound()) {
+                        Status.flagToday("BlackList::initSesameCredit");
+                    }
+                } else if (MemberCreditSesameTaskListMap.getMap().isEmpty() && !Status.hasFlagToday("BlackList::initSesameCreditRecover")) {
+                    // 当天已初始化过、映射却为空：补拉一次，否则配置页候选项会一直是空的
+                    if (!popupRound()) {
+                        Status.flagToday("BlackList::initSesameCreditRecover");
+                    }
+                    initSesameTaskListMap(AutoMemberCreditSesameTaskList.getValue(), collectEnabled, grainEnabled);
+                }
             }
 
-            if (ExecContext.switchOn(collectSesame.getValue(), "collectSesame")) {
-                Log.configItem("芝麻粒领取", "collectSesame", () -> {
-                    CheckInTaskRpcManager();
-                    collectSesame();
-                });
+            // 炼金任务独立分发防双跑：原先只在芝麻粒领取内部调用，单选炼金
+            // 任务不跑、芝麻粒领取关着也永不跑。两项都跑时仍按原顺序——
+            // 芝麻粒主列表 → 炼金任务 → 一键收取（炼金奖励随一键收取一起领），
+            // 芝麻粒领取拆首末两段共用一个配置项作用域，炼金任务插在中间
+            // 独立成项；只跑炼金任务时单独分发，不顺带签到/主列表/一键收取。
+            if (collectEnabled) {
+                boolean[] collectProceed = {false};
+                try {
+                    Log.configItemFirstPart("芝麻粒领取", "collectSesame", () -> {
+                        CheckInTaskRpcManager();
+                        collectProceed[0] = collectSesame();
+                    });
+                    if (grainEnabled) {
+                        Log.configItem("芝麻炼金任务", "sesameAlchemyGrainTask", this::collectAlchemyGrainTasks);
+                    }
+                } finally {
+                    Log.configItemLastPart("芝麻粒领取", "collectSesame", () -> {
+                        if (collectProceed[0]) {
+                            collectAllSesameFeedback();
+                        }
+                    });
+                }
+            } else if (grainEnabled) {
+                Log.configItem("芝麻炼金任务", "sesameAlchemyGrainTask", this::collectAlchemyGrainTasks);
             }
 
             //芝麻积攒进度
-            if (ExecContext.switchOn(SesameGrowthBehavior.getValue(), "SesameGrowthBehavior")) {
+            if (growthEnabled) {
                 Log.configItem("攒芝麻分进度", "SesameGrowthBehavior", () -> {
                     handleGrowthGuideTasks();
                     queryAndCollect();
                 });
             }
 
-            if (ExecContext.switchOn(sesameTree.getValue(), "sesameTree")) {
+            if (treeEnabled) {
                 Log.configItem("芝麻树拯救计划", "sesameTree", this::runSesameTree);
             }
 
-            if (ExecContext.switchOn(sesameTravelogue.getValue(), "sesameTravelogue")) {
+            if (travelogueEnabled) {
                 Log.configItem("芝麻粒乐游记", "sesameTravelogue", this::runTravelogue);
             }
 
-            //芝麻炼金（签到 + 限时补贴 + 炼金循环 + 阶段奖励），金豆部分在 GoldenBeans，不在这里
-            // 手动执行只跑勾选的子项；定时轮次 ExecContext.isSelected 全为 true，行为不变
-            if ((ExecContext.switchOn(sesameAlchemySign.getValue(), "sesameAlchemySign"))
-                    || (ExecContext.switchOn(sesameAlchemy.getValue(), "sesameAlchemy"))) {
-                Log.configItem("芝麻炼金", "sesameAlchemy", this::runSesameAlchemy);
+            // 芝麻炼金拆两项分发：签到（✓）与消耗芝麻粒炼金（△，含限时补贴/
+            // 炼金循环/阶段奖励）各归各的配置项，单选一项不顺带另一项。
+            // 金豆部分在 GoldenBeans，不在这里。
+            if (alchemySignEnabled) {
+                Log.configItem("炼金签到", "sesameAlchemySign", this::runAlchemySign);
+            }
+            if (alchemyEnabled) {
+                Log.configItem("消耗芝麻粒炼金", "sesameAlchemy", this::runSesameAlchemy);
             }
 
             //芝麻积分宝箱
-            if (ExecContext.switchOn(pointTreasureBox.getValue(), "pointTreasureBox")) {
+            if (pointEnabled) {
                 Log.configItem("芝麻积分宝箱", "pointTreasureBox", this::runPointTreasureBox);
             }
         } catch (Throwable t) {
@@ -645,9 +694,11 @@ public class AntSesameCredit extends ModelTask {
         int received = 0;
         int skipped = 0;
         try {
-            if (!sesameTreeAutoExchange.getValue()) {
+            // 自动兑换不补 unit、随芝麻树跑，强制不绕其开关（✗ 标注读原始值）；
+            // 拯救计划关时不兑的现状（死开关附带项）按计划表待定、未动
+            if (!sesameTreeAutoExchange.isRawOn()) {
                 // XR [8] 偏移 971–1435：满级且今日未通知 → 非常驻通知提醒领奖（每日一次）
-                if (treeComplete && !Status.hasFlagToday("SesameTree::prizeReceiveNotified")) {
+                if (treeComplete && !limitFlagToday("SesameTree::prizeReceiveNotified")) {
                     NotificationUtil.notifyReward("芝麻树🌳净化完成，快来领取奖品吧~", "2021002135657012");
                     SesameCreditLog.runtime("芝麻树净化完成，已通知领取奖品（过程）");
                     Status.flagToday("SesameTree::prizeReceiveNotified");
@@ -666,7 +717,7 @@ public class AntSesameCredit extends ModelTask {
             }
             String selected = selectedSesameTreePrize();
             if (selected.isEmpty()) {
-                if (!Status.hasFlagToday("SesameTree::prizeReceiveNotified")) {
+                if (!limitFlagToday("SesameTree::prizeReceiveNotified")) {
                     NotificationUtil.notifyReward("芝麻树🌳净化完成，快来领取奖品吧~", "2021002135657012");
                     SesameCreditLog.runtime("芝麻树净化完成，已通知领取奖品（过程）");
                     Status.flagToday("SesameTree::prizeReceiveNotified");
@@ -676,7 +727,7 @@ public class AntSesameCredit extends ModelTask {
                         "树已满级，但未选兑换商品（请先在商品列表里选 1 个），本轮不兑换");
                 return new int[]{0, 0, 0};
             }
-            if (Status.hasFlagToday("SesameTree::exchangedToday")) {
+            if (limitFlagToday("SesameTree::exchangedToday")) {  // 兑换当日标记强制不绕
                 SesameCreditLog.task("芝麻树兑换", Log.Bucket.SKIPPED,
                         "今日已兑换 1 份（每棵树限 1 份），本轮不再兑换");
                 return new int[]{0, 0, 0};
@@ -1167,7 +1218,7 @@ public class AntSesameCredit extends ModelTask {
      */
     private void uploadSesameTreeAssistCode() {
         try {
-            if (Status.hasFlagToday("sesameTreeAssist:助力码已上传")) {
+            if (limitFlagToday("sesameTreeAssist:助力码已上传")) {
                 return;
             }
             SesameCreditLog.runtime("芝麻树助力码已取回（过程）");
@@ -1711,7 +1762,10 @@ public class AntSesameCredit extends ModelTask {
     /** 待领奖励提醒（每日一次）：可兑换且未过期且 TO_RECEIVE 的只打日志，需手动兑换。 */
     private void checkTravelogueExchangeAward() {
         try {
-            if (Status.hasFlagToday("SesameTravelogue::queryExchangeAward")) {
+            // 待领提醒已处理标记：△ 开关强制不绕，但提醒是免费查询，
+            // 强制选中乐游记时按计划表绕本标记照查（服务端状态兜底）
+            if (Status.hasFlagToday("SesameTravelogue::queryExchangeAward")
+                    && !ExecContext.forceBypassesDone("sesameTravelogue")) {
                 return;
             }
             String resp = SesameTravelogueRpcCall.queryExchangeAward();
@@ -1774,7 +1828,9 @@ public class AntSesameCredit extends ModelTask {
             }
             String nodeState = optTravelogueStr(idx, "nodeState");
             if (!"PLAYING".equals(nodeState)) {
-                if (!autoSelectTravelogueAward()) {
+                // 自动选奖是无开关开通面：弹窗轮抑制（选了乐游记也不代开通），
+                // 记待处理请手动选奖；非弹窗轮照旧自动选奖
+                if (popupRound() || !autoSelectTravelogueAward()) {
                     travelogueStopReason = "TO_OPEN".equals(nodeState)
                             ? "请手动选择城市奖品" : "未知游戏状态[" + nodeState + "]，需手动处理";
                     SesameCreditLog.runtime("乐游记" + travelogueStopReason + "（过程）");
@@ -1968,7 +2024,7 @@ public class AntSesameCredit extends ModelTask {
                 if (travelogueVisitedThisRun.contains(pid)) {
                     continue;
                 }
-                if (Status.hasFlagToday("SesameTravelogue::doneCity::" + pid)) {
+                if (limitFlagToday("SesameTravelogue::doneCity::" + pid)) {  // 每日次数标记强制不绕
                     continue;
                 }
                 int todayCount = 0;
@@ -2646,7 +2702,7 @@ public class AntSesameCredit extends ModelTask {
                 int needCompleteNum = toCompleteVO.has("needCompleteNum") ? toCompleteVO.getInt("needCompleteNum") : 1;
                 int completedNum = toCompleteVO.optInt("completedNum", 0);
                 // 今日已上报且回读确认状态没推进：不再重复上报（次日再试），避免每轮刷同一批
-                if (Status.hasFlagToday("AntSesameCredit::sesame::" + taskTitle)) {
+                if (limitFlagToday("AntSesameCredit::sesame::" + taskTitle)) {  // 停试标记强制不绕
                     if (!reported.containsKey(taskTemplateId)) {
                         taskOnce("芝麻粒::" + taskTitle, "芝麻粒任务[" + taskTitle + "]",
                                 Log.Bucket.PENDING, "今日已上报未推进，次日再试");
@@ -2721,7 +2777,13 @@ public class AntSesameCredit extends ModelTask {
         }
     }
 
-    private void collectSesame() {
+    /**
+     * 芝麻粒主列表（签到在调用方先跑）。返回是否走到可一键收取：
+     * 首页查询失败/未开通/异常时 false，调用方不再跑一键收取（与拆分前
+     * 提前 return 跳过炼金任务与一键收取一致；炼金任务现独立分发，
+     * 不受本返回值影响）。
+     */
+    private boolean collectSesame() {
         finalLineOnce.clear();
         sesameClaimedReward.clear();
         sesameClaimFailDetail.clear();
@@ -2734,12 +2796,12 @@ public class AntSesameCredit extends ModelTask {
                 SesameCreditLog.fail("芝麻粒任务", "芝麻粒任务", "芝麻粒任务 · 芝麻信用首页查询",
                         "queryHome", jo, "本轮芝麻粒任务跳过，下轮再试",
                         SesameCreditLog.expectedBusiness(jo), "");
-                return;
+                return false;
             }
             JSONObject entrance = jo.getJSONObject("entrance");
             if (!entrance.optBoolean("openApp")) {
                 SesameCreditLog.task("芝麻粒任务", Log.Bucket.SKIPPED, "芝麻信用未开通");
-                return;
+                return false;
             }
             
             // P1-3（XR L [10]）：一遍有进展且深度 <3 即重拉再跑；深度从 0 起
@@ -2845,12 +2907,22 @@ public class AntSesameCredit extends ModelTask {
                     }
                 }
             }
-            // 0.1880：炼金页攒粒任务（此前只同步标题进黑名单候选、从未执行）。
-            // 受「芝麻粒|芝麻炼金任务」开关控制；与主列表同一套 join→反馈→完成流程。
-            // 放在主列表回读校验之后、一键收取之前，本轮炼金任务的奖励随一键收取一起领。
-            if (ExecContext.switchOn(sesameAlchemyGrainTask.getValue(), "sesameAlchemyGrainTask")) {
-                collectAlchemyGrainTasks();
-            }
+            return true;
+        }
+        catch (Throwable t) {
+            Log.err(TAG, "芝麻粒领取 err:", t);
+            return false;
+        }
+    }
+
+    /**
+     * 芝麻粒一键收取：芝麻粒领取的末段（炼金任务独立分发插在主列表与
+     * 本段之间时，本轮炼金任务的奖励随本段一起领，与拆分前一致）。
+     * 只随芝麻粒领取跑，单选炼金任务不顺带一键收取。
+     */
+    private void collectAllSesameFeedback() {
+        try {
+            JSONObject jo;
             jo = new JSONObject(AntSesameCreditRpcCall.queryCreditFeedback());
             TimeUtil.sleep(300);
             if (!SesameCreditLog.resultCodeOk(jo)) {
@@ -2945,7 +3017,7 @@ public class AntSesameCredit extends ModelTask {
                     continue;
                 }
                 String taskTemplateId = toCompleteVO.getString("templateId");
-                if (Status.hasFlagToday("AntSesameCredit::alchemy::" + taskTitle)) {
+                if (limitFlagToday("AntSesameCredit::alchemy::" + taskTitle)) {  // 停试标记强制不绕
                     if (!reportedTitles.contains(taskTitle)) {
                         taskOnce("炼金任务::" + taskTitle, "炼金任务[" + taskTitle + "]",
                                 Log.Bucket.PENDING, "今日已上报，次日再试");
@@ -2979,6 +3051,8 @@ public class AntSesameCredit extends ModelTask {
     }
 
     private void collectAlchemyGrainTasks() {
+        // 独立分发时没有芝麻粒领取先清最终行去重集，残留会吞本轮最终行
+        finalLineOnce.clear();
         try {
             // P1-3（XR L [10]）：一遍有进展且深度 <3 即重拉再跑；深度从 0 起
             List<String> reportedTitles = new ArrayList<>();
@@ -3296,41 +3370,49 @@ public class AntSesameCredit extends ModelTask {
     // 炼金次数/上限不写死，全部读 queryHome 响应（alchemyNum 剩余次数、alchemyDailyCap 每日上限）；
     // gr 注释称每次 5 粒/每日 25 次，XR 6008 描述称每次 6 粒/每天 30 次，以服务端下发的实际值为准。
 
+    /** 炼金签到（✓ 独立分发）：每日签到，场景码 alchemy。 */
+    private void runAlchemySign() {
+        try {
+            // 已签标记：✓炼金签到强制选中时绕过、照查服务端（status 兜底）
+            if (doneToday("SesameAlchemy::alchemySign", sesameAlchemySign)) {
+                SesameCreditLog.task("炼金签到", Log.Bucket.SKIPPED, "今日已签到");
+            } else {
+                if (alchemySign()) {
+                    Status.flagToday("SesameAlchemy::alchemySign");
+                }
+                TimeUtil.sleep(500);
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "芝麻炼金 err:", t);
+        }
+    }
+
+    /**
+     * 消耗芝麻粒炼金（△ 独立分发，开关强制不绕）：限时补贴 + 炼金循环
+     * + 阶段奖励。限时补贴/阶段奖励是免费领取面，其已处理标记在强制
+     * 选中本项时按计划表绕过照查服务端；炼金消耗本身无当日标记，
+     * 每轮按服务端次数/余额跑，开关关着整项不进。
+     */
     private void runSesameAlchemy() {
         try {
-            // 每日签到（场景码 alchemy，独立去重防重复请求）
-            if (ExecContext.switchOn(sesameAlchemySign.getValue(), "sesameAlchemySign")) {
-                if (Status.hasFlagToday("SesameAlchemy::alchemySign")) {
-                    SesameCreditLog.task("炼金签到", Log.Bucket.SKIPPED, "今日已签到");
-                } else {
-                    if (alchemySign()) {
-                        Status.flagToday("SesameAlchemy::alchemySign");
-                    }
-                    TimeUtil.sleep(500);
+            // 限时补贴任务（早/中/晚饭，时段内完成，跟随自动炼金执行）
+            if (Status.hasFlagToday("SesameAlchemy::timeLimited")
+                    && !ExecContext.forceBypassesDone("sesameAlchemy")) {
+                SesameCreditLog.task("限时补贴", Log.Bucket.SKIPPED, "今日已处理");
+            } else {
+                if (timeLimitedTask()) {
+                    Status.flagToday("SesameAlchemy::timeLimited");
                 }
+                TimeUtil.sleep(500);
             }
-
-            // 自动炼金（每轮检查，无当日标记）
-            if (ExecContext.switchOn(sesameAlchemy.getValue(), "sesameAlchemy")) {
-                // 限时补贴任务（早/中/晚饭，时段内完成，跟随自动炼金执行）
-                if (Status.hasFlagToday("SesameAlchemy::timeLimited")) {
-                    SesameCreditLog.task("限时补贴", Log.Bucket.SKIPPED, "今日已处理");
-                } else {
-                    if (timeLimitedTask()) {
-                        Status.flagToday("SesameAlchemy::timeLimited");
-                    }
-                    TimeUtil.sleep(500);
-                }
-                doAlchemyLoop();
-            }
+            doAlchemyLoop();
 
             // 阶段奖励（炼金次数达标后的次日礼包）
-            if (ExecContext.switchOn(sesameAlchemy.getValue(), "sesameAlchemy")) {
-                if (Status.hasFlagToday("SesameAlchemy::stageAward")) {
-                    SesameCreditLog.task("炼金阶段奖励", Log.Bucket.SKIPPED, "今日已处理");
-                } else if (claimStageAward()) {
-                    Status.flagToday("SesameAlchemy::stageAward");
-                }
+            if (Status.hasFlagToday("SesameAlchemy::stageAward")
+                    && !ExecContext.forceBypassesDone("sesameAlchemy")) {
+                SesameCreditLog.task("炼金阶段奖励", Log.Bucket.SKIPPED, "今日已处理");
+            } else if (claimStageAward()) {
+                Status.flagToday("SesameAlchemy::stageAward");
             }
         } catch (Throwable t) {
             Log.err(TAG, "芝麻炼金 err:", t);
@@ -3788,7 +3870,8 @@ public class AntSesameCredit extends ModelTask {
     }
 
     private void CheckInTaskRpcManager() {
-        if (Status.hasFlagToday("AntSesameCredit::zmlCheckIn")) {
+        // 芝麻粒签到已签标记：✓芝麻粒领取强制选中时绕过、照查服务端
+        if (doneToday("AntSesameCredit::zmlCheckIn", collectSesame)) {
             SesameCreditLog.task("芝麻粒签到", Log.Bucket.SKIPPED, "今日已签到");
             return;
         }
