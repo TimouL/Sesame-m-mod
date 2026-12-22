@@ -802,11 +802,11 @@ public class MagicBox extends ModelTask {
                         && "NORMAL".equals(task.optString("actionType", ""))) {
                     // 0.1853：真实游戏进度任务（过关/订单/推图）走共享上报器向厂商报进度
                     TaskAttemptPolicy.Outcome outcome = TaskAttemptPolicy.handle(P2E_GAME_KEY_PREFIX + taskId, title,
-                            null, () -> p2eAttemptMiniGameTask(task), Log::magicBox, site);
+                            null, () -> p2eAttemptMiniGameTask(task), MagicBoxLog::result, site);
                     if (outcome == TaskAttemptPolicy.Outcome.DONE) {
                         //同轮领取（同平台任务/游戏时长任务）
                         TaskAttemptPolicy.handle(P2E_GAME_KEY_PREFIX + taskId, title,
-                                () -> p2eReceiveTask(task, "玩一玩"), null, Log::magicBox, site);
+                                () -> p2eReceiveTask(task, "玩一玩"), null, MagicBoxLog::result, site);
                     }
                 }
                 else {
