@@ -4,8 +4,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -20,6 +22,9 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.StringModelField;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
+import io.github.aw1y2z.sesame.data.task.ExecUnit;
+import io.github.aw1y2z.sesame.data.task.ExecUnitType;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.data.task.TaskAward;
@@ -216,7 +221,17 @@ public class AntSports extends ModelTask {
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
-        modelFields.addField(walk = new BooleanModelField("walk", "行走路线 | 开启", false));
+        // 执行列表标注（计划表 2026-12-22 运动行）：✓行走路线/文体中心/运动任务/
+        // 收运动币/健康岛签到/做任务/领能量球/自动切岛/领活动奖励（日常浏览无开关
+        // 字段，走 extraExecUnits 新 key），强制绕开关（健康岛含父开关 neverLand）
+        // 与签到币/健康岛签到已签标记；△同步步数/行走捐（整数参数即开关：步数/
+        // 最小捐步步数大于 0 才跑）/抢好友训练（Choice 动作，从抢好友拆出）/健康岛
+        // 能量泵，开关与参数强制都不绕；✗抢好友抢购/健康岛红包碎片兑换不进列表，
+        // 弹窗轮任何选择都不触发。club/neverLand 父开关本身不标注：标了会进列表，
+        // 且标 △ 会让 switchOn 永不绕、✓子项绕不了父开关；训练 △ 不绕父开关由
+        // 分发处读 club.isRawOn() 保证。主题/名单/次数/时间等参数字段不标注。
+        // 捐运动币/兑双击卡字段已注释停用（已死不列），相关方法无活调用方。
+        modelFields.addField(walk = new BooleanModelField("walk", "行走路线 | 开启", false).execBypass());
         // modelFields.addField(PathThemeMapList = new SelectModelField("PathThemeMapList", "行走路线 | 路线主题", new LinkedHashSet<>(), WalkPathThemeMapList::getList, "请选择要行走的主题，选择多条则随机走其中一个主题下的路线"));
         // 确保 nickNames 和 values 已初始化
         WalkPathThemeMapList.getList();
@@ -226,37 +241,49 @@ public class AntSports extends ModelTask {
                 .setDependsOn("walk")
                 .setDescription("每上报 1 步等待的毫秒数：默认 50ms≈20 步/秒（22000 步约 18 分钟），调大更保守；不限速的步频会被风控 1009 拦截，1009 后连只读查询都不可用"));
         //modelFields.addField(walkCustomPathIdList = new SelectModelField("walkCustomPathIdList", "行走路线 | 自定义路线列表", new LinkedHashSet<>(), WalkPath::getThemeListFromRpc, "请选择要行走的路线，选择多条则随机走其中一条"));
-        modelFields.addField(sportsTasks = new BooleanModelField("sportsTasks", "运动任务", false));
+        modelFields.addField(sportsTasks = new BooleanModelField("sportsTasks", "运动任务", false).execBypass());
         modelFields.addField(AutoAntSportsTaskList = new BooleanModelField("AutoAntSportsTaskList", "运动任务 | 自动黑名单", true).setDependsOn("sportsTasks"));
         modelFields.addField(AntSportsTaskList = new SelectModelField("AntSportsTaskList", "运动任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntSportsTaskList::getList).setDependsOn("AutoAntSportsTaskList"));
-        modelFields.addField(receiveCoinAsset = new BooleanModelField("receiveCoinAsset", "收运动币", false));
+        modelFields.addField(receiveCoinAsset = new BooleanModelField("receiveCoinAsset", "收运动币", false).execBypass());
         //modelFields.addField(donateCharityCoinType = new ChoiceModelField("donateCharityCoinType", "捐运动币 | 方式", DonateCharityCoinType.ZERO, DonateCharityCoinType.nickNames));
         //modelFields.addField(donateCharityCoinAmount = new IntegerModelField("donateCharityCoinAmount", "捐运动币 | 数量" + "(每次)", 100));
         //modelFields.addField(coinExchangeDoubleCard = new BooleanModelField("coinExchangeDoubleCard", "运动币兑换限时能量双击卡", false));
         modelFields.addField(club = new BooleanModelField("club", "抢好友 | 开启", false));
-        modelFields.addField(clubTrainItemType = new ChoiceModelField("clubTrainItemType", "抢好友 | 训练动作", TrainItemType.NONE, TrainItemType.nickNames).setDependsOn("club"));
-        modelFields.addField(clubTradeMemberType = new ChoiceModelField("clubTradeMemberType", "抢好友 | 抢购动作", TradeMemberType.NONE, TradeMemberType.nickNames).setDependsOn("club"));
+        modelFields.addField(clubTrainItemType = new ChoiceModelField("clubTrainItemType", "抢好友 | 训练动作", TrainItemType.NONE, TrainItemType.nickNames).execRequireSwitch().setDependsOn("club"));
+        modelFields.addField(clubTradeMemberType = new ChoiceModelField("clubTradeMemberType", "抢好友 | 抢购动作", TradeMemberType.NONE, TradeMemberType.nickNames).execNotListed().setDependsOn("club"));
         modelFields.addField(clubTradeMemberList = new SelectModelField("clubTradeMemberList", "抢好友 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("club"));
-        modelFields.addField(tiyubiz = new BooleanModelField("tiyubiz", "文体中心", false));
-        modelFields.addField(syncStepCount = new IntegerModelField("syncStepCount", "同步步数 | 自定义", 22000, 0, 78000));
+        modelFields.addField(tiyubiz = new BooleanModelField("tiyubiz", "文体中心", false).execBypass());
+        modelFields.addField(syncStepCount = new IntegerModelField("syncStepCount", "同步步数 | 自定义", 22000, 0, 78000).execRequireSwitch());
         modelFields.addField(earliestSyncStepTime = new IntegerModelField("earliestSyncStepTime", "同步步数 | 最早同步时间(24小时制)", 0, 0, 23));
         modelFields.addField(latestExchangeTime = new IntegerModelField("latestExchangeTime", "行走捐 | 最晚捐步时间(24小时制)", 22));
-        modelFields.addField(minExchangeCount = new IntegerModelField("minExchangeCount", "行走捐 | 最小捐步步数", 10));
+        modelFields.addField(minExchangeCount = new IntegerModelField("minExchangeCount", "行走捐 | 最小捐步步数", 10).execRequireSwitch());
         modelFields.addField(neverLand = new BooleanModelField("neverLand", "健康岛 | 开启", false));
-        modelFields.addField(QUERY_SIGN = new BooleanModelField("QUERY_SIGN", "健康岛 | 每日签到", false).setDependsOn("neverLand"));
-        modelFields.addField(QUERY_TASK_CENTER = new BooleanModelField("QUERY_TASK_CENTER", "健康岛 | 做任务 加能量", false).setDependsOn("neverLand"));
-        modelFields.addField(QUERY_BUBBLE_TASK = new BooleanModelField("QUERY_BUBBLE_TASK", "健康岛 | 领取能量球奖励", false).setDependsOn("neverLand"));
-        modelFields.addField(WALK_GRID = new BooleanModelField("WALK_GRID", "健康岛 | 能量泵", false).setDependsOn("neverLand"));
+        modelFields.addField(QUERY_SIGN = new BooleanModelField("QUERY_SIGN", "健康岛 | 每日签到", false).execBypass().setDependsOn("neverLand"));
+        modelFields.addField(QUERY_TASK_CENTER = new BooleanModelField("QUERY_TASK_CENTER", "健康岛 | 做任务 加能量", false).execBypass().setDependsOn("neverLand"));
+        modelFields.addField(QUERY_BUBBLE_TASK = new BooleanModelField("QUERY_BUBBLE_TASK", "健康岛 | 领取能量球奖励", false).execBypass().setDependsOn("neverLand"));
+        modelFields.addField(WALK_GRID = new BooleanModelField("WALK_GRID", "健康岛 | 能量泵", false).execRequireSwitch().setDependsOn("neverLand"));
         modelFields.addField(WALK_GRID_MAX = new IntegerModelField("WALK_GRID_MAX", "健康岛 | 单次执行能量泵最大次数(不限:0)", 5).setDependsOn("neverLand"));
         modelFields.addField(WALK_GRID_LIMIT = new IntegerModelField("WALK_GRID_LIMIT", "健康岛 | 使用能量泵剩余能量值(低于该值停止使用)", 10000).setDependsOn("neverLand"));
-        modelFields.addField(MapListSwitch = new BooleanModelField("MapListSwitch", "健康岛 | 自动切岛", false).setDependsOn("neverLand"));
-        modelFields.addField(awardspecialActivityReceive = new BooleanModelField("awardspecialActivityReceive", "健康岛 | 领取活动岛奖励", false).setDependsOn("neverLand"));
-        modelFields.addField(neverlandExchangeEnable = new BooleanModelField("neverlandExchangeEnable", "健康岛 | 红包碎片兑换启用", false).setDependsOn("neverLand").setDescription("碎片兑换功能总开关；关着时不查询、不兑换。还需同时打开下面的「兑换即将到期的碎片」才会真正兑换"));
+        modelFields.addField(MapListSwitch = new BooleanModelField("MapListSwitch", "健康岛 | 自动切岛", false).execBypass().setDependsOn("neverLand"));
+        modelFields.addField(awardspecialActivityReceive = new BooleanModelField("awardspecialActivityReceive", "健康岛 | 领取活动岛奖励", false).execBypass().setDependsOn("neverLand"));
+        modelFields.addField(neverlandExchangeEnable = new BooleanModelField("neverlandExchangeEnable", "健康岛 | 红包碎片兑换启用", false).execNotListed().setDependsOn("neverLand").setDescription("碎片兑换功能总开关；关着时不查询、不兑换。还需同时打开下面的「兑换即将到期的碎片」才会真正兑换"));
         modelFields.addField(neverlandExchangeIntervalHours = new IntegerModelField("neverlandExchangeIntervalHours", "健康岛 | 碎片兑换查询间隔(小时)", 6, 1, 24).setDependsOn("neverLand").setDescription("多久查一次到期碎片和可兑换礼品目录；查到可换且开关都开时才兑换，兑换每天最多一次"));
         modelFields.addField(neverlandExchangePieces = new BooleanModelField("neverlandExchangePieces", "健康岛 | 兑换即将到期的碎片", false).setDependsOn("neverLand").setDescription("只用即将过期的红包碎片兑换，不动未到期的碎片；没有到期碎片时不兑换"));
         modelFields.addField(neverlandExchangePrizeId = new StringModelField("neverlandExchangePrizeId", "健康岛 | 指定兑换礼品ID", "").setDependsOn("neverLand").setDescription("要兑换的礼品ID，需与官方兑换目录里的礼品ID一致；留空只查询不兑换，日志会报目录条目数"));
         modelFields.addField(neverlandExchangeMaxPieces = new IntegerModelField("neverlandExchangeMaxPieces", "健康岛 | 单次最多消耗碎片", 500, 1, 100000).setDependsOn("neverLand").setDescription("一次兑换最多消耗多少碎片；礼品所需碎片超过这个数或超过到期碎片数时不兑换"));
         return modelFields;
+    }
+
+    /**
+     * ✓健康岛日常浏览：原实现无开关字段、健康岛开着每轮都跑，走
+     * extraExecUnits 新 key；强制绕父开关 neverLand（分发处 switchOn）。
+     */
+    @Override
+    protected List<ExecUnit> extraExecUnits() {
+        return Arrays.asList(
+                new ExecUnit("neverlandBrowse", "健康岛 | 日常浏览",
+                        "浏览任务得健康能量；无独立开关，强制绕健康岛父开关",
+                        ExecUnitType.FORCE_BYPASS));
     }
 
     public static final String DISPLAY_NAME = "悦动健康岛";
@@ -294,54 +321,85 @@ public class AntSports extends ModelTask {
     public void run() {
         try {
             int hour = Integer.parseInt(Log.getFormatTime().split(":")[0]);
+            // 每个分发点加选择门控：弹窗轮只跑勾选的 unit，选一项不顺带其余已启用项
+            // （含 ✗抢购/碎片兑换）；✓ 强制绕开关，△ 开关与参数强制不绕、选了没开
+            // 记跳过说明。非弹窗轮 unitSelected 全真、照原开关跑，行为不变。
+            // △同步步数：整数参数即开关（自定义步数大于 0），最早同步时间与当日
+            // 已推送标记强制都不绕。readDailyStep hook 是常驻注入、不在本分发内，
+            // 照原参数工作，不受选择门控。
             // 主动推送使用独立标记 sport::syncStepPush，失败/废弃都不再影响 readDailyStep hook
-            if (!Status.hasFlagToday("sport::syncStepPush") && hour >= earliestSyncStepTime.getValue()) {
+            boolean syncStepRun = unitSelected(syncStepCount) && syncStepCount.getValue() > 0
+                    && !limitFlagToday("sport::syncStepPush")
+                    && hour >= earliestSyncStepTime.getValue();
+            if (popupRound() && unitSelected(syncStepCount) && !syncStepRun) {
+                Log.configItemSkipped("同步步数", "syncStepCount",
+                        syncStepCount.getValue() <= 0
+                                ? "需先开开关：同步步数 | 自定义当前为 0，需先填大于 0 的步数"
+                                : limitFlagToday("sport::syncStepPush")
+                                ? "今日已同步步数，强制不绕当日标记"
+                                : "未到最早同步时间，强制不绕时间参数");
+            }
+            if (syncStepRun) {
                 JSONObject jo = new JSONObject(AntSportsRpcCall.queryWalkStep());
                 if (!SportsLog.resultCodeOk(jo)) {
                     // 同步步数无配置项归属、子任务未排上：失败只交诊断，不另拆计数
                     diagnoseIntermediate("同步步数 · 步数查询", "alipay.antsports.steps.query", jo,
                             "本轮不排同步步数子任务", "同步步数前查询当前步数");
-                    return;
-                }
-                int stepCount = jo.optInt("stepCount");
-                addChildTask(new ChildModelTask("syncStep", () -> {
-                    int step = tmpStepCount();
-                    if (stepCount < step) {
-                        // a(int, boolean, String) 是【实例方法】。旧实现为两步：
-                        //   XHelpers.callMethod(XHelpers.callStaticMethod(RpcManager.class, "a"), "a", {step, false, "system"})
-                        // 即先用静态无参 a() 取单例，再在该实例上调用；此前误写成 Method.invoke(null, …) 传 null 接收者 → null receiver NPE
-                        try {
-                            ClassLoader classLoader = ApplicationHook.getClassLoader();
-                            Class<?> rpcManagerClass = classLoader.loadClass("com.alibaba.health.pedometer.intergation.rpc.RpcManager");
-                            Object rpcManager = XHelpers.callStaticMethod(rpcManagerClass, "a");
-                            if ((Boolean) XHelpers.callMethod(rpcManager, "a", step, Boolean.FALSE, "system")) {
-                                Toast.show("同步步数🏃🏻‍♂️[" + step + "步]");
-                                SportsLog.result("同步步数 完成：" + step + " 步");
-                                Status.flagToday("sport::syncStepPush");
-                            } else {
-                                SportsLog.result("同步步数 失败：主动推送未被受理，目标 " + step + " 步");
-                            }
-                        } catch (Throwable t) {
-                            // XHelpers 会把 NoSuchMethodException 包装进 RuntimeException，这里统一处理
-                            if (t.getCause() instanceof NoSuchMethodException) {
-                                SportsLog.result("同步步数 跳过：主动推送接口已不可用（新版支付宝移除）；readDailyStep hook 不受影响");
-                            } else {
-                                SportsLog.result("同步步数 失败：主动推送异常（"
-                                        + t.getClass().getSimpleName() + "），已跳过；readDailyStep hook 不受影响");
-                                Log.printStackTrace(TAG, t);
-                            }
-                            // 标记已尝试，避免每次运行都重试刷日志（readDailyStep hook 已能独立工作）
-                            Status.flagToday("sport::syncStepPush");
-                        }
+                    // 非弹窗轮照旧整轮停（原行为）；弹窗轮只停同步步数这一项，
+                    // 不连带勾选的其他 unit
+                    if (!popupRound()) {
+                        return;
                     }
-                }));
+                } else {
+                    int stepCount = jo.optInt("stepCount");
+                    // 蹲点子任务迟到触发时本轮选择多半已清/被覆盖：捕获创建轮快照，
+                    // 子任务只认快照里的同步步数勾选，不现读 ExecContext
+                    ExecContext.Snapshot syncSnapshot = ExecContext.snapshot();
+                    addChildTask(new ChildModelTask("syncStep", () -> {
+                        if (!syncSnapshot.isUnitSelected("syncStepCount")) {
+                            return;
+                        }
+                        int step = tmpStepCount();
+                        if (stepCount < step) {
+                            // a(int, boolean, String) 是【实例方法】。旧实现为两步：
+                            //   XHelpers.callMethod(XHelpers.callStaticMethod(RpcManager.class, "a"), "a", {step, false, "system"})
+                            // 即先用静态无参 a() 取单例，再在该实例上调用；此前误写成 Method.invoke(null, …) 传 null 接收者 → null receiver NPE
+                            try {
+                                ClassLoader classLoader = ApplicationHook.getClassLoader();
+                                Class<?> rpcManagerClass = classLoader.loadClass("com.alibaba.health.pedometer.intergation.rpc.RpcManager");
+                                Object rpcManager = XHelpers.callStaticMethod(rpcManagerClass, "a");
+                                if ((Boolean) XHelpers.callMethod(rpcManager, "a", step, Boolean.FALSE, "system")) {
+                                    Toast.show("同步步数🏃🏻‍♂️[" + step + "步]");
+                                    SportsLog.result("同步步数 完成：" + step + " 步");
+                                    Status.flagToday("sport::syncStepPush");
+                                } else {
+                                    SportsLog.result("同步步数 失败：主动推送未被受理，目标 " + step + " 步");
+                                }
+                            } catch (Throwable t) {
+                                // XHelpers 会把 NoSuchMethodException 包装进 RuntimeException，这里统一处理
+                                if (t.getCause() instanceof NoSuchMethodException) {
+                                    SportsLog.result("同步步数 跳过：主动推送接口已不可用（新版支付宝移除）；readDailyStep hook 不受影响");
+                                } else {
+                                    SportsLog.result("同步步数 失败：主动推送异常（"
+                                            + t.getClass().getSimpleName() + "），已跳过；readDailyStep hook 不受影响");
+                                    Log.printStackTrace(TAG, t);
+                                }
+                                // 标记已尝试，避免每次运行都重试刷日志（readDailyStep hook 已能独立工作）
+                                Status.flagToday("sport::syncStepPush");
+                            }
+                        }
+                    }));
+                }
             }
 
-            if (walk.getValue()) {
+            if (unitSelected(walk) && switchOn(walk)) {
                 Log.configItem("运动走路", "walk", () -> walk(syncStepCount.getValue()));
+            } else if (popupRound() && unitSelected(walk)) {
+                Log.configItemSkipped("运动走路", "walk", "需先开开关：行走路线 | 开启");
             }
 
-            //初始任务列表
+            //初始任务列表（黑名单/主题目录同步为基础设施，每天首轮照跑，
+            // 不随选择门控；强制选中运动任务时 sportsTasks.getValue() 按 ✓ 绕开关）
             if (!Status.hasFlagToday("BlackList::initAntSports")) {
                 initAntSportsTaskListMap(AutoAntSportsTaskList.getValue(), sportsTasks.getValue());
                 Status.flagToday("BlackList::initAntSports");
@@ -357,33 +415,67 @@ public class AntSports extends ModelTask {
             //    coinExchangeItem("AMS2024032927086104");
            // }
 
-            if (minExchangeCount.getValue() > 0) {
+            // △行走捐：整数参数即开关（最小捐步步数大于 0），最晚捐步时间与
+            // 当日已捐标记（queryWalkStep 内）强制都不绕
+            if (unitSelected(minExchangeCount) && minExchangeCount.getValue() > 0) {
                 Log.configItem("运动兑换", "minExchangeCount", this::queryWalkStep);
+            } else if (popupRound() && unitSelected(minExchangeCount)) {
+                Log.configItemSkipped("运动兑换", "minExchangeCount",
+                        "需先开开关：行走捐 | 最小捐步步数当前为 0，需先填大于 0 的步数");
             }
 
-            if (tiyubiz.getValue()) {
+            if (unitSelected(tiyubiz) && switchOn(tiyubiz)) {
                 Log.configItem("文体中心", "tiyubiz", this::tiyubizRun);
                 //{"error":3000,"errorMessage":"系统出错，正在排查","errorNo":3,"errorTip":"3000"}
+            } else if (popupRound() && unitSelected(tiyubiz)) {
+                Log.configItemSkipped("文体中心", "tiyubiz", "需先开开关：文体中心");
             }
 
-            if (club.getValue()) {
-                Log.configItem("运动俱乐部", "club", this::queryClubHome);
+            // 抢好友拆分：△训练可列（父开关 club 与训练动作强制都不绕），
+            // ✗抢购不列、弹窗轮任何选择都不触发；俱乐部气泡无独立开关，
+            // 弹窗轮随训练段收取，非弹窗轮照旧 club 开着就收
+            boolean clubTrainRun;
+            boolean clubBuyRun;
+            boolean clubBubbleRun;
+            if (popupRound()) {
+                clubTrainRun = unitSelected(clubTrainItemType) && club.isRawOn()
+                        && clubTrainItemType.getValue() != TrainItemType.NONE;
+                clubBuyRun = false;
+                clubBubbleRun = clubTrainRun;
+                if (unitSelected(clubTrainItemType) && !clubTrainRun) {
+                    Log.configItemSkipped("抢好友训练", "clubTrainItemType",
+                            "需先开开关：抢好友 | 开启，并把抢好友 | 训练动作选为具体动作（当前为不训练或父开关未开）");
+                }
+            } else {
+                clubTrainRun = club.isRawOn();
+                clubBuyRun = club.isRawOn();
+                clubBubbleRun = club.isRawOn();
+            }
+            if (clubTrainRun || clubBuyRun || clubBubbleRun) {
+                Log.configItem("运动俱乐部", "club",
+                        () -> queryClubHome(clubBubbleRun, clubBuyRun, clubTrainRun));
             }
 
-            if (sportsTasks.getValue()) {
+            if (unitSelected(sportsTasks) && switchOn(sportsTasks)) {
                 Log.configItem("运动任务", "sportsTasks", this::sportsTasks);
+            } else if (popupRound() && unitSelected(sportsTasks)) {
+                Log.configItemSkipped("运动任务", "sportsTasks", "需先开开关：运动任务");
             }
 
-            if (receiveCoinAsset.getValue()) {
+            if (unitSelected(receiveCoinAsset) && switchOn(receiveCoinAsset)) {
                 Log.configItem("收运动币", "receiveCoinAsset", () -> {
                     receiveCoinAsset();
                     pickAllEnergyBall();
                 });
+            } else if (popupRound() && unitSelected(receiveCoinAsset)) {
+                Log.configItemSkipped("收运动币", "receiveCoinAsset", "需先开开关：收运动币");
             }
 
-            //执行悦动健康岛
+            //执行悦动健康岛：弹窗轮勾了任一健康岛 unit 就进（各子项在
+            // neverlandrun 内逐处门控，✓ 绕两层开关、△能量泵不绕、✗兑换不触发）；
+            // 非弹窗轮照旧父开关开着才进
             //if (neverLand.getValue() && checkAuth()) {
-            if (neverLand.getValue()) {
+            if (popupRound() ? anyNeverlandUnitSelected() : neverLand.isRawOn()) {
                 Log.configItem("悦动健康岛", "neverLand", this::neverlandrun);
             }
 
@@ -541,7 +633,8 @@ public class AntSports extends ModelTask {
 
     // 运动
     private void sportsTasks() {
-        if (Status.hasFlagToday(FLAG_RISK_TODAY)) {
+        // 风控标记永不绕：强制选中运动任务也照停
+        if (limitFlagToday(FLAG_RISK_TODAY)) {
             // 今日已命中风控：主动停手算跳过，不是失败
             SportsLog.task("运动任务", Log.Bucket.SKIPPED, "今日已命中风控(1009)，不再执行");
             return;
@@ -762,7 +855,8 @@ public class AntSports extends ModelTask {
     }
 
     private void signInCoinTask() {
-        if (Status.hasFlagToday(FLAG_SIGN_IN_COIN_TASK)) {
+        // ✓运动任务强制选中时绕签到币已签标记，服务端 signed 状态兜底
+        if (doneToday(FLAG_SIGN_IN_COIN_TASK, sportsTasks)) {
             SportsLog.task("运动签到", Log.Bucket.SKIPPED, "今日已签到");
             return;
         }
@@ -1099,7 +1193,8 @@ public class AntSports extends ModelTask {
     }
 
     private Boolean hasTreasureBox() {
-        if (Status.hasFlagToday("sport::treasureBoxLimit")) {
+        // 宝箱上限标记永不绕
+        if (limitFlagToday("sport::treasureBoxLimit")) {
             return false;
         }
         try {
@@ -1544,7 +1639,7 @@ public class AntSports extends ModelTask {
     }
 
     private Boolean canDonateWalkExchangeToday() {
-        if (Status.hasFlagToday("sport::donateWalk")) {
+        if (limitFlagToday("sport::donateWalk")) {
             SportsLog.task("捐步做公益", Log.Bucket.SKIPPED, "今日已捐步");
             return false;
         }
@@ -1585,7 +1680,7 @@ public class AntSports extends ModelTask {
         if (!canDonateWalkExchangeToday()) {
             return;
         }
-        if (Status.hasFlagToday("sport::donateWalk")) {
+        if (limitFlagToday("sport::donateWalk")) {
             SportsLog.task("捐步做公益", Log.Bucket.SKIPPED, "今日已捐步");
             return;
         }
@@ -2093,12 +2188,18 @@ public class AntSports extends ModelTask {
                 SportsLog.task("运动俱乐部", Log.Bucket.FAILED, clubQueryFailDetail);
             } else {
                 SportsLog.task("运动俱乐部", Log.Bucket.SKIPPED,
-                        "没有可收气泡、可抢空房或可训好友");
+                        popupRound() ? "没有可收气泡或可训好友"
+                                : "没有可收气泡、可抢空房或可训好友");
             }
         }
     }
 
-    private void queryClubHome() {
+    /**
+     * 俱乐部三段是否跑由 run 分发处按选择门控+开关算好传入：气泡收取、
+     * ✗抢购（仅非弹窗轮）、△训练各自独立，弹窗轮只选训练不顺带抢购。
+     * 首页查询为只读基础设施照跑，子动作逐处门控。
+     */
+    private void queryClubHome(boolean bubbleRun, boolean buyRun, boolean trainRun) {
         clubBubbleOk = 0;
         clubBubbleFail = 0;
         clubTrainOk = 0;
@@ -2121,7 +2222,7 @@ public class AntSports extends ModelTask {
                 return;
             }
             JSONObject mainRoom = joBubble.getJSONObject("mainRoom");
-            if (mainRoom.has("bubbleList")) {
+            if (bubbleRun && mainRoom.has("bubbleList")) {
                 JSONArray bubbleList = mainRoom.getJSONArray("bubbleList");
                 for (int k = 0; k < bubbleList.length(); k++) {
                     String bubbleId = bubbleList.getJSONObject(k).getString("bubbleId");
@@ -2145,7 +2246,7 @@ public class AntSports extends ModelTask {
                 String roomId = room.getString("roomId");
 
                 // 收取训练好友能量
-                if (room.has("bubbleList")) {
+                if (bubbleRun && room.has("bubbleList")) {
                     JSONArray roombubbleList = room.getJSONArray("bubbleList");
                     for (int l = 0; l < roombubbleList.length(); l++) {
                         String bubbleId = roombubbleList.getJSONObject(l).getString("bubbleId");
@@ -2159,8 +2260,8 @@ public class AntSports extends ModelTask {
                     continue;
                 }
 
-                // 购买好友
-                if (clubTradeMemberType.getValue() != TradeMemberType.NONE) {
+                // 购买好友（✗整项不列：buyRun 仅非弹窗轮为真，弹窗轮任何选择都不触发）
+                if (buyRun && clubTradeMemberType.getValue() != TradeMemberType.NONE) {
                     queryMemberPriceRanking(roomId);
                     TimeUtil.sleep(200);
                 }
@@ -2177,12 +2278,14 @@ public class AntSports extends ModelTask {
                 return;
             }
             JSONArray roomListTrain = joTrain.getJSONArray("roomList");
-            for (int j = 0; j < roomListTrain.length(); j++) {
-                JSONObject roomTrain = roomListTrain.getJSONObject(j);
-                if (roomTrain.getJSONArray("memberList").length() != 0) {
-                    JSONObject member = roomTrain.getJSONArray("memberList").getJSONObject(0);
-                    trainMember(member);
-                    TimeUtil.sleep(1000);
+            if (trainRun) {
+                for (int j = 0; j < roomListTrain.length(); j++) {
+                    JSONObject roomTrain = roomListTrain.getJSONObject(j);
+                    if (roomTrain.getJSONArray("memberList").length() != 0) {
+                        JSONObject member = roomTrain.getJSONArray("memberList").getJSONObject(0);
+                        trainMember(member);
+                        TimeUtil.sleep(1000);
+                    }
                 }
             }
 
@@ -2196,20 +2299,27 @@ public class AntSports extends ModelTask {
                 return;
             }
             roomListTrain = autoTrain.getJSONArray("roomList");
-            for (int j = 0; j < roomListTrain.length(); j++) {
-                JSONObject roomTrain = roomListTrain.getJSONObject(j);
-                String roomId = roomTrain.getString("roomId");
-                if (roomTrain.getJSONArray("memberList").length() != 0) {
-                    JSONObject member = roomTrain.getJSONArray("memberList").getJSONObject(0);
-                    JSONObject trainInfo = member.getJSONObject("trainInfo");
-                    if (trainInfo.has("gmtEnd")) {
-                        Long gmtEnd = trainInfo.getLong("gmtEnd");
-                        long updateTime = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
-                        addChildTask(new ChildModelTask(roomId, "", () -> {
-                            autoTrainMember(roomId, gmtEnd);
-                        }, updateTime));
+            // 蹲点训练随 △训练段：弹窗轮只随训练勾选排蹲点；子任务迟到触发
+            // 只认创建轮快照，不现读 ExecContext
+            if (trainRun) {
+                ExecContext.Snapshot trainSnapshot = ExecContext.snapshot();
+                for (int j = 0; j < roomListTrain.length(); j++) {
+                    JSONObject roomTrain = roomListTrain.getJSONObject(j);
+                    String roomId = roomTrain.getString("roomId");
+                    if (roomTrain.getJSONArray("memberList").length() != 0) {
+                        JSONObject member = roomTrain.getJSONArray("memberList").getJSONObject(0);
+                        JSONObject trainInfo = member.getJSONObject("trainInfo");
+                        if (trainInfo.has("gmtEnd")) {
+                            Long gmtEnd = trainInfo.getLong("gmtEnd");
+                            long updateTime = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
+                            addChildTask(new ChildModelTask(roomId, "", () -> {
+                                if (trainSnapshot.isUnitSelected("clubTrainItemType")) {
+                                    autoTrainMember(roomId, gmtEnd, trainSnapshot);
+                                }
+                            }, updateTime));
+                        }
+                        TimeUtil.sleep(200);
                     }
-                    TimeUtil.sleep(200);
                 }
             }
             // 没气泡、没空房可抢、也没人可训时由聚合定论出一条跳过
@@ -2348,11 +2458,13 @@ public class AntSports extends ModelTask {
     }
 
     // 抢好友大战-蹲点训练
-    private void autoTrainMember(String roomId, Long gmtEnd) {
+    private void autoTrainMember(String roomId, Long gmtEnd, ExecContext.Snapshot trainSnapshot) {
         String taskId = "TRAIN|" + roomId;
         if (!hasChildTask(taskId)) {
             addChildTask(new ChildModelTask(taskId, "TRAIN", () -> {
-                AntSportsRpcCall.queryClubRoom(roomId);
+                if (trainSnapshot.isUnitSelected("clubTrainItemType")) {
+                    AntSportsRpcCall.queryClubRoom(roomId);
+                }
             }, gmtEnd));
             // 原先直接 substring(2, 8) + parseInt：roomId 长度不足或含非数字都会抛异常，连带整个模块出错；
             // 这里只用于日志展示，取不到就原样打 roomId
@@ -2867,17 +2979,18 @@ public class AntSports extends ModelTask {
                 return;
             }
             JSONObject data = jsonResult.getJSONObject("data");
-            // 处理离线奖励
+            // 处理离线奖励（无独立开关，随首页段领取；首页段弹窗轮只随
+            // 能量泵/活动奖励勾选进，选其他健康岛项不顺带）
             if (data.getJSONArray("offlineAwards").length() > 0) {
                 receiveOfflineReward();
             }
-            if (WALK_GRID.getValue()) {
+            if (neverlandPumpRun()) {
                 // 能量泵本轮进过判断：走没走、成没成都由 neverlandrun 收尾定论
                 neverlandPumpSeen = true;
             }
 
             // 处理普通岛能量泵任务
-            if (!data.optBoolean("newGame") && WALK_GRID.getValue()) {
+            if (!data.optBoolean("newGame") && neverlandPumpRun()) {
                 String branchId = data.getString("branchId");
                 String mapId = data.getString("mapId");
                 String mapName = data.getString("mapName");
@@ -2896,7 +3009,7 @@ public class AntSports extends ModelTask {
                 }
             }
             // 处理活动岛能量泵任务
-            if (data.optBoolean("newGame") && WALK_GRID.getValue()) {
+            if (data.optBoolean("newGame") && neverlandPumpRun()) {
                 String branchId = data.getString("branchId");
                 String mapId = data.getString("mapId");
                 String mapName = data.getString("mapName");
@@ -2928,7 +3041,7 @@ public class AntSports extends ModelTask {
                     }
                 }
             }
-            if (awardspecialActivityReceive.getValue()) {
+            if (neverlandActivityRun()) {
                 //领取活动岛奖励
                 if (!data.optBoolean("newGame")) {
                     SportsLog.task("活动岛奖励", Log.Bucket.SKIPPED, "当前不是活动岛");
@@ -3166,8 +3279,9 @@ public class AntSports extends ModelTask {
     /**
      * 处理签到逻辑
      */
-    public static void processSignIn() {
-        if (Status.hasFlagToday("NeverLand::SIGN")) {
+    public void processSignIn() {
+        // ✓健康岛签到强制选中时绕已签标记，服务端 signedToday 状态兜底
+        if (doneToday("NeverLand::SIGN", QUERY_SIGN)) {
             SportsLog.task("健康岛签到", Log.Bucket.SKIPPED, "今日已签到");
             return;
         }
@@ -3424,33 +3538,98 @@ public class AntSports extends ModelTask {
         return 0;
     }
 
+    /** 弹窗轮是否勾了任一健康岛 unit（决定 run 是否进健康岛段）。 */
+    private boolean anyNeverlandUnitSelected() {
+        return unitSelected(QUERY_SIGN) || unitSelected(QUERY_TASK_CENTER)
+                || unitSelected("neverlandBrowse") || unitSelected(QUERY_BUBBLE_TASK)
+                || unitSelected(WALK_GRID) || unitSelected(MapListSwitch)
+                || unitSelected(awardspecialActivityReceive);
+    }
+
+    /** △能量泵本轮是否跑：父开关与自身开关强制都不绕，次数/能量下限参数照原值。 */
+    private boolean neverlandPumpRun() {
+        return unitSelected(WALK_GRID) && neverLand.isRawOn() && WALK_GRID.isRawOn();
+    }
+
+    /** ✓领活动奖励本轮是否跑：强制绕父开关 neverLand 与自身开关两层。 */
+    private boolean neverlandActivityRun() {
+        return unitSelected(awardspecialActivityReceive)
+                && switchOn(neverLand, "awardspecialActivityReceive")
+                && switchOn(awardspecialActivityReceive);
+    }
+
+    /**
+     * 健康岛首页段（离线奖励/能量泵/活动奖励）本轮是否进：非弹窗轮照旧每轮进；
+     * 弹窗轮只随能量泵或活动奖励勾选进，选签到/任务等不顺带首页段。
+     * 离线奖励无独立开关，随首页段领取。
+     */
+    private boolean neverlandBaseInfoRun() {
+        return unlistedAllowed() || neverlandPumpRun() || neverlandActivityRun();
+    }
+
     public void neverlandrun() {
         neverlandPumpSeen = false;
         neverlandPumpOk = 0;
         neverlandPumpFailed = false;
         try {
+            // 健康岛子项逐处门控：✓ 强制绕父开关 neverLand 与自身开关，
+            // △能量泵不绕，✗红包碎片兑换弹窗轮不触发；选了开关没开记跳过说明
             // 处理签到
-            if (QUERY_SIGN.getValue()) {
+            if (unitSelected(QUERY_SIGN) && switchOn(neverLand, "QUERY_SIGN")
+                    && switchOn(QUERY_SIGN)) {
                 processSignIn();
+            } else if (popupRound() && unitSelected(QUERY_SIGN)) {
+                Log.configItemSkipped("健康岛签到", "QUERY_SIGN",
+                        "需先开开关：健康岛 | 开启与健康岛 | 每日签到");
             }
             // 处理任务中心
-            if (QUERY_TASK_CENTER.getValue()) {
+            if (unitSelected(QUERY_TASK_CENTER) && switchOn(neverLand, "QUERY_TASK_CENTER")
+                    && switchOn(QUERY_TASK_CENTER)) {
                 processTaskCenter();
+            } else if (popupRound() && unitSelected(QUERY_TASK_CENTER)) {
+                Log.configItemSkipped("健康岛做任务", "QUERY_TASK_CENTER",
+                        "需先开开关：健康岛 | 开启与健康岛 | 做任务 加能量");
             }
-            // 处理浏览任务
-            processBrowseTasks();
+            // 处理浏览任务（✓日常浏览无独立开关，强制绕父开关）
+            if (unitSelected("neverlandBrowse") && switchOn(neverLand, "neverlandBrowse")) {
+                processBrowseTasks();
+            } else if (popupRound() && unitSelected("neverlandBrowse")) {
+                Log.configItemSkipped("健康岛日常浏览", "neverlandBrowse",
+                        "需先开开关：健康岛 | 开启");
+            }
             // 处理气泡任务
-            if (QUERY_BUBBLE_TASK.getValue()) {
+            if (unitSelected(QUERY_BUBBLE_TASK) && switchOn(neverLand, "QUERY_BUBBLE_TASK")
+                    && switchOn(QUERY_BUBBLE_TASK)) {
                 queryAndProcessBubbleTasks();
+            } else if (popupRound() && unitSelected(QUERY_BUBBLE_TASK)) {
+                Log.configItemSkipped("健康岛领能量球", "QUERY_BUBBLE_TASK",
+                        "需先开开关：健康岛 | 开启与健康岛 | 领取能量球奖励");
             }
-            // 处理基础信息相关任务
-            queryBaseInfoAndProcess();
+            if (popupRound() && unitSelected(WALK_GRID) && !neverlandPumpRun()) {
+                Log.configItemSkipped("健康岛能量泵", "WALK_GRID",
+                        "需先开开关：健康岛 | 开启与健康岛 | 能量泵");
+            }
+            if (popupRound() && unitSelected(awardspecialActivityReceive)
+                    && !neverlandActivityRun()) {
+                Log.configItemSkipped("健康岛领活动奖励", "awardspecialActivityReceive",
+                        "需先开开关：健康岛 | 开启与健康岛 | 领取活动岛奖励");
+            }
+            // 处理基础信息相关任务（能量泵/活动奖励在段内各自门控）
+            if (neverlandBaseInfoRun()) {
+                queryBaseInfoAndProcess();
+            }
             // 自动切岛
-            if (MapListSwitch.getValue()) {
+            if (unitSelected(MapListSwitch) && switchOn(neverLand, "MapListSwitch")
+                    && switchOn(MapListSwitch)) {
                 queryMapListSwitch();
+            } else if (popupRound() && unitSelected(MapListSwitch)) {
+                Log.configItemSkipped("健康岛自动切岛", "MapListSwitch",
+                        "需先开开关：健康岛 | 开启与健康岛 | 自动切岛");
             }
-            // 红包碎片兑换（F 原样：只换即将到期碎片、指定礼品、每日一次）
-            if (neverlandExchangeEnable.getValue()) {
+            // 红包碎片兑换（F 原样：只换即将到期碎片、指定礼品、每日一次；
+            // ✗整项不列，仅非弹窗轮按原开关跑，弹窗轮任何选择都不触发）
+            if (unlistedAllowed() && neverLand.isRawOn()
+                    && neverlandExchangeEnable.isRawOn()) {
                 exchangeExpiringPieces();
             }
         } catch (Exception e) {
@@ -3486,7 +3665,7 @@ public class AntSports extends ModelTask {
         try {
             // 查询间隔节流（F 基类 intervalHours）：距上次查询不足间隔时本轮不查
             int nowMinutes = (int) (System.currentTimeMillis() / 60000L);
-            int lastMinutes = Status.getIntFlagToday("neverlandExchangeLastQueryMinutes");
+            int lastMinutes = limitCountToday("neverlandExchangeLastQueryMinutes");
             if (lastMinutes > 0 && nowMinutes - lastMinutes < neverlandExchangeIntervalHours.getValue() * 60) {
                 SportsLog.task("红包碎片兑换", Log.Bucket.SKIPPED, "未到查询间隔，本轮不查");
                 return;
@@ -3575,7 +3754,7 @@ public class AntSports extends ModelTask {
                         "本轮不兑换，下轮再试", false, "查询到期碎片与兑换目录");
                 return;
             }
-            if (Status.hasFlagToday("neverlandExchangePieces")) {
+            if (limitFlagToday("neverlandExchangePieces")) {
                 SportsLog.task("红包碎片兑换", Log.Bucket.SKIPPED, "今日已兑换过");
                 return;
             }
@@ -3661,7 +3840,10 @@ public class AntSports extends ModelTask {
                     // 当前岛已满却没切成（没可选岛或切换被拒）是失败，不是跳过
                     SportsLog.task("自动切岛", switched ? Log.Bucket.SUCCESS : Log.Bucket.FAILED,
                             switched ? "已切换到新岛" : "当前岛已满但没切成（没可选岛或切换被拒）");
-                    queryBaseInfoAndProcess();
+                    // 切岛后重跑首页段同样门控：弹窗轮只选切岛不顺带能量泵/活动奖励
+                    if (neverlandBaseInfoRun()) {
+                        queryBaseInfoAndProcess();
+                    }
                 }
 
             }
