@@ -9,7 +9,6 @@ import io.github.aw1y2z.sesame.entity.AlipayWelfareFundTaskList;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.Status;
-import io.github.aw1y2z.sesame.util.StringUtil;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 import io.github.aw1y2z.sesame.util.idMap.WelfareFundTaskListMap;
 
@@ -34,13 +33,7 @@ public class WelfareFund {
      * 故以 success / isSuccess 为准再回退通用判定；勿为此改全局 checkResultCode。
      */
     private static boolean ok(JSONObject jo) {
-        if (jo == null) {
-            return false;
-        }
-        if (jo.optBoolean("success") || jo.optBoolean("isSuccess")) {
-            return true;
-        }
-        return MessageUtil.checkResultCode(TAG, jo);
+        return MemberLog.silentOk(jo);
     }
 
     /** requestString 在请求体非法/宿主解析失败时会返回 null，统一在这里兜底 */
@@ -51,46 +44,61 @@ public class WelfareFund {
         try {
             return new JSONObject(raw);
         } catch (Throwable t) {
-            Log.err(TAG, "响应解析失败:" + StringUtil.truncate(raw, 200), t);
+            MemberLog.sample("福利金响应解析失败", raw);
+            Log.err(TAG, "福利金响应解析失败 err:", t);
             return null;
         }
     }
 
     public static void run(boolean sign, boolean task, boolean autoBlackList, Set<String> blackList) {
+        // 子开关关着不记行：只跑开着的那一路
         if (sign) {
             signIn();
         }
         if (task) {
             runTasks(autoBlackList, blackList);
         }
+        if (!sign && !task) {
+            MemberLog.task("福利金", Log.Bucket.SKIPPED, "签到/任务子开关均未开启");
+        }
     }
 
     private static void signIn() {
         if (Status.hasFlagToday(FLAG_SIGN)) {
+            MemberLog.task("福利金签到", Log.Bucket.SKIPPED, "今日已签到");
             return;
         }
         try {
             JSONObject jo = parse(WelfareFundRpcCall.signApply());
             if (!ok(jo)) {
+                MemberLog.fail("福利金签到", "福利金签到", "福利金签到", "signApply", jo,
+                        "下轮重试", jo != null && MemberLog.expectedBusiness(jo), "");
                 return;
             }
             JSONObject result = jo.optJSONObject("result");
             JSONObject info = result != null ? result.optJSONObject("todaySignInfo") : null;
             if (info == null) {
-                Log.record("福利金签到：今日无签到信息");
+                MemberLog.task("福利金签到", Log.Bucket.SKIPPED, "今日无签到信息");
                 return;
             }
             int sent = optPoint(info, "signPrizeSentPoint");
             int expect = optPoint(info, "finalPoint");
             if (info.optBoolean("signApplyDone")) {
-                Log.other("福利金📅签到" + (sent > 0 ? "#获得[" + sent + "积分]" : "")
-                        + (expect > 0 ? "#本轮可得[" + expect + "积分]" : ""));
+                // 收益只认已发放 signPrizeSentPoint；finalPoint 是本轮可得预期，未确认不计
+                MemberLog.task("福利金签到", Log.Bucket.SUCCESS,
+                        (sent > 0 ? "获得" + sent + "积分" : "签到成功")
+                                + (expect > 0 ? "（本轮可得" + expect + "积分，未确认不计收益）" : ""));
+                if (sent > 0) {
+                    Log.addReward("积分", sent);
+                }
                 Status.flagToday(FLAG_SIGN);
             } else {
-                Log.record("福利金签到未生效");
+                MemberLog.task("福利金签到", Log.Bucket.PENDING, "签到未生效，待确认");
             }
         } catch (Throwable t) {
-            Log.err(TAG, "signIn err:", t);
+            MemberLog.task("福利金签到", Log.Bucket.FAILED,
+                    "签到异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "福利金签到 err:", t);
         }
     }
 
@@ -104,12 +112,14 @@ public class WelfareFund {
         try {
             JSONObject jo = parse(WelfareFundRpcCall.taskQuery());
             if (!ok(jo)) {
+                MemberLog.diagnose("福利金任务列表查询", "taskQuery", jo,
+                        "本轮跳过福利金任务", jo != null && MemberLog.expectedBusiness(jo), "");
                 return null;
             }
             JSONObject result = jo.optJSONObject("result");
             return result != null ? result.optJSONArray("taskDetailList") : null;
         } catch (Throwable t) {
-            Log.err(TAG, "queryTaskDetailList err:", t);
+            Log.err(TAG, "福利金任务列表查询 err:", t);
             return null;
         }
     }
@@ -117,8 +127,13 @@ public class WelfareFund {
     private static void runTasks(boolean autoBlackList, Set<String> blackList) {
         try {
             JSONArray list = queryTaskDetailList();
-            if (list == null || list.length() == 0) {
-                Log.record("福利金任务：今日无可做任务");
+            if (list == null) {
+                MemberLog.task("福利金任务", Log.Bucket.FAILED,
+                        "任务列表查询失败（详情见异常诊断）");
+                return;
+            }
+            if (list.length() == 0) {
+                MemberLog.task("福利金任务", Log.Bucket.SKIPPED, "今日无可做任务");
                 return;
             }
             syncCandidates(list);
@@ -135,10 +150,13 @@ public class WelfareFund {
                     continue;
                 }
                 if ("RECEIVE_SUCCESS".equalsIgnoreCase(item.optString("taskProcessStatus"))) {
+                    MemberLog.task("福利金任务::" + title, "福利金任务[" + title + "]",
+                            Log.Bucket.SKIPPED, "今日已完成");
                     continue;
                 }
-                // 黑名单跳过静默：条目由用户在配置页维护，内容恒定，不打日志
                 if (blackList != null && blackList.contains(title)) {
+                    MemberLog.task("福利金任务::" + title, "福利金任务[" + title + "]",
+                            Log.Bucket.SKIPPED, "在黑名单");
                     continue;
                 }
                 // NONE_SIGNUP 先报名再完成；SIGNUP_COMPLETE 直接领奖
@@ -151,7 +169,9 @@ public class WelfareFund {
             }
 
         } catch (Throwable t) {
-            Log.err(TAG, "runTasks err:", t);
+            MemberLog.task("福利金任务", Log.Bucket.FAILED,
+                    "任务处理异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "福利金任务 err:", t);
         }
     }
 
@@ -175,10 +195,10 @@ public class WelfareFund {
             if (count > 0) {
                 WelfareFundTaskListMap.save();
                 AlipayWelfareFundTaskList.clear();
-                Log.record("同步任务🉑福利金任务列表[新增" + count + "]");
+                MemberLog.runtime("同步福利金任务列表新增" + count + "项");
             }
         } catch (Throwable t) {
-            Log.err(TAG, "syncCandidates err:", t);
+            Log.err(TAG, "福利金任务列表同步 err:", t);
         }
     }
 
@@ -199,8 +219,21 @@ public class WelfareFund {
     private static void triggerTask(String appletId, String stageCode, String title) {
         try {
             JSONObject jo = parse(WelfareFundRpcCall.taskTrigger(appletId, stageCode));
+            boolean signup = "signup".equals(stageCode);
             if (!ok(jo)) {
                 MessageUtil.checkResultCodeAndMarkTaskBlackList("WelfareFundTaskList", title, jo);
+                if (signup) {
+                    MemberLog.runtime("福利金任务[" + title + "]报名失败："
+                            + MemberLog.messageOf(jo));
+                    MemberLog.diagnose("福利金任务[" + title + "] · 报名", "taskTrigger", jo,
+                            "已交自动拉黑判定", jo != null && MemberLog.expectedBusiness(jo),
+                            "任务=" + title);
+                } else {
+                    MemberLog.fail("福利金任务::" + title, "福利金任务[" + title + "]",
+                            "福利金任务[" + title + "] · 完成领奖", "taskTrigger", jo,
+                            "已交自动拉黑判定，下轮再看",
+                            jo != null && MemberLog.expectedBusiness(jo), "任务=" + title);
+                }
                 return;
             }
             JSONObject result = jo.optJSONObject("result");
@@ -209,12 +242,30 @@ public class WelfareFund {
             // success:true 但 campOrder 非 SUCCESS 时不能算完成，否则该任务永远进不了黑名单生命周期
             if (!status.isEmpty() && !"SUCCESS".equalsIgnoreCase(status)) {
                 MessageUtil.checkResultCodeAndMarkTaskBlackList("WelfareFundTaskList", title, jo);
-                Log.record("福利金📋" + stageCode + "[" + title + "]#未完成[" + status + "]");
+                if (signup) {
+                    MemberLog.runtime("福利金任务[" + title + "]报名未完成（" + status + "）");
+                } else {
+                    MemberLog.task("福利金任务::" + title, "福利金任务[" + title + "]",
+                            Log.Bucket.FAILED, "未完成（" + status + "），已交自动拉黑判定");
+                    MemberLog.diagnose("福利金任务[" + title + "] · 完成领奖", "taskTrigger",
+                            jo, "已交自动拉黑判定，下轮再看", false, "任务=" + title);
+                }
                 return;
             }
-            Log.other("福利金📋" + stageCode + "[" + title + "]" + (status.isEmpty() ? "" : "#" + status) + rewardText(result));
+            if (signup) {
+                MemberLog.runtime("福利金任务[" + title + "]报名成功");
+            } else {
+                MemberLog.task("福利金任务::" + title, "福利金任务[" + title + "]",
+                        Log.Bucket.SUCCESS,
+                        (status.isEmpty() ? "已完成" : status) + rewardText(result));
+            }
         } catch (Throwable t) {
-            Log.err(TAG, "taskTrigger err:", t);
+            if (!"signup".equals(stageCode)) {
+                MemberLog.task("福利金任务::" + title, "福利金任务[" + title + "]",
+                        Log.Bucket.FAILED,
+                        "任务异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            }
+            Log.err(TAG, "福利金任务触发 err:", t);
         }
     }
 
@@ -234,6 +285,6 @@ public class WelfareFund {
                 sb.append(o.optString("budgetType")).append("=").append(o.optString("amount")).append(" ");
             }
         }
-        return sb.length() == 0 ? "" : "#奖励[" + sb.toString().trim() + "]";
+        return sb.length() == 0 ? "" : "，奖励" + sb.toString().trim();
     }
 }

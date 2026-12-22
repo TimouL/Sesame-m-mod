@@ -56,7 +56,7 @@ public class AntMember extends BaseAntMember {
 
     /** 同轮核对配置（见 TaskAlternative.verify） */
     private static final TaskAlternative.VerifyConfig VERIFY_CFG = new TaskAlternative.VerifyConfig(
-            "AntMember", "AntMemberTaskList", "会员任务", "游戏中心", true, msg -> Log.other(msg));
+            "AntMember", "AntMemberTaskList", "会员任务", "游戏中心", true, MemberLog::result);
 
     /** 游戏中心宝箱每日上限（首页 {@code taskModule.dailyTaskCertCntUpperLimit} 的兜底值）。 */
     private static final int GAME_CENTER_CERT_LIMIT = 30;
@@ -166,7 +166,7 @@ public class AntMember extends BaseAntMember {
             return true;
         }
         if (TaskCommon.IS_ENERGY_TIME) {
-            Log.i("任务暂停⏸️蚂蚁会员:当前为仅收能量时间");
+            MemberLog.runtime("蚂蚁会员暂停：当前为仅收能量时间");
             return false;
         }
         return true;
@@ -181,15 +181,15 @@ public class AntMember extends BaseAntMember {
                 MemberBenefitIdMap.load(uid);
                 int before = MemberBenefitIdMap.getMap().size();
                 MemberBenefitRefreshState.markRunning(uid);
-                Log.record("会员积分[手动刷新权益列表]#开始拉库");
+                MemberLog.runtime("手动刷新权益列表开始拉库");
                 boolean ok = AntMemberExchange.fetchDynamicBenefits();
                 int total = MemberBenefitIdMap.getMap().size();
                 if (ok) {
                     MemberBenefitRefreshState.markDone(uid, total, Math.max(0, total - before));
-                    Log.record("会员积分[手动刷新权益列表]#拉库完成，权益数=" + total);
+                    MemberLog.task("手动刷新权益列表", Log.Bucket.SUCCESS, "权益数=" + total);
                 } else {
                     MemberBenefitRefreshState.markFailed(uid, "拉库失败，看日志");
-                    Log.record("会员积分[手动刷新权益列表]#拉库失败");
+                    MemberLog.task("手动刷新权益列表", Log.Bucket.FAILED, "拉库失败");
                 }
                 return;
             }
@@ -284,10 +284,12 @@ public class AntMember extends BaseAntMember {
             }
         }
         catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            MemberLog.task("会员", Log.Bucket.FAILED,
+                    "会员任务异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "会员任务 err:", t);
         }
     }
-    
+
     public static void initMemberTaskListMap(boolean AutoAntMemberTaskList, boolean AntMemberTask) {
         try {
             //初始化AntMemberTaskListMap
@@ -315,7 +317,9 @@ public class AntMember extends BaseAntMember {
                 do {
                     jo = new JSONObject(AntMemberRpcCall.queryPointCert(page, 8));
                     TimeUtil.sleep(500);
-                    if (!MessageUtil.checkResultCode(TAG, jo)) {
+                    if (!MemberLog.resultCodeOk(jo)) {
+                        MemberLog.runtime("会员任务列表同步：积分凭证列表获取失败："
+                                + MemberLog.messageOf(jo));
                         break;
                     }
                     hasNextPage = jo.getBoolean("hasNextPage");
@@ -330,7 +334,7 @@ public class AntMember extends BaseAntMember {
                 while (hasNextPage);
                 
                 jo = new JSONObject(AntMemberRpcCall.queryAllStatusTaskList());
-                if (MessageUtil.checkResultCode(TAG, jo)) {
+                if (MemberLog.resultCodeOk(jo)) {
                     JSONArray availableTaskList = jo.optJSONArray("availableTaskList");
                     if (availableTaskList != null) {
                         for (int i = 0; i < availableTaskList.length(); i++) {
@@ -360,7 +364,7 @@ public class AntMember extends BaseAntMember {
                 if (!AntMemberAdTaskListMap.getMap().isEmpty()) {
                     AntMemberAdTaskListMap.save();
                 }
-                Log.record("同步任务🉑会员任务列表");
+                MemberLog.runtime("同步会员任务列表完成");
                 
                 //自动按模块初始化设定调整黑名单和白名单
                 if (AutoAntMemberTaskList) {
@@ -378,34 +382,42 @@ public class AntMember extends BaseAntMember {
             }
         }
         catch (Throwable t) {
-            Log.err(TAG, "initMemberTaskListMap err:", t);
+            Log.err(TAG, "会员任务列表同步 err:", t);
         }
     }
     
     private void memberSign() {
         try {
             if (Status.hasFlagToday("member::sign")) {
-                Log.reportTask("会员签到", Log.Bucket.SKIPPED);
+                MemberLog.task("会员签到", Log.Bucket.SKIPPED, "今日已签到");
             } else {
                 JSONObject jo = new JSONObject(AntMemberRpcCall.queryMemberSigninCalendar());
                 TimeUtil.sleep(500);
-                if (MessageUtil.checkResultCode(TAG, jo)) {
+                if (MemberLog.resultCodeOk(jo)) {
                     if (jo.getBoolean("autoSignInSuccess")) {
-                        Log.other("会员任务📅签到[坚持" + jo.getString("signinSumDay") + "天]#获得[" + jo.getString("signinPoint") + "积分]");
-                        Log.reportTask("会员签到", true);
+                        // 收益只认服务端 autoSignInSuccess 确认后的 signinPoint；
+                        // 未确认（autoSignInSuccess=false）不记收益、记跳过
+                        MemberLog.task("会员签到", Log.Bucket.SUCCESS,
+                                "坚持" + jo.getString("signinSumDay") + "天，获得"
+                                        + jo.getString("signinPoint") + "积分");
                         try { Log.addReward("积分", Long.parseLong(jo.getString("signinPoint").trim())); } catch (Throwable ignored) { }
                     } else {
-                        Log.reportTask("会员签到", Log.Bucket.SKIPPED);
+                        MemberLog.task("会员签到", Log.Bucket.SKIPPED,
+                                "服务端未确认自动签到成功，不记收益");
                     }
                     Status.flagToday("member::sign");
                 } else {
-                    // 查询被拒不能当跳过：今日标记也没落，下一轮还会重试
-                    Log.reportTask("会员签到查询", false);
+                    // 查询被拒不能当跳过：今日标记也没落，下一轮还会重试；计数归签到本身不拆辅助键
+                    MemberLog.fail("会员签到", "会员签到", "会员签到查询",
+                            "queryMemberSigninCalendar", jo, "下轮重试",
+                            MemberLog.expectedBusiness(jo), "");
                 }
             }
         }
         catch (Throwable t) {
-            Log.err(TAG, "memberSign err:", t);
+            MemberLog.task("会员签到", Log.Bucket.FAILED,
+                    "签到异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "会员签到 err:", t);
         }
     }
     
@@ -418,7 +430,8 @@ public class AntMember extends BaseAntMember {
             boolean anyFetched = false;
             for (int p = 1; p <= page; p++) {
                 JSONObject jo = new JSONObject(AntMemberRpcCall.queryPointCert(p, pageSize));
-                if (!MessageUtil.checkResultCode(TAG, jo)) {
+                if (!MemberLog.resultCodeOk(jo)) {
+                    MemberLog.runtime("积分凭证复核查询失败：" + MemberLog.messageOf(jo));
                     continue;
                 }
                 anyFetched = true;
@@ -436,7 +449,7 @@ public class AntMember extends BaseAntMember {
             // 凭证已不在待领清单里：视为已领到；但一次都没拉到列表时不可据此判定
             return anyFetched ? TaskAttemptPolicy.ProbeResult.RECEIVED : TaskAttemptPolicy.ProbeResult.UNKNOWN;
         } catch (Throwable t) {
-            Log.err(TAG, "probePointCertStatus err:", t);
+            Log.err(TAG, "积分凭证复核 err:", t);
             return TaskAttemptPolicy.ProbeResult.UNKNOWN;
         }
     }
@@ -445,16 +458,18 @@ public class AntMember extends BaseAntMember {
         try {
             JSONObject jo = new JSONObject(AntMemberRpcCall.queryPointCert(page, pageSize));
             TimeUtil.sleep(500);
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
-                Log.i(TAG, "queryPointCert page=" + page + " 接口返回失败");
-                Log.reportTask("积分凭证查询", false);
+            if (!MemberLog.resultCodeOk(jo)) {
+                MemberLog.fail("积分凭证", "积分凭证", "积分凭证列表查询",
+                        "queryPointCert", jo, "本轮跳过，下轮重试",
+                        MemberLog.expectedBusiness(jo), "page=" + page);
                 return false;
             }
             boolean hasNextPage = jo.getBoolean("hasNextPage");
             JSONArray jaCertList = jo.getJSONArray("certList");
-            Log.i(TAG, "queryPointCert page=" + page + " certList.size=" + jaCertList.length() + " hasNextPage=" + hasNextPage);
+            MemberLog.runtime("积分凭证列表第" + page + "页共" + jaCertList.length()
+                    + "条，hasNextPage=" + hasNextPage);
             if (page == 1 && jaCertList.length() == 0) {
-                Log.reportTask("积分凭证", Log.Bucket.SKIPPED);
+                MemberLog.task("积分凭证", Log.Bucket.SKIPPED, "无待领积分凭证");
             }
             for (int i = 0; i < jaCertList.length(); i++) {
                 jo = jaCertList.getJSONObject(i);
@@ -462,27 +477,34 @@ public class AntMember extends BaseAntMember {
                 String id = jo.getString("id");
                 //黑名单任务跳过
                 if (AntMemberTaskList.getValue().contains(bizTitle)) {
-                    Log.reportTask("积分凭证::" + id, Log.Bucket.SKIPPED);
+                    MemberLog.task("积分凭证::" + id, "积分凭证[" + bizTitle + "]",
+                            Log.Bucket.SKIPPED, "在黑名单");
                     continue;
                 }
                 int pointAmount = jo.getInt("pointAmount");
                 jo = new JSONObject(AntMemberRpcCall.receivePointByUser(id));
-                if (MessageUtil.checkResultCode(TAG, jo)) {
-                    Log.other("会员任务🎖️领取[" + bizTitle + "]奖励#获得[" + pointAmount + "积分]");
-                    Log.reportTask("积分凭证::" + id, true);
+                if (MemberLog.resultCodeOk(jo)) {
+                    MemberLog.task("积分凭证::" + id, "积分凭证[" + bizTitle + "]",
+                            Log.Bucket.SUCCESS, "获得" + pointAmount + "积分");
                     Log.addReward("积分", pointAmount);
                 } else {
                     // 领奖收口：先按积分凭证列表复核"已领到"，未确认才交自动拉黑（顺序由 TaskAward 固定）
                     // 失败响应另存 final：jo 在循环里会被反复赋值，不能直接被 lambda 捕获
                     final JSONObject failJo = jo;
-                    boolean received = TaskAward.confirmReceivedOrBlackList("会员任务🎖️领取",
+                    boolean received = TaskAward.confirmReceivedOrBlackList("会员任务领取",
                             k -> probePointCertStatus(page, pageSize, id), id, bizTitle,
                             () -> MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberTaskList", bizTitle, failJo),
-                            msg -> Log.other(msg));
-                    Log.reportTask("积分凭证::" + id, received);
+                            MemberLog::runtime);
                     if (received) {
                         // 凭证已不在待领清单：面额就是本轮到账
+                        MemberLog.task("积分凭证::" + id, "积分凭证[" + bizTitle + "]",
+                                Log.Bucket.SUCCESS, "复核已领取，获得" + pointAmount + "积分");
                         Log.addReward("积分", pointAmount);
+                    } else {
+                        MemberLog.fail("积分凭证::" + id, "积分凭证[" + bizTitle + "]",
+                                "积分凭证[" + bizTitle + "] · 领取", "receivePointByUser",
+                                failJo, "已交自动拉黑判定，下轮再看",
+                                MemberLog.expectedBusiness(failJo), "任务=" + bizTitle);
                     }
                 }
             }
@@ -492,7 +514,9 @@ public class AntMember extends BaseAntMember {
             return true;
         }
         catch (Throwable t) {
-            Log.err(TAG, "queryPointCert err:", t);
+            MemberLog.task("积分凭证", Log.Bucket.FAILED,
+                    "积分凭证处理异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "积分凭证 err:", t);
             return false;
         }
     }
@@ -503,7 +527,9 @@ public class AntMember extends BaseAntMember {
     private void promise() {
         try {
             JSONObject jo = new JSONObject(AntMemberRpcCall.promiseQueryHome());
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!MemberLog.resultCodeOk(jo)) {
+                MemberLog.fail("生活记录", "生活记录", "生活记录首页查询", "promiseQueryHome", jo,
+                        "本轮跳过", MemberLog.expectedBusiness(jo), "");
                 return;
             }
             jo = jo.getJSONObject("data");
@@ -521,14 +547,15 @@ public class AntMember extends BaseAntMember {
             PromiseSimpleTemplateIdMap.save(UserIdMap.getCurrentUid());
         }
         catch (Throwable t) {
-            Log.err(TAG, "promise err:", t);
+            Log.err(TAG, "生活记录 err:", t);
         }
     }
     
     private JSONObject querySingleTemplate(String templateId) {
         try {
             JSONObject jo = new JSONObject(AntMemberRpcCall.querySingleTemplate(templateId));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!MemberLog.resultCodeOk(jo)) {
+                MemberLog.runtime("生活记录模板查询失败：" + MemberLog.messageOf(jo));
                 return null;
             }
             jo = jo.getJSONObject("data");
@@ -560,7 +587,7 @@ public class AntMember extends BaseAntMember {
             return result;
         }
         catch (Throwable t) {
-            Log.err(TAG, "querySingleTemplate err:", t);
+            Log.err(TAG, "生活记录模板查询 err:", t);
         }
         return null;
     }
@@ -571,15 +598,18 @@ public class AntMember extends BaseAntMember {
         }
         try {
             JSONObject jo = new JSONObject(AntMemberRpcCall.promiseJoin(data));
-            if (!MessageUtil.checkResultCode(TAG, jo)) {
+            if (!MemberLog.resultCodeOk(jo)) {
+                MemberLog.fail("生活记录加入", "生活记录加入", "生活记录加入", "promiseJoin", jo,
+                        "本轮跳过", MemberLog.expectedBusiness(jo), "");
                 return;
             }
             jo = jo.getJSONObject("data");
             String promiseName = jo.getString("promiseName");
-            Log.other("生活记录📝加入[" + promiseName + "]");
+            MemberLog.task("生活记录::" + promiseName, "生活记录[" + promiseName + "]",
+                    Log.Bucket.SUCCESS, "已加入");
         }
         catch (Throwable t) {
-            Log.err(TAG, "promiseJoin err:", t);
+            Log.err(TAG, "生活记录加入 err:", t);
         }
     }
     
@@ -601,7 +631,7 @@ public class AntMember extends BaseAntMember {
             boolean doTask = enableGoldTicketBrowse.getValue();
             boolean doConsume = enableGoldTicketConsume.getValue();
             if (!doSignIn && !doTask && !doConsume) {
-                Log.reportTask("黄金票", Log.Bucket.SKIPPED);
+                MemberLog.task("黄金票", Log.Bucket.SKIPPED, "签到/提取/任务子开关均未开启");
                 return;
             }
             // 收取随签到：待收的票是签到等行为攒下的，归在「签到」这一路
@@ -611,11 +641,10 @@ public class AntMember extends BaseAntMember {
             boolean needWelfare = doTask && !Status.hasFlagToday("goldTicket::welfare");
             boolean needConsume = doConsume && !Status.hasFlagToday("goldTicket::consume");
             if (!needCollect && !needSignIn && !needHomeCheck && !needWelfare && !needConsume) {
-                Log.i("黄金票🎫[今日已处理，跳过]");
-                Log.reportTask("黄金票", Log.Bucket.SKIPPED);
+                MemberLog.task("黄金票", Log.Bucket.SKIPPED, "今日已处理");
                 return;
             }
-            Log.i("黄金票🎫[开始执行]");
+            MemberLog.runtime("黄金票开始执行");
             // 先把预置黑名单落进字段值：任务处理是在循环里读该字段的，晚一步就会先发请求再拉黑
             syncGoldTicketCandidates(null);
             JSONObject home = null;
@@ -624,8 +653,8 @@ public class AntMember extends BaseAntMember {
             }
             if (needCollect || needSignIn) {
                 if (home == null) {
-                    Log.error("黄金票🎫[首页查询失败]跳过签到与收取");
-                    Log.reportTask("黄金票首页查询", false);
+                    MemberLog.task("黄金票首页", Log.Bucket.FAILED,
+                            "首页查询失败，跳过签到与收取（详情见异常诊断）");
                 } else {
                     if (needCollect) {
                         doGoldTicketCollect(home);
@@ -640,8 +669,8 @@ public class AntMember extends BaseAntMember {
             Set<String> handledTitles = new HashSet<>();
             if (needHomeCheck) {
                 if (home == null) {
-                    Log.error("黄金票🎫[首页查询失败]跳过任务扫描");
-                    Log.reportTask("黄金票首页查询", false);
+                    // 首页失败已在上面同键定论（签到/收取/任务同源），不重复计数不双行
+                    MemberLog.runtime("黄金票首页查询失败，跳过任务扫描");
                 } else if (handleGoldTicketHomeTasks(home, handledTitles)) {
                     Status.flagToday("goldTicket::home");
                 }
@@ -655,7 +684,9 @@ public class AntMember extends BaseAntMember {
                 doGoldTicketConsume();
             }
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            MemberLog.task("黄金票", Log.Bucket.FAILED,
+                    "黄金票异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "黄金票 err:", t);
         }
     }
 
@@ -664,13 +695,7 @@ public class AntMember extends BaseAntMember {
      * 会把这些响应全部误判为失败；故这里以 success/isSuccess 为准，再回退通用判定。
      */
     private static boolean goldTicketOk(String tag, JSONObject jo) {
-        if (jo == null) {
-            return false;
-        }
-        if (jo.optBoolean("success") || jo.optBoolean("isSuccess")) {
-            return true;
-        }
-        return MessageUtil.checkResultCode(tag, jo);
+        return MemberLog.silentOk(jo);
     }
 
     private JSONObject queryGoldTicketHome() {
@@ -681,11 +706,13 @@ public class AntMember extends BaseAntMember {
             }
             JSONObject jo = new JSONObject(res);
             if (!goldTicketOk(TAG, jo)) {
+                MemberLog.diagnose("黄金票首页查询", "queryGoldTicketHome", jo,
+                        "跳过依赖首页的签到/收取/任务", MemberLog.expectedBusiness(jo), "");
                 return null;
             }
             return jo;
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "黄金票首页查询 err:", t);
             return null;
         }
     }
@@ -716,11 +743,10 @@ public class AntMember extends BaseAntMember {
             JSONObject assetInfo = getGoldTicketAssetInfo(home);
             boolean canSign = assetInfo != null && assetInfo.optBoolean("canSign", false);
             if (!canSign) {
-                Log.i("黄金票🎫[今日已签到]");
-                Log.reportTask("黄金票签到", Log.Bucket.SKIPPED);
+                MemberLog.task("黄金票签到", Log.Bucket.SKIPPED, "今日已签到");
                 return true;
             }
-            Log.i("黄金票🎫[准备签到]");
+            MemberLog.runtime("黄金票准备签到");
             boolean signSuccess = false;
             int collectCount = doGoldTicketIndexCollect("签到尝试");
             JSONObject refreshed = queryGoldTicketHome();
@@ -729,7 +755,8 @@ public class AntMember extends BaseAntMember {
                 boolean stillCanSign = ra != null && ra.optBoolean("canSign", false);
                 if (!stillCanSign) {
                     refreshGoldTicketWelfareCenter("首页收取签到");
-                    Log.other(collectCount > 0 ? "黄金票🎫[签到成功]#通过首页收取完成签到" : "黄金票🎫[签到成功]");
+                    MemberLog.runtime(collectCount > 0
+                            ? "黄金票签到已确认：通过首页收取完成签到" : "黄金票签到已确认");
                     signSuccess = true;
                 }
             }
@@ -751,10 +778,11 @@ public class AntMember extends BaseAntMember {
                         JSONObject ra2 = refreshed2 != null ? getGoldTicketAssetInfo(refreshed2) : null;
                         signSuccess = refreshed2 != null && (ra2 == null || !ra2.optBoolean("canSign", false));
                         if (signSuccess || (amount != null && !amount.isEmpty())) {
-                            Log.other(amount != null && !amount.isEmpty()
-                                    ? "黄金票🎫[签到成功]#获得[" + amount + "]" : "黄金票🎫[签到成功]");
-                            // prize.amount 没见过实包：只有纯数字才按份数计，带单位文案不猜
-                            if (amount != null && amount.trim().matches("[0-9]+")) {
+                            MemberLog.runtime(amount != null && !amount.isEmpty()
+                                    ? "黄金票签到已确认，获得" + amount : "黄金票签到已确认");
+                            // prize.amount 没见过实包：只有纯数字才按份数计，带单位文案不猜；
+                            // 且须首页复查确认签到生效（signSuccess）才记收益，未确认不计
+                            if (signSuccess && amount != null && amount.trim().matches("[0-9]+")) {
                                 Log.addReward("黄金票份", Long.parseLong(amount.trim()));
                             }
                             signSuccess = true;
@@ -763,12 +791,17 @@ public class AntMember extends BaseAntMember {
                 }
             }
             if (!signSuccess) {
-                Log.error("黄金票🎫[签到失败]未找到可用签到返回");
+                MemberLog.failRaw("黄金票签到", "黄金票签到", "黄金票签到",
+                        "welfareCenterTrigger(SIGN)", "NO_SIGN_RESPONSE",
+                        "未找到可用签到返回", "", "下轮重试", false, "");
+            } else {
+                MemberLog.task("黄金票签到", Log.Bucket.SUCCESS, "签到成功");
             }
-            Log.reportTask("黄金票签到", signSuccess);
             return signSuccess;
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            MemberLog.task("黄金票签到", Log.Bucket.FAILED,
+                    "签到异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "黄金票签到 err:", t);
             return false;
         }
     }
@@ -789,18 +822,24 @@ public class AntMember extends BaseAntMember {
         try {
             String updateResponse = AntMemberRpcCall.welfareCenterUpdate(9);
             if (updateResponse == null || updateResponse.isEmpty()) {
-                Log.error("黄金票🎫[" + source + "]福利中心刷新无返回");
+                MemberLog.runtime("黄金票[" + source + "]福利中心刷新无返回");
+                MemberLog.diagnose("黄金票福利中心刷新", "welfareCenterUpdate",
+                        "EMPTY_RESPONSE", "福利中心刷新无返回", "",
+                        "不影响已确认的签到结果", false, "来源=" + source, "", "");
                 return false;
             }
             JSONObject updateJson = new JSONObject(updateResponse);
             if (!goldTicketOk(TAG, updateJson)) {
-                Log.error("黄金票🎫[" + source + "]福利中心刷新失败："
-                        + updateJson.optString("resultDesc", updateJson.optString("memo")));
+                MemberLog.runtime("黄金票[" + source + "]福利中心刷新失败："
+                        + MemberLog.messageOf(updateJson));
+                MemberLog.diagnose("黄金票福利中心刷新", "welfareCenterUpdate", updateJson,
+                        "不影响已确认的签到结果", MemberLog.expectedBusiness(updateJson),
+                        "来源=" + source);
                 return false;
             }
             return true;
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "黄金票福利中心刷新 err:", t);
             return false;
         }
     }
@@ -814,10 +853,11 @@ public class AntMember extends BaseAntMember {
             JSONObject collectJson = new JSONObject(response);
             if (!goldTicketOk(TAG, collectJson)) {
                 goldCollectFailed = true;
-                String message = collectJson.optString("resultDesc", collectJson.optString("memo"));
-                if (message != null && !message.isEmpty()) {
-                    Log.other("黄金票🎫[" + source + "]" + message);
-                }
+                MemberLog.runtime("黄金票[" + source + "]收取失败："
+                        + MemberLog.messageOf(collectJson));
+                MemberLog.diagnose("黄金票收取", "goldTicketIndexCollect", collectJson,
+                        "记收取失败，下轮再看", MemberLog.expectedBusiness(collectJson),
+                        "来源=" + source);
                 return 0;
             }
             JSONObject result = collectJson.optJSONObject("result");
@@ -835,13 +875,14 @@ public class AntMember extends BaseAntMember {
                     continue;
                 }
                 count++;
-                Log.other("黄金票🎫[" + source + "]#" + item);
+                MemberLog.runtime("黄金票[" + source + "]收取：" + item);
             }
             if (count > 0) {
                 JSONObject collectedCamp = result.optJSONObject("collectedCamp");
                 String totalAmount = collectedCamp != null ? collectedCamp.optString("amount") : "";
                 if (totalAmount != null && !totalAmount.isEmpty()) {
-                    Log.other("黄金票🎫[" + source + "]#本次共得[" + totalAmount + "]份");
+                    // 收取最终行由调用方（签到/场景收取）汇总出，这里只记过程与收益
+                    MemberLog.runtime("黄金票[" + source + "]本次共得" + totalAmount + "份");
                     if (totalAmount.trim().matches("[0-9]+")) {
                         Log.addReward("黄金票份", Long.parseLong(totalAmount.trim()));
                     }
@@ -849,7 +890,8 @@ public class AntMember extends BaseAntMember {
             }
             return count;
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            goldCollectFailed = true;
+            Log.err(TAG, "黄金票收取 err:", t);
             return 0;
         }
     }
@@ -860,20 +902,22 @@ public class AntMember extends BaseAntMember {
             JSONObject toBeCollectInfo = assetInfo != null ? assetInfo.optJSONObject("toBeCollectInfo") : null;
             int totalProfitValue = toBeCollectInfo != null ? toBeCollectInfo.optInt("totalProfitValue", 0) : 0;
             if (totalProfitValue <= 0) {
-                Log.reportTask("黄金票收取", Log.Bucket.SKIPPED);
+                MemberLog.task("黄金票收取", Log.Bucket.SKIPPED, "暂无可收取收益");
                 return;
             }
             int collectCount = doGoldTicketIndexCollect("场景收取");
             if (collectCount > 0) {
-                Log.reportTask("黄金票收取", true);
+                MemberLog.task("黄金票收取", Log.Bucket.SUCCESS, "收取" + collectCount + "项");
             } else if (goldCollectFailed) {
-                Log.reportTask("黄金票收取", false);
+                MemberLog.task("黄金票收取", Log.Bucket.FAILED,
+                        "收取接口失败（详情见异常诊断）");
             } else {
-                Log.i("黄金票🎫[场景收取]暂无可领取奖励");
-                Log.reportTask("黄金票收取", Log.Bucket.SKIPPED);
+                MemberLog.task("黄金票收取", Log.Bucket.SKIPPED, "暂无可领取奖励");
             }
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            MemberLog.task("黄金票收取", Log.Bucket.FAILED,
+                    "收取异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "黄金票收取 err:", t);
         }
     }
 
@@ -919,13 +963,13 @@ public class AntMember extends BaseAntMember {
             if (count > 0) {
                 GoldTicketTaskListMap.save();
                 AlipayGoldTicketTaskList.clear();
-                Log.record("同步任务🉑黄金票任务列表[新增" + count + "]");
+                MemberLog.runtime("同步黄金票任务列表新增" + count + "项");
             }
             // 让预置项出现在配置页勾选列表里（注入进程写盘、配置页独立进程另读）
             MessageUtil.syncTaskBlackList("黄金票任务", "GoldTicketTaskList",
                     preset, new HashSet<>(), GoldTicketTaskList);
         } catch (Throwable t) {
-            Log.err(TAG, "syncGoldTicketCandidates err:", t);
+            Log.err(TAG, "黄金票任务列表同步 err:", t);
         }
     }
 
@@ -963,6 +1007,8 @@ public class AntMember extends BaseAntMember {
             }
             JSONObject welfareJson = new JSONObject(welfareResponse);
             if (!goldTicketOk(TAG, welfareJson)) {
+                MemberLog.diagnose("黄金票福利中心任务查询", "queryWelfareHome", welfareJson,
+                        "本轮跳过福利中心任务", MemberLog.expectedBusiness(welfareJson), "");
                 return null;
             }
             JSONObject result = welfareJson.optJSONObject("result");
@@ -976,7 +1022,7 @@ public class AntMember extends BaseAntMember {
             JSONArray todo = goldbillTasks.optJSONArray("todo");
             return todo != null ? todo : new JSONArray();
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "黄金票福利中心任务查询 err:", t);
             return null;
         }
     }
@@ -1002,7 +1048,7 @@ public class AntMember extends BaseAntMember {
             boolean done = pushResult != null ? pushResult.optBoolean("done", true) : true;
             return done ? result : null;
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "黄金票任务推送 err:", t);
             return null;
         }
     }
@@ -1050,7 +1096,7 @@ public class AntMember extends BaseAntMember {
 
     private int processGoldTicketTasks(JSONArray todo, String source, Set<String> blackList, Set<String> handledTitles) {
         if (todo == null || todo.length() == 0) {
-            Log.reportTask("黄金票" + source + "任务", Log.Bucket.SKIPPED);
+            MemberLog.task("黄金票" + source + "任务", Log.Bucket.SKIPPED, "无可做任务");
             return 0;
         }
         syncGoldTicketCandidates(todo);
@@ -1069,12 +1115,14 @@ public class AntMember extends BaseAntMember {
             // 首页与福利中心同名任务同键，重叠列表不会数成两个
             String taskKey = "黄金票任务::" + title;
             if ("RECEIVE_SUCCESS".equalsIgnoreCase(status)) {
-                Log.reportTask(taskKey, Log.Bucket.SKIPPED);
+                MemberLog.task(taskKey, "黄金票任务[" + title + "]",
+                        Log.Bucket.SKIPPED, "今日已完成");
                 continue;
             }
-            // 黑名单跳过静默：条目由用户在配置页维护，内容恒定，不打日志（计数里记跳过）
+            // 黑名单跳过：计数与最终行记跳过（与其它模块一致，不再静默无行）
             if (blackList != null && blackList.contains(title)) {
-                Log.reportTask(taskKey, Log.Bucket.SKIPPED);
+                MemberLog.task(taskKey, "黄金票任务[" + title + "]",
+                        Log.Bucket.SKIPPED, "在黑名单");
                 continue;
             }
             // 两处列表重叠时只提交一次
@@ -1087,23 +1135,32 @@ public class AntMember extends BaseAntMember {
                 JSONObject triggerJson = parseGoldTicket(triggerRes);
                 if (!goldTicketOk(TAG, triggerJson)) {
                     markGoldTicketBlackList(source, title, triggerJson);
-                    Log.reportTask(taskKey, false);
+                    MemberLog.fail(taskKey, "黄金票任务[" + title + "]",
+                            "黄金票任务[" + title + "] · 报名", "goldBillTaskTrigger",
+                            triggerJson, "已交自动拉黑判定，下轮再看",
+                            triggerJson != null && MemberLog.expectedBusiness(triggerJson),
+                            "来源=" + source);
                     pending++;
                     continue;
                 }
-                Log.i("黄金票🎫[" + source + "任务报名成功]#" + title);
+                MemberLog.runtime("黄金票[" + source + "任务报名成功]" + title);
                 TimeUtil.sleep(500);
             }
             // 推送响应只有 success，没有回执也没有金额：这里只能记「已提交」，
             // 是否真完成交给随后的复查（复查未完成即进黑名单）
             if (pushGoldTicketTask(taskId) != null) {
-                Log.other("黄金票🎫[" + source + "任务已提交]#" + title
-                        + (amount.isEmpty() ? "" : "#可得[" + amount + "份]"));
                 // 推送只有 success、没有回执：记待处理不假报完成，「可得」份数也不计收益
-                Log.reportTask(taskKey, Log.Bucket.PENDING);
+                MemberLog.task(taskKey, "黄金票任务[" + title + "]", Log.Bucket.PENDING,
+                        "已提交，待复查确认"
+                                + (amount.isEmpty() ? "" : "（可得" + amount + "份，未确认不计收益）"));
             } else {
                 markGoldTicketBlackList(source, title, goldTicketPushLastResponse);
-                Log.reportTask(taskKey, false);
+                MemberLog.fail(taskKey, "黄金票任务[" + title + "]",
+                        "黄金票任务[" + title + "] · 推送", "taskQueryPush",
+                        goldTicketPushLastResponse, "已交自动拉黑判定，下轮再看",
+                        goldTicketPushLastResponse != null
+                                && MemberLog.expectedBusiness(goldTicketPushLastResponse),
+                        "来源=" + source);
                 pending++;
             }
         }
@@ -1115,7 +1172,8 @@ public class AntMember extends BaseAntMember {
      * 只记日志不计数，避免网络抖动被当成"任务不可做"而误拉黑。
      */
     private void markGoldTicketBlackList(String source, String title, JSONObject jo) {
-        Log.record("黄金票📋[" + source + "任务未完成]#" + title);
+        MemberLog.runtime("黄金票[" + source + "任务未完成]" + title
+                + (jo == null ? "（无响应，只记日志不拉黑计数）" : ""));
         if (jo == null) {
             return;
         }
@@ -1130,7 +1188,9 @@ public class AntMember extends BaseAntMember {
         try {
             return new JSONObject(raw);
         } catch (Throwable t) {
-            Log.err(TAG, "黄金票响应解析失败:" + StringUtil.truncate(raw, 200), t);
+            // 原始返回只走调试样本通道，不拼进异常行
+            MemberLog.sample("黄金票响应解析失败", raw);
+            Log.err(TAG, "黄金票响应解析失败 err:", t);
             return null;
         }
     }
@@ -1141,17 +1201,19 @@ public class AntMember extends BaseAntMember {
             processGoldTicketTasks(todo, "首页", GoldTicketTaskList.getValue(), handledTitles);
             JSONObject refreshed = queryGoldTicketHome();
             if (refreshed == null) {
-                Log.other("黄金票🎫[首页任务复查失败]暂不写入今日完成");
-                Log.reportTask("黄金票首页任务复查", false);
+                MemberLog.task("黄金票首页任务", Log.Bucket.FAILED,
+                        "首页任务复查失败，暂不写入今日完成（详情见异常诊断）");
                 return false;
             }
             int pending = countGoldTicketPendingAutoTasks(extractGoldTicketHomeTodoTasks(refreshed), handledTitles, GoldTicketTaskList.getValue());
             if (pending > 0) {
-                Log.i("黄金票🎫[首页任务]#保留" + pending + "项待重试");
+                MemberLog.runtime("黄金票[首页任务]保留" + pending + "项待重试");
             }
             return pending == 0;
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            MemberLog.task("黄金票首页任务", Log.Bucket.FAILED,
+                    "首页任务处理异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "黄金票首页任务 err:", t);
             return false;
         }
     }
@@ -1164,24 +1226,26 @@ public class AntMember extends BaseAntMember {
         try {
             JSONArray todo = queryGoldTicketWelfareTodoTasks();
             if (todo == null) {
-                Log.error("黄金票🎫[福利中心任务查询失败]");
-                Log.reportTask("黄金票福利中心任务查询", false);
+                MemberLog.task("黄金票福利中心任务", Log.Bucket.FAILED,
+                        "福利中心任务查询失败（详情见异常诊断）");
                 return false;
             }
             processGoldTicketTasks(todo, "福利中心", GoldTicketTaskList.getValue(), handledTitles);
             JSONArray refreshed = queryGoldTicketWelfareTodoTasks();
             if (refreshed == null) {
-                Log.other("黄金票🎫[福利中心任务复查失败]暂不写入今日完成");
-                Log.reportTask("黄金票福利中心任务复查", false);
+                MemberLog.task("黄金票福利中心任务", Log.Bucket.FAILED,
+                        "福利中心任务复查失败，暂不写入今日完成（详情见异常诊断）");
                 return false;
             }
             int pendingRetry = countGoldTicketPendingAutoTasks(refreshed, handledTitles, GoldTicketTaskList.getValue());
             if (pendingRetry > 0) {
-                Log.i("黄金票🎫[福利中心任务]#保留" + pendingRetry + "项待重试");
+                MemberLog.runtime("黄金票[福利中心任务]保留" + pendingRetry + "项待重试");
             }
             return pendingRetry == 0;
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            MemberLog.task("黄金票福利中心任务", Log.Bucket.FAILED,
+                    "福利中心任务处理异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "黄金票福利中心任务 err:", t);
             return false;
         }
     }
@@ -1189,25 +1253,33 @@ public class AntMember extends BaseAntMember {
     private void doGoldTicketConsume() {
         boolean consumeDone = false;
         try {
-            Log.i("黄金票🎫[准备检查余额及提取]");
+            MemberLog.runtime("黄金票准备检查余额及提取");
             String queryRes = AntMemberRpcCall.queryConsumeHome();
             if (queryRes == null || queryRes.isEmpty()) {
-                Log.reportTask("黄金票提取查询", false);
+                MemberLog.failRaw("黄金票提取", "黄金票提取", "黄金票提取余额查询",
+                        "queryConsumeHome", "EMPTY_RESPONSE", "提取首页无返回", "",
+                        "下轮重试", false, "");
                 return;
             }
             JSONObject queryJson = new JSONObject(queryRes);
             if (!goldTicketOk(TAG, queryJson)) {
-                Log.reportTask("黄金票提取查询", false);
+                MemberLog.fail("黄金票提取", "黄金票提取", "黄金票提取余额查询",
+                        "queryConsumeHome", queryJson, "下轮重试",
+                        MemberLog.expectedBusiness(queryJson), "");
                 return;
             }
             JSONObject result = queryJson.optJSONObject("result");
             if (result == null) {
-                Log.reportTask("黄金票提取查询", false);
+                MemberLog.failRaw("黄金票提取", "黄金票提取", "黄金票提取余额查询",
+                        "queryConsumeHome", "NO_RESULT", "提取首页无 result", queryRes,
+                        "下轮重试", false, "");
                 return;
             }
             JSONObject assetInfo = result.optJSONObject("assetInfo");
             if (assetInfo == null) {
-                Log.reportTask("黄金票提取查询", false);
+                MemberLog.failRaw("黄金票提取", "黄金票提取", "黄金票提取余额查询",
+                        "queryConsumeHome", "NO_ASSET_INFO", "提取首页无 assetInfo", queryRes,
+                        "下轮重试", false, "");
                 return;
             }
             int availableAmount = assetInfo.optInt("availableAmount", 0);
@@ -1218,8 +1290,8 @@ public class AntMember extends BaseAntMember {
             }
             int extractAmount = (availableAmount / exchangeAmountUnit) * exchangeAmountUnit;
             if (extractAmount < minExchangeAmount) {
-                Log.other("黄金票🎫[余额不足]#当前[" + availableAmount + "]最低需[" + minExchangeAmount + "]");
-                Log.reportTask("黄金票提取", Log.Bucket.SKIPPED);
+                MemberLog.task("黄金票提取", Log.Bucket.SKIPPED,
+                        "余额不足：当前" + availableAmount + "份，最低需" + minExchangeAmount + "份");
                 consumeDone = true;
                 return;
             }
@@ -1249,8 +1321,9 @@ public class AntMember extends BaseAntMember {
                 }
             }
             if (productId == null || productId.isEmpty()) {
-                Log.error("黄金票🎫[提取异常]未找到有效的基金ID");
-                Log.reportTask("黄金票提取", false);
+                MemberLog.failRaw("黄金票提取", "黄金票提取", "黄金票提取",
+                        "queryConsumeHome", "NO_PRODUCT_ID", "未找到有效的基金ID", queryRes,
+                        "下轮重试", false, "可用份数=" + availableAmount);
                 return;
             }
             int bonusAmount = 0;
@@ -1266,21 +1339,21 @@ public class AntMember extends BaseAntMember {
             if (exchangeMoney == null || exchangeMoney.isEmpty()) {
                 exchangeMoney = String.format("%.2f", (double) extractAmount / 1000.0);
             }
-            Log.i("黄金票🎫[开始提取]#计划[" + extractAmount + "份]预计[" + exchangeMoney
-                    + "元]持有[" + availableAmount + "]");
+            MemberLog.runtime("黄金票开始提取：计划" + extractAmount + "份，预计" + exchangeMoney
+                    + "元，持有" + availableAmount + "份");
             String submitRes = AntMemberRpcCall.submitConsume(extractAmount, productId, bonusAmount);
             if (submitRes == null || submitRes.isEmpty()) {
-                Log.error("黄金票🎫[提取失败]接口无返回");
-                Log.reportTask("黄金票提取", false);
+                MemberLog.failRaw("黄金票提取", "黄金票提取", "黄金票提取提交",
+                        "submitConsume", "EMPTY_RESPONSE", "提取接口无返回", "",
+                        "下轮重试", false, "计划份数=" + extractAmount);
                 return;
             }
             JSONObject submitJson = new JSONObject(submitRes);
             if (!goldTicketOk(TAG, submitJson)) {
-                String desc = submitJson.optString("resultDesc", submitJson.optString("memo"));
-                if (desc != null && !desc.isEmpty()) {
-                    Log.error("黄金票🎫[提取失败]" + desc);
-                }
-                Log.reportTask("黄金票提取", false);
+                MemberLog.fail("黄金票提取", "黄金票提取", "黄金票提取提交",
+                        "submitConsume", submitJson, "下轮重试",
+                        MemberLog.expectedBusiness(submitJson),
+                        "计划份数=" + extractAmount);
                 return;
             }
             JSONObject submitResult = submitJson.optJSONObject("result");
@@ -1288,18 +1361,21 @@ public class AntMember extends BaseAntMember {
             String successTitle = submitResult != null ? submitResult.optString("successTitle") : "";
             if ((writeOffNo != null && !writeOffNo.isEmpty())
                     || (successTitle != null && successTitle.contains("成功"))) {
-                Log.other("黄金票🎫[提取成功]#" + exchangeMoney + "元#" + extractAmount + "份");
-                Log.reportTask("黄金票提取", true);
+                MemberLog.task("黄金票提取", Log.Bucket.SUCCESS,
+                        "提取" + extractAmount + "份（预计" + exchangeMoney + "元，金额未确认不计收益）");
                 // 份数是核销成功后确认花出去的；元数来自提取前测算（calcInfo 或本地估算），
                 // 提交回包没确认金额，不计现金收益
                 Log.addSpending("黄金票份", extractAmount);
                 consumeDone = true;
             } else {
-                Log.error("黄金票🎫[提取失败]未返回核销码");
-                Log.reportTask("黄金票提取", false);
+                MemberLog.failRaw("黄金票提取", "黄金票提取", "黄金票提取提交",
+                        "submitConsume", "NO_WRITE_OFF_NO", "未返回核销码", submitRes,
+                        "下轮重试", false, "计划份数=" + extractAmount);
             }
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            MemberLog.task("黄金票提取", Log.Bucket.FAILED,
+                    "提取异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "黄金票提取 err:", t);
         } finally {
             if (consumeDone) {
                 Status.flagToday("goldTicket::consume");
@@ -1315,22 +1391,26 @@ public class AntMember extends BaseAntMember {
             String str = AntMemberRpcCall.goldBillCollect(signInfo);
             JSONObject jsonObject = new JSONObject(str);
             if (!jsonObject.optBoolean("success")) {
-                Log.i(TAG + ".goldBillCollect.goldBillCollect", jsonObject.optString("resultDesc"));
+                MemberLog.runtime("黄金票收取失败：" + MemberLog.messageOf(jsonObject));
+                MemberLog.diagnose("黄金票收取", "goldBillCollect", jsonObject,
+                        "本轮跳过", MemberLog.expectedBusiness(jsonObject), "");
                 return;
             }
             JSONObject object = jsonObject.getJSONObject("result");
             JSONArray jsonArray = object.getJSONArray("collectedList");
             int length = jsonArray.length();
             if (length == 0) {
+                MemberLog.task("黄金票收取", Log.Bucket.SKIPPED, "暂无可领取奖励");
                 return;
             }
             for (int i = 0; i < length; i++) {
-                Log.other("黄金票🎫[" + jsonArray.getString(i) + "]");
+                MemberLog.runtime("黄金票收取：" + jsonArray.getString(i));
             }
-            Log.other("黄金票🏦本次总共获得[" + JsonUtil.getValueByPath(object, "collectedCamp.amount") + "]");
+            MemberLog.task("黄金票收取", Log.Bucket.SUCCESS,
+                    "本次共得" + JsonUtil.getValueByPath(object, "collectedCamp.amount") + "份");
         }
         catch (Throwable th) {
-            Log.err(TAG, "signIn err:", th);
+            Log.err(TAG, "黄金票收取 err:", th);
         }
     }
     //游戏中心任务
@@ -1341,18 +1421,22 @@ public class AntMember extends BaseAntMember {
     public static void batchReceivePointBall() {
         try {
             JSONObject jsonObject = new JSONObject(AntMemberRpcCall.batchReceivePointBall());
-            if (MessageUtil.checkSuccess(TAG, jsonObject)) {
+            if (MemberLog.success(jsonObject)) {
                 JSONObject dataObj = jsonObject.getJSONObject("data");
                 String totalAmount = dataObj.getString("totalAmount");
-                Log.other("游戏中心🎮批量领取#获得[" + totalAmount + "玩乐豆]");
-                Log.reportTask("玩乐豆小球", true);
+                MemberLog.task("玩乐豆小球", Log.Bucket.SUCCESS,
+                        "批量领取获得" + totalAmount + "玩乐豆");
                 try { Log.addReward("玩乐豆", Long.parseLong(totalAmount.trim())); } catch (Throwable ignored) { }
             } else {
-                Log.reportTask("玩乐豆小球", false);
+                MemberLog.fail("玩乐豆小球", "玩乐豆小球", "玩乐豆批量领取",
+                        "batchReceivePointBall", jsonObject, "下轮重试",
+                        MemberLog.expectedBusiness(jsonObject), "");
             }
         }
         catch (Throwable t) {
-            Log.err(TAG, "batchReceivePointBall err:", t);
+            MemberLog.task("玩乐豆小球", Log.Bucket.FAILED,
+                    "批量领取异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "玩乐豆批量领取 err:", t);
         }
     }
     
@@ -1364,11 +1448,11 @@ public class AntMember extends BaseAntMember {
     public static boolean dailySignIn() {
         try {
             JSONObject jsonObject = new JSONObject(AntMemberRpcCall.continueSignIn());
-            if (MessageUtil.checkSuccess(TAG, jsonObject)) {
+            if (MemberLog.success(jsonObject)) {
                 JSONObject toastModule = jsonObject.getJSONObject("data").getJSONObject("autoSignInToastModule");
                 String desc = toastModule.getString("desc");
                 String beanNum = desc.substring(desc.indexOf("玩乐豆+") + 4);
-                Log.other("游戏中心🎮每日签到#获得[" + beanNum + "玩乐豆]");
+                MemberLog.runtime("游戏中心每日签到获得" + beanNum + "玩乐豆");
                 // desc 是文案，数字后面可能还跟字：只取开头连续数字
                 java.util.regex.Matcher m = java.util.regex.Pattern.compile("^[0-9]+").matcher(beanNum.trim());
                 if (m.find()) {
@@ -1376,9 +1460,11 @@ public class AntMember extends BaseAntMember {
                 }
                 return true;
             }
+            MemberLog.diagnose("游戏中心签到", "continueSignIn", jsonObject,
+                    "记签到失败，下轮重试", MemberLog.expectedBusiness(jsonObject), "");
         }
         catch (Throwable t) {
-            Log.err(TAG, "continueSignIn err:", t);
+            Log.err(TAG, "游戏中心签到 err:", t);
         }
         return false;
     }
@@ -1398,7 +1484,8 @@ public class AntMember extends BaseAntMember {
 
             //黑名单任务跳过（键与 TaskAttemptPolicy 一致）
             if (AntMemberTaskList.getValue().contains(subTitle)) {
-                Log.reportTask("member::game::" + taskId, Log.Bucket.SKIPPED);
+                MemberLog.task("member::game::" + taskId, "游戏中心[" + subTitle + "]",
+                        Log.Bucket.SKIPPED, "在黑名单");
                 return;
             }
             // 底线：交易/支付类任务一律不申报、一次即永久拉黑（不进"满 N 天解禁重试"生命周期）。
@@ -1410,17 +1497,20 @@ public class AntMember extends BaseAntMember {
             }
             if (TaskAlternative.isTransactionTask(txBizKey)) {
                 MessageUtil.MarkTaskBlackListPermanent("AntMember", "AntMemberTaskList", "会员任务", subTitle);
-                Log.other("游戏中心⏭️交易/履约类[" + subTitle + "]#不申报，已永久拉黑");
-                Log.reportTask("member::game::" + taskId, Log.Bucket.SKIPPED);
+                MemberLog.task("member::game::" + taskId, "游戏中心[" + subTitle + "]",
+                        Log.Bucket.SKIPPED, "交易/履约类不申报，已永久拉黑");
                 return;
             }
             // 任务未完成且需要报名（needSignUp 可能缺字段，用 optBoolean 避免整条任务被异常打断）
             if ("NOT_DONE".equals(taskStatus) && taskObj.optBoolean("needSignUp", false)) {
                 JSONObject jsonObject = new JSONObject(AntMemberRpcCall.doTaskSignup(taskId));
-                if (!MessageUtil.checkSuccess(TAG, jsonObject)) {
+                if (!MemberLog.success(jsonObject)) {
                     //检查并标记黑名单任务
                     MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberTaskList", subTitle, jsonObject);
-                    Log.reportTask("member::game::" + taskId, false);
+                    MemberLog.fail("member::game::" + taskId, "游戏中心[" + subTitle + "]",
+                            "游戏中心[" + subTitle + "] · 报名", "doTaskSignup", jsonObject,
+                            "已交自动拉黑判定，下轮再看",
+                            MemberLog.expectedBusiness(jsonObject), "任务=" + subTitle);
                     return;
                 }
             }
@@ -1429,14 +1519,18 @@ public class AntMember extends BaseAntMember {
             // 完成与否一律以任务列表为准（探针 probeMemberStatus 复核），响应不可信；
             // 兜底后的核对交给本模块的 verifyPendingTasks，故 listField 传 null（黑名单由 verify 管）
             TaskAttemptPolicy.handle("member::game::" + taskId, subTitle, null,
-                    () -> attemptDoTask(taskObj, taskId, subTitle, actionType, prizeAmount), Log::other,
+                    () -> attemptDoTask(taskObj, taskId, subTitle, actionType, prizeAmount),
+                    MemberLog::result,
                     new TaskAttemptPolicy.Site(null, "游戏中心", null, taskObj.optString("sceneCode", "").trim(),
                             (k) -> probeMemberStatus(taskId))
                             // 场景码取任务自带（会员各入口不同），不能用庄园的
                             .withScene(taskObj.optString("sceneCode", "").trim()));
         }
         catch (Throwable t) {
-            Log.err(TAG, "doTask err:", t);
+            MemberLog.task("member::game::" + taskObj.optString("taskId", ""),
+                    "游戏中心[" + taskObj.optString("subTitle", "") + "]", Log.Bucket.FAILED,
+                    "任务处理异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "游戏中心任务 err:", t);
         }
     }
 
@@ -1460,8 +1554,9 @@ public class AntMember extends BaseAntMember {
                     continue;
                 }
                 MiniGameReporter.Result r = MiniGameReporter.reportMiniGameByJumpUrl(url, subTitle, null);
-                Log.other("游戏中心🎮厂商上报[" + subTitle + "]#"
-                        + (r.ok ? "已上报 " + r.done + "/" + r.need : "未完成（" + r.reason + "），回落原流程"));
+                MemberLog.runtime("游戏中心厂商上报[" + subTitle + "]"
+                        + (r.ok ? "已上报 " + r.done + "/" + r.need
+                                : "未完成（" + r.reason + "），回落原流程"));
                 return r.ok;
             }
             String appId = taskObj.optString("appId", "").trim();
@@ -1470,12 +1565,13 @@ public class AntMember extends BaseAntMember {
             }
             if (!appId.isEmpty() && appId.matches("\\d+") && MiniGameReporter.supports(appId)) {
                 MiniGameReporter.Result r = MiniGameReporter.reportMiniGame(appId, subTitle, subTitle);
-                Log.other("游戏中心🎮厂商上报[" + subTitle + "]#"
-                        + (r.ok ? "已上报 " + r.done + "/" + r.need : "未完成（" + r.reason + "），回落原流程"));
+                MemberLog.runtime("游戏中心厂商上报[" + subTitle + "]"
+                        + (r.ok ? "已上报 " + r.done + "/" + r.need
+                                : "未完成（" + r.reason + "），回落原流程"));
                 return r.ok;
             }
         } catch (Throwable t) {
-            Log.err(TAG, "tryVendorReport err:", t);
+            Log.err(TAG, "游戏中心厂商上报 err:", t);
         }
         return false;
     }
@@ -1487,8 +1583,10 @@ public class AntMember extends BaseAntMember {
                 return Outcome.DONE;
             }
             JSONObject doTaskjo = new JSONObject(AntMemberRpcCall.doTaskSend(taskId));
-            if (MessageUtil.checkSuccess(TAG, doTaskjo)) {
-                Log.other("游戏中心🎮完成任务[" + subTitle + "]#待领[" + prizeAmount + "玩乐豆]");
+            if (MemberLog.success(doTaskjo)) {
+                // 完成定论由 TaskAttemptPolicy 探针复核后出；待领面额未确认不计收益
+                MemberLog.runtime("游戏中心任务[" + subTitle + "]已上报完成，待领"
+                        + prizeAmount + "玩乐豆（未确认不计收益）");
                 return Outcome.DONE;
             }
             if (MessageUtil.isRetryable(doTaskjo) || MessageUtil.isServerBusy(doTaskjo)) {
@@ -1505,15 +1603,21 @@ public class AntMember extends BaseAntMember {
                 }
                 // 场景码也用任务自带的（原先走兜底默认的庄园，属跨模组冒用）
                 TaskAlternative.trigger(pendingVerifyTasks, taskId, subTitle, bizKey, sceneCode,
-                        AntMemberRpcCall.DO_FARM_TASK_VERSION, sceneCode, "游戏中心", msg -> Log.other(msg));
+                        AntMemberRpcCall.DO_FARM_TASK_VERSION, sceneCode, "游戏中心",
+                        MemberLog::runtime);
                 return Outcome.FORGED;
             }
-            Log.other("游戏中心⚠️未完成[" + subTitle + "]");
-            //检查并标记黑名单任务
+            MemberLog.runtime("游戏中心任务[" + subTitle + "]未完成："
+                    + MemberLog.messageOf(doTaskjo));
+            if (!MemberLog.expectedBusiness(doTaskjo)) {
+                MemberLog.diagnose("游戏中心[" + subTitle + "] · 上报", "doTaskSend",
+                        doTaskjo, "已交自动拉黑判定，下轮再看", false, "任务=" + subTitle);
+            }
+            //检查并标记黑名单任务；失败最终行与计数由 TaskAttemptPolicy 同键定论
             MessageUtil.checkResultCodeAndMarkTaskBlackList("AntMemberTaskList", subTitle, doTaskjo);
             return Outcome.UNABLE;
         } catch (Throwable t) {
-            Log.err(TAG, "doTaskSend err:", t);
+            Log.err(TAG, "游戏中心任务上报 err:", t);
         }
         return Outcome.RETRY;
     }
@@ -1582,7 +1686,7 @@ public class AntMember extends BaseAntMember {
             }
 
         } catch (Throwable t) {
-            Log.err(TAG, "collectNotDoneIds err:", t);
+            Log.err(TAG, "游戏中心任务核对 err:", t);
         }
     }
 
@@ -1609,8 +1713,10 @@ public class AntMember extends BaseAntMember {
     public void queryAndProcessTaskList() {
         try {
             JSONObject jsonObject = new JSONObject(AntMemberRpcCall.queryModularTaskList());
-            if (!MessageUtil.checkSuccess(TAG, jsonObject) || !jsonObject.has("data")) {
-                Log.reportTask("游戏中心任务查询", false);
+            if (!MemberLog.success(jsonObject) || !jsonObject.has("data")) {
+                MemberLog.fail("游戏中心任务", "游戏中心任务", "游戏中心任务列表查询",
+                        "queryModularTaskList", jsonObject, "本轮跳过，下轮重试",
+                        MemberLog.expectedBusiness(jsonObject), "");
                 return;
             }
             JSONArray taskModuleList = jsonObject.getJSONObject("data").getJSONArray("taskModuleList");
@@ -1624,13 +1730,15 @@ public class AntMember extends BaseAntMember {
                 }
             }
             if (taskCount == 0) {
-                Log.reportTask("游戏中心任务", Log.Bucket.SKIPPED);
+                MemberLog.task("游戏中心任务", Log.Bucket.SKIPPED, "无可做任务");
             }
             // 核对本轮 doFarmTask 的结果（响应不可信，以任务列表为准）
             verifyPendingTasks();
         }
         catch (Throwable t) {
-            Log.err(TAG, "queryModularTaskList err:", t);
+            MemberLog.task("游戏中心任务", Log.Bucket.FAILED,
+                    "任务列表处理异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "游戏中心任务列表 err:", t);
         }
     }
     
@@ -1643,21 +1751,25 @@ public class AntMember extends BaseAntMember {
         try {
             String homeBody = AntMemberRpcCall.gameCenterHomePageBody(sceneId);
             JSONObject homeJo = new JSONObject(AntMemberRpcCall.gameCenterHomePage(sceneId));
-            if (!MessageUtil.checkSuccess(TAG, homeJo)) {
-                Log.record("游戏中心首页异常：" + homeJo);
-                Log.reportTask("游戏中心宝箱查询", false);
+            if (!MemberLog.success(homeJo)) {
+                MemberLog.fail("游戏中心宝箱", "游戏中心宝箱", "游戏中心首页查询",
+                        "gameCenterHomePage", homeJo, "本轮跳过宝箱，下轮重试",
+                        MemberLog.expectedBusiness(homeJo), "sceneId=" + sceneId);
                 return;
             }
             JSONObject homeData = homeJo.optJSONObject("data");
             JSONObject taskModule = homeData == null ? null : homeData.optJSONObject("taskModule");
             if (taskModule == null) {
-                Log.reportTask("游戏中心宝箱查询", false);
+                MemberLog.failRaw("游戏中心宝箱", "游戏中心宝箱", "游戏中心首页查询",
+                        "gameCenterHomePage", "NO_TASK_MODULE", "首页无 taskModule",
+                        homeJo.toString(), "本轮跳过宝箱，下轮重试", false,
+                        "sceneId=" + sceneId);
                 return;
             }
             AntMemberRpcCall.completeBrowseTask(taskModule.optJSONObject("browseTaskVO"), sceneId);
             boolean reachLimit = taskModule.optBoolean("reachTaskCertLimit", false);
             if (reachLimit) {
-                Log.record("游戏中心宝箱已达今日上限（"
+                MemberLog.runtime("游戏中心宝箱已达今日上限（"
                         + taskModule.optString("taskProgressDesc", GAME_CENTER_CERT_LIMIT + "/天") + "）");
             }
             int remaining = reachLimit ? 0
@@ -1666,7 +1778,8 @@ public class AntMember extends BaseAntMember {
             if (remaining > 0) {
                 // 试玩没推进多半是推荐游戏今日都玩过了，记跳过不记失败
                 boolean played = gameCenterTrialPlay(remaining, sceneId);
-                Log.reportTask("游戏中心试玩", played ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
+                MemberLog.task("游戏中心试玩", played ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED,
+                        played ? "试玩已推进" : "推荐游戏今日都玩过了或未推进");
                 if (played) {
                     limit = GAME_CENTER_CERT_LIMIT;
                 }
@@ -1690,19 +1803,26 @@ public class AntMember extends BaseAntMember {
                         amounts.append(prizeItem == null ? "" : prizeItem.optString("prizeAmount", ""));
                     }
                 }
-                // prizeAmount 只有数字、没给币种字段：只记开箱成功，不猜是哪种豆
-                Log.other("游戏中心游戏宝箱+" + amounts);
+                // prizeAmount 只有数字、没给币种字段：只记开箱过程，不猜是哪种豆、不计收益
+                MemberLog.runtime("游戏中心游戏宝箱开箱+" + amounts + "（币种未确认不计收益）");
                 opened++;
                 if (!prizePopup.optString("subTitle", "").contains("可继续开奖")) {
                     break;
                 }
                 Thread.sleep(2000);
             }
-            // 开过算成功（次数与金额在逐箱日志里）；一箱没开是达上限或无待领证书
-            Log.reportTask("游戏中心宝箱", opened > 0 ? Log.Bucket.SUCCESS : Log.Bucket.SKIPPED);
+            // 循环合并计数：一轮宝箱只算一个内部任务；一箱没开是达上限或无待领证书
+            if (opened > 0) {
+                MemberLog.task("游戏中心宝箱", Log.Bucket.SUCCESS, "开箱" + opened + "个");
+            } else {
+                MemberLog.task("游戏中心宝箱", Log.Bucket.SKIPPED,
+                        reachLimit ? "已达今日上限" : "无待领证书");
+            }
         }
         catch (Throwable t) {
-            Log.err(TAG, "gameCenterTaskPrize err:", t);
+            MemberLog.task("游戏中心宝箱", Log.Bucket.FAILED,
+                    "宝箱处理异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "游戏中心宝箱 err:", t);
         }
     }
 
@@ -1737,12 +1857,11 @@ public class AntMember extends BaseAntMember {
             return success;
         }
         catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            Log.err(TAG, "游戏中心试玩 err:", t);
             return false;
         }
     }
 
-    
     /**
      * 查询玩乐豆小球列表，有则领取
      */
@@ -1750,8 +1869,10 @@ public class AntMember extends BaseAntMember {
         try {
             String response = ApplicationHook.requestString("com.alipay.gamecenteruprod.biz.rpc.v3.queryPointBallList", "[{}]");
             JSONObject jsonObject = new JSONObject(response);
-            if (!MessageUtil.checkSuccess(TAG, jsonObject)) {
-                Log.reportTask("玩乐豆小球查询", false);
+            if (!MemberLog.success(jsonObject)) {
+                MemberLog.fail("玩乐豆小球", "玩乐豆小球", "玩乐豆小球列表查询",
+                        "queryPointBallList", jsonObject, "本轮跳过，下轮重试",
+                        MemberLog.expectedBusiness(jsonObject), "");
                 return;
             }
             JSONArray pointBallList = jsonObject.optJSONObject("data") == null
@@ -1759,11 +1880,13 @@ public class AntMember extends BaseAntMember {
             if (pointBallList != null && pointBallList.length() > 0) {
                 batchReceivePointBall();
             } else {
-                Log.reportTask("玩乐豆小球", Log.Bucket.SKIPPED);
+                MemberLog.task("玩乐豆小球", Log.Bucket.SKIPPED, "暂无可领取小球");
             }
         }
         catch (Throwable t) {
-            Log.err(TAG, "queryPointBallList err:", t);
+            MemberLog.task("玩乐豆小球", Log.Bucket.FAILED,
+                    "小球列表处理异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "玩乐豆小球列表 err:", t);
         }
     }
     
@@ -1772,96 +1895,50 @@ public class AntMember extends BaseAntMember {
      */
     public static void checkAndDoSignIn() {
         if (Status.hasFlagToday("gameCenterSignIn")) {
-            Log.reportTask("游戏中心签到", Log.Bucket.SKIPPED);
+            MemberLog.task("游戏中心签到", Log.Bucket.SKIPPED, "今日已签到");
             return;
         }
 
         try {
             String str = AntMemberRpcCall.queryPointBallList();
             if (str == null || str.isEmpty()) {
-                Log.reportTask("游戏中心签到查询", false);
+                MemberLog.failRaw("游戏中心签到", "游戏中心签到", "游戏中心签到状态查询",
+                        "queryPointBallList", "EMPTY_RESPONSE", "签到状态查询无返回", "",
+                        "下轮重试", false, "");
                 return;
             }
             JSONObject jsonObject = new JSONObject(str);
             // 风控/异常时响应可能无 data 字段，用 optJSONObject 避免 JSONException
-            if (!MessageUtil.checkSuccess(TAG, jsonObject)) {
-                Log.reportTask("游戏中心签到查询", false);
+            if (!MemberLog.success(jsonObject)) {
+                MemberLog.fail("游戏中心签到", "游戏中心签到", "游戏中心签到状态查询",
+                        "queryPointBallList", jsonObject, "下轮重试",
+                        MemberLog.expectedBusiness(jsonObject), "");
                 return;
             }
             JSONObject dataObj = jsonObject.optJSONObject("data");
             JSONObject signInModule = dataObj == null ? null : dataObj.optJSONObject("signInBallModule");
             if (signInModule == null || signInModule.optBoolean("signInStatus")) {
                 // 没有签到入口，或服务端说今日已签
-                Log.reportTask("游戏中心签到", Log.Bucket.SKIPPED);
+                MemberLog.task("游戏中心签到", Log.Bucket.SKIPPED,
+                        signInModule == null ? "无签到入口" : "今日已签到");
                 return;
             }
             boolean ok = dailySignIn();
-            Log.reportTask("游戏中心签到", ok);
             if (ok) {
+                MemberLog.task("游戏中心签到", Log.Bucket.SUCCESS, "签到成功");
                 Status.flagToday("gameCenterSignIn");
+            } else {
+                MemberLog.task("游戏中心签到", Log.Bucket.FAILED,
+                        "签到失败（详情见异常诊断）");
             }
         }
         catch (Throwable t) {
-            Log.err(TAG, "querySignInBall err:", t);
+            MemberLog.task("游戏中心签到", Log.Bucket.FAILED,
+                    "签到处理异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "游戏中心签到 err:", t);
         }
     }
     
-    /*
-    private void enableGameCenter() {
-        try {
-            try {
-                String str = AntMemberRpcCall.querySignInBall();
-                JSONObject jsonObject = new JSONObject(str);
-                if (!jsonObject.optBoolean("success")) {
-                    Log.i(TAG + ".signIn.querySignInBall", jsonObject.optString("resultDesc"));
-                    return;
-                }
-                str = JsonUtil.getValueByPath(jsonObject, "data.signInBallModule.signInStatus");
-                if (String.valueOf(true).equals(str)) {
-                    return;
-                }
-                str = AntMemberRpcCall.continueSignIn();
-                TimeUtil.sleep(300);
-                jsonObject = new JSONObject(str);
-                if (!jsonObject.optBoolean("success")) {
-                    Log.i(TAG + ".signIn.continueSignIn", jsonObject.optString("resultDesc"));
-                    return;
-                }
-                Log.other("游戏中心🎮签到成功");
-            }
-            catch (Throwable th) {
-                Log.err(TAG, "signIn err:", th);
-            }
-            try {
-                String str = AntMemberRpcCall.queryPointBallList();
-                JSONObject jsonObject = new JSONObject(str);
-                if (!jsonObject.optBoolean("success")) {
-                    Log.i(TAG + ".batchReceive.queryPointBallList", jsonObject.optString("resultDesc"));
-                    return;
-                }
-                JSONArray jsonArray = (JSONArray) JsonUtil.getValueByPathObject(jsonObject, "data.pointBallList");
-                if (jsonArray == null || jsonArray.length() == 0) {
-                    return;
-                }
-                str = AntMemberRpcCall.batchReceivePointBall();
-                TimeUtil.sleep(300);
-                jsonObject = new JSONObject(str);
-                if (jsonObject.optBoolean("success")) {
-                    Log.other("游戏中心🎮全部领取成功[" + JsonUtil.getValueByPath(jsonObject, "data.totalAmount") + "]乐豆");
-                }
-                else {
-                    Log.i(TAG + ".batchReceive.batchReceivePointBall", jsonObject.optString("resultDesc"));
-                }
-            }
-            catch (Throwable th) {
-                Log.err(TAG, "batchReceive err:", th);
-            }
-        }
-        catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
-        }
-    }
-    */
     /**
      * 天天猜大盘涨跌（XR AntMember.js [0] 原样移植，2026-12-11）。
      * strategy: 1=跟随多数 2=反向 3=随机。档位选能负担的最大档（XR C 函数）。
@@ -1869,16 +1946,18 @@ public class AntMember extends BaseAntMember {
      */
     private void stockMarketGuess(int strategy) {
         try {
-            JSONObject result = new JSONObject(AntMemberRpcCall.queryLotteryInfos()).optJSONObject("result");
+            JSONObject lotteryJo = new JSONObject(AntMemberRpcCall.queryLotteryInfos());
+            JSONObject result = lotteryJo.optJSONObject("result");
             JSONObject lotteryData = result == null ? null : result.optJSONObject("lotteryData");
             if (result == null || !result.optBoolean("success") || lotteryData == null) {
-                Log.reportTask("股市竞猜查询", false);
+                MemberLog.fail("股市竞猜", "股市竞猜", "股市竞猜信息查询",
+                        "queryLotteryInfos", result == null ? lotteryJo : result,
+                        "下轮重试", MemberLog.expectedBusiness(result == null ? lotteryJo : result), "");
                 return;
             }
             if (lotteryData.optBoolean("dailyPersonalAttendance")) {
                 Status.flagToday("MemberTask::stockMarketGuess");
-                Log.other("今日已参与天天猜大盘涨跌");
-                Log.reportTask("股市竞猜", Log.Bucket.SKIPPED);
+                MemberLog.task("股市竞猜", Log.Bucket.SKIPPED, "今日已参与天天猜大盘涨跌");
                 return;
             }
             double bullish = lotteryData.optDouble("dailyBullishRatio", 0);
@@ -1892,19 +1971,24 @@ public class AntMember extends BaseAntMember {
             } else {
                 direction = majority;
             }
-            JSONObject bettingResult = new JSONObject(AntMemberRpcCall.queryBettingInfo(direction)).optJSONObject("result");
+            JSONObject bettingJo = new JSONObject(AntMemberRpcCall.queryBettingInfo(direction));
+            JSONObject bettingResult = bettingJo.optJSONObject("result");
             JSONObject bettingInfo = bettingResult == null ? null : bettingResult.optJSONObject("bettingInfo");
             if (bettingResult == null || !bettingResult.optBoolean("success") || bettingInfo == null) {
-                Log.reportTask("股市竞猜查询", false);
+                MemberLog.fail("股市竞猜", "股市竞猜", "股市竞猜投注信息查询",
+                        "queryBettingInfo", bettingResult == null ? bettingJo : bettingResult,
+                        "下轮重试",
+                        MemberLog.expectedBusiness(bettingResult == null ? bettingJo : bettingResult),
+                        "方向=" + direction);
                 return;
             }
             String points = pickBettingPoints(bettingInfo.optJSONArray("sortPoints"),
                     lotteryData.opt("myMemberPoint"), bettingInfo.optJSONObject("estimateAwardInfo"));
             if (points.isEmpty()) {
-                Log.other("天天猜大盘涨跌无可用投注积分");
-                Log.reportTask("股市竞猜", Log.Bucket.SKIPPED);
+                MemberLog.task("股市竞猜", Log.Bucket.SKIPPED, "无可用投注积分");
             } else {
-                JSONObject betResult = new JSONObject(AntMemberRpcCall.doBetting(direction, points)).optJSONObject("result");
+                JSONObject betJo = new JSONObject(AntMemberRpcCall.doBetting(direction, points));
+                JSONObject betResult = betJo.optJSONObject("result");
                 if (betResult != null && betResult.optBoolean("success")) {
                     String award = "";
                     JSONObject nonProps = null;
@@ -1915,23 +1999,28 @@ public class AntMember extends BaseAntMember {
                     if (nonProps != null && nonProps.optJSONObject(points) != null) {
                         award = nonProps.optJSONObject(points).optString("award", "");
                     }
-                    Log.other("天天猜大盘涨跌[" + ("UP".equals(direction) ? "涨" : "跌") + "]投注" + points + "积分，"
-                            + (award.isEmpty() ? "" : "预计可得" + award + "积分，")
-                            + "涨" + trimRatio(bullish) + "% 跌" + trimRatio(bearish) + "%");
                     String noticeText = betResult.optString("noticeText", "");
-                    if (!noticeText.isEmpty()) {
-                        Log.other(noticeText);
-                    }
-                    Log.reportTask("股市竞猜", true);
+                    MemberLog.task("股市竞猜", Log.Bucket.SUCCESS,
+                            "天天猜大盘涨跌[" + ("UP".equals(direction) ? "涨" : "跌")
+                                    + "]投注" + points + "积分，"
+                                    + (award.isEmpty() ? "" : "预计可得" + award + "积分（未确认不计收益），")
+                                    + "涨" + trimRatio(bullish) + "% 跌" + trimRatio(bearish) + "%"
+                                    + (noticeText.isEmpty() ? "" : "；" + noticeText));
                     // 投出去的积分记花费；「预计可得」要等开盘结算，未确认不计收益
                     try { Log.addSpending("积分", Long.parseLong(points.trim())); } catch (Throwable ignored) { }
                 } else {
-                    Log.reportTask("股市竞猜", false);
+                    MemberLog.fail("股市竞猜", "股市竞猜", "股市竞猜投注",
+                            "doBetting", betResult == null ? betJo : betResult,
+                            "今日不再重试",
+                            MemberLog.expectedBusiness(betResult == null ? betJo : betResult),
+                            "方向=" + direction + "，积分=" + points);
                 }
             }
             Status.flagToday("MemberTask::stockMarketGuess");
         } catch (Throwable t) {
-            Log.printStackTrace(TAG, t);
+            MemberLog.task("股市竞猜", Log.Bucket.FAILED,
+                    "竞猜异常（" + t.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(TAG, "股市竞猜 err:", t);
         }
     }
 

@@ -91,7 +91,7 @@ public final class WishPool {
             cachePath = f.getAbsolutePath();
             return cache;
         } catch (Throwable t) {
-            Log.record("许愿池文件损坏，已自愈重建");
+            MemberLog.runtime("许愿池文件损坏，已自愈重建");
         }
         cache = defaultPool();
         cacheMtime = -1L;
@@ -102,7 +102,7 @@ public final class WishPool {
     public static synchronized void save() {
         String userId = effectiveUserId();
         if (userId == null) {
-            Log.i("许愿池账号未知，未保存（防串号）");
+            MemberLog.runtime("许愿池账号未知，未保存（防串号）");
             return;
         }
         try {
@@ -118,7 +118,7 @@ public final class WishPool {
             cacheMtime = f.lastModified();
             cachePath = f.getAbsolutePath();
         } catch (Throwable t) {
-            Log.record("许愿池保存失败");
+            MemberLog.runtime("许愿池保存失败");
         }
     }
 
@@ -197,7 +197,7 @@ public final class WishPool {
             load().put("items", ja);
             save();
         } catch (Throwable t) {
-            Log.record("许愿池入池失败");
+            MemberLog.runtime("许愿池入池失败");
         }
     }
 

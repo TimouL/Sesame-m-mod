@@ -347,7 +347,12 @@ public class AntMemberRpcCall {
                 "[{\"sceneExtInfo\":" + sceneExtInfoJson
                         + ",\"sceneId\": \"" + sceneId + "\"}]");
         if (resp != null && !resp.isEmpty()) {
-            Log.other("游戏中心完成[" + browseTaskVO.optString("taskTitle", "") + "]");
+            // 浏览任务完成是宝箱链的过程步，最终行由宝箱汇总出
+            MemberLog.runtime("游戏中心浏览任务[" + browseTaskVO.optString("taskTitle", "")
+                    + "]已上报完成");
+        } else {
+            MemberLog.runtime("游戏中心浏览任务[" + browseTaskVO.optString("taskTitle", "")
+                    + "]上报无返回");
         }
     }
 
@@ -513,7 +518,7 @@ public class AntMemberRpcCall {
             arr.put(obj);
             return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.benefitSearchV2", arr.toString());
         } catch (Throwable t) {
-            Log.printStackTrace("AntMemberRpcCall", t);
+            Log.err("AntMemberRpcCall", "会员RPC searchMemberBenefit err:", t);
             return "{}";
         }
     }
@@ -537,7 +542,7 @@ public class AntMemberRpcCall {
             arr.put(obj);
             return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.querySingleBenefitDetail", arr.toString());
         } catch (Throwable t) {
-            Log.printStackTrace("AntMemberRpcCall", t);
+            Log.err("AntMemberRpcCall", "会员RPC querySingleBenefitDetail err:", t);
             return "{}";
         }
     }
@@ -570,7 +575,7 @@ public class AntMemberRpcCall {
             return ApplicationHook.requestString(
                     "com.alipay.alipaymember.biz.rpc.order.h5.listItemOrder", arr.toString());
         } catch (Throwable t) {
-            Log.printStackTrace("AntMemberRpcCall", t);
+            Log.err("AntMemberRpcCall", "会员RPC listItemOrder err:", t);
             return "{}";
         }
     }
@@ -590,7 +595,7 @@ public class AntMemberRpcCall {
                     "com.alipay.alipaymember.biz.rpc.exchange.h5.querySingleExchangeOrderDetail",
                     arr.toString());
         } catch (Throwable t) {
-            Log.printStackTrace("AntMemberRpcCall", t);
+            Log.err("AntMemberRpcCall", "会员RPC querySingleExchangeOrderDetail err:", t);
             return "{}";
         }
     }
@@ -610,7 +615,7 @@ public class AntMemberRpcCall {
             return ApplicationHook.requestString(
                     "com.alipay.alipaymember.biz.rpc.member.h5.queryPointRecordV2", arr.toString());
         } catch (Throwable t) {
-            Log.printStackTrace("AntMemberRpcCall", t);
+            Log.err("AntMemberRpcCall", "会员RPC queryPointRecordV2 err:", t);
             return "{}";
         }
     }
@@ -632,7 +637,7 @@ public class AntMemberRpcCall {
             arr.put(obj);
             return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.queryPromoBenefitOrderConfirmInfo", arr.toString());
         } catch (Throwable t) {
-            Log.printStackTrace("AntMemberRpcCall", t);
+            Log.err("AntMemberRpcCall", "会员RPC queryPromoBenefitOrderConfirmInfo err:", t);
             return "{}";
         }
     }
@@ -650,7 +655,7 @@ public class AntMemberRpcCall {
             arr.put(obj);
             return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.queryNavigationWithFilter", arr.toString());
         } catch (Throwable t) {
-            Log.printStackTrace("AntMemberRpcCall", t);
+            Log.err("AntMemberRpcCall", "会员RPC queryNavigationWithFilter err:", t);
             return "{}";
         }
     }
@@ -667,7 +672,7 @@ public class AntMemberRpcCall {
             arr.put(obj);
             return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.queryDeliveryZoneDetail", arr.toString());
         } catch (Throwable t) {
-            Log.printStackTrace("AntMemberRpcCall", t);
+            Log.err("AntMemberRpcCall", "会员RPC queryDeliveryZoneDetail err:", t);
             return "{}";
         }
     }
@@ -705,7 +710,7 @@ public class AntMemberRpcCall {
             arr.put(obj);
             return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.queryIndexNaviBenefitFlowV2", arr.toString());
         } catch (Throwable t) {
-            Log.printStackTrace("AntMemberRpcCall", t);
+            Log.err("AntMemberRpcCall", "会员RPC queryIndexNaviBenefitFlowV2 err:", t);
             return "{}";
         }
     }
@@ -761,7 +766,7 @@ public class AntMemberRpcCall {
             arr.put(obj);
             return ApplicationHook.requestString("com.alipay.alipaymember.biz.rpc.config.h5.queryShandieEntityList", arr.toString());
         } catch (Throwable t) {
-            Log.printStackTrace("AntMemberRpcCall", t);
+            Log.err("AntMemberRpcCall", "会员RPC queryShandieEntityList err:", t);
             return "{}";
         }
     }
