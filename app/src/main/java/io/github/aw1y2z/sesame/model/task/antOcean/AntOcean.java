@@ -9,6 +9,9 @@ import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
+import io.github.aw1y2z.sesame.data.task.ExecUnit;
+import io.github.aw1y2z.sesame.data.task.ExecUnitType;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.data.task.TaskAward;
@@ -145,20 +148,45 @@ public class AntOcean extends ModelTask {
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
-        modelFields.addField(queryTaskList = new BooleanModelField("queryTaskList", "海洋任务", false));
+        // 执行列表标注（计划表 2026-12-22 海洋行）：✓海洋任务/摸鱼点赞/摸鱼任务
+        // 强制绕开关（摸鱼两项含父开关 antfishEnable）与答题已答标记；
+        // △清理海域/万能拼图制作/使用/潘多拉海域消耗与进度类，开关与名单等参数
+        // 强制都不绕；海洋主页/摸鱼本体无独立开关字段，走 extraExecUnits 新 key
+        // 按 △ 列。antfishEnable 本身不标注：标 △ 会让 switchOn 按字段类型
+        // 永不绕，✓点赞/任务就绕不了父开关；摸鱼本体 △ 的不绕由 extra unit
+        // 类型 + 分发处读 isRawOn() 保证。黑名单/名单等参数字段不标注不进列表。
+        // ✗开启新海域无开关字段，靠 run 分发处 unlistedAllowed() 守卫不列不顺带。
+        modelFields.addField(queryTaskList = new BooleanModelField("queryTaskList", "海洋任务", false).execBypass());
         modelFields.addField(AutoAntOceanAntiepTaskList = new BooleanModelField("AutoAntOceanAntiepTaskList", "海洋任务 | 自动黑名单", true).setDependsOn("queryTaskList"));
         modelFields.addField(AntOceanAntiepTaskList = new SelectModelField("AntOceanAntiepTaskList", "海洋任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntOceanAntiepTaskList::getList).setDependsOn("AutoAntOceanAntiepTaskList"));
-        modelFields.addField(cleanOceanType = new ChoiceModelField("cleanOceanType", "清理海域 | 动作", CleanOceanType.NONE, CleanOceanType.nickNames));
+        modelFields.addField(cleanOceanType = new ChoiceModelField("cleanOceanType", "清理海域 | 动作", CleanOceanType.NONE, CleanOceanType.nickNames).execRequireSwitch());
         modelFields.addField(cleanOceanList = new SelectModelField("cleanOceanList", "清理海域 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("cleanOceanType"));
-        modelFields.addField(exchangeUniversalPiece = new BooleanModelField("exchangeUniversalPiece", "万能拼图 | 制作", false));
-        modelFields.addField(useUniversalPiece = new BooleanModelField("useUniversalPiece", "万能拼图 | 使用", false));
-        modelFields.addField(replica = new BooleanModelField("replica", "潘多拉海域", false));
+        modelFields.addField(exchangeUniversalPiece = new BooleanModelField("exchangeUniversalPiece", "万能拼图 | 制作", false).execRequireSwitch());
+        modelFields.addField(useUniversalPiece = new BooleanModelField("useUniversalPiece", "万能拼图 | 使用", false).execRequireSwitch());
+        modelFields.addField(replica = new BooleanModelField("replica", "潘多拉海域", false).execRequireSwitch());
         modelFields.addField(antfishEnable = new BooleanModelField("antfishEnable", "海洋摸鱼 | 开启摸鱼", false));
-        modelFields.addField(antfishAppraise = new BooleanModelField("antfishAppraise", "海洋摸鱼|点赞30次", false).setDependsOn("antfishEnable"));
-        modelFields.addField(antfishAutoTask = new BooleanModelField("antfishAutoTask", "海洋摸鱼 | 摸鱼任务", false).setDependsOn("antfishEnable"));
+        modelFields.addField(antfishAppraise = new BooleanModelField("antfishAppraise", "海洋摸鱼|点赞30次", false).execBypass().setDependsOn("antfishEnable"));
+        modelFields.addField(antfishAutoTask = new BooleanModelField("antfishAutoTask", "海洋摸鱼 | 摸鱼任务", false).execBypass().setDependsOn("antfishEnable"));
         modelFields.addField(AutoAntOceanFishBlackList = new BooleanModelField("AutoAntOceanFishBlackList", "海洋摸鱼 | 自动黑名单", true).setDependsOn("antfishAutoTask"));
         modelFields.addField(AntOceanFishBlackList = new SelectModelField("AntOceanFishBlackList", "摸鱼任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntOceanFishBlackList::getList).setDependsOn("AutoAntOceanFishBlackList"));
         return modelFields;
+    }
+
+    /**
+     * △海洋主页 / △摸鱼本体：无独立开关字段（主页每轮都跑、摸鱼本体开关
+     * antfishEnable 同时是 ✓点赞/任务的父开关，见 getFields 注释），走
+     * extraExecUnits 新 key。主页含开惊喜拼图/迎回鱼/切章节等进度动作，
+     * 按 △ 随本项勾选跑；摸鱼本体强制不绕 antfishEnable，分发处读原始值。
+     */
+    @Override
+    protected List<ExecUnit> extraExecUnits() {
+        return Arrays.asList(
+                new ExecUnit("queryHomePage", "海洋主页",
+                        "收海洋能量、清理自己海域、开惊喜拼图、迎回鱼、切换章节（含进度动作）；无独立开关",
+                        ExecUnitType.REQUIRE_SWITCH),
+                new ExecUnit("antfish", "海洋摸鱼",
+                        "摸鱼本体：查状态/主页、解救鱼、摸鱼得能量；需先开开关：海洋摸鱼 | 开启摸鱼，强制不绕",
+                        ExecUnitType.REQUIRE_SWITCH));
     }
 
     @Override
@@ -177,40 +205,84 @@ public class AntOcean extends ModelTask {
                 return;
             }
 
-            //初始任务列表
+            //初始任务列表（黑名单目录同步为基础设施，每天首轮照跑，不随选择门控；
+            // 强制选中海洋任务/摸鱼任务时两开关 getValue() 按 ✓ 绕开关，同步照常跟上）
             if (!Status.hasFlagToday("BlackList::initAntOceanAntiep")) {
                 initAntOceanAntiepTaskListMap(AutoAntOceanAntiepTaskList.getValue(), queryTaskList.getValue(),AutoAntOceanFishBlackList.getValue(),antfishAutoTask.getValue());
                 Status.flagToday("BlackList::initAntOceanAntiep");
             }
 
-            queryHomePage();
+            // 每个分发点加选择门控：弹窗轮只跑勾选的 unit，选一项不顺带其余已启用项；
+            // ✓ 强制绕开关与答题已答标记，△ 开关强制不绕、选了没开记跳过说明，
+            // ✗ 开启新海域弹窗轮任何选择都不触发。非弹窗轮 unitSelected 全真、照原开关跑。
+            if (unitSelected("queryHomePage")) {
+                queryHomePage();
+            }
 
-            if (queryTaskList.getValue()) {
+            if (unitSelected(queryTaskList) && switchOn(queryTaskList)) {
                 Log.configItem("海洋任务", "queryTaskList", this::queryTaskList);
+            } else if (popupRound() && unitSelected(queryTaskList)) {
+                Log.configItemSkipped("海洋任务", "queryTaskList", "需先开开关：海洋任务");
             }
-            if (cleanOceanType.getValue() != CleanOceanType.NONE) {
+            if (unitSelected(cleanOceanType)
+                    && cleanOceanType.getValue() != CleanOceanType.NONE) {
                 Log.configItem("清理海域", "cleanOceanType", this::queryUserRanking);
+            } else if (popupRound() && unitSelected(cleanOceanType)) {
+                Log.configItemSkipped("清理海域", "cleanOceanType",
+                        "需先开开关：清理海域 | 动作当前为不清理海域，需先选清理已选好友或清理未选好友");
             }
-            if (exchangeUniversalPiece.getValue()) {
+            if (unitSelected(exchangeUniversalPiece) && switchOn(exchangeUniversalPiece)) {
                 Log.configItem("万能拼图制作", "exchangeUniversalPiece", AntOcean::exchangeUniversalPiece);
+            } else if (popupRound() && unitSelected(exchangeUniversalPiece)) {
+                Log.configItemSkipped("万能拼图制作", "exchangeUniversalPiece",
+                        "需先开开关：万能拼图 | 制作");
             }
-            if (useUniversalPiece.getValue()) {
+            if (unitSelected(useUniversalPiece) && switchOn(useUniversalPiece)) {
                 Log.configItem("万能拼图使用", "useUniversalPiece", AntOcean::useUniversalPiece);
+            } else if (popupRound() && unitSelected(useUniversalPiece)) {
+                Log.configItemSkipped("万能拼图使用", "useUniversalPiece",
+                        "需先开开关：万能拼图 | 使用");
             }
 
-            //开启新海域修复
-            openWAIT_FOR_UNLOCK();
+            // ✗开启新海域整项不列：仅非弹窗轮照跑，弹窗轮选任何 unit 都不顺带开启
+            if (unlistedAllowed()) {
+                openWAIT_FOR_UNLOCK();
+            }
 
-            if (replica.getValue()) {
+            if (unitSelected(replica) && switchOn(replica)) {
                 Log.configItem("潘多拉海域", "replica", AntOcean::queryReplicaHome);
+            } else if (popupRound() && unitSelected(replica)) {
+                Log.configItemSkipped("潘多拉海域", "replica", "需先开开关：潘多拉海域");
             }
 
-            //添加蹲点清理自己海洋
-            autocleanOcean(UserIdMap.getCurrentUid());
+            //添加蹲点清理自己海洋（海洋主页 △ 的一部分：弹窗轮只随主页勾选排蹲点，
+            // 选其他 unit 不排；已排的蹲点子任务按创建轮快照判断，见 autocleanOcean）
+            if (unitSelected("queryHomePage")) {
+                autocleanOcean(UserIdMap.getCurrentUid());
+            }
 
-            // 神秘海洋（摸鱼）功能
-            if (antfishEnable.getValue()) {
-                Log.configItem("海洋摸鱼", "antfishEnable", this::antfishRun);
+            // 神秘海洋（摸鱼）：本体 △ 强制不绕父开关，点赞/任务 ✓ 强制绕两层开关；
+            // 三段各自门控，只选点赞不顺带状态/主页/摸鱼（画鱼开通在状态段内另守卫）
+            boolean fishBodyRun = unitSelected("antfish") && antfishEnable.isRawOn();
+            boolean fishAppraiseRun = unitSelected(antfishAppraise)
+                    && switchOn(antfishEnable, "antfishAppraise") && switchOn(antfishAppraise);
+            boolean fishTaskRun = unitSelected(antfishAutoTask)
+                    && switchOn(antfishEnable, "antfishAutoTask") && switchOn(antfishAutoTask);
+            if (popupRound() && unitSelected("antfish") && !fishBodyRun) {
+                Log.configItemSkipped("海洋摸鱼", "antfish",
+                        "需先开开关：海洋摸鱼 | 开启摸鱼");
+            }
+            if (popupRound() && unitSelected(antfishAppraise) && !fishAppraiseRun) {
+                Log.configItemSkipped("摸鱼点赞", "antfishAppraise",
+                        "需先开开关：海洋摸鱼 | 开启摸鱼与海洋摸鱼|点赞30次");
+            }
+            if (popupRound() && unitSelected(antfishAutoTask) && !fishTaskRun) {
+                Log.configItemSkipped("摸鱼任务", "antfishAutoTask",
+                        "需先开开关：海洋摸鱼 | 开启摸鱼与海洋摸鱼 | 摸鱼任务");
+            }
+            if (fishBodyRun || fishAppraiseRun || fishTaskRun) {
+                Log.configItem("海洋摸鱼", "antfishEnable",
+                        () -> antfishRun(fishBodyRun, fishAppraiseRun, fishTaskRun));
             }
 
         } catch (Throwable t) {
@@ -223,9 +295,14 @@ public class AntOcean extends ModelTask {
             JSONObject jo = new JSONObject(AntOceanRpcCall.queryOceanStatus());
             if (OceanLog.resultCodeOk(jo)) {
                 if (!jo.getBoolean("opened")) {
-                    getEnableField().setValue(false);
+                    // 未开启置模块 enable=false 是持久副作用：仅非弹窗轮照旧置，
+                    // 弹窗轮（含强制）只报跳过、不改用户开关
+                    if (unlistedAllowed()) {
+                        getEnableField().setValue(false);
+                    }
                     OceanLog.task("海洋状态", Log.Bucket.SKIPPED,
-                            "请先开启神奇海洋，并完成引导教程");
+                            "请先开启神奇海洋，并完成引导教程"
+                                    + (popupRound() ? "；弹窗轮不改模块开关" : ""));
                     return false;
                 }
                 return true;
@@ -573,10 +650,19 @@ public class AntOcean extends ModelTask {
             }
             long canCleanLaterTime = userInfoVO.optLong("canCleanLaterTime", 0L);
             long updateTime = System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(10);
-            addChildTask(new ChildModelTask(UserId, "Ocean", this::queryHomePage, updateTime));
+            // 蹲点子任务迟到触发时本轮选择多半已清/被覆盖：捕获创建轮快照，
+            // 子任务只认快照里的海洋主页勾选（定时轮快照全真，照旧蹲点清理），
+            // 不现读 ExecContext，免得串到触发时正在跑的弹窗轮选择上
+            ExecContext.Snapshot execSnapshot = ExecContext.snapshot();
+            Runnable homePageChild = () -> {
+                if (execSnapshot.isUnitSelected("queryHomePage")) {
+                    queryHomePage();
+                }
+            };
+            addChildTask(new ChildModelTask(UserId, "Ocean", homePageChild, updateTime));
             String taskId = "Ocean|" + UserId;
             if (!hasChildTask(taskId)) {
-                addChildTask(new ChildModelTask(taskId, "Ocean", this::queryHomePage, canCleanLaterTime));
+                addChildTask(new ChildModelTask(taskId, "Ocean", homePageChild, canCleanLaterTime));
                 OceanLog.runtime("蹲点清理自己海洋：已排蹲点在["
                         + TimeUtil.getCommonDate(canCleanLaterTime) + "]执行清理海洋");
             }
@@ -660,6 +746,12 @@ public class AntOcean extends ModelTask {
      * 记待处理不假报修好——下轮海域状态变了自然不再触发。
      */
     private static void repairSeaArea() {
+        // ✗开启/修复新海域整项不列：主页迎回鱼等旁路走到这里弹窗轮也抑制，
+        // 选任何 unit 都不顺带修复；仅非弹窗轮照跑
+        if (!ExecContext.isUnlistedAllowed()) {
+            OceanLog.runtime("修复海域：弹窗轮不触发开启新海域，本轮不修复");
+            return;
+        }
         AntOceanRpcCall.repairSeaArea();
         OceanLog.task("修复海域", Log.Bucket.PENDING,
                 "已发修复请求，服务端回包未核实，下轮看海域状态");
@@ -863,6 +955,12 @@ public class AntOcean extends ModelTask {
     }
 
     private static void createSeaAreaExtraCollect() {
+        // ✗开启神秘海域与开启新海域同属不列项：迎回鱼后顺带检测的这条旁路
+        // 弹窗轮一律抑制，选主页/清理/任务都不顺带开启；仅非弹窗轮照跑
+        if (!ExecContext.isUnlistedAllowed()) {
+            OceanLog.runtime("神秘海域：弹窗轮不触发开启新海域，本轮不开启");
+            return;
+        }
         try {
             JSONObject jo = new JSONObject(AntOceanRpcCall.querySeaAreaDetailList());
             if (!OceanLog.resultCodeOk(jo)) {
@@ -895,17 +993,21 @@ public class AntOcean extends ModelTask {
                         "querySeaAreaDetailList", jo, "本轮没迎回鱼，下轮再试", "seaAreaCode=");
                 return;
             }
-            //判断神秘海域
+            //判断神秘海域（✗开启新海域旁路：弹窗轮抑制，迎回鱼本身随主页 △ 照跑）
             boolean awardSeaAreaCanCreateExtraCollect = jo.optBoolean("awardSeaAreaCanCreateExtraCollect", false);
-            if (awardSeaAreaCanCreateExtraCollect) {
+            if (awardSeaAreaCanCreateExtraCollect && ExecContext.isUnlistedAllowed()) {
                 reportExtraCollect(new JSONObject(AntOceanRpcCall.createSeaAreaExtraCollect()));
+            } else if (awardSeaAreaCanCreateExtraCollect) {
+                OceanLog.runtime("神秘海域：弹窗轮不触发开启新海域，本轮不开启");
             } else {
                 OceanLog.runtime("神秘海域：现在不能开启");
             }
             int seaAreaNum = jo.getInt("seaAreaNum");
             int fixSeaAreaNum = jo.getInt("fixSeaAreaNum");
             int currentSeaAreaIndex = jo.getInt("currentSeaAreaIndex");
-            if (currentSeaAreaIndex < fixSeaAreaNum && seaAreaNum > fixSeaAreaNum) {
+            // 这条只为修复海域查道具，✗弹窗轮整条抑制（repairSeaArea 内另有守卫）
+            if (currentSeaAreaIndex < fixSeaAreaNum && seaAreaNum > fixSeaAreaNum
+                    && ExecContext.isUnlistedAllowed()) {
                 queryOceanPropList();
             }
             JSONArray seaAreaVOs = jo.getJSONArray("seaAreaVOs");
@@ -1094,7 +1196,7 @@ public class AntOcean extends ModelTask {
                         jo, "本轮没帮好友清理，下轮再试", "source=ANT_FOREST");
                 return;
             }
-            if (Status.hasFlagToday("Ocean::HELP_CLEAN_ALL_FRIEND_LIMIT")) {
+            if (limitFlagToday("Ocean::HELP_CLEAN_ALL_FRIEND_LIMIT")) {
                 OceanLog.task("清理海域", Log.Bucket.SKIPPED, "今天帮好友清理已达上限");
                 return;
             }
@@ -1137,7 +1239,7 @@ public class AntOcean extends ModelTask {
                         JSONObject fillFlag = fillFlagVOList.getJSONObject(i);
                         if (cleanOceanType.getValue() != CleanOceanType.NONE) {
                             cleanFriendOcean(fillFlag, tally);
-                            if (Status.hasFlagToday("Ocean::HELP_CLEAN_ALL_FRIEND_LIMIT")) {
+                            if (limitFlagToday("Ocean::HELP_CLEAN_ALL_FRIEND_LIMIT")) {
                                 finishCleanOcean(tally, null);
                                 return;
                             }
@@ -1166,7 +1268,7 @@ public class AntOcean extends ModelTask {
                     JSONObject fillFlag = fillFlagVOList.getJSONObject(i);
                     if (cleanOceanType.getValue() != CleanOceanType.NONE) {
                         cleanFriendOcean(fillFlag, tally);
-                        if (Status.hasFlagToday("Ocean::HELP_CLEAN_ALL_FRIEND_LIMIT")) {
+                        if (limitFlagToday("Ocean::HELP_CLEAN_ALL_FRIEND_LIMIT")) {
                             finishCleanOcean(tally, null);
                             return;
                         }
@@ -1230,7 +1332,7 @@ public class AntOcean extends ModelTask {
                         "这位好友本轮没清成", "source=ANT_FOREST");
                 return -1;
             }
-            if (Status.hasFlagToday("Ocean::HELP_CLEAN_ALL_FRIEND_LIMIT")) {
+            if (limitFlagToday("Ocean::HELP_CLEAN_ALL_FRIEND_LIMIT")) {
                 return 0;
             }
             jo = new JSONObject(AntOceanRpcCall.cleanFriendOcean(userId));
@@ -1614,9 +1716,10 @@ public class AntOcean extends ModelTask {
 
     // 海洋答题任务。返回 1=提交了，0=今天已答过，-1=拿题或提交失败；
     // 计数由调用方按任务的键报，这里再报一条「海洋答题」会把一个任务数成两个
-    private static int answerQuestion() {
-        // 与海洋其它任务一致：当天成功过就不再重复请求（服务端的 answered 只作兜底）
-        if (Status.hasFlagToday("Ocean::ANSWER_QUESTION")) {
+    private int answerQuestion() {
+        // 与海洋其它任务一致：当天成功过就不再重复请求（服务端的 answered 只作兜底）；
+        // ✓海洋任务强制选中时绕答题已答标记，服务端 answered 状态兜底
+        if (doneToday("Ocean::ANSWER_QUESTION", queryTaskList)) {
             return 0;
         }
         try {
@@ -1923,30 +2026,36 @@ public class AntOcean extends ModelTask {
     // ========== 神秘海洋（摸鱼）相关方法 ==========
 
     /**
-     * 神秘海洋主方法
+     * 神秘海洋主方法。三段是否跑由 run 分发处按选择门控+开关算好传入：
+     * 本体（状态/主页/摸鱼）△、点赞 ✓、任务 ✓ 各自独立，只选点赞/任务
+     * 不顺带状态查询（画鱼开通分支在状态段内）与主页解救/摸鱼。
      */
-    private void antfishRun() {
+    private void antfishRun(boolean fishBodyRun, boolean fishAppraiseRun, boolean fishTaskRun) {
         try {
-            // 1. 查询海洋状态
-            if (!antfishQueryStatus()) {
-                return;
+            if (fishBodyRun) {
+                // 1. 查询海洋状态
+                if (!antfishQueryStatus()) {
+                    return;
+                }
+
+                // 2. 查询主页信息
+                antfishQueryHomePage();
             }
 
-            // 2. 查询主页信息
-            antfishQueryHomePage();
-
             // 3. 点赞得能量
-            if (antfishAppraise.getValue()) {
+            if (fishAppraiseRun) {
                 antfishAppraiseFish();
             }
 
             // 4. 查询并处理任务
-            if (antfishAutoTask.getValue()) {
+            if (fishTaskRun) {
                 antfishHandleTasks();
             }
 
             // 5. 执行摸鱼
-            touchfish();
+            if (fishBodyRun) {
+                touchfish();
+            }
 
 
         } catch (Throwable t) {
@@ -1968,6 +2077,13 @@ public class AntOcean extends ModelTask {
                 int level = jo.optInt("level", 0);
                 OceanLog.runtime("摸鱼状态：鱼状态[" + fishStatus + "]等级 " + level);
                 if("DEFAULT_AI_FISH".equals(fishStatus)){
+                    // ✗画鱼开通整项不列：弹窗轮抑制开通分支，未开通只记待处理，
+                    // 不顺带开通；仅非弹窗轮按摸鱼开关照旧画鱼开通
+                    if (!unlistedAllowed()) {
+                        OceanLog.task("开通摸鱼", Log.Bucket.PENDING,
+                                "摸鱼未开通，弹窗轮不自动画鱼开通，等定时轮按开关开通或手动开通");
+                        return false;
+                    }
                     drawFish();
                 }
                 return true;
@@ -2142,7 +2258,7 @@ public class AntOcean extends ModelTask {
      * <p>一次列表可批量评价：列表每页约 10 条，逐条评完再重拉，避免每条都拉一次列表。
      */
     private void antfishAppraiseFish() {
-        if (Status.hasFlagToday("Ocean::FISH_APPRAISE_LIMIT")) {
+        if (limitFlagToday("Ocean::FISH_APPRAISE_LIMIT")) {
             OceanLog.task("摸鱼点赞", Log.Bucket.SKIPPED, "今天点赞次数已达上限");
             return;
         }
@@ -2444,7 +2560,7 @@ public class AntOcean extends ModelTask {
     /** 领取任务奖励。返回 1=领到了，0=今天已停领奖，-1=没领到 */
     private int antfishReceiveTaskAward(String taskType) {
         try {
-            if (Status.hasFlagToday("Ocean::ANTAIFISH_TaskAward")) {
+            if (limitFlagToday("Ocean::ANTAIFISH_TaskAward")) {
                 return 0;
             }
             String result = AntOceanRpcCall.antfishReceiveTaskAward(taskType);
