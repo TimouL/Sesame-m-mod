@@ -54,10 +54,13 @@ public class AntKitchen {
     /**
      * @param autoCook       是否自动做美食
      * @param autoFinishTask 是否自动申报完成「浏览/签到」类任务
+     * @param receiveAwards  是否领取已完成任务奖励（与申报同属大厨任务✓：
+     *                       弹窗轮只选做美食△时不顺带领奖，传 false）
      * @param blackList      用户配置的任务黑名单（按标题），命中的任务不领也不申报
      * @param autoBlackList  是否自动拉黑：领奖失败且列表复核未领到时把任务写进黑名单
      */
     public static void execute(boolean autoCook, boolean autoFinishTask,
+                               boolean receiveAwards,
                                Set<String> blackList, boolean autoBlackList) {
         try {
             JSONObject state = loadState();
@@ -72,7 +75,9 @@ public class AntKitchen {
                     + " 饲料" + state.optInt("feedStock") + "g/" + state.optInt("feedCost") + "g"
                     + " 已解锁" + state.optInt("unlockedNormalDishCount") + "/" + state.optInt("totalNormalDishCount"));
 
-            receiveTaskAwards(blackList, autoBlackList);
+            if (receiveAwards) {
+                receiveTaskAwards(blackList, autoBlackList);
+            }
 
             if (autoFinishTask) {
                 // 申报成功的任务会变 FINISHED，重拉列表紧接着领奖，任务奖励当轮就能到手

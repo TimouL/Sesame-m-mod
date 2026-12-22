@@ -236,82 +236,82 @@ public class AntFarm extends ModelTask {
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
-        modelFields.addField(receiveFarmTaskAward = new BooleanModelField("receiveFarmTaskAward", "饲料任务及奖励", false));
+        modelFields.addField(receiveFarmTaskAward = new BooleanModelField("receiveFarmTaskAward", "饲料任务及奖励", false).execBypass());
         modelFields.addField(farmFoodFullCustomEnabled = new BooleanModelField("farmFoodFullCustomEnabled", "满饲料判定 | 自定义阈值", false).setDescription("开后按下面余量判满；关时余量固定90g"));
         modelFields.addField(farmFoodFullMargin = new IntegerModelField("farmFoodFullMargin", "满饲料判定 | 余量(g，0=不限制)", 90, 0, 1800).setDependsOn("farmFoodFullCustomEnabled").setDescription("库存离上限不足此余量即算满"));
         modelFields.addField(AutoAntFarmDoFarmTaskList = new BooleanModelField("AutoAntFarmDoFarmTaskList", "庄园饲料 | 自动黑名单", true).setDependsOn("receiveFarmTaskAward"));
         modelFields.addField(AntFarmDoFarmTaskList = new SelectModelField("AntFarmDoFarmTaskList", "庄园饲料 | 黑名单列表", new LinkedHashSet<>(), AlipayAntFarmDoFarmTaskList::getList).setDependsOn("AutoAntFarmDoFarmTaskList"));
-        modelFields.addField(useNewEggTool = new BooleanModelField("useNewEggTool", "新蛋卡 | 使用", false));
-        modelFields.addField(useAccelerateTool = new BooleanModelField("useAccelerateTool", "加速卡 | 使用", false));
+        modelFields.addField(useNewEggTool = new BooleanModelField("useNewEggTool", "新蛋卡 | 使用", false).execRequireSwitch());
+        modelFields.addField(useAccelerateTool = new BooleanModelField("useAccelerateTool", "加速卡 | 使用", false).execRequireSwitch());
         modelFields.addField(useAccelerateToolOptions = new SelectModelField("useAccelerateToolOptions", "加速卡 | 选项", new LinkedHashSet<>(), CustomOption::getUseAccelerateToolOptions).setDependsOn("useAccelerateTool"));
-        modelFields.addField(useBigEaterTool = new BooleanModelField("useBigEaterTool", "加饭卡 | 使用", false));
-        modelFields.addField(useSpecialFood = new BooleanModelField("useSpecialFood", "特殊食品 | 使用", false));
+        modelFields.addField(useBigEaterTool = new BooleanModelField("useBigEaterTool", "加饭卡 | 使用", false).execRequireSwitch());
+        modelFields.addField(useSpecialFood = new BooleanModelField("useSpecialFood", "特殊食品 | 使用", false).execRequireSwitch());
         modelFields.addField(useSpecialFoodCountLimit = new IntegerModelField("useSpecialFoodCountLimit", "特殊食品 | " + "使用上限(无限:0)", 0).setDependsOn("useSpecialFood"));
-        modelFields.addField(rewardFriend = new BooleanModelField("rewardFriend", "打赏好友", false));
-        modelFields.addField(recallAnimalType = new ChoiceModelField("recallAnimalType", "召回小鸡", RecallAnimalType.ALWAYS, RecallAnimalType.nickNames));
-        modelFields.addField(feedAnimal = new BooleanModelField("feedAnimal", "投喂小鸡", false));
-        modelFields.addField(feedFriendAnimal = new BooleanModelField("feedFriendAnimal", "帮喂小鸡 | 开启", true));
+        modelFields.addField(rewardFriend = new BooleanModelField("rewardFriend", "打赏好友", false).execRequireSwitch());
+        modelFields.addField(recallAnimalType = new ChoiceModelField("recallAnimalType", "召回小鸡", RecallAnimalType.ALWAYS, RecallAnimalType.nickNames).execBypass());
+        modelFields.addField(feedAnimal = new BooleanModelField("feedAnimal", "投喂小鸡", false).execRequireSwitch());
+        modelFields.addField(feedFriendAnimal = new BooleanModelField("feedFriendAnimal", "帮喂小鸡 | 开启", true).execRequireSwitch());
         modelFields.addField(feedFriendAnimalList = new SelectAndCountModelField("feedFriendAnimalList", "帮喂小鸡 | " + "好友列表", new LinkedHashMap<>(), AlipayUser::getList, "请填写帮喂次数(每日)", 1, 100).setDependsOn("feedFriendAnimal"));
-        modelFields.addField(hireAnimalEnable = new BooleanModelField("hireAnimal", "雇佣小鸡 | 开关", false));
+        modelFields.addField(hireAnimalEnable = new BooleanModelField("hireAnimal", "雇佣小鸡 | 开关", false).execRequireSwitch());
         modelFields.addField(hireAnimalType = new ChoiceModelField("hireAnimalType", "雇佣小鸡 | 动作", HireAnimalType.NONE, HireAnimalType.nickNames).setDependsOn("hireAnimal"));
         modelFields.addField(hireAnimalList = new SelectModelField("hireAnimalList", "雇佣小鸡 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("hireAnimalType"));
         modelFields.addField(hireNpcList = new SelectModelField("hireNpcList", "雇佣小鸡 | NPC选项", new LinkedHashSet<>(), CustomOption::getAntFarmHireNpcOptions).setDependsOn("hireAnimal"));
         modelFields.addField(sendBackAnimalWay = new ChoiceModelField("sendBackAnimalWay", "遣返小鸡 | 方式", SendBackAnimalWay.NORMAL, SendBackAnimalWay.nickNames));
-        modelFields.addField(sendBackAnimalType = new ChoiceModelField("sendBackAnimalType", "遣返小鸡 | 动作", SendBackAnimalType.NONE, SendBackAnimalType.nickNames));
+        modelFields.addField(sendBackAnimalType = new ChoiceModelField("sendBackAnimalType", "遣返小鸡 | 动作", SendBackAnimalType.NONE, SendBackAnimalType.nickNames).execBypass());
         modelFields.addField(sendBackAnimalList = new SelectModelField("sendFriendList", "遣返小鸡 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("sendBackAnimalType"));
-        modelFields.addField(notifyFriendType = new ChoiceModelField("notifyFriendType", "通知赶鸡 | 动作", NotifyFriendType.NONE, NotifyFriendType.nickNames));
+        modelFields.addField(notifyFriendType = new ChoiceModelField("notifyFriendType", "通知赶鸡 | 动作", NotifyFriendType.NONE, NotifyFriendType.nickNames).execBypass());
         modelFields.addField(notifyFriendList = new SelectModelField("notifyFriendList", "通知赶鸡 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("notifyFriendType"));
-        modelFields.addField(ornamentsDressUp = new BooleanModelField("ornamentsDressUp", "装扮焕新 | 开启", false));
+        modelFields.addField(ornamentsDressUp = new BooleanModelField("ornamentsDressUp", "装扮焕新 | 开启", false).execBypass());
         modelFields.addField(ornamentsDressUpList = new SelectModelField("ornamentsDressUpList", "装扮焕新 | 套装列表", new LinkedHashSet<>(), FarmOrnaments::getList).setDependsOn("ornamentsDressUp"));
         modelFields.addField(ornamentsDressUpDays = new IntegerModelField("ornamentsDressUpDays", "装扮焕新 | 焕新频率(天)", 7, 1, 30).setDependsOn("ornamentsDressUp"));
-        modelFields.addField(drawMachine = new BooleanModelField("drawMachine", "装扮抽抽乐", false));
+        modelFields.addField(drawMachine = new BooleanModelField("drawMachine", "装扮抽抽乐", false).execBypass());
         modelFields.addField(AutoAntFarmDrawMachineTaskList = new BooleanModelField("AutoAntFarmDrawMachineTaskList", "抽抽乐 | 自动黑名单", true).setDependsOn("drawMachine"));
         modelFields.addField(AntFarmDrawMachineTaskList = new SelectModelField("AntFarmDrawMachineTaskList", "抽抽乐 | 黑名单列表", new LinkedHashSet<>(), AlipayAntFarmDrawMachineTaskList::getList).setDependsOn("AutoAntFarmDrawMachineTaskList"));
-        modelFields.addField(IPexchangeBenefit = new BooleanModelField("IPexchangeBenefit", "抽抽乐兑换 | 开启", false));
-        modelFields.addField(donationType = new ChoiceModelField("donationType", "每日捐蛋 | 方式", DonationType.ZERO, DonationType.nickNames));
+        modelFields.addField(IPexchangeBenefit = new BooleanModelField("IPexchangeBenefit", "抽抽乐兑换 | 开启", false).execNotListed());
+        modelFields.addField(donationType = new ChoiceModelField("donationType", "每日捐蛋 | 方式", DonationType.ZERO, DonationType.nickNames).execRequireSwitch());
         modelFields.addField(donationAmount = new IntegerModelField("donationAmount", "每日捐蛋 | 倍数(每项)", 1).setDependsOn("donationType"));
         modelFields.addField(competition = new BooleanModelField("competition", "爱心鸡结号 | 开启", false));
-        modelFields.addField(competitionReceiveTask = new BooleanModelField("competitionReceiveTask", "爱心鸡结号 | 领取奖励", false).setDependsOn("competition"));
-        modelFields.addField(competitionDonate = new BooleanModelField("competitionDonate", "爱心鸡结号 | 自动捐蛋", false).setDependsOn("competition"));
+        modelFields.addField(competitionReceiveTask = new BooleanModelField("competitionReceiveTask", "爱心鸡结号 | 领取奖励", false).execBypass().setDependsOn("competition"));
+        modelFields.addField(competitionDonate = new BooleanModelField("competitionDonate", "爱心鸡结号 | 自动捐蛋", false).execRequireSwitch().setDependsOn("competition"));
         modelFields.addField(competitionDonateAmount = new IntegerModelField("competitionDonateAmount", "爱心鸡结号 | 自动捐蛋数量", 5, 0, 1000).setDependsOn("competitionDonate"));
-        modelFields.addField(competitionStealRank = new BooleanModelField("competitionStealRank", "爱心鸡结号 | 偷榜", false).setDependsOn("competition"));
+        modelFields.addField(competitionStealRank = new BooleanModelField("competitionStealRank", "爱心鸡结号 | 偷榜", false).execRequireSwitch().setDependsOn("competition"));
         modelFields.addField(competitionStealMinutes = new IntegerModelField("competitionStealMinutes", "爱心鸡结号 | 偷榜提前分钟数", 30, 0, 240).setDependsOn("competitionStealRank"));
         modelFields.addField(competitionStealLimit = new IntegerModelField("competitionStealLimit", "爱心鸡结号 | 偷榜捐献上限(0不限)", 0, 0, 1000).setDependsOn("competitionStealRank"));
-        modelFields.addField(family = new BooleanModelField("family", "亲密家庭 | 开启", false));
+        modelFields.addField(family = new BooleanModelField("family", "亲密家庭 | 开启", false).execBypass());
         modelFields.addField(familyOptions = new SelectModelField("familyOptions", "亲密家庭 | 选项", new LinkedHashSet<>(), CustomOption::getAntFarmFamilyOptions).setDependsOn("family"));
-        modelFields.addField(notInviteList = new SelectModelField("notInviteList", "亲密家庭 | 不邀请列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("family"));
+        modelFields.addField(notInviteList = new SelectModelField("notInviteList", "亲密家庭 | 不邀请列表", new LinkedHashSet<>(), AlipayUser::getList).execNotListed().setDependsOn("family"));
         // XR 原配置（action 220012，庄园>家庭）：独立开关，标题/小字/默认开照 XR 原样
-        modelFields.addField(buyFurniture = new BooleanModelField("buyFurniture", "购买家具", true).setDependsOn("family").setDescription("自动购买装修家具，每周检查一次，直到没有装修金为止"));
-        modelFields.addField(enableSleep = new BooleanModelField("enableSleep", "小鸡睡觉 | 允许睡觉", false));
+        modelFields.addField(buyFurniture = new BooleanModelField("buyFurniture", "购买家具", true).execNotListed().setDependsOn("family").setDescription("自动购买装修家具，每周检查一次，直到没有装修金为止"));
+        modelFields.addField(enableSleep = new BooleanModelField("enableSleep", "小鸡睡觉 | 允许睡觉", false).execBypass());
         modelFields.addField(sleepTime = new StringModelField("sleepTime", "小鸡睡觉 | 时间", "2001").setDependsOn("enableSleep"));
         modelFields.addField(sleepMinutes = new IntegerModelField("sleepMinutes", "小鸡睡觉 | 时长(分钟)", 10 * 59, 1, 10 * 60).setDependsOn("enableSleep"));
-        modelFields.addField(recordFarmGame = new BooleanModelField("recordFarmGame", "小鸡乐园 | 游戏改分(星星球、登山赛、飞行赛、揍小鸡)", false));
+        modelFields.addField(recordFarmGame = new BooleanModelField("recordFarmGame", "小鸡乐园 | 游戏改分(星星球、登山赛、飞行赛、揍小鸡)", false).execBypass());
         modelFields.addField(enableLinkGameTask = new BooleanModelField("enableLinkGameTask", "小鸡乐园 | 三毛/跳转任务增强(GR)", true).setDescription("饲料任务里的游戏跳转任务走替代申报，默认开"));
         List<String> farmGameTimeList = new ArrayList<>();
         farmGameTimeList.add("2200-2400");
         modelFields.addField(farmGameTime = new ListModelField.ListJoinCommaToStringModelField("farmGameTime", "小鸡乐园 " + "| 游戏时间(范围)", farmGameTimeList).setDependsOn("recordFarmGame"));
-        modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "小鸡乐园 | 游戏宝箱", false));
-        modelFields.addField(gameCenterBuyMallItem = new BooleanModelField("gameCenterBuyMallItem", "小鸡乐园 | 乐园集市", false));
+        modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "小鸡乐园 | 游戏宝箱", false).execBypass());
+        modelFields.addField(gameCenterBuyMallItem = new BooleanModelField("gameCenterBuyMallItem", "小鸡乐园 | 乐园集市", false).execNotListed());
         // 兑奖次数下限设为 1：勾选即至少兑奖 1 次，避免默认 0 导致勾选不生效
-        modelFields.addField(gameCenterBuyMallItemList = new SelectAndCountModelField("gameCenterBuyMallItemList", "小鸡乐园 | 兑奖", new LinkedHashMap<>(), GameCenterMallItem::getList, "请填写兑奖次数(每日)", 1, 100).setDependsOn("gameCenterBuyMallItem"));
-        modelFields.addField(kitchen = new BooleanModelField("kitchen", "小鸡厨房", false));
+        modelFields.addField(gameCenterBuyMallItemList = new SelectAndCountModelField("gameCenterBuyMallItemList", "小鸡乐园 | 兑奖", new LinkedHashMap<>(), GameCenterMallItem::getList, "请填写兑奖次数(每日)", 1, 100).execNotListed().setDependsOn("gameCenterBuyMallItem"));
+        modelFields.addField(kitchen = new BooleanModelField("kitchen", "小鸡厨房", false).execRequireSwitch());
         modelFields.addField(aiKitchen = new BooleanModelField("aiKitchen", "小鸡大厨", false));
-        modelFields.addField(aiKitchenCook = new BooleanModelField("aiKitchenCook", "小鸡大厨 | 自动做美食", false)
+        modelFields.addField(aiKitchenCook = new BooleanModelField("aiKitchenCook", "小鸡大厨 | 自动做美食", false).execRequireSwitch()
                 .setDependsOn("aiKitchen"));
         modelFields.addField(makeSnackReserveFood = new IntegerModelField("makeSnackReserveFood", "做面包剩余饲料数(g)", 900, 0, 1800).setDependsOn("aiKitchenCook").setDescription("超出保留值的饲料做面包，≥1710关闭做面包"));
         modelFields.addField(earliestMakeSnackTime = new IntegerModelField("earliestMakeSnackTime", "做面包 | 最早制作时间(24小时制)", 7, 0, 23).setDependsOn("aiKitchenCook").setDescription("到点后才做面包"));
         // 只申报浏览/签到类任务，充值、游戏、社交类不会自动做
-        modelFields.addField(aiKitchenFinishTask = new BooleanModelField("aiKitchenFinishTask", "小鸡大厨 | 自动完成任务", true)
+        modelFields.addField(aiKitchenFinishTask = new BooleanModelField("aiKitchenFinishTask", "小鸡大厨 | 自动完成任务", true).execBypass()
                 .setDependsOn("aiKitchen"));
         modelFields.addField(AutoAntKitchenTaskList = new BooleanModelField("AutoAntKitchenTaskList", "小鸡大厨 | 自动黑名单", true).setDependsOn("aiKitchen"));
         modelFields.addField(AntKitchenTaskList = new SelectModelField("AntKitchenTaskList", "小鸡大厨 | 黑名单列表", new LinkedHashSet<>(), AlipayAntKitchenTaskList::getList).setDependsOn("AutoAntKitchenTaskList"));
-        modelFields.addField(chickenDiary = new BooleanModelField("chickenDiary", "小鸡日记", false));
-        modelFields.addField(harvestProduce = new BooleanModelField("harvestProduce", "收取爱心鸡蛋", false));
-        modelFields.addField(receiveFarmToolReward = new BooleanModelField("receiveFarmToolReward", "收取道具奖励", false));
+        modelFields.addField(chickenDiary = new BooleanModelField("chickenDiary", "小鸡日记", false).execBypass());
+        modelFields.addField(harvestProduce = new BooleanModelField("harvestProduce", "收取爱心鸡蛋", false).execBypass());
+        modelFields.addField(receiveFarmToolReward = new BooleanModelField("receiveFarmToolReward", "收取道具奖励", false).execBypass());
         //modelFields.addField(getFeedType = new ChoiceModelField("getFeedType", "一起拿饲料 | 动作", GetFeedType.NONE, GetFeedType.nickNames));
         //modelFields.addField(getFeedList = new SelectModelField("getFeedList", "一起拿饲料 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList));
-        modelFields.addField(acceptGift = new BooleanModelField("acceptGift", "收麦子", false));
-        modelFields.addField(visitFriendList = new SelectAndCountModelField("visitFriendList", "送麦子 | 好友列表", new LinkedHashMap<>(), AlipayUser::getList, "请填写赠送次数(每日)", 1, 100));
+        modelFields.addField(acceptGift = new BooleanModelField("acceptGift", "收麦子", false).execBypass());
+        modelFields.addField(visitFriendList = new SelectAndCountModelField("visitFriendList", "送麦子 | 好友列表", new LinkedHashMap<>(), AlipayUser::getList, "请填写赠送次数(每日)", 1, 100).execRequireSwitch());
         return modelFields;
     }
 
@@ -345,40 +345,55 @@ public class AntFarm extends ModelTask {
                 return;
             }
 
-            //初始任务列表
-            if (!Status.hasFlagToday("BlackList::initAntFarm")) {
-                initAntFarmTaskListMap(AutoAntFarmDoFarmTaskList.getValue(), AutoAntFarmDrawMachineTaskList.getValue(), drawMachine.getValue());
+            //初始任务列表（只为饲料/抽抽乐任务服务：弹窗轮没选这两项就不顺带同步/改黑名单，
+            // 也不打当日标记，留给选了的那轮或定时轮；定时轮两项都算选中，行为不变）
+            if ((unitSelected(receiveFarmTaskAward) || unitSelected(drawMachine))
+                    && !Status.hasFlagToday("BlackList::initAntFarm")) {
+                initAntFarmTaskListMap(
+                        unitSelected(receiveFarmTaskAward) && AutoAntFarmDoFarmTaskList.getValue(),
+                        unitSelected(drawMachine) && AutoAntFarmDrawMachineTaskList.getValue(),
+                        unitSelected(drawMachine) && switchOn(drawMachine));
                 Status.flagToday("BlackList::initAntFarm");
             }
 
             // 顺序1/3：先领饲料补满，再满料改分，最后消耗做面包（Lovesky编排）
             // 开关关着不包配置项（原写法无条件包，关着每轮都留一条未上报）
-            if (receiveFarmTaskAward.getValue()) {
+            if (unitSelected(receiveFarmTaskAward) && switchOn(receiveFarmTaskAward)) {
                 Log.configItem("饲料任务及奖励", "receiveFarmTaskAward", this::processFeedTaskLists);
             }
-            if (recordFarmGame.getValue() && !isFoodStockFull()) {
+            // 改分没选时不设 skipGameAndCookThisRun：只选做面包不该被没选的改分挡住
+            if (unitSelected(recordFarmGame) && switchOn(recordFarmGame) && !isFoodStockFull()) {
                 Log.record("饲料未满[" + foodStock + "/" + foodStockLimit + "g]，本轮跳过改分与做面包");
                 Log.configItemSkipped("游戏改分", "recordFarmGame",
                         "饲料未满[" + foodStock + "/" + foodStockLimit + "g]，改分要满料才划算");
                 skipGameAndCookThisRun = true;
             }
-            if (recordFarmGame.getValue() && !skipGameAndCookThisRun) {
+            if (unitSelected(recordFarmGame) && switchOn(recordFarmGame) && !skipGameAndCookThisRun) {
                 if (!ensureFarmGameCompletedBeforeConsume()) {
                     skipGameAndCookThisRun = true;
                 }
             }
 
-            if (rewardFriend.getValue()) {
+            if (unitSelected(rewardFriend) && rewardFriend.isRawOn()) {
                 Log.configItem("庄园奖励好友", "rewardFriend", this::rewardFriend);
+            } else if (popupRound() && unitSelected(rewardFriend)) {
+                Log.configItemSkipped("打赏好友", "rewardFriend", "需先开开关：打赏好友");
             }
 
-            if (sendBackAnimalType.getValue() != SendBackAnimalType.NONE) {
+            if (unitSelected(sendBackAnimalType)
+                    && sendBackAnimalType.getValue() != SendBackAnimalType.NONE) {
                 Log.configItem("送回小鸡", "sendBackAnimalType", this::sendBackAnimal);
+            } else if (popupRound() && unitSelected(sendBackAnimalType)) {
+                // 遣返动作是模式配置（只遣返名单内/名单外），强制不替用户选模式
+                Log.configItemSkipped("遣返小鸡", "sendBackAnimalType",
+                        "遣返动作没选，需先在配置里选动作");
             }
 
             if (!AnimalInteractStatus.HOME.name().equals(ownerAnimal.animalInteractStatus)) {
                 if ("ORCHARD".equals(ownerAnimal.locationType)) {
                     Log.farm("庄园通知📣[你家的小鸡给拉去除草了！]");
+                    // 弹窗轮没选召回：只报状态，不顺带召回
+                    if (unitSelected(recallAnimalType)) {
                     JSONObject joRecallAnimal = new JSONObject(AntFarmRpcCall.orchardRecallAnimal(ownerAnimal.animalId, ownerAnimal.currentFarmMasterUserId));
                     int manureCount = joRecallAnimal.getInt("manureCount");
                     Log.farm("召回小鸡📣收获[" + manureCount + "g肥料]");
@@ -386,6 +401,7 @@ public class AntFarm extends ModelTask {
                         Log.reportTask("召回小鸡", true);
                         Log.addReward("肥料g", manureCount);
                     });
+                    }
                 } else {
                     syncAnimalStatusAtOtherFarm(ownerAnimal.currentFarmId);
                     boolean guest = false;
@@ -443,7 +459,7 @@ public class AntFarm extends ModelTask {
                             recall = hungry;
                             break;
                     }
-                    if (recall) {
+                    if (recall && unitSelected(recallAnimalType)) {
                         Log.configItem("召回小鸡", "recallAnimalType", () -> {
                             recallAnimal(ownerAnimal.animalId, ownerAnimal.currentFarmId, ownerFarmId, userName);
                             if (Log.currentScopeEmpty()) {
@@ -457,22 +473,28 @@ public class AntFarm extends ModelTask {
                             TimeUtil.sleep(3000);
                             syncAnimalStatus(ownerFarmId);
                         }
+                    } else if (popupRound() && unitSelected(recallAnimalType)) {
+                        // 召回时机是模式配置（始终/偷吃/饥饿/暂不），强制不替用户改模式
+                        Log.configItemSkipped("召回小鸡", "recallAnimalType",
+                                "当前召回模式下不召回，需先在配置里改召回方式");
                     }
                 }
             }
 
-            if (receiveFarmToolReward.getValue()) {
+            if (unitSelected(receiveFarmToolReward) && switchOn(receiveFarmToolReward)) {
                 Log.configItem("收取道具奖励", "receiveFarmToolReward", () -> {
                     listFarmTool();
                     receiveToolTaskReward();
                 });
             }
 
-            if (gameCenterBuyMallItem.getValue()) {
+            // 乐园集市兑奖整项不列：弹窗轮任何选择都不触发（含乐园限定任务那段，
+            // 它在抽抽乐入口下另有路），仅定时轮按原开关跑
+            if (unlistedAllowed() && gameCenterBuyMallItem.isRawOn()) {
                 gameCenterBuyMallItem();
             }
 
-            if (kitchen.getValue()) {
+            if (unitSelected(kitchen) && kitchen.isRawOn()) {
                 Log.configItem("小鸡厨房", "kitchen", () -> {
                     collectDailyFoodMaterial(ownerUserId);
                     collectDailyLimitedFoodMaterial();
@@ -484,19 +506,33 @@ public class AntFarm extends ModelTask {
                         cook(ownerUserId);
                     }
                 });
+            } else if (popupRound() && unitSelected(kitchen)) {
+                Log.configItemSkipped("小鸡厨房", "kitchen", "需先开开关：小鸡厨房");
             }
 
             // 小鸡大厨（AI 厨房）：与上面的小鸡厨房是两套独立玩法，逻辑在 AntKitchen。
             // 领奖/申报/做美食/后面的做面包共用这一项（做面包是同 code 的第二段）：
             // 申报键与领奖键同键转移的前提就是别拆作用域，拆了同一任务会数成两个。
-            // 自动做美食/自动完成任务两个子开关关着时对应动作不跑、也不记。
-            if (aiKitchen.getValue()) {
+            // 大厨任务✓与做美食△分开门控：选任务不顺带做美食，选做美食不顺带领任务奖。
+            // 任务强制绕父开关（小鸡大厨）与自动完成任务开关；做美食父子开关都不绕。
+            boolean aiTaskRun = unitSelected(aiKitchenFinishTask)
+                    && switchOn(aiKitchen, "aiKitchenFinishTask");
+            boolean aiCookRun = unitSelected(aiKitchenCook)
+                    && aiKitchen.isRawOn() && aiKitchenCook.isRawOn();
+            if (aiTaskRun || aiCookRun) {
                 Log.configItem("小鸡大厨", "aiKitchen", () ->
-                        AntKitchen.execute(aiKitchenCook.getValue(), aiKitchenFinishTask.getValue(),
+                        AntKitchen.execute(aiCookRun,
+                                aiTaskRun && switchOn(aiKitchenFinishTask), aiTaskRun,
                                 AntKitchenTaskList.getValue(), AutoAntKitchenTaskList.getValue()));
+            } else if (popupRound() && (unitSelected(aiKitchenFinishTask)
+                    || unitSelected(aiKitchenCook))) {
+                Log.configItemSkipped("小鸡大厨", "aiKitchen",
+                        unitSelected(aiKitchenCook) && !unitSelected(aiKitchenFinishTask)
+                                ? "需先开开关：小鸡大厨和自动做美食都要开"
+                                : "需先开开关：小鸡大厨");
             }
 
-            if (chickenDiary.getValue()) {
+            if (unitSelected(chickenDiary) && switchOn(chickenDiary)) {
                 Log.configItem("小鸡日记", "chickenDiary", () -> {
                     queryChickenDiary("");
                     queryChickenDiaryList();
@@ -506,7 +542,7 @@ public class AntFarm extends ModelTask {
                 });
             }
 
-            if (useNewEggTool.getValue()) {
+            if (unitSelected(useNewEggTool) && useNewEggTool.isRawOn()) {
                 Log.configItem("新蛋卡", "useNewEggTool", () -> {
                     useFarmTool(ownerFarmId, ToolType.NEWEGGTOOL);
                     syncAnimalStatus(ownerFarmId);
@@ -514,9 +550,11 @@ public class AntFarm extends ModelTask {
                         Log.reportTask("使用道具::NEWEGGTOOL", Log.Bucket.SKIPPED);
                     }
                 });
+            } else if (popupRound() && unitSelected(useNewEggTool)) {
+                Log.configItemSkipped("新蛋卡", "useNewEggTool", "需先开开关：新蛋卡 | 使用");
             }
 
-            if (harvestProduce.getValue()) {
+            if (unitSelected(harvestProduce) && switchOn(harvestProduce)) {
                 if (benevolenceScore >= 1) {
                     Log.record("有可收取的爱心鸡蛋");
                     Log.configItem("收取爱心鸡蛋", "harvestProduce", () -> harvestProduce(ownerFarmId));
@@ -531,24 +569,39 @@ public class AntFarm extends ModelTask {
             // 爱心鸡结号的领奖励/自动捐蛋/偷榜排期都挂在总开关这一项下（子开关关着不跑不记，
             // 偷榜真跑在子任务里、单独包一项转轮外汇总）；公益捐蛋有自己的方式开关，单独一项
             boolean s2Donated = false;
-            if (competition.getValue()) {
+            // 领奖✓/捐蛋△/偷榜△分开门控：只选每日捐蛋不顺带 S2，只选领奖不顺带捐蛋回退。
+            // 领奖强制绕父开关；捐蛋/偷榜父子开关都不绕。定时轮三项都算选中，入口照旧。
+            boolean competitionEntry = switchOn(competition, "competitionReceiveTask")
+                    && (unitSelected(competitionReceiveTask)
+                    || unitSelected(competitionDonate) || unitSelected(competitionStealRank));
+            if (competitionEntry) {
                 boolean[] s2 = {false};
                 Log.configItem("爱心鸡结号", "competition", () -> s2[0] = competition());
                 s2Donated = s2[0];
+            } else if (popupRound() && (unitSelected(competitionDonate)
+                    || unitSelected(competitionStealRank))) {
+                Log.configItemSkipped("爱心鸡结号", "competition",
+                        "需先开开关：爱心鸡结号 | 开启");
             }
-            if (!s2Donated && donationType.getValue() != DonationType.ZERO) {
+            if (!s2Donated && unitSelected(donationType)
+                    && donationType.getValue() != DonationType.ZERO) {
                 Log.configItem("每日捐蛋", "donationType", this::donation);
+            } else if (!s2Donated && popupRound() && unitSelected(donationType)) {
+                Log.configItemSkipped("每日捐蛋", "donationType",
+                        "捐蛋方式没选，需先在配置里选方式");
             }
 
             // 饲料任务已在run开头处理
             if (AnimalInteractStatus.HOME.name().equals(ownerAnimal.animalInteractStatus)) {
                 if (AnimalFeedStatus.HUNGRY.name().equals(ownerAnimal.animalFeedStatus)) {
                     Log.record("小鸡在挨饿");
-                    if (feedAnimal.getValue()) {
+                    if (unitSelected(feedAnimal) && feedAnimal.isRawOn()) {
                         Log.configItem("投喂小鸡", "feedAnimal", () -> feedAnimal(ownerFarmId));
+                    } else if (popupRound() && unitSelected(feedAnimal)) {
+                        Log.configItemSkipped("投喂小鸡", "feedAnimal", "需先开开关：投喂小鸡");
                     }
                 } else if (AnimalFeedStatus.EATING.name().equals(ownerAnimal.animalFeedStatus)) {
-                    if (useAccelerateTool.getValue()) {
+                    if (unitSelected(useAccelerateTool) && useAccelerateTool.isRawOn()) {
                         Log.configItem("加速卡", "useAccelerateTool", () -> {
                             useAccelerateTool();
                             if (Log.currentScopeEmpty()) {
@@ -556,62 +609,83 @@ public class AntFarm extends ModelTask {
                             }
                         });
                         TimeUtil.sleep(1000);
+                    } else if (popupRound() && unitSelected(useAccelerateTool)) {
+                        Log.configItemSkipped("加速卡", "useAccelerateTool",
+                                "需先开开关：加速卡 | 使用");
                     }
                     //使用加饭卡
-                    if (useBigEaterTool.getValue()) {
+                    if (unitSelected(useBigEaterTool) && useBigEaterTool.isRawOn()) {
                         Log.configItem("加饭卡", "useBigEaterTool", () -> {
                             useFarmTool(ownerFarmId, AntFarm.ToolType.BIG_EATER_TOOL);
                             if (Log.currentScopeEmpty()) {
                                 Log.reportTask("使用道具::BIG_EATER_TOOL", Log.Bucket.SKIPPED);
                             }
                         });
+                    } else if (popupRound() && unitSelected(useBigEaterTool)) {
+                        Log.configItemSkipped("加饭卡", "useBigEaterTool",
+                                "需先开开关：加饭卡 | 使用");
                     }
-                    if (feedAnimal.getValue()) {
+                    if (unitSelected(feedAnimal) && feedAnimal.isRawOn()) {
                         Log.configItem("投喂小鸡", "feedAnimal", () -> {
                             autoFeedAnimal();
                             // 还在吃，本轮只排蹲点没真喂
                             Log.reportTask("投喂小鸡", Log.Bucket.SKIPPED);
                         });
                         TimeUtil.sleep(1000);
+                    } else if (popupRound() && unitSelected(feedAnimal)) {
+                        Log.configItemSkipped("投喂小鸡", "feedAnimal", "需先开开关：投喂小鸡");
                     }
-                } else if (feedAnimal.getValue()) {
+                } else if (unitSelected(feedAnimal) && feedAnimal.isRawOn()) {
                     Log.configItemSkipped("投喂小鸡", "feedAnimal",
                             "小鸡状态" + ownerAnimal.animalFeedStatus + "，不用喂");
+                } else if (popupRound() && unitSelected(feedAnimal)) {
+                    Log.configItemSkipped("投喂小鸡", "feedAnimal", "需先开开关：投喂小鸡");
                 }
 
                 checkUnReceiveTaskAward();
             }
 
             // 小鸡换装
-            if (ornamentsDressUp.getValue()) {
+            if (unitSelected(ornamentsDressUp) && switchOn(ornamentsDressUp)) {
                 Log.configItem("装扮焕新", "ornamentsDressUp", this::ornamentsDressUp);
             }
 
-            // 到访小鸡送礼（无开关的常驻动作，给它一个配置项归属，code 不是字段码）
-            Log.configItem("小鸡到访", "visitAnimal", this::visitAnimal);
+            // 到访小鸡送礼（无开关的常驻动作，未单列：弹窗轮任何选择都不顺带触发，
+            // 仅定时轮照跑；给它一个配置项归属，code 不是字段码）
+            if (unlistedAllowed()) {
+                Log.configItem("小鸡到访", "visitAnimal", this::visitAnimal);
+            }
 
-            // 送麦子（只有好友列表没有开关，列了人才记）
-            if (visitFriendList.getValue() != null && !visitFriendList.getValue().isEmpty()) {
+            // 送麦子（只有好友列表没有开关，名单即授权：强制不替用户填名单）
+            if (unitSelected(visitFriendList)
+                    && visitFriendList.getValue() != null && !visitFriendList.getValue().isEmpty()) {
                 Log.configItem("送麦子", "visitFriendList", () -> {
                     visitFriend();
                     if (Log.currentScopeEmpty()) {
                         Log.reportTask("送麦子", Log.Bucket.SKIPPED);
                     }
                 });
+            } else if (popupRound() && unitSelected(visitFriendList)) {
+                Log.configItemSkipped("送麦子", "visitFriendList",
+                        "送麦子好友列表没填，需先在配置里填名单");
             }
 
             // 帮好友喂鸡
-            if (feedFriendAnimal.getValue()) {
+            if (unitSelected(feedFriendAnimal) && feedFriendAnimal.isRawOn()) {
                 Log.configItem("帮喂小鸡", "feedFriendAnimal", () -> {
                     feedFriend();
                     if (Log.currentScopeEmpty()) {
                         Log.reportTask("帮喂小鸡", Log.Bucket.SKIPPED);
                     }
                 });
+            } else if (popupRound() && unitSelected(feedFriendAnimal)) {
+                Log.configItemSkipped("帮喂小鸡", "feedFriendAnimal",
+                        "需先开开关：帮喂小鸡 | 开启");
             }
 
             // 顺序3/3：做面包消耗最后，消耗前复核改分
-            if (aiKitchen.getValue() && aiKitchenCook.getValue() && makeSnackReserveFood != null) {
+            if (unitSelected(aiKitchenCook) && aiKitchen.isRawOn()
+                    && aiKitchenCook.isRawOn() && makeSnackReserveFood != null) {
                 // 做面包是「小鸡大厨」同 code 的第二段；复核改分要在段外做，
                 // 改分有自己的配置项，包进来会嵌套到查无此人
                 if (skipGameAndCookThisRun) {
@@ -644,19 +718,23 @@ public class AntFarm extends ModelTask {
             }
 
             // 通知好友赶鸡
-            if (notifyFriendType.getValue() != NotifyFriendType.NONE) {
+            if (unitSelected(notifyFriendType)
+                    && notifyFriendType.getValue() != NotifyFriendType.NONE) {
                 Log.configItem("通知赶鸡", "notifyFriendType", () -> {
                     notifyFriend();
                     if (Log.currentScopeEmpty()) {
                         Log.reportTask("通知赶鸡", Log.Bucket.SKIPPED);
                     }
                 });
+            } else if (popupRound() && unitSelected(notifyFriendType)) {
+                Log.configItemSkipped("通知赶鸡", "notifyFriendType",
+                        "通知动作没选，需先在配置里选动作");
             }
 
             // 抽抽乐（乐园限定任务/抽抽乐/抽抽乐兑换在里面各自包项，见 drawMachineGroupsInner）
-            if (drawMachine.getValue()) {
+            if (unitSelected(drawMachine) && switchOn(drawMachine)) {
                 drawMachineGroups();
-            } else if (IPexchangeBenefit.getValue()) {
+            } else if (unlistedAllowed() && IPexchangeBenefit.isRawOn()) {
                 // 兑换开关独立、但入口在抽抽乐流程里：抽抽乐没开它永远跑不到，明说别让人猜
                 Log.configItemSkipped("抽抽乐兑换", "IPexchangeBenefit", "装扮抽抽乐没开，兑换没有入口");
             }
@@ -664,7 +742,7 @@ public class AntFarm extends ModelTask {
             // 雇佣小鸡：NPC 放在好友之后，避免 NPC 计入可雇佣好友的位置数。
             // 好友与 NPC 共用这一项、分成两段：hireAnimal 还会被蹲点子任务直接调，
             // 它自己包段，两条路的定论才落在同一项上
-            if (hireAnimalEnable.getValue()) {
+            if (unitSelected(hireAnimalEnable) && hireAnimalEnable.isRawOn()) {
                 boolean hireFriends = hireAnimalType.getValue() != HireAnimalType.NONE;
                 boolean hireNpcs = hireNpcList.getValue() != null && !hireNpcList.getValue().isEmpty();
                 if (!hireFriends && !hireNpcs) {
@@ -677,6 +755,8 @@ public class AntFarm extends ModelTask {
                         Log.configItem("雇佣小鸡", "hireAnimal", this::hireNpc);
                     }
                 }
+            } else if (popupRound() && unitSelected(hireAnimalEnable)) {
+                Log.configItemSkipped("雇佣小鸡", "hireAnimal", "需先开开关：雇佣小鸡 | 开关");
             }
             
             /*  注释掉有问题的代码
@@ -684,24 +764,25 @@ public class AntFarm extends ModelTask {
                 letsGetChickenFeedTogether();
             }*/
 
-            if (family.getValue()) {
+            if (unitSelected(family) && switchOn(family)) {
                 family();
             }
 
             // 开宝箱
-            if (drawGameCenterAward.getValue()) {
+            if (unitSelected(drawGameCenterAward) && switchOn(drawGameCenterAward)) {
                 Log.configItem("游戏宝箱", "drawGameCenterAward", this::drawGameCenterAward);
             }
 
             // 小鸡睡觉&起床（多半只是排蹲点子任务，真睡/真起床在子任务里跑）
-            if (enableSleep.getValue()) {
+            if (unitSelected(enableSleep) && switchOn(enableSleep)) {
                 Log.configItem("小鸡睡觉", "enableSleep", () -> {
                     animalSleepAndWake();
                     if (Log.currentScopeEmpty()) {
                         Log.reportTask("小鸡睡觉排期", Log.Bucket.SKIPPED);
                     }
                 });
-            } else {
+            } else if (unitSelected(enableSleep)) {
+                // 开关关着的原路径（只记一条跳过说明）；弹窗轮没选睡觉不顺带排期/起床
                 animalSleepAndWake();
             }
 
@@ -916,7 +997,8 @@ public class AntFarm extends ModelTask {
             // activityData 字段存在但值为 null 时 has() 为真、optJSONObject 为 null：原写法在这里 NPE，
             // 后面的喂食/领奖/捐蛋整轮都被跳过
             JSONObject activityData = jo.optJSONObject("activityData");
-            if (activityData != null && activityData.has("springGifts")) {
+            // 惊喜礼包是无开关常驻动作，未单列：弹窗轮不顺带领取，仅定时轮照跑
+            if (unlistedAllowed() && activityData != null && activityData.has("springGifts")) {
                 JSONArray springGifts = activityData.optJSONArray("springGifts");
                 if (springGifts != null) {
                     for (int i = 0; i < springGifts.length(); i++) {
@@ -933,7 +1015,7 @@ public class AntFarm extends ModelTask {
                 }
             }
 
-            if (useSpecialFood.getValue()) {
+            if (unitSelected(useSpecialFood) && useSpecialFood.isRawOn()) {
                 JSONArray cuisineList = jo.optJSONArray("cuisineList");
                 if (cuisineList != null && AnimalInteractStatus.HOME.name().equals(ownerAnimal.animalInteractStatus) && !AnimalFeedStatus.SLEEPY.name().equals(ownerAnimal.animalFeedStatus) && Status.canUseSpecialFoodToday()) {
                     Log.configItem("特殊食品", "useSpecialFood", () -> {
@@ -945,9 +1027,12 @@ public class AntFarm extends ModelTask {
                 } else {
                     Log.configItemSkipped("特殊食品", "useSpecialFood", "小鸡不在家/在睡觉/今日已喂满/没有美食");
                 }
+            } else if (popupRound() && unitSelected(useSpecialFood)) {
+                Log.configItemSkipped("特殊食品", "useSpecialFood",
+                        "需先开开关：特殊食品 | 使用");
             }
 
-            if (jo.has("lotteryPlusInfo")) {
+            if (unlistedAllowed() && jo.has("lotteryPlusInfo")) {
                 JSONObject lotteryPlusInfo = jo.getJSONObject("lotteryPlusInfo");
                 Log.configItem("惊喜礼包", "drawLotteryPlus", () -> {
                     drawLotteryPlus(lotteryPlusInfo);
@@ -957,7 +1042,7 @@ public class AntFarm extends ModelTask {
                 });
             }
             JSONObject subFarmVO = joFarmVO.optJSONObject("subFarmVO");
-            if (acceptGift.getValue()) {
+            if (unitSelected(acceptGift) && switchOn(acceptGift)) {
                 if (subFarmVO != null && subFarmVO.has("giftRecord") && foodStockLimit - foodStock >= 10) {
                     Log.configItem("收麦子", "acceptGift", this::acceptGift);
                 } else {
@@ -1296,7 +1381,11 @@ public class AntFarm extends ModelTask {
                     }
                 }
                 if (isFull) {
-                    if (toolType.equals(ToolType.NEWEGGTOOL)) {
+                    if (toolType.equals(ToolType.NEWEGGTOOL)
+                            && (!popupRound()
+                            || (unitSelected(useNewEggTool) && useNewEggTool.isRawOn()))) {
+                        // 弹窗轮只选收取道具奖励不顺带用新蛋卡△，须同时选新蛋卡且开关开着；
+                        // 定时轮照旧（不看新蛋卡开关，满了就用掉腾位）
                         useFarmTool(ownerFarmId, ToolType.NEWEGGTOOL);
                     } else {
                         Log.record("领取道具[" + toolType.nickName() + "]#已满，暂不领取");
@@ -1544,28 +1633,38 @@ public class AntFarm extends ModelTask {
             if (s2Active) {
                 // 优先捐 S2。「当天合计一次」：S2 自己已捐成、或公益今天已捐过，都不再多捐
                 // （两个标记各记各的，这里只是合起来看）
+                // 当日已捐标记不绕（捐蛋△）：没选捐蛋也算今日已捐，免得回退公益再捐一次
                 if (Status.hasFlagToday(FLAG_COMPETITION_DONATED_TODAY)
                         || Status.hasFlagToday(FLAG_CHARITY_DONATION_DONE)) {
                     s2DonatedToday = true;
                     Log.i("爱心鸡结号❤️今日已捐过蛋，跳过");
-                    if (competitionDonate.getValue()) {
+                    if (unitSelected(competitionDonate) && competitionDonate.isRawOn()) {
                         Log.reportTask("爱心鸡结号捐蛋", Log.Bucket.SKIPPED);
                     }
-                } else {
+                } else if (unitSelected(competitionDonate) && competition.isRawOn()
+                        && competitionDonate.isRawOn()) {
+                    // 父开关只对领奖✓强制绕：入口靠领奖进来时，捐蛋△仍须父子开关都开
                     s2DonatedToday = donateToCompetition(projectId, projectName);
+                } else if (popupRound() && unitSelected(competitionDonate)) {
+                    Log.reportTask("爱心鸡结号捐蛋", Log.Bucket.SKIPPED);
+                    Log.record("爱心鸡结号捐蛋跳过：需先开开关「爱心鸡结号 | 开启」和「自动捐蛋」");
                 }
                 // 偷榜定时任务（周日20:00前 N 分钟执行一次）
-                if (competitionStealRank.getValue()) {
+                if (unitSelected(competitionStealRank) && competition.isRawOn()
+                        && competitionStealRank.isRawOn()) {
                     setupStealRankTask();
+                } else if (popupRound() && unitSelected(competitionStealRank)) {
+                    Log.reportTask("偷榜排期", Log.Bucket.SKIPPED);
+                    Log.record("偷榜跳过：需先开开关「爱心鸡结号 | 开启」和「偷榜」");
                 }
             }
 
-            if (!s2Active && competitionDonate.getValue()) {
+            if (!s2Active && unitSelected(competitionDonate) && competitionDonate.isRawOn()) {
                 Log.reportTask("爱心鸡结号捐蛋", Log.Bucket.SKIPPED);
             }
             // 偷榜这里只是排期，真跑在子任务里单独定论，排期本身不计数
             // 领取任务 + 成就奖励（与捐蛋互不影响）
-            if (competitionReceiveTask.getValue()) {
+            if (unitSelected(competitionReceiveTask) && switchOn(competitionReceiveTask)) {
                 receiveCompetitionAward(jo);
                 receiveCompetitionTaskAwards();
             }
@@ -1765,7 +1864,8 @@ public class AntFarm extends ModelTask {
      */
     private boolean donateToCompetition(String projectId, String projectName) {
         try {
-            if (!competitionDonate.getValue()) {
+            if (!unitSelected(competitionDonate) || !competition.isRawOn()
+                    || !competitionDonate.isRawOn()) {
                 return false;
             }
             int amount = competitionDonateAmount.getValue();
@@ -2098,7 +2198,7 @@ public class AntFarm extends ModelTask {
 
 
     private void processFeedTaskLists() {
-        if (!receiveFarmTaskAward.getValue()) return;
+        if (!unitSelected(receiveFarmTaskAward) || !switchOn(receiveFarmTaskAward)) return;
         listFarmTask(TaskStatus.TODO);
         if (!awardTroughFullThisRun) listFarmTask(TaskStatus.FINISHED);
     }
@@ -2126,7 +2226,9 @@ public class AntFarm extends ModelTask {
     }
 
     private boolean ensureFarmGameCompletedBeforeConsume() {
-        if (!recordFarmGame.getValue()) return true;
+        // 弹窗轮没选改分：做面包不顺带改分，也不被没选的改分挡住
+        if (popupRound() && !unitSelected(recordFarmGame)) return true;
+        if (!switchOn(recordFarmGame)) return true;
         if (farmGameCompletedThisRun) return true;
         if (!isFarmGameTime()) {
             farmGameCompletedThisRun = true;
@@ -2254,7 +2356,8 @@ public class AntFarm extends ModelTask {
     }
 
     private Boolean sign(JSONObject SignList) {
-        if (Status.hasFlagToday("farm::sign")) {
+        // 饲料签到是当日已完成标记：强制选饲料任务时绕过，服务端 signed 状态兜底
+        if (doneToday("farm::sign", "receiveFarmTaskAward")) {
             if (!farmSignReported) {
                 farmSignReported = true;
                 Log.reportTask("庄园签到", Log.Bucket.SKIPPED);
@@ -2602,7 +2705,8 @@ public class AntFarm extends ModelTask {
     }
 
     private void checkUnReceiveTaskAward() {
-        if (unReceiveTaskAward > 0) {
+        // 补领归饲料任务：弹窗轮没选饲料任务时，投喂/帮喂不顺带补领
+        if (unReceiveTaskAward > 0 && unitSelected(receiveFarmTaskAward)) {
             // 计数来自 receiveFarmTaskAward：奖励会撑破饲料仓（awardCount + foodStock > foodStockLimit），
             // 服务端拒收。说清是"仓满领不下"，而不是含糊的"还有待领取"
             Log.farm("饲料仓已满[" + foodStock + "/" + foodStockLimit + "g]#"
@@ -2640,9 +2744,10 @@ public class AntFarm extends ModelTask {
                 Log.farm("投喂小鸡🥣消耗[" + feedFood + "g]#剩余[" + foodStock + "g饲料]");
                 Log.reportTask("投喂小鸡", true);
                 Log.addSpending("饲料g", Math.max(feedFood, 0));
-                if (useAccelerateTool.getValue()) {
+                if (unitSelected(useAccelerateTool) && useAccelerateTool.isRawOn()) {
                     TimeUtil.sleep(1000);
-                    // 喂完顺手加速：计数记在投喂项下，不嵌套包加速卡配置项
+                    // 喂完顺手加速：计数记在投喂项下，不嵌套包加速卡配置项；
+                    // 弹窗轮只选投喂不顺带加速卡，须同时选加速卡
                     useAccelerateTool();
                 }
             } else {
@@ -2814,7 +2919,7 @@ public class AntFarm extends ModelTask {
 
     private void feedFriendAnimal(String friendFarmId) {
         // 当日帮喂总数已达上限（服务端 391 已记录）时直接跳过，避免逐个好友白跑请求
-        if (Status.hasFlagToday(Status.FLAG_FEED_FRIEND_ANIMAL_LIMIT)) {
+        if (limitFlagToday(Status.FLAG_FEED_FRIEND_ANIMAL_LIMIT)) {
             Log.record("今日帮喂次数已达上限🥣，跳过喂养");
             Log.reportTask("帮喂小鸡::" + friendFarmId, Log.Bucket.SKIPPED);
             return;
@@ -2846,7 +2951,7 @@ public class AntFarm extends ModelTask {
                 Log.reportTask("帮喂小鸡::" + friendFarmId, true);
             } else {
                 Log.reportTask("帮喂小鸡::" + friendFarmId,
-                        Status.hasFlagToday(Status.FLAG_FEED_FRIEND_ANIMAL_LIMIT)
+                        limitFlagToday(Status.FLAG_FEED_FRIEND_ANIMAL_LIMIT)
                                 ? Log.Bucket.SKIPPED : Log.Bucket.FAILED);
             }
         } catch (Throwable t) {
@@ -2980,7 +3085,8 @@ public class AntFarm extends ModelTask {
                 JSONArray manurePotList = subFarmVO.getJSONObject("manureVO").getJSONArray("manurePotList");
                 for (int i = 0; i < manurePotList.length(); i++) {
                     JSONObject manurePot = manurePotList.getJSONObject(i);
-                    if (manurePot.getInt("manurePotNum") >= 100) {
+                    // 打扫鸡屎是无开关常驻动作，未单列：弹窗轮不顺带收取，仅定时轮照跑
+                    if (unlistedAllowed() && manurePot.getInt("manurePotNum") >= 100) {
                         JSONObject joManurePot = new JSONObject(AntFarmRpcCall.collectManurePot(manurePot.getString("manurePotNO")));
                         if (joManurePot.optBoolean("success")) {
                             int collectManurePotNum = joManurePot.getInt("collectManurePotNum");
@@ -3570,7 +3676,8 @@ public class AntFarm extends ModelTask {
                     // 已完成待领：领奖。已领满（awardCountForReceive<=0）不再重复请求；
                     // 当日已领过的同一阶段也不再重复请求（见 awardKey 注释）
                     if (TaskStatus.FINISHED.name().equals(taskStatus)) {
-                        if (awardCountForReceive > 0 && !Status.hasFlagToday(awardKey)) {
+                        // 乐园限定领奖当日标记：强制选抽抽乐时绕过，服务端可领数兜底
+                        if (awardCountForReceive > 0 && !doneToday(awardKey, "drawMachine")) {
                             progressed = true;
                             JSONObject joReceived = new JSONObject(AntFarmRpcCall.receiveTaskAwardantfarm(awardCountForReceive, sceneCode, taskType));
                             boolean claimed = MessageUtil.checkSuccess(TAG, joReceived);
@@ -3983,7 +4090,7 @@ public class AntFarm extends ModelTask {
             if (!MessageUtil.checkMemo(TAG, jo)) {
                 Log.configItem("装扮抽抽乐", "drawMachine",
                         () -> Log.reportTask("抽抽乐入口查询", false));
-                if (IPexchangeBenefit.getValue()) {
+                if (unlistedAllowed() && IPexchangeBenefit.isRawOn()) {
                     Log.configItemSkipped("抽抽乐兑换", "IPexchangeBenefit", "抽抽乐入口查询失败");
                 }
                 return;
@@ -3993,7 +4100,8 @@ public class AntFarm extends ModelTask {
             queryOptionalPlay();
             boolean[] hasIp = {false};
             Log.configItem("装扮抽抽乐", "drawMachine", () -> hasIp[0] = drawMachineScenes());
-            if (IPexchangeBenefit.getValue()) {
+            // 抽抽乐兑换整项不列：选抽抽乐不顺带兑换，仅定时轮按原开关跑
+            if (unlistedAllowed() && IPexchangeBenefit.isRawOn()) {
                 if (hasIp[0]) {
                     Log.configItem("抽抽乐兑换", "IPexchangeBenefit", this::ipExchange);
                 } else {
@@ -4486,7 +4594,7 @@ public class AntFarm extends ModelTask {
             }
             HireNpc target = null;
             for (HireNpc npc : HireNpc.values()) {
-                if (selected.contains(npc.name()) && !Status.hasFlagToday(FLAG_HIRE_NPC_DONE + npc.name())) {
+                if (selected.contains(npc.name()) && !limitFlagToday(FLAG_HIRE_NPC_DONE + npc.name())) {
                     target = npc;
                     break;
                 }
@@ -4556,7 +4664,7 @@ public class AntFarm extends ModelTask {
     /** 今天是否已经处理过任意一只 NPC（用来区分「本来就没有 NPC」和「雇了但认不出来」）。 */
     private boolean hiredAnyNpcToday() {
         for (HireNpc npc : HireNpc.values()) {
-            if (Status.hasFlagToday(FLAG_HIRE_NPC_DONE + npc.name())) {
+            if (limitFlagToday(FLAG_HIRE_NPC_DONE + npc.name())) {
                 return true;
             }
         }
@@ -5152,7 +5260,7 @@ public class AntFarm extends ModelTask {
     private void family() {
         if (StringUtil.isEmpty(ownerGroupId)) {
             Log.configItemSkipped("亲密家庭", "family", "没取到家庭 groupId，可能还没加入家庭");
-            if (buyFurniture.getValue()) {
+            if (unlistedAllowed() && buyFurniture.isRawOn()) {
                 Log.configItemSkipped("购买家具", "buyFurniture", "没取到家庭 groupId");
             }
             return;
@@ -5169,7 +5277,8 @@ public class AntFarm extends ModelTask {
         String[] decorationCoinActivityId = {null};
         boolean[] reachedBuy = {false};
         Log.configItem("亲密家庭", "family", () -> familyInner(decorationCoinActivityId, reachedBuy));
-        if (buyFurniture.getValue()) {
+        // 购买家具整项不列：选亲密家庭不顺带买家具，仅定时轮按原开关跑
+        if (unlistedAllowed() && buyFurniture.isRawOn()) {
             if (!reachedBuy[0]) {
                 Log.configItemSkipped("购买家具", "buyFurniture", "亲密家庭没跑完，没拿到装修商城活动");
             } else if (StringUtil.isEmpty(decorationCoinActivityId[0])) {
@@ -5309,8 +5418,9 @@ public class AntFarm extends ModelTask {
                 deliverMsgSend(familyAnimalsExceptUser, familyUserIds);
             }
 
-            // 分享给好友
-            if (familyOptions.getValue().contains("shareToFriends")) {
+            // 分享给好友（邀请加入家庭，绑定类整项不列）：选亲密家庭不顺带邀请，
+            // 仅定时轮按原选项跑
+            if (unlistedAllowed() && familyOptions.getValue().contains("shareToFriends")) {
                 familyShareToFriends(ownerGroupId, familyUserIds, notInviteList);
             }
 
@@ -5734,7 +5844,8 @@ public class AntFarm extends ModelTask {
             }
 
             // 本地去重：一天只发送一次
-            if (Status.hasFlagToday("antFarm::deliverMsgSend")) {
+            // 道早安当日已完成标记：强制选亲密家庭时绕过
+            if (doneToday("antFarm::deliverMsgSend", "family")) {
                 Log.reportTask("道早安", Log.Bucket.SKIPPED);
                 return;
             }
