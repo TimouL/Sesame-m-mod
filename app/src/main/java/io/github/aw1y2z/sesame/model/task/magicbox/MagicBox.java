@@ -1381,70 +1381,138 @@ public class MagicBox extends ModelTask {
      */
     public static void wanzhuanCheckAndSignIn(boolean force) {
         if (!force && Status.hasFlagToday("wanzhuanSignIn")) {
-            Log.reportTask("玩赚签到", Log.Bucket.SKIPPED);
+            MagicBoxLog.task("玩赚签到", Log.Bucket.SKIPPED, "今日已签到");
             return;
         }
         try {
             String resp = WanZhuanRpcCall.signStatusQuery();
             if (resp == null || resp.isEmpty()) {
-                Log.reportTask("玩赚签到", false);
+                MagicBoxLog.failRaw("玩赚签到", "玩赚签到", "玩赚签到 · 查签到状态",
+                        "signStatusQuery", "EMPTY_RESPONSE", "查签到状态无返回",
+                        "", "本轮不签到，下轮再查", false, "activityId=SIGN_TASK_CENTER");
                 return;
             }
             JSONObject jo = new JSONObject(resp);
-            if (!MessageUtil.checkSuccess(TAG, jo)) {
-                // 查询被拒是失败：checkSuccess 只在有错误文案时才记错误，靠它兜底会漏
-                Log.reportTask("玩赚签到", false);
+            if (!MagicBoxLog.success(jo)) {
+                MagicBoxLog.fail("玩赚签到", "玩赚签到", "玩赚签到 · 查签到状态",
+                        "signStatusQuery", jo, "本轮不签到，下轮再查", false,
+                        "activityId=SIGN_TASK_CENTER");
                 return;
             }
             JSONObject signInfo = jo.optJSONObject("signInfo");
             if (signInfo == null) {
-                Log.reportTask("玩赚签到", false);
+                MagicBoxLog.failRaw("玩赚签到", "玩赚签到", "玩赚签到 · 查签到状态",
+                        "signStatusQuery", "MISSING_SIGN_INFO", "查签到状态响应缺 signInfo",
+                        resp, "本轮不签到，下轮再查", false, "activityId=SIGN_TASK_CENTER");
                 return;
             }
             if (wanzhuanSignedToday(signInfo)) {
                 Status.flagToday("wanzhuanSignIn");
-                Log.reportTask("玩赚签到", Log.Bucket.SKIPPED);
+                MagicBoxLog.task("玩赚签到", Log.Bucket.SKIPPED, "今日已签到");
                 wanzhuanDrawCard();
                 return;
             }
             if (!force && Status.hasFlagToday("wanzhuanSignInBlocked")) {
-                Log.reportTask("玩赚签到", Log.Bucket.SKIPPED);
+                MagicBoxLog.task("玩赚签到", Log.Bucket.SKIPPED,
+                        "今日签到已被拒，可能需要验证码，今日跳过");
                 return;
             }
             String signResp = WanZhuanRpcCall.doSign();
             if (signResp == null || signResp.isEmpty()) {
-                Log.reportTask("玩赚签到", false);
+                MagicBoxLog.failRaw("玩赚签到", "玩赚签到", "玩赚签到 · 提交签到",
+                        "doSign", "EMPTY_RESPONSE", "签到接口无返回",
+                        "", "本轮不确认，下轮再查", false, "activityId=SIGN_TASK_CENTER");
                 return;
             }
             JSONObject signJo = new JSONObject(signResp);
-            if (!MessageUtil.checkSuccess(TAG, signJo)) {
+            if (!MagicBoxLog.success(signJo)) {
                 Status.flagToday("wanzhuanSignInBlocked");
-                Log.magicBox("玩赚🎁签到#被拒绝（" + signJo.optString("resultCode", "") + "），可能需要验证码，今日跳过");
-                Log.reportTask("玩赚签到", false);
+                // 裸调被拒多半是验证码风控、今日不再试，属预期业务失败：不进异常，
+                // 专项失败行由框架诊断出（fail 预期分支只报计数，避免双行）
+                String reason = MagicBoxLog.messageOf(signJo);
+                MagicBoxLog.failRaw("玩赚签到", "玩赚签到", "玩赚签到 · 提交签到",
+                        "doSign", MagicBoxLog.codeOf(signJo),
+                        "签到被拒绝，可能需要验证码，今日跳过"
+                                + (reason.isEmpty() ? "" : "（" + reason + "）"),
+                        signResp, "今日不再试，次日再试", true,
+                        "activityId=SIGN_TASK_CENTER");
                 return;
             }
             // 复核：重拉状态，今日项翻转为 SIGNED 才计成功
             boolean signed = false;
             String verifyResp = WanZhuanRpcCall.signStatusQuery();
-            if (verifyResp != null && !verifyResp.isEmpty()) {
-                JSONObject verifyInfo = new JSONObject(verifyResp).optJSONObject("signInfo");
+            if (verifyResp == null || verifyResp.isEmpty()) {
+                MagicBoxLog.runtime("玩赚签到复核无返回，入账待下轮复核");
+            } else {
+                JSONObject verifyJo = new JSONObject(verifyResp);
+                if (!MagicBoxLog.success(verifyJo)) {
+                    MagicBoxLog.runtime("玩赚签到复核查询失败："
+                            + MagicBoxLog.messageOf(verifyJo));
+                    MagicBoxLog.sample("玩赚签到复核", verifyResp);
+                }
+                JSONObject verifyInfo = verifyJo.optJSONObject("signInfo");
                 signed = verifyInfo != null && wanzhuanSignedToday(verifyInfo);
             }
             if (!signed) {
-                Log.reportTask("玩赚签到", Log.Bucket.PENDING);
+                Log.taskPending("玩赚签到", "已提交，签到状态待下轮复核");
                 return;
             }
             Status.flagToday("wanzhuanSignIn");
             String amount = signJo.optString("signAmount", "").trim();
             String unit = signJo.optString("signAmountUnit", "").trim();
-            Log.magicBox("玩赚🎁签到#获得[" + amount + unit + "]");
-            Log.reportTask("玩赚签到", true);
+            if (wanzhuanCountSignReward(amount, unit)) {
+                // 服务端已复核 SIGNED 且金额/单位明确：报获得并计收益
+                MagicBoxLog.task("玩赚签到", Log.Bucket.SUCCESS,
+                        "获得[" + amount + unit + "]");
+            } else {
+                // 签到已确认，但金额读不到/为零/格式不可计：不报获得、不计收益，
+                // 原始回包走调试样本留档供核对字段
+                MagicBoxLog.task("玩赚签到", Log.Bucket.SUCCESS,
+                        "签到成功（奖励金额未确认，不计收益）");
+                MagicBoxLog.sample("玩赚签到奖励未确认", signResp);
+            }
             wanzhuanDrawCard();
         }
         catch (Throwable t) {
+            if (!(t instanceof TaskCancelledException)) {
+                MagicBoxLog.task("玩赚签到", Log.Bucket.FAILED, "执行异常，详情见异常日志");
+            }
             Log.err(TAG, "wanzhuanCheckAndSignIn err:", t);
             reportCatch("玩赚签到", t);
         }
+    }
+
+    /**
+     * 签到奖励计收益：金额与单位都由服务端下发才计。元换算到分（现金分口径与
+     * 体育一致）、分须为正整数、其他单位须为正整数才按该单位计；金额为空/为零/
+     * 非数值/小数位不可计（如不足 1 分）一律不计，返回 false 交调用方如实记。
+     */
+    private static boolean wanzhuanCountSignReward(String amount, String unit) {
+        if (amount.isEmpty() || unit.isEmpty()) {
+            return false;
+        }
+        double value;
+        try {
+            value = Double.parseDouble(amount);
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        if (!(value > 0) || Double.isInfinite(value) || value > 1e12) {
+            return false;
+        }
+        if ("元".equals(unit)) {
+            long fen = Math.round(value * 100);
+            if (fen <= 0 || Math.abs(value * 100 - fen) > 1e-6) {
+                return false;
+            }
+            Log.addReward("现金分", fen);
+            return true;
+        }
+        if (value != Math.floor(value)) {
+            return false;
+        }
+        Log.addReward("分".equals(unit) ? "现金分" : unit, (long) value);
+        return true;
     }
 
     /** 日历项里 signDate=今日 的 signStatus 是否为 SIGNED */
@@ -1466,27 +1534,43 @@ public class MagicBox extends ModelTask {
     /** 签到抽卡：每日一次，奖品文案取 prizeInfo.benefitDesc */
     private static void wanzhuanDrawCard() {
         if (Status.hasFlagToday("wanzhuanDrawCard")) {
-            Log.reportTask("签到抽卡", Log.Bucket.SKIPPED);
+            MagicBoxLog.task("签到抽卡", Log.Bucket.SKIPPED, "今日已抽卡");
             return;
         }
         try {
             String resp = WanZhuanRpcCall.drawCard();
             if (resp == null || resp.isEmpty()) {
-                Log.reportTask("签到抽卡", false);
+                MagicBoxLog.failRaw("签到抽卡", "签到抽卡", "玩赚签到抽卡 · 抽卡",
+                        "drawCard", "EMPTY_RESPONSE", "抽卡接口无返回",
+                        "", "本轮不确认，下轮再试", false, "activityId=SIGN_TASK_CENTER");
                 return;
             }
             JSONObject jo = new JSONObject(resp);
-            if (!MessageUtil.checkSuccess(TAG, jo)) {
-                Log.reportTask("签到抽卡", false);
+            if (!MagicBoxLog.success(jo)) {
+                MagicBoxLog.fail("签到抽卡", "签到抽卡", "玩赚签到抽卡 · 抽卡",
+                        "drawCard", jo, "本轮不确认，下轮再试", false,
+                        "activityId=SIGN_TASK_CENTER");
                 return;
             }
             Status.flagToday("wanzhuanDrawCard");
             JSONObject prize = jo.optJSONObject("prizeInfo");
             String desc = prize == null ? "" : prize.optString("benefitDesc", "").trim();
-            Log.magicBox("玩赚🎁签到抽卡#获得[" + (desc.isEmpty() ? "奖励" : desc) + "]");
-            Log.reportTask("签到抽卡", true);
+            if (!desc.isEmpty()) {
+                // 奖品文案由服务端确认（如「+1元话费券」）：报获得，按奖品名计 1 件，
+                // 不把券面额冒充现金分
+                MagicBoxLog.task("签到抽卡", Log.Bucket.SUCCESS, "获得[" + desc + "]");
+                Log.addReward(desc.replaceFirst("^\\+", ""), 1);
+            } else {
+                // 抽卡已由服务端确认，但奖品文案读不到：不报获得、不计收益，样本留档
+                MagicBoxLog.task("签到抽卡", Log.Bucket.SUCCESS,
+                        "抽卡成功（奖品未确认，不计收益）");
+                MagicBoxLog.sample("玩赚签到抽卡奖品未确认", resp);
+            }
         }
         catch (Throwable t) {
+            if (!(t instanceof TaskCancelledException)) {
+                MagicBoxLog.task("签到抽卡", Log.Bucket.FAILED, "执行异常，详情见异常日志");
+            }
             Log.err(TAG, "wanzhuanDrawCard err:", t);
             reportCatch("签到抽卡", t);
         }
@@ -1500,18 +1584,25 @@ public class MagicBox extends ModelTask {
         try {
             String listResp = WanZhuanRpcCall.queryTaskList();
             if (listResp == null || listResp.isEmpty()) {
-                Log.reportTask("玩赚任务列表", false);
+                MagicBoxLog.failRaw("玩赚任务列表", "玩赚任务列表", "玩赚任务 · 拉列表",
+                        "queryTaskList", "EMPTY_RESPONSE", "任务列表无返回",
+                        "", "本轮不做任务，下轮再拉", false, "activityId=SIGN_TASK_CENTER");
                 return;
             }
             JSONObject jo = new JSONObject(listResp);
-            if (!MessageUtil.checkSuccess(TAG, jo)) {
-                Log.reportTask("玩赚任务列表", false);
+            if (!MagicBoxLog.success(jo)) {
+                MagicBoxLog.fail("玩赚任务列表", "玩赚任务列表", "玩赚任务 · 拉列表",
+                        "queryTaskList", jo, "本轮不做任务，下轮再拉", false,
+                        "activityId=SIGN_TASK_CENTER");
                 return;
             }
             syncWanzhuanTaskListMap(listResp, autoBlackList);
             JSONArray tasks = wanzhuanTaskArray(jo);
             if (tasks == null) {
-                Log.reportTask("玩赚任务列表", false);
+                MagicBoxLog.failRaw("玩赚任务列表", "玩赚任务列表", "玩赚任务 · 拉列表",
+                        "queryTaskList", "MISSING_TASK_LIST", "任务列表响应缺 taskList",
+                        listResp, "本轮不做任务，下轮再拉", false,
+                        "activityId=SIGN_TASK_CENTER");
                 return;
             }
             int skippedReal = 0;
@@ -1527,30 +1618,36 @@ public class MagicBox extends ModelTask {
                 }
                 reported++;
                 if (!"VIEW_TASK".equals(task.optString("taskType", ""))) {
+                    // 真实行为类逐条只计数，专项出一条汇总（见轮末），名单不逐条刷
                     skippedReal++;
                     Log.reportTask(WANZHUAN_KEY_PREFIX + taskCode, Log.Bucket.SKIPPED);
                     continue;
                 }
                 String title = task.optString("taskName", taskCode);
                 if (isWanzhuanBlackListed(title)) {
+                    MagicBoxLog.runtime("逛一逛[" + title + "] 跳过：黑名单");
                     Log.reportTask(WANZHUAN_KEY_PREFIX + taskCode, Log.Bucket.SKIPPED);
                     continue;
                 }
                 JSONObject attemptTask = task;
                 TaskAttemptPolicy.handle(WANZHUAN_KEY_PREFIX + taskCode, title,
-                        null, () -> wanzhuanAttemptTask(attemptTask), Log::magicBox,
+                        null, () -> wanzhuanAttemptTask(attemptTask), MagicBoxLog::result,
                         TaskAttemptPolicy.site("WanzhuanTaskList", "玩赚任务",
                                 task.optString("taskType", ""), null, MagicBox::probeWanzhuanTask));
             }
             if (reported == 0) {
-                Log.reportTask("玩赚任务（本轮列表为空）", Log.Bucket.SKIPPED);
+                MagicBoxLog.task("玩赚任务（本轮列表为空）", "玩赚任务",
+                        Log.Bucket.SKIPPED, "本轮列表为空");
             }
-            if (skippedReal > 0 && !Status.hasFlagToday("wanzhuanSkipSummary")) {
-                Status.flagToday("wanzhuanSkipSummary");
-                Log.magicBox("玩赚🧾本日" + skippedReal + "个真实行为任务（充值/办卡/游戏进度等）已跳过");
+            if (skippedReal > 0) {
+                MagicBoxLog.result("玩赚任务 " + skippedReal
+                        + "个真实行为任务（充值/办卡/游戏进度等）跳过");
             }
         }
         catch (Throwable t) {
+            if (!(t instanceof TaskCancelledException)) {
+                MagicBoxLog.task("玩赚任务", Log.Bucket.FAILED, "执行异常，详情见异常日志");
+            }
             Log.err(TAG, "wanzhuanDoTasks err:", t);
             reportCatch("玩赚任务", t);
         }
@@ -1569,20 +1666,34 @@ public class MagicBox extends ModelTask {
     /** 单个浏览任务的尝试：待报名先裸调报名（被拒多半是验证码风控，判 UNABLE），停留后回传完成 */
     private static TaskAttemptPolicy.Outcome wanzhuanAttemptTask(JSONObject task) {
         String title = task.optString("taskName", task.optString("taskCode", ""));
+        // 诊断关键参数只带任务标识，signature/token/bizNo 不进任何日志
+        String params = "taskCode=" + task.optString("taskCode", "")
+                + "；taskType=" + task.optString("taskType", "") + "；任务=" + title;
         try {
             if ("SIGNUP".equals(task.optString("taskAction", ""))) {
                 // 风控归属：当前步骤是「报名」
                 io.github.aw1y2z.sesame.util.RiskControlLogger.setStep("报名");
                 String upResp = WanZhuanRpcCall.taskSignUp(task);
                 if (upResp == null || upResp.isEmpty()) {
+                    MagicBoxLog.diagnose("逛一逛[" + title + "] · 报名", "taskSignUp",
+                            "EMPTY_RESPONSE", "报名无返回", "", "稍后重试", false,
+                            params, "报名成功", "无返回");
                     return TaskAttemptPolicy.Outcome.RETRY;
                 }
                 JSONObject upJo = new JSONObject(upResp);
-                if (!MessageUtil.checkSuccess(TAG, upJo)) {
-                    Log.magicBox("玩赚🧾逛一逛[" + title + "]#报名被拒（" + upJo.optString("resultCode", "") + "），可能需要验证码");
+                if (!MagicBoxLog.success(upJo)) {
+                    // 报名被拒多半是验证码风控、当日停试；专项最终行由 policy 出，
+                    // 这里诊断走非预期分支只进运行摘要/异常，避免与 policy 双行（冲鸭口径）
+                    String reason = MagicBoxLog.messageOf(upJo);
+                    MagicBoxLog.diagnose("逛一逛[" + title + "] · 报名", "taskSignUp",
+                            MagicBoxLog.codeOf(upJo),
+                            "报名被拒绝，可能需要验证码"
+                                    + (reason.isEmpty() ? "" : "（" + reason + "）"),
+                            upResp, "今日不再试", false, params, "报名成功",
+                            reason.isEmpty() ? "服务端未确认成功" : reason);
                     return TaskAttemptPolicy.Outcome.UNABLE;
                 }
-                Log.magicBox("玩赚🧾逛一逛[" + title + "]#已报名");
+                MagicBoxLog.runtime("逛一逛[" + title + "] 已报名，停留15秒后回传完成");
                 // 模拟浏览停留：真实页内流程从报名到完成约 20 秒
                 TimeUtil.sleep(15000L);
             }
@@ -1590,12 +1701,18 @@ public class MagicBox extends ModelTask {
             io.github.aw1y2z.sesame.util.RiskControlLogger.setStep("完成");
             String doneResp = WanZhuanRpcCall.taskComplete(task);
             if (doneResp == null || doneResp.isEmpty()) {
+                MagicBoxLog.diagnose("逛一逛[" + title + "] · 回传完成", "taskComplete",
+                        "EMPTY_RESPONSE", "完成回传无返回", "", "稍后重试", false,
+                        params, "完成回传成功（任务从列表消失）", "无返回");
                 return TaskAttemptPolicy.Outcome.RETRY;
             }
-            if (!MessageUtil.checkSuccess(TAG, new JSONObject(doneResp))) {
+            JSONObject doneJo = new JSONObject(doneResp);
+            if (!MagicBoxLog.success(doneJo)) {
+                MagicBoxLog.diagnose("逛一逛[" + title + "] · 回传完成", "taskComplete",
+                        doneJo, "今日不再试", false, params);
                 return TaskAttemptPolicy.Outcome.UNABLE;
             }
-            Log.magicBox("玩赚🧾逛一逛[" + title + "]#已回传完成");
+            MagicBoxLog.runtime("逛一逛[" + title + "] 已回传完成，交列表复核确认");
             return TaskAttemptPolicy.Outcome.DONE;
         }
         catch (Throwable t) {
@@ -1610,14 +1727,18 @@ public class MagicBox extends ModelTask {
         try {
             String resp = WanZhuanRpcCall.queryTaskList();
             if (resp == null || resp.isEmpty()) {
+                MagicBoxLog.runtime("玩赚任务探针列表无返回（taskCode=" + taskCode + "）");
                 return TaskAttemptPolicy.ProbeResult.UNKNOWN;
             }
             JSONObject jo = new JSONObject(resp);
-            if (!MessageUtil.checkSuccess(TAG, jo)) {
+            if (!MagicBoxLog.success(jo)) {
+                MagicBoxLog.runtime("玩赚任务探针列表查询未确认（taskCode=" + taskCode
+                        + "）：" + MagicBoxLog.messageOf(jo));
                 return TaskAttemptPolicy.ProbeResult.UNKNOWN;
             }
             JSONArray tasks = wanzhuanTaskArray(jo);
             if (tasks == null) {
+                MagicBoxLog.runtime("玩赚任务探针响应缺 taskList（taskCode=" + taskCode + "）");
                 return TaskAttemptPolicy.ProbeResult.UNKNOWN;
             }
             for (int i = 0; i < tasks.length(); i++) {
@@ -1629,7 +1750,8 @@ public class MagicBox extends ModelTask {
             return TaskAttemptPolicy.ProbeResult.GONE;
         }
         catch (Throwable t) {
-            Log.err(TAG, "probeWanzhuanTask err:", t);
+            // 探针是复核过程，失败只进运行，不进异常、不降级结果词
+            MagicBoxLog.runtime("玩赚任务探针查询异常（taskCode=" + taskCode + "）：" + t);
             return TaskAttemptPolicy.ProbeResult.UNKNOWN;
         }
     }

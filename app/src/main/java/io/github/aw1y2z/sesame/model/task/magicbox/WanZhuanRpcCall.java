@@ -12,6 +12,8 @@ import io.github.aw1y2z.sesame.hook.ApplicationHook;
  * <p>注意：页内流程里 doSign/taskSignUp 还带 antcaptcha 的 bizNo/token——那是页内 SDK 用加密
  * 载荷生成的风控令牌，模块无法伪造；这里一律空值裸调，服务端偶发要求验证时调用会被拒，
  * 由调用方按「今日跳过」处理（见 MagicBox.wanzhuanCheckAndSignIn）。
+ * <p>日志（2026-12-22 合规）：本类不打专项、不打原始返回，signature/token/bizNo
+ * 不进任何日志；调用异常只在运行日志记接口名与异常类型，失败定论与长诊断归调用方。
  */
 public class WanZhuanRpcCall {
 
@@ -28,6 +30,8 @@ public class WanZhuanRpcCall {
                     "alipay.membertangram.biz.rpc.newtaskcenter.signStatusQuery",
                     new JSONArray().put(args).toString());
         } catch (Exception e) {
+            MagicBoxLog.runtime("玩赚 RPC signStatusQuery 调用异常（"
+                    + e.getClass().getSimpleName() + "），交调用方定论");
             return null;
         }
     }
@@ -45,6 +49,8 @@ public class WanZhuanRpcCall {
                     "alipay.membertangram.biz.rpc.newtaskcenter.doSign",
                     new JSONArray().put(args).toString());
         } catch (Exception e) {
+            MagicBoxLog.runtime("玩赚 RPC doSign 调用异常（"
+                    + e.getClass().getSimpleName() + "），交调用方定论");
             return null;
         }
     }
@@ -59,6 +65,8 @@ public class WanZhuanRpcCall {
                     "alipay.membertangram.biz.rpc.newtaskcenter.drawCard",
                     new JSONArray().put(args).toString());
         } catch (Exception e) {
+            MagicBoxLog.runtime("玩赚 RPC drawCard 调用异常（"
+                    + e.getClass().getSimpleName() + "），交调用方定论");
             return null;
         }
     }
@@ -75,6 +83,8 @@ public class WanZhuanRpcCall {
                     "alipay.membertangram.biz.rpc.newtaskcenter.queryTaskList",
                     new JSONArray().put(args).toString());
         } catch (Exception e) {
+            MagicBoxLog.runtime("玩赚 RPC queryTaskList 调用异常（"
+                    + e.getClass().getSimpleName() + "），交调用方定论");
             return null;
         }
     }
@@ -95,6 +105,8 @@ public class WanZhuanRpcCall {
                     "alipay.membertangram.biz.rpc.newtaskcenter.taskSignUp",
                     new JSONArray().put(args).toString());
         } catch (Exception e) {
+            MagicBoxLog.runtime("玩赚 RPC taskSignUp 调用异常（"
+                    + e.getClass().getSimpleName() + "），交调用方定论");
             return null;
         }
     }
@@ -113,6 +125,8 @@ public class WanZhuanRpcCall {
                     "alipay.membertangram.biz.rpc.newtaskcenter.taskComplete",
                     new JSONArray().put(args).toString());
         } catch (Exception e) {
+            MagicBoxLog.runtime("玩赚 RPC taskComplete 调用异常（"
+                    + e.getClass().getSimpleName() + "），交调用方定论");
             return null;
         }
     }
