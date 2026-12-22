@@ -18,6 +18,7 @@ import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.NotificationUtil;
 import io.github.aw1y2z.sesame.util.Status;
+import io.github.aw1y2z.sesame.util.TaskCancelledException;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 import io.github.aw1y2z.sesame.util.idMap.ChongyaTaskListMap;
 
@@ -59,10 +60,11 @@ public final class ChongYaTask {
         // 风控归属：本段子任务的模块记「冲鸭」（不是魔盒）；子任务名由 TaskAttemptPolicy 按标题登记
         io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("冲鸭");
         try {
-            ChongYaHttp.Session session = ChongYaHttp.newSession("魔盒🦆冲鸭任务");
+            ChongYaHttp.Session session = ChongYaHttp.newSession();
             if (session == null) {
-                // 登录会话没建起来是失败（签到那边一直这么记，任务这边以前静默返回）
-                Log.reportTask("冲鸭任务列表", false);
+                // 登录会话没建起来是失败；诊断材料已由 ChongYaHttp 出，这里只定论计数
+                MagicBoxLog.task("冲鸭任务列表", Log.Bucket.FAILED,
+                        "登录会话未建立，详情见异常日志");
                 return;
             }
             currentSession = session;
@@ -72,19 +74,29 @@ public final class ChongYaTask {
             lastBalance = queryBalance(session);
             String listResp = ChongYaHttp.queryTaskList(session);
             if (listResp == null || listResp.isEmpty()) {
-                Log.reportTask("冲鸭任务列表", false);
+                MagicBoxLog.failRaw("冲鸭任务列表", "冲鸭任务列表", "冲鸭任务 · 拉列表",
+                        "/gdbizweb/task/list/query", "EMPTY_RESPONSE", "任务列表无返回",
+                        "", "本轮不做任务，下轮再拉", false,
+                        "taskCenId=" + ChongYaHttp.TASK_CEN_ID + "；sceneId=" + ChongYaHttp.SCENE_ID);
                 return;
             }
             JSONObject jo = new JSONObject(listResp);
-            if (!MessageUtil.checkSuccess(TAG, jo)) {
-                Log.reportTask("冲鸭任务列表", false);
+            if (!MagicBoxLog.success(jo)) {
+                MagicBoxLog.failRaw("冲鸭任务列表", "冲鸭任务列表", "冲鸭任务 · 拉列表",
+                        "/gdbizweb/task/list/query", MagicBoxLog.codeOf(jo),
+                        ChongYaHttp.reasonOf(jo), listResp,
+                        "本轮不做任务，下轮再拉", false,
+                        "taskCenId=" + ChongYaHttp.TASK_CEN_ID + "；sceneId=" + ChongYaHttp.SCENE_ID);
                 return;
             }
             dumpTaskListSample(listResp);
             syncChongyaTaskListMap(listResp, autoBlackList);
             JSONArray tasks = jo.optJSONArray("data");
             if (tasks == null) {
-                Log.reportTask("冲鸭任务列表", false);
+                MagicBoxLog.failRaw("冲鸭任务列表", "冲鸭任务列表", "冲鸭任务 · 拉列表",
+                        "/gdbizweb/task/list/query", "MISSING_DATA", "任务列表响应缺 data",
+                        listResp, "本轮不做任务，下轮再拉", false,
+                        "taskCenId=" + ChongYaHttp.TASK_CEN_ID + "；sceneId=" + ChongYaHttp.SCENE_ID);
                 return;
             }
             int skippedTransformer = 0;
@@ -102,44 +114,41 @@ public final class ChongYaTask {
                 String type = task.optString("taskType", "").trim();
                 String title = task.optString("taskName", taskId);
                 if ("TRANSFORMER".equals(type)) {
+                    // 转化类逐条只计数，专项出一条汇总（见轮末），名单不逐条刷
                     skippedTransformer++;
                     Log.reportTask(CHONGYA_KEY_PREFIX + taskId, Log.Bucket.SKIPPED);
                     continue;
                 }
                 if (!"BROWSER".equals(type)) {
-                    if (!Status.hasFlagToday("chongyaUnknownType::" + taskId)) {
-                        Status.flagToday("chongyaUnknownType::" + taskId);
-                        Log.magicBox("魔盒🦆冲鸭任务[" + title + "]#未知任务类型[" + type + "]，跳过");
-                    }
+                    MagicBoxLog.runtime("冲鸭任务[" + title + "] 跳过：未知任务类型[" + type + "]");
                     Log.reportTask(CHONGYA_KEY_PREFIX + taskId, Log.Bucket.SKIPPED);
                     continue;
                 }
                 // v2：要点商品的任务（bizTaskType=denghuoClickType，需真点 3 个商品，不是纯停留）
                 if ("denghuoClickType".equals(task.optString("bizTaskType", ""))) {
-                    if (!Status.hasFlagToday("chongyaV2Deferred::" + taskId)) {
-                        Status.flagToday("chongyaV2Deferred::" + taskId);
-                        Log.magicBox("魔盒🦆冲鸭任务[" + title + "]#需点3个商品，第二版再做");
-                    }
+                    MagicBoxLog.runtime("冲鸭任务[" + title + "] 跳过：需点3个商品，第二版再做");
                     Log.reportTask(CHONGYA_KEY_PREFIX + taskId, Log.Bucket.SKIPPED);
                     continue;
                 }
                 if (isChongyaBlackListed(title)) {
                     // 黑名单只挡「做」不挡「领」（与 P2E/农场一致）；冲鸭完成即到账、无领奖接口，
-                    // 故命中直接跳过
+                    // 故命中直接跳过；专项只汇总计数，名单进运行
+                    MagicBoxLog.runtime("冲鸭任务[" + title + "] 跳过：黑名单");
                     Log.reportTask(CHONGYA_KEY_PREFIX + taskId, Log.Bucket.SKIPPED);
                     continue;
                 }
                 TaskAttemptPolicy.handle(CHONGYA_KEY_PREFIX + taskId, title,
-                        null, () -> attemptTask(task), Log::magicBox,
+                        null, () -> attemptTask(task), MagicBoxLog::result,
                         TaskAttemptPolicy.site("ChongyaTaskList", "冲鸭任务",
                                 type, null, ChongYaTask::probeChongyaTask));
             }
             if (reported == 0) {
-                Log.reportTask("冲鸭任务（本轮列表为空）", Log.Bucket.SKIPPED);
+                MagicBoxLog.task("冲鸭任务（本轮列表为空）", "冲鸭任务",
+                        Log.Bucket.SKIPPED, "本轮列表为空");
             }
-            if (skippedTransformer > 0 && !Status.hasFlagToday("chongyaSkipSummary")) {
-                Status.flagToday("chongyaSkipSummary");
-                Log.magicBox("魔盒🦆冲鸭任务🧾本日" + skippedTransformer + "个转化任务（下载/开卡/保险等）已跳过");
+            if (skippedTransformer > 0) {
+                MagicBoxLog.result("冲鸭任务 " + skippedTransformer
+                        + "个转化任务（下载/开卡/保险等）跳过");
             }
             // 轮次汇总通知（XR 式事件粒度）：只发一条，且只有到账 > 0 才发；逐任务发会刷屏
             if (roundGained > 0) {
@@ -148,24 +157,12 @@ public final class ChongYaTask {
             }
         }
         catch (Throwable t) {
+            if (!(t instanceof TaskCancelledException)) {
+                MagicBoxLog.task("冲鸭任务", Log.Bucket.FAILED, "执行异常，详情见异常日志");
+            }
             Log.err(TAG, "doTasks err:", t);
             MagicBox.reportCatch("冲鸭任务", t);
         }
-    }
-
-    /**
-     * 拼拒绝原因：gdbizweb 响应没有 resultCode 字段（只有 code/sub_code/sub_msg），
-     * 旧代码读 resultCode 永远是空串，日志里的「报名被拒（）」一直是空括号。
-     * sub_code/sub_msg 都缺时退到 msg。
-     */
-    private static String rejectReason(JSONObject jo) {
-        if (jo == null) {
-            return "";
-        }
-        String code = jo.optString("sub_code", "");
-        String msg = jo.optString("sub_msg", "");
-        String reason = code.isEmpty() ? msg : (msg.isEmpty() ? code : code + " " + msg);
-        return reason.isEmpty() ? jo.optString("msg", "") : reason;
     }
 
     /**
@@ -180,26 +177,44 @@ public final class ChongYaTask {
         try {
             ChongYaHttp.Session session = currentSession;
             if (session == null) {
+                MagicBoxLog.runtime("冲鸭任务[" + title + "] 本轮会话已失效，稍后重试");
                 return TaskAttemptPolicy.Outcome.RETRY;
             }
             // 风控归属：当前步骤是「报名」
             io.github.aw1y2z.sesame.util.RiskControlLogger.setStep("报名");
             String upResp = ChongYaHttp.signup(session, task);
             if (upResp == null || upResp.isEmpty()) {
+                MagicBoxLog.diagnose("冲鸭任务[" + title + "] · 报名",
+                        "/gdbizweb/task/signup/V2", "EMPTY_RESPONSE", "报名无返回",
+                        "", "稍后重试", false,
+                        "taskId=" + taskId + "；type=" + task.optString("taskType", ""),
+                        "报名成功并下发 taskRecordId", "无返回");
                 return TaskAttemptPolicy.Outcome.RETRY;
             }
             JSONObject upJo = new JSONObject(upResp);
-            if (!MessageUtil.checkSuccess(TAG, upJo)) {
-                Log.magicBox("魔盒🦆冲鸭任务[" + title + "]#报名被拒（" + rejectReason(upJo) + "），今日跳过");
+            if (!MagicBoxLog.success(upJo)) {
+                // 报名被拒（如 CAPTCHA_BLOCK）当日停试；专项最终行由 policy 出，
+                // 拒绝码/文案/原始返回进长诊断
+                MagicBoxLog.diagnose("冲鸭任务[" + title + "] · 报名",
+                        "/gdbizweb/task/signup/V2", MagicBoxLog.codeOf(upJo),
+                        ChongYaHttp.reasonOf(upJo), upResp, "今日不再试", false,
+                        "taskId=" + taskId + "；type=" + task.optString("taskType", ""),
+                        "报名成功并下发 taskRecordId", ChongYaHttp.reasonOf(upJo));
                 return TaskAttemptPolicy.Outcome.UNABLE;
             }
             JSONObject upData = upJo.optJSONObject("data");
             String recordId = upData == null ? "" : upData.optString("taskRecordId", "").trim();
             if (recordId.isEmpty()) {
+                MagicBoxLog.diagnose("冲鸭任务[" + title + "] · 报名",
+                        "/gdbizweb/task/signup/V2", "MISSING_RECORD_ID",
+                        "报名响应缺 taskRecordId", upResp, "稍后重试", false,
+                        "taskId=" + taskId + "；type=" + task.optString("taskType", ""),
+                        "报名成功并下发 taskRecordId", "taskRecordId 为空");
                 return TaskAttemptPolicy.Outcome.RETRY;
             }
             RECORD_IDS.put(taskId, recordId);
-            Log.magicBox("魔盒🦆冲鸭任务[" + title + "]#已报名");
+            MagicBoxLog.runtime("冲鸭任务[" + title + "] 已报名，等待"
+                    + waitSecondsOf(task) + "秒后查状态");
             // 实验 A：只等待，不打开目标页（开页逻辑见 openTargetPage，v1 不调用）
             int waitSeconds = waitSecondsOf(task);
             TimeUtil.sleep((waitSeconds + 1) * 1000L);
@@ -212,16 +227,22 @@ public final class ChongYaTask {
                     stJo = ChongYaHttp.status(session, taskId, recordId);
                 }
                 catch (Throwable t) {
-                    // 传输级失败：继续轮询，耗尽再判 RETRY
-                    Log.err(TAG, "attemptTask status err:", t);
+                    // 传输级失败是轮询过程：只进运行（重试合并看轮次），耗尽再判 RETRY
+                    MagicBoxLog.runtime("冲鸭任务[" + title + "] 状态查询传输失败（第"
+                            + (round + 1) + "次）：" + t);
                     if (round < 5) {
                         TimeUtil.sleep(10_000L);
                     }
                     continue;
                 }
-                if (stJo == null || !MessageUtil.checkSuccess(TAG, stJo)) {
-                    Log.magicBox("魔盒🦆冲鸭任务[" + title + "]#状态查询被拒（"
-                            + rejectReason(stJo) + "），今日跳过");
+                if (stJo == null || !MagicBoxLog.success(stJo)) {
+                    MagicBoxLog.diagnose("冲鸭任务[" + title + "] · 查询状态",
+                            "/gdbizweb/task/status/query", MagicBoxLog.codeOf(stJo),
+                            ChongYaHttp.reasonOf(stJo),
+                            stJo == null ? "" : stJo.toString(), "今日不再试", false,
+                            "taskId=" + taskId,
+                            "状态查询成功（status=2 且 sendStatus=3 为完成）",
+                            ChongYaHttp.reasonOf(stJo));
                     return TaskAttemptPolicy.Outcome.UNABLE;
                 }
                 JSONObject data = stJo.optJSONObject("data");
@@ -232,11 +253,14 @@ public final class ChongYaTask {
                     int gained = checkBalanceGain(session);
                     roundCompleted++;
                     if (gained > 0) {
+                        // 到账以余额增量为服务端确认，轮末统一计收益；专项最终行由 policy 出
                         roundGained += gained;
-                        Log.magicBox("魔盒🦆冲鸭任务[" + title + "]#已完成，获得[" + gained + "充值金]");
+                        MagicBoxLog.runtime("冲鸭任务[" + title + "] 已完成，余额核对获得["
+                                + gained + "充值金]");
                     }
                     else {
-                        Log.magicBox("魔盒🦆冲鸭任务[" + title + "]#已完成");
+                        MagicBoxLog.runtime("冲鸭任务[" + title
+                                + "] 已完成，余额未见增量（不计收益）");
                     }
                     return TaskAttemptPolicy.Outcome.DONE;
                 }
@@ -250,9 +274,11 @@ public final class ChongYaTask {
             }
             if (!sawSignedUp) {
                 // 6 次轮询都没读到明确状态（响应形态变了或持续传输失败）：不判做不了，留给下一轮
+                MagicBoxLog.runtime("冲鸭任务[" + title
+                        + "] 轮询未读到明确状态，稍后重试");
                 return TaskAttemptPolicy.Outcome.RETRY;
             }
-            Log.magicBox("魔盒🦆冲鸭任务[" + title + "]#已报名未完成，次日再试");
+            MagicBoxLog.runtime("冲鸭任务[" + title + "] 已报名未完成，次日再试");
             return TaskAttemptPolicy.Outcome.UNABLE;
         }
         catch (Throwable t) {
@@ -275,7 +301,9 @@ public final class ChongYaTask {
                 return TaskAttemptPolicy.ProbeResult.UNKNOWN;
             }
             JSONObject stJo = ChongYaHttp.status(session, taskId, recordId);
-            if (stJo == null || !MessageUtil.checkSuccess(TAG, stJo)) {
+            if (stJo == null || !MagicBoxLog.success(stJo)) {
+                MagicBoxLog.runtime("冲鸭任务探针状态查询未确认（taskId=" + taskId
+                        + "）：" + ChongYaHttp.reasonOf(stJo));
                 return TaskAttemptPolicy.ProbeResult.UNKNOWN;
             }
             JSONObject data = stJo.optJSONObject("data");
@@ -292,7 +320,8 @@ public final class ChongYaTask {
             return TaskAttemptPolicy.ProbeResult.UNKNOWN;
         }
         catch (Throwable t) {
-            Log.err(TAG, "probeChongyaTask err:", t);
+            // 探针是复核过程，失败只进运行，不进异常、不降级结果词
+            MagicBoxLog.runtime("冲鸭任务探针查询异常（taskId=" + taskId + "）：" + t);
             return TaskAttemptPolicy.ProbeResult.UNKNOWN;
         }
     }
@@ -325,7 +354,12 @@ public final class ChongYaTask {
     private static int queryBalance(ChongYaHttp.Session session) {
         try {
             JSONObject balJo = ChongYaHttp.balance(session);
-            if (balJo == null || !MessageUtil.checkSuccess(TAG, balJo)) {
+            if (balJo == null || !MagicBoxLog.success(balJo)) {
+                MagicBoxLog.runtime("冲鸭任务轮初余额查询未确认（本轮不计增量）："
+                        + ChongYaHttp.reasonOf(balJo));
+                if (balJo != null) {
+                    MagicBoxLog.sample("冲鸭任务轮初余额", balJo.toString());
+                }
                 return -1;
             }
             return parseBalance(balJo.optJSONObject("data"));
@@ -340,7 +374,12 @@ public final class ChongYaTask {
     private static int checkBalanceGain(ChongYaHttp.Session session) {
         try {
             JSONObject balJo = ChongYaHttp.balance(session);
-            if (balJo == null || !MessageUtil.checkSuccess(TAG, balJo)) {
+            if (balJo == null || !MagicBoxLog.success(balJo)) {
+                MagicBoxLog.runtime("冲鸭任务完成余额核对未确认（不计收益）："
+                        + ChongYaHttp.reasonOf(balJo));
+                if (balJo != null) {
+                    MagicBoxLog.sample("冲鸭任务完成余额核对", balJo.toString());
+                }
                 return 0;
             }
             int now = parseBalance(balJo.optJSONObject("data"));
@@ -392,7 +431,7 @@ public final class ChongYaTask {
             File file = new File(FileUtil.LOG_DIRECTORY_FILE, "chongya_tasklist_sample.json");
             if (FileUtil.write2File(resp, file)) {
                 Status.flagToday("chongyaTaskListSample");
-                Log.magicBox("魔盒🦆冲鸭任务列表样本已存档#[" + resp.length() + "字节]");
+                MagicBoxLog.runtime("冲鸭任务列表样本已存档[" + resp.length() + "字节]");
             }
         }
         catch (Throwable t) {
@@ -407,7 +446,7 @@ public final class ChongYaTask {
         }
         try {
             JSONObject jo = new JSONObject(listResp);
-            if (!MessageUtil.checkSuccess(TAG, jo)) {
+            if (!MagicBoxLog.success(jo)) {
                 return;
             }
             JSONArray tasks = jo.optJSONArray("data");

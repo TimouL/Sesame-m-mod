@@ -63,40 +63,55 @@ public final class ChongYaHttp {
 
     /**
      * 建新会话：authCode → getToken（取 token + userId）→ query/key（取签名 key）。
-     * 任一步失败记日志并返回 null，调用方直接结束本轮。
-     *
-     * @param logPrefix 日志前缀（签到传「魔盒🦆冲鸭签到」，任务传「魔盒🦆冲鸭任务」）
+     * 任一步失败出长诊断并返回 null，调用方定论计数后结束本轮（专项失败行归调用方）。
+     * 诊断原始材料只带码和文案（{@link #failureSummary}），authCode/token/key
+     * 绝不进任何日志行——getToken/query-key 的 data 就是凭据本身。
      */
-    public static Session newSession(String logPrefix) {
+    public static Session newSession() {
         try {
             String authCode = AuthCodeHelper.getAuthCode(APP_ID);
             if (authCode == null || authCode.isEmpty()) {
-                Log.magicBox(logPrefix + "⚠️获取authCode失败");
+                MagicBoxLog.diagnose("冲鸭建会话 · 取 authCode", "AuthCodeHelper.getAuthCode",
+                        "EMPTY_AUTHCODE", "获取 authCode 失败", "",
+                        "本轮不执行，下轮再试", false,
+                        "appId=" + APP_ID, "取到 authCode", "authCode 为空");
                 return null;
             }
             JSONObject tokenJo = new JSONObject(httpRequest("GET",
                     "/goduck/getToken?authCode=" + authCode + "&" + COMMON_QUERY, null, null, null, null, true));
-            if (!tokenJo.optBoolean("success", false)) {
-                Log.magicBox(logPrefix + "⚠️getToken 接口失败：" + failureSummary(tokenJo));
+            if (!MagicBoxLog.success(tokenJo)) {
+                MagicBoxLog.diagnose("冲鸭建会话 · getToken", "/goduck/getToken",
+                        MagicBoxLog.codeOf(tokenJo), reasonOf(tokenJo),
+                        failureSummary(tokenJo), "本轮不执行，下轮再试", false,
+                        "appId=" + APP_ID, "getToken 成功并下发 token", reasonOf(tokenJo));
                 return null;
             }
             JSONObject tokenData = tokenJo.optJSONObject("data");
             String token = tokenData == null ? null : tokenData.optString("token", "");
             String uid = tokenData == null ? "" : tokenData.optString("userId", "");
             if (token == null || token.isEmpty()) {
-                Log.magicBox(logPrefix + "⚠️获取token失败");
+                MagicBoxLog.diagnose("冲鸭建会话 · getToken", "/goduck/getToken",
+                        "MISSING_TOKEN", "getToken 响应缺 token", failureSummary(tokenJo),
+                        "本轮不执行，下轮再试", false,
+                        "appId=" + APP_ID, "data.token 非空", "data.token 为空（data 不记）");
                 return null;
             }
             JSONObject keyJo = new JSONObject(httpRequest("GET",
                     "/gdbizweb/query/key?authCode=" + authCode, null, null, null, null, true));
-            if (!keyJo.optBoolean("success", false)) {
-                Log.magicBox(logPrefix + "⚠️query/key 接口失败：" + failureSummary(keyJo));
+            if (!MagicBoxLog.success(keyJo)) {
+                MagicBoxLog.diagnose("冲鸭建会话 · query/key", "/gdbizweb/query/key",
+                        MagicBoxLog.codeOf(keyJo), reasonOf(keyJo),
+                        failureSummary(keyJo), "本轮不执行，下轮再试", false,
+                        "appId=" + APP_ID, "query/key 成功并下发签名 key", reasonOf(keyJo));
                 return null;
             }
             Object keyData = keyJo.opt("data");
             String key = keyData instanceof JSONObject ? ((JSONObject) keyData).optString("key", "") : String.valueOf(keyData);
             if (key == null || key.isEmpty() || "null".equals(key)) {
-                Log.magicBox(logPrefix + "⚠️获取签名key失败");
+                MagicBoxLog.diagnose("冲鸭建会话 · query/key", "/gdbizweb/query/key",
+                        "MISSING_KEY", "query/key 响应缺签名 key", failureSummary(keyJo),
+                        "本轮不执行，下轮再试", false,
+                        "appId=" + APP_ID, "data 下发签名 key", "签名 key 为空（data 不记）");
                 return null;
             }
             return new Session(uid, token, key);
@@ -105,6 +120,25 @@ public final class ChongYaHttp {
             Log.err(TAG, "newSession err:", t);
             return null;
         }
+    }
+
+    /**
+     * gdbizweb 拒绝原因：响应没有 resultCode，只有 code/sub_code/sub_msg/msg，
+     * 通用 readableReason 读不到 sub_msg；sub_code/sub_msg 都缺时退到 msg，
+     * 再缺退到通用文案。只拼码和文案，不带 data。
+     */
+    static String reasonOf(JSONObject jo) {
+        if (jo == null) {
+            return "无响应（网络或服务端未返回）";
+        }
+        String code = jo.optString("sub_code", "").trim();
+        String msg = jo.optString("sub_msg", "").trim();
+        String reason = code.isEmpty() ? msg : (msg.isEmpty() ? code : code + " " + msg);
+        if (!reason.isEmpty()) {
+            return reason;
+        }
+        String plain = jo.optString("msg", "").trim();
+        return plain.isEmpty() ? MagicBoxLog.messageOf(jo) : plain;
     }
 
 
@@ -173,12 +207,11 @@ public final class ChongYaHttp {
     public static String signup(Session session, JSONObject task) throws Exception {
         String authCode = AuthCodeHelper.getAuthCode(APP_ID);
         if (authCode == null || authCode.isEmpty()) {
+            MagicBoxLog.runtime("冲鸭任务报名取 authCode 失败，本次不报名");
             return null;
         }
-        // 只记掩码：长度 + 首尾各 4 位，用于上机验证每次报名的码是否不同；完整码绝不进日志
-        Log.magicBox("魔盒🦆冲鸭任务#报名 authCode 长度" + authCode.length()
-                + " 头" + authCode.substring(0, Math.min(4, authCode.length()))
-                + "…尾" + authCode.substring(Math.max(0, authCode.length() - 4)));
+        // authCode 是秘密：长度与首尾片段也不进任何日志（2026-12-22 合规），过程只记已现取
+        MagicBoxLog.runtime("冲鸭任务报名 authCode 已现取（码不记日志）");
         JSONObject body = new JSONObject();
         body.put("needSignUp", task.optBoolean("needSignUp", false));
         body.put("taskId", task.optString("taskId", ""));
