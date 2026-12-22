@@ -192,25 +192,28 @@ public class ProtectEcology extends ModelTask {
         ModelFields modelFields = new ModelFields();
         // 保护分组总开关：PROTECT 两个模块共用的一道门。关着则保护/古树都不跑，
         // 开着则各按自己的 enable 跑；它绝不改任何模块自己的开关值。
+        // 执行任务列表（2026-12-22 补全）：保护全部 △——耗能量保护/捐赠，可单独选跑，
+        // 但开关/Choice 模式/清单上限/下限/当日计数强制都不绕，选了开关没开记跳过。
+        // 分组总开关与清单/下限字段不标注、不进列表。
         modelFields.addField(protectGroupEnable = new BooleanModelField("protectGroupEnable", "保护分组总开关", true));
-        modelFields.addField(cooperateWater = new BooleanModelField("cooperateWater", "合种 | 浇水", false));
+        modelFields.addField(cooperateWater = new BooleanModelField("cooperateWater", "合种 | 浇水", false).execRequireSwitch());
         modelFields.addField(cooperateWaterList = new SelectAndCountModelField("cooperateWaterList", "合种 | 日浇水量列表", new LinkedHashMap<>(), CooperateUser::getList, "请填写浇水克数(每日)", 0, 1000).setDependsOn("cooperateWater"));
         modelFields.addField(cooperateWaterTotalLimitList = new SelectAndCountModelField("cooperateWaterTotalLimitList", "合种 | 总浇水量列表", new LinkedHashMap<>(), CooperateUser::getList, "请填写浇水克数(上限总量)", 0, 1000).setDependsOn("cooperateWater"));
-        modelFields.addField(protectMarathonType = new ChoiceModelField("protectMarathonType", "碳中和 | 马拉松", ProtectType.NONE, ProtectType.nickNames));
+        modelFields.addField(protectMarathonType = new ChoiceModelField("protectMarathonType", "碳中和 | 马拉松", ProtectType.NONE, ProtectType.nickNames).execRequireSwitch());
         modelFields.addField(protectMarathonList = new SelectAndCountModelField("protectMarathonList", "碳中和 | 马拉松列表", new LinkedHashMap<>(), AlipayMarathon::getList, "请填写助力能量克数(上限总量)").setDependsOn("protectMarathonType"));
-        modelFields.addField(protectNewAncientTreeType = new ChoiceModelField("protectNewAncientTreeType", "碳中和 | " + "古树医生", ProtectType.NONE, ProtectType.nickNames));
+        modelFields.addField(protectNewAncientTreeType = new ChoiceModelField("protectNewAncientTreeType", "碳中和 | " + "古树医生", ProtectType.NONE, ProtectType.nickNames).execRequireSwitch());
         modelFields.addField(protectNewAncientTreeList = new SelectAndCountModelField("protectNewAncientTreeList", "碳中和 | 古树医生列表", new LinkedHashMap<>(), AlipayNewAncientTree::getList, "请填写助力能量克数(上限总量)").setDependsOn("protectNewAncientTreeType"));
-        modelFields.addField(protectTree = new BooleanModelField("protectTree", "保护森林 | 植树", false));
+        modelFields.addField(protectTree = new BooleanModelField("protectTree", "保护森林 | 植树", false).execRequireSwitch());
         modelFields.addField(protectTreeList = new SelectAndCountModelField("protectTreeList", "保护森林 | 植树列表", new LinkedHashMap<>(), AlipayTree::getList, "请填写保护次数(上限总量)").setDependsOn("protectTree"));
-        modelFields.addField(protectReserve = new BooleanModelField("protectReserve", "保护动物 | 保护地", false));
+        modelFields.addField(protectReserve = new BooleanModelField("protectReserve", "保护动物 | 保护地", false).execRequireSwitch());
         modelFields.addField(protectReserveList = new SelectAndCountModelField("reserveList", "保护动物 | 保护地列表", new LinkedHashMap<>(), AlipayReserve::getList, "请填写保护次数(每日)", 1, 100).setDependsOn("protectReserve"));
-        modelFields.addField(protectReserveMinNum = new BooleanModelField("protectReserveMinNum", "保护地 | 最少保护", false));
+        modelFields.addField(protectReserveMinNum = new BooleanModelField("protectReserveMinNum", "保护地 | 最少保护", false).execRequireSwitch());
         modelFields.addField(protectReserveNum = new IntegerModelField("protectReserveNum", "保护地 |最少保护下限", 1).setDependsOn("protectReserveMinNum"));
-        modelFields.addField(protectAnimal = new BooleanModelField("protectAnimal", "保护动物 | 护林员", false));
+        modelFields.addField(protectAnimal = new BooleanModelField("protectAnimal", "保护动物 | 护林员", false).execRequireSwitch());
         modelFields.addField(protectAnimalList = new SelectModelField("protectAnimalList", "保护动物 | 护林员列表", new HashSet<>(), AlipayAnimal::getList, "请选择需要点亮的护林员").setDependsOn("protectAnimal"));
-        modelFields.addField(protectBeachMinNum = new BooleanModelField("protectBeachMinNum", "保护海洋 | 单个海滩保护", false));
+        modelFields.addField(protectBeachMinNum = new BooleanModelField("protectBeachMinNum", "保护海洋 | 单个海滩保护", false).execRequireSwitch());
         modelFields.addField(protectBeachNum = new IntegerModelField("protectBeachNum", "保护海洋 |海滩保护下限", 1).setDependsOn("protectBeachMinNum"));
-        modelFields.addField(protectBeach = new BooleanModelField("protectBeach", "保护海洋 | 海滩", false));
+        modelFields.addField(protectBeach = new BooleanModelField("protectBeach", "保护海洋 | 海滩", false).execRequireSwitch());
         modelFields.addField(protectBeachList = new SelectAndCountModelField("protectOceanList", "保护海洋 | 海滩列表", new LinkedHashMap<>(), AlipayBeach::getList, "请填写保护次数(上限总量)").setDependsOn("protectBeach"));
         return modelFields;
     }
@@ -226,33 +229,61 @@ public class ProtectEcology extends ModelTask {
     
     @Override
     public void run() {
-        if (cooperateWater.getValue()) {
+        // 全部 △：弹窗轮只跑勾选的 unit，强制也不绕开关/Choice 模式，
+        // 选了开关没开记跳过说明；非弹窗轮 unitSelected 全真、照原开关跑。
+        if (unitSelected(cooperateWater) && switchOn(cooperateWater)) {
             Log.configItem("合种浇水", "cooperateWater", ProtectEcology::cooperateWater);
+        } else if (popupRound() && unitSelected(cooperateWater)) {
+            Log.configItemSkipped("合种浇水", "cooperateWater", "需先开开关：合种 | 浇水");
         }
-        if (protectMarathonType.getValue() != ProtectType.NONE || protectNewAncientTreeType.getValue() != ProtectType.NONE) {
-            Log.configItem("保护碳汇", "protectMarathonType", ProtectEcology::protectCarbon);
+        // 马拉松与古树医生原合并在一个「保护碳汇」分发里，现拆成两个 unit 各自门控，
+        // 选一个不顺带跑另一个（活动清单查询与 id 映射刷新仍共用同一条路）。
+        if (unitSelected(protectMarathonType) && protectMarathonType.getValue() != ProtectType.NONE) {
+            Log.configItem("碳中和马拉松", "protectMarathonType", () -> protectCarbon(true));
+        } else if (popupRound() && unitSelected(protectMarathonType)) {
+            Log.configItemSkipped("碳中和马拉松", "protectMarathonType",
+                    "需先开开关：碳中和 | 马拉松当前为不保护，需先选集邮模式或列表模式");
         }
-        if (protectTree.getValue()) {
+        if (unitSelected(protectNewAncientTreeType)
+                && protectNewAncientTreeType.getValue() != ProtectType.NONE) {
+            Log.configItem("古树医生", "protectNewAncientTreeType", () -> protectCarbon(false));
+        } else if (popupRound() && unitSelected(protectNewAncientTreeType)) {
+            Log.configItemSkipped("古树医生", "protectNewAncientTreeType",
+                    "需先开开关：碳中和 | 古树医生当前为不保护，需先选集邮模式或列表模式");
+        }
+        if (unitSelected(protectTree) && switchOn(protectTree)) {
             Log.configItem("保护古树", "protectTree", ProtectEcology::protectTree);
+        } else if (popupRound() && unitSelected(protectTree)) {
+            Log.configItemSkipped("保护古树", "protectTree", "需先开开关：保护森林 | 植树");
         }
-        if (protectReserve.getValue()) {
+        if (unitSelected(protectReserve) && switchOn(protectReserve)) {
             Log.configItem("保护保护区", "protectReserve", ProtectEcology::protectReserve);
+        } else if (popupRound() && unitSelected(protectReserve)) {
+            Log.configItemSkipped("保护保护区", "protectReserve", "需先开开关：保护动物 | 保护地");
         }
 
-        if (protectReserveMinNum.getValue()) {
+        if (unitSelected(protectReserveMinNum) && switchOn(protectReserveMinNum)) {
             Log.configItem("保护区保底", "protectReserveMinNum", () -> protectReserveMinNum(protectReserveNum.getValue()));
+        } else if (popupRound() && unitSelected(protectReserveMinNum)) {
+            Log.configItemSkipped("保护区保底", "protectReserveMinNum", "需先开开关：保护地 | 最少保护");
         }
 
-        if (protectAnimal.getValue()) {
+        if (unitSelected(protectAnimal) && switchOn(protectAnimal)) {
             Log.configItem("保护动物", "protectAnimal", ProtectEcology::protectAnimal);
+        } else if (popupRound() && unitSelected(protectAnimal)) {
+            Log.configItemSkipped("保护动物", "protectAnimal", "需先开开关：保护动物 | 护林员");
         }
-        
-        if (protectBeachMinNum.getValue()) {
+
+        if (unitSelected(protectBeachMinNum) && switchOn(protectBeachMinNum)) {
             Log.configItem("海滩保底", "protectBeachMinNum", () -> protectBeachMinNum(protectBeachNum.getValue()));
+        } else if (popupRound() && unitSelected(protectBeachMinNum)) {
+            Log.configItemSkipped("海滩保底", "protectBeachMinNum", "需先开开关：保护海洋 | 单个海滩保护");
         }
-        
-        if (protectBeach.getValue()) {
+
+        if (unitSelected(protectBeach) && switchOn(protectBeach)) {
             Log.configItem("保护海滩", "protectBeach", ProtectEcology::protectBeach);
+        } else if (popupRound() && unitSelected(protectBeach)) {
+            Log.configItemSkipped("保护海滩", "protectBeach", "需先开开关：保护海洋 | 海滩");
         }
     }
     
@@ -738,11 +769,17 @@ public class ProtectEcology extends ModelTask {
         }
     }
 
-    private static void protectCarbon() {
-        Tally tally = new Tally("保护碳汇", "保护碳汇", "成功助力", "次", "共");
+    /**
+     * 碳汇助力：马拉松与古树医生拆成两个 △ unit 后共用活动清单查询，
+     * {@code marathon} 决定本轮执行哪一类；另一类的 id 映射照旧顺带刷新
+     * （只读映射，与合并分发时一致），但不助力、不计入本 unit。
+     */
+    private static void protectCarbon(boolean marathon) {
+        String name = marathon ? "碳中和马拉松" : "古树医生";
+        Tally tally = new Tally(name, name, "成功助力", "次", "共");
         try {
             JSONArray treeItems = queryTreeItemsForExchange("AVAILABLE", "special", tally,
-                    "碳汇活动列表查询", "本轮不保护碳汇，下轮再试");
+                    "碳汇活动列表查询", "本轮不" + (marathon ? "助力马拉松" : "助力古树医生") + "，下轮再试");
             if (treeItems != null) {
                 int activities = 0;
                 for (int i = 0; i < treeItems.length(); i++) {
@@ -752,7 +789,7 @@ public class ProtectEcology extends ModelTask {
                     if (Objects.equals("marathon", jo.optString("activityType"))) {
                         String activityId = StringUtil.getSubString(jo.getString("actionUrl"), "activityId%3D", "%26");
                         MarathonIdMap.add(activityId, activityName);
-                        if (protectMarathonType.getValue() != ProtectType.NONE) {
+                        if (marathon && protectMarathonType.getValue() != ProtectType.NONE) {
                             activities++;
                             marathonQueryActivity(activityId, tally);
                         }
@@ -760,7 +797,7 @@ public class ProtectEcology extends ModelTask {
                     else if (activityName.contains("古树医生")) {
                         String activityId = StringUtil.getSubString(jo.getString("actionUrl"), "activityId%3D", "%26");
                         NewAncientTreeIdMap.add(activityId, activityName);
-                        if (protectNewAncientTreeType.getValue() != ProtectType.NONE) {
+                        if (!marathon && protectNewAncientTreeType.getValue() != ProtectType.NONE) {
                             activities++;
                             carbonQueryActivity(activityId, tally);
                         }
@@ -769,7 +806,7 @@ public class ProtectEcology extends ModelTask {
                 MarathonIdMap.save();
                 NewAncientTreeIdMap.save();
                 if (activities == 0) {
-                    tally.skipQuiet("服务端当前没下发马拉松或古树医生活动");
+                    tally.skipQuiet("服务端当前没下发" + (marathon ? "马拉松" : "古树医生") + "活动");
                 }
             }
         }
