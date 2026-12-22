@@ -10,6 +10,9 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
+import io.github.aw1y2z.sesame.data.task.ExecUnit;
+import io.github.aw1y2z.sesame.data.task.ExecUnitType;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.data.task.TaskAward;
@@ -168,32 +171,57 @@ public class AntStall extends ModelTask {
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
-        modelFields.addField(openShopType = new ChoiceModelField("openShopType", "摆摊 | 动作", OpenShopType.NONE, OpenShopType.nickNames));
+        // 执行列表标注（计划表 2026-12-22 新村行）：✓强制绕开关与当日已完成标记，
+        // △动作配置是长期授权、强制不绕，✗整项不列、弹窗轮不顺带触发
+        modelFields.addField(openShopType = new ChoiceModelField("openShopType", "摆摊 | 动作", OpenShopType.NONE, OpenShopType.nickNames).execRequireSwitch());
         modelFields.addField(openShopList = new SelectModelField("openShopList", "摆摊 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("openShopType"));
-        modelFields.addField(closeShop = new BooleanModelField("closeShop", "收摊 | 开启", false));
+        modelFields.addField(closeShop = new BooleanModelField("closeShop", "收摊 | 开启", false).execBypass());
         modelFields.addField(closeShopTime = new IntegerModelField("closeShopTime", "收摊 | 摆摊时长(分钟)", 120, 1, 1440).setDependsOn("closeShop"));
-        modelFields.addField(pasteTicketType = new ChoiceModelField("pasteTicketType", "贴罚单 | 动作", PasteTicketType.NONE, PasteTicketType.nickNames));
+        modelFields.addField(pasteTicketType = new ChoiceModelField("pasteTicketType", "贴罚单 | 动作", PasteTicketType.NONE, PasteTicketType.nickNames).execRequireSwitch());
         modelFields.addField(pasteTicketList = new SelectModelField("pasteTicketList", "贴罚单 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("pasteTicketType"));
-        modelFields.addField(throwManureType = new ChoiceModelField("throwManureType", "丢肥料 | 动作", ThrowManureType.NONE, ThrowManureType.nickNames));
+        modelFields.addField(throwManureType = new ChoiceModelField("throwManureType", "丢肥料 | 动作", ThrowManureType.NONE, ThrowManureType.nickNames).execRequireSwitch());
         modelFields.addField(throwManureList = new SelectModelField("throwManureList", "丢肥料 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("throwManureType"));
-        modelFields.addField(manualCollectManure = new BooleanModelField("manualCollectManure", "收肥料 | 手动收取", false));
-        modelFields.addField(sendBackShop = new BooleanModelField("sendBackShop", "请走小摊 | 开启", false));
+        // 收肥料是反向开关（开=手动收、自动不收），不能拿它当 unit：unit 走 extraExecUnits 的新 key
+        // collectManure，判断方向在 collectManureEnabled() 里翻；字段本身不列、强制不绕
+        modelFields.addField(manualCollectManure = new BooleanModelField("manualCollectManure", "收肥料 | 手动收取", false).execNotListed());
+        modelFields.addField(sendBackShop = new BooleanModelField("sendBackShop", "请走小摊 | 开启", false).execBypass());
         modelFields.addField(sendBackShopTime = new IntegerModelField("sendBackShopTime", "请走小摊 | 允许摆摊时长(分钟)", 121).setDependsOn("sendBackShop"));
         modelFields.addField(sendBackShopWhiteList = new SelectModelField("sendBackShopWhiteList", "请走小摊 | 白名单(超时也不赶)", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("sendBackShop"));
         modelFields.addField(sendBackShopBlackList = new SelectModelField("sendBackShopBlackList", "请走小摊 | 黑名单(不超时也赶)", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("sendBackShop"));
-        modelFields.addField(inviteOpenShopType = new ChoiceModelField("inviteOpenShopType", "邀请摆摊 | 动作", InviteOpenShopType.NONE, InviteOpenShopType.nickNames));
+        modelFields.addField(inviteOpenShopType = new ChoiceModelField("inviteOpenShopType", "邀请摆摊 | 动作", InviteOpenShopType.NONE, InviteOpenShopType.nickNames).execRequireSwitch());
         modelFields.addField(inviteOpenShopList = new SelectModelField("inviteOpenShopList", "邀请摆摊 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("inviteOpenShopType"));
-        modelFields.addField(taskList = new BooleanModelField("taskList", "新村任务 | 加速产币", false));
+        // 新村任务含签到与阅读答答，不单独拆 unit
+        modelFields.addField(taskList = new BooleanModelField("taskList", "新村任务 | 加速产币", false).execBypass());
         modelFields.addField(AutoAntStallTaskList = new BooleanModelField("AutoAntStallTaskList", "新村任务 | 自动黑名单", true).setDependsOn("taskList"));
         modelFields.addField(AntStallTaskList = new SelectModelField("AntStallTaskList", "新村任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntStallTaskList::getList).setDependsOn("AutoAntStallTaskList"));
         modelFields.addField(doTaskOnce = new BooleanModelField("doTaskOnce", "新村任务仅执行一次", false).setDependsOn("taskList"));
-        modelFields.addField(donate = new BooleanModelField("donate", "助力就业岗位", false));
-        modelFields.addField(nextVillage = new BooleanModelField("nextVillage", "解锁新村新店", false));
-        modelFields.addField(inviteRegister = new BooleanModelField("inviteRegister", "邀请开通 | 开启", false));
+        // ✗整项不列：捐币、解锁新店（同自动开城）、邀请开通（藏在新村任务里，选任务不得顺带邀请）
+        modelFields.addField(donate = new BooleanModelField("donate", "助力就业岗位", false).execNotListed());
+        modelFields.addField(nextVillage = new BooleanModelField("nextVillage", "解锁新村新店", false).execNotListed());
+        modelFields.addField(inviteRegister = new BooleanModelField("inviteRegister", "邀请开通 | 开启", false).execNotListed());
         modelFields.addField(inviteRegisterList = new SelectModelField("inviteRegisterList", "邀请开通 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("inviteRegister"));
-        modelFields.addField(assistFriend = new BooleanModelField("assistFriend", "分享助力 | 开启", false));
+        modelFields.addField(assistFriend = new BooleanModelField("assistFriend", "分享助力 | 开启", false).execBypass());
         modelFields.addField(assistFriendList = new SelectModelField("assistFriendList", "分享助力 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("assistFriend"));
         return modelFields;
+    }
+
+    /** 无开关字段的 unit：新村收取（每轮都跑的那项）与收肥料（反向开关，见字段标注处）。 */
+    @Override
+    protected List<ExecUnit> extraExecUnits() {
+        return Arrays.asList(
+                new ExecUnit("selfHomeSettle", "新村收取", "收小摊结余和经营所得", ExecUnitType.FORCE_BYPASS),
+                new ExecUnit("collectManure", "收肥料", "收取新村肥料", ExecUnitType.FORCE_BYPASS));
+    }
+
+    /**
+     * 收肥料本轮跑不跑：选中 collectManure 且「手动收取」关着（自动收）；
+     * 手动收取开着时只有强制执行选中才绕——反向开关不能用 switchOn，
+     * 那会把「开=不收」绕成「开=收」。
+     */
+    private boolean collectManureEnabled() {
+        return unitSelected("collectManure")
+                && (!manualCollectManure.isRawOn()
+                        || ExecContext.forceBypasses("collectManure", ExecUnitType.FORCE_BYPASS));
     }
     
     @Override
@@ -218,57 +246,80 @@ public class AntStall extends ModelTask {
             
             selfHomeHandler(selfHome);
             
-            //初始任务列表
+            //初始任务列表（基础设施：黑名单目录同步，每天首轮跑，不随 unit 选择门控；
+            // taskList 强制选中时 getValue 为开，同步照跑）
             if (!Status.hasFlagToday("BlackList::initAntStall")) {
                 initAntStallTaskListMap(AutoAntStallTaskList.getValue(), taskList.getValue());
                 Status.flagToday("BlackList::initAntStall");
             }
             
-            if (throwManureType.getValue() != ThrowManureType.NONE) {
-                if (Status.hasFlagToday("stall::throwManureLimit")) {
+            // 每个分发点过选择门控：弹窗轮只跑勾选的 unit，选一项不顺带其他（含✗项）；
+            // 选了但开关/动作没开的记跳过说明，强制只绕✓的开关，△动作与上限标记永不绕
+            if (unitSelected(throwManureType) && throwManureType.getValue() != ThrowManureType.NONE) {
+                if (limitFlagToday("stall::throwManureLimit")) {
                     Log.configItemSkipped("新村投肥", "throwManureType", "今天丢肥料次数已达上限");
                 } else {
                     Log.configItem("新村投肥", "throwManureType", this::throwManure);
                 }
+            } else if (popupRound() && unitSelected(throwManureType)) {
+                Log.configItemSkipped("新村投肥", "throwManureType",
+                        "丢肥料动作设为不丢肥料，需先在配置里选丢肥料范围");
             }
-            if (!manualCollectManure.getValue()) {
-                if (Status.hasFlagToday("stall::queryManureInfo")) {
+            if (collectManureEnabled()) {
+                if (limitFlagToday("stall::queryManureInfo")) {
                     Log.configItemSkipped("新村收肥", "manualCollectManure", "今天查肥料时系统繁忙，今天不再尝试");
                 } else {
                     Log.configItem("新村收肥", "manualCollectManure", this::collectManure);
                 }
+            } else if (popupRound() && unitSelected("collectManure")) {
+                Log.configItemSkipped("新村收肥", "manualCollectManure",
+                        "收肥料设为手动收取，自动收肥不跑（强制执行可绕）");
             }
-            
-            if (closeShop.getValue()) {
+
+            if (unitSelected(closeShop) && switchOn(closeShop)) {
                 Log.configItem("新村关店", "closeShop", this::closeShop);
+            } else if (popupRound() && unitSelected(closeShop)) {
+                Log.configItemSkipped("新村关店", "closeShop", "需先开开关：收摊 | 开启");
             }
-            if (openShopType.getValue() != OpenShopType.NONE) {
+            if (unitSelected(openShopType) && openShopType.getValue() != OpenShopType.NONE) {
                 Log.configItem("新村开店", "openShopType", this::openShop);
+            } else if (popupRound() && unitSelected(openShopType)) {
+                Log.configItemSkipped("新村开店", "openShopType",
+                        "摆摊动作设为不摆摊，需先在配置里选摆摊范围");
             }
-            
-            if (taskList.getValue()) {
-                if (Status.hasFlagToday("antstall::blockTask")) {
-                    // AntStallRpcCall.taskList() 见这个标记直接回 null、不发请求
-                    Log.configItemSkipped("新村任务", "taskList", "今天新村任务已停（设了只做一次，或系统繁忙）");
+
+            if (unitSelected(taskList) && switchOn(taskList)) {
+                // blockTask 已拆分：系统繁忙是上限类、永不绕；只做一次是已完成标记，✓强制绕
+                // （旧混合标记 antstall::blockTask 按系统繁忙算，过渡日不绕）
+                if (limitFlagToday("antstall::blockTaskBusy") || limitFlagToday("antstall::blockTask")) {
+                    Log.configItemSkipped("新村任务", "taskList", "今天查新村任务时系统繁忙，今天不再尝试");
+                } else if (doneToday("antstall::blockTaskOnce", taskList)) {
+                    Log.configItemSkipped("新村任务", "taskList", "设了新村任务仅执行一次，今天已经做过了");
                 } else {
                     Log.configItem("新村任务", "taskList", this::taskList);
                 }
-                
+            } else if (popupRound() && unitSelected(taskList)) {
+                Log.configItemSkipped("新村任务", "taskList", "需先开开关：新村任务 | 加速产币");
             }
-            if (assistFriend.getValue()) {
-                if (Status.hasFlagToday("stall::shareP2PLimit")) {
+            if (unitSelected(assistFriend) && switchOn(assistFriend)) {
+                if (limitFlagToday("stall::shareP2PLimit")) {
                     Log.configItemSkipped("新村助力好友", "assistFriend", "今天助力他人次数已达上限");
                 } else {
                     Log.configItem("新村助力好友", "assistFriend", this::assistFriend);
                 }
+            } else if (popupRound() && unitSelected(assistFriend)) {
+                Log.configItemSkipped("新村助力好友", "assistFriend", "需先开开关：分享助力 | 开启");
             }
-            
-            if (pasteTicketType.getValue() != PasteTicketType.NONE) {
-                if (Status.hasFlagToday("stall::pasteTicketLimit")) {
+
+            if (unitSelected(pasteTicketType) && pasteTicketType.getValue() != PasteTicketType.NONE) {
+                if (limitFlagToday("stall::pasteTicketLimit")) {
                     Log.configItemSkipped("新村贴票", "pasteTicketType", "今日罚单已贴完");
                 } else {
                     Log.configItem("新村贴票", "pasteTicketType", this::pasteTicket);
                 }
+            } else if (popupRound() && unitSelected(pasteTicketType)) {
+                Log.configItemSkipped("新村贴票", "pasteTicketType",
+                        "贴罚单动作设为不贴罚单，需先在配置里选贴罚单范围");
             }
         }
         catch (Throwable t) {
@@ -337,6 +388,8 @@ public class AntStall extends ModelTask {
      * 开关的判法和 run()/selfHomeHandler() 里逐个对齐，包括收肥那项是反着的
      * （「手动收取」关着才自动收）；「新村收取」没开关、每轮都该跑，照样给一句。
      * 邀请开通只在新村任务里顺带做、自己没有配置项，这里也不给它造一项。
+     * 弹窗轮只解释勾选的 unit（✗项不出现）；选了但开关/动作没开的照记需先开开关，
+     * 和正常轮一个说法，不拿主页原因盖掉它。
      */
     private void explainSelfHomeMissing() {
         if (selfHomeCancelled) {
@@ -349,39 +402,64 @@ public class AntStall extends ModelTask {
         }
         String reason = selfHomeNotRegistered
                 ? why + "，本轮不跑" : why + "，本轮没跑成，下轮再试";
-        if (donate.getValue()) {
+        if (unlistedAllowed() && donate.isRawOn()) {
             Log.configItemSkipped("新村捐赠", "donate", reason);
         }
-        if (nextVillage.getValue()) {
+        if (unlistedAllowed() && nextVillage.isRawOn()) {
             Log.configItemSkipped("新村解锁", "nextVillage", reason);
         }
-        Log.configItemSkipped("新村收取", "selfHomeSettle", reason);
-        if (sendBackShop.getValue()) {
+        if (unitSelected("selfHomeSettle")) {
+            Log.configItemSkipped("新村收取", "selfHomeSettle", reason);
+        }
+        if (unitSelected(sendBackShop) && switchOn(sendBackShop)) {
             Log.configItemSkipped("新村请走小摊", "sendBackShop", reason);
+        } else if (popupRound() && unitSelected(sendBackShop)) {
+            Log.configItemSkipped("新村请走小摊", "sendBackShop", "需先开开关：请走小摊 | 开启");
         }
-        if (inviteOpenShopType.getValue() != InviteOpenShopType.NONE) {
+        if (unitSelected(inviteOpenShopType) && inviteOpenShopType.getValue() != InviteOpenShopType.NONE) {
             Log.configItemSkipped("新村邀请摆摊", "inviteOpenShopType", reason);
+        } else if (popupRound() && unitSelected(inviteOpenShopType)) {
+            Log.configItemSkipped("新村邀请摆摊", "inviteOpenShopType",
+                    "邀请摆摊动作设为不邀请摆摊，需先在配置里选邀请范围");
         }
-        if (throwManureType.getValue() != ThrowManureType.NONE) {
+        if (unitSelected(throwManureType) && throwManureType.getValue() != ThrowManureType.NONE) {
             Log.configItemSkipped("新村投肥", "throwManureType", reason);
+        } else if (popupRound() && unitSelected(throwManureType)) {
+            Log.configItemSkipped("新村投肥", "throwManureType",
+                    "丢肥料动作设为不丢肥料，需先在配置里选丢肥料范围");
         }
-        if (!manualCollectManure.getValue()) {
+        if (collectManureEnabled()) {
             Log.configItemSkipped("新村收肥", "manualCollectManure", reason);
+        } else if (popupRound() && unitSelected("collectManure")) {
+            Log.configItemSkipped("新村收肥", "manualCollectManure",
+                    "收肥料设为手动收取，自动收肥不跑（强制执行可绕）");
         }
-        if (closeShop.getValue()) {
+        if (unitSelected(closeShop) && switchOn(closeShop)) {
             Log.configItemSkipped("新村关店", "closeShop", reason);
+        } else if (popupRound() && unitSelected(closeShop)) {
+            Log.configItemSkipped("新村关店", "closeShop", "需先开开关：收摊 | 开启");
         }
-        if (openShopType.getValue() != OpenShopType.NONE) {
+        if (unitSelected(openShopType) && openShopType.getValue() != OpenShopType.NONE) {
             Log.configItemSkipped("新村开店", "openShopType", reason);
+        } else if (popupRound() && unitSelected(openShopType)) {
+            Log.configItemSkipped("新村开店", "openShopType",
+                    "摆摊动作设为不摆摊，需先在配置里选摆摊范围");
         }
-        if (taskList.getValue()) {
+        if (unitSelected(taskList) && switchOn(taskList)) {
             Log.configItemSkipped("新村任务", "taskList", reason);
+        } else if (popupRound() && unitSelected(taskList)) {
+            Log.configItemSkipped("新村任务", "taskList", "需先开开关：新村任务 | 加速产币");
         }
-        if (assistFriend.getValue()) {
+        if (unitSelected(assistFriend) && switchOn(assistFriend)) {
             Log.configItemSkipped("新村助力好友", "assistFriend", reason);
+        } else if (popupRound() && unitSelected(assistFriend)) {
+            Log.configItemSkipped("新村助力好友", "assistFriend", "需先开开关：分享助力 | 开启");
         }
-        if (pasteTicketType.getValue() != PasteTicketType.NONE) {
+        if (unitSelected(pasteTicketType) && pasteTicketType.getValue() != PasteTicketType.NONE) {
             Log.configItemSkipped("新村贴票", "pasteTicketType", reason);
+        } else if (popupRound() && unitSelected(pasteTicketType)) {
+            Log.configItemSkipped("新村贴票", "pasteTicketType",
+                    "贴罚单动作设为不贴罚单，需先在配置里选贴罚单范围");
         }
     }
     
@@ -389,31 +467,46 @@ public class AntStall extends ModelTask {
         try {
             JSONObject currentVillage = selfHome.getJSONObject("currentVillage");
             unlockTriedInDonate = false;
+            // 捐赠和解锁都是✗整项不列：只在非弹窗轮按原开关跑，弹窗选任何一项都不顺带
+            boolean donateOn = unlistedAllowed() && donate.isRawOn();
+            boolean unlockOn = unlistedAllowed() && nextVillage.isRawOn();
             // 捐赠和解锁互斥（攒够了才解锁、没攒够才捐），但开着的那项总要有句话：
             // 没轮到它的记跳过加原因，不留「开了却查无此人」
             if (!canUnlockNewVillage(currentVillage)) {
-                if (donate.getValue()) {
+                if (donateOn) {
                     Log.configItem("新村捐赠", "donate", this::projectList);
                 }
-                if (nextVillage.getValue() && !unlockTriedInDonate) {
+                if (unlockOn && !unlockTriedInDonate) {
                     Log.configItemSkipped("新村解锁", "nextVillage", "捐赠次数还没攒够，解锁不了下一村");
                 }
             }
             else {
-                if (donate.getValue()) {
+                if (donateOn) {
                     Log.configItemSkipped("新村捐赠", "donate", "捐赠次数已攒够、能解锁下一村，本轮不捐");
                 }
-                if (nextVillage.getValue()) {
+                if (unlockOn) {
                     Log.configItem("新村解锁", "nextVillage", this::unlockNewVillage);
                 }
             }
 
-            // 收结余和收经营所得没开关、每轮都跑，合一项「新村收取」，
-            // 里头两条任务各报各的；seatsMap 要等收完才拿，顺序和原来一样
-            JSONObject[] seatsMap = new JSONObject[1];
-            Log.configItem("新村收取", "selfHomeSettle", () -> seatsMap[0] = settleHome(selfHome));
-            if (seatsMap[0] != null) {
-                sendBack(seatsMap[0]);
+            // 收结余和收经营所得没开关、每轮都跑，合一项「新村收取」（新 key selfHomeSettle），
+            // 里头两条任务各报各的；seatsMap 要等收完才拿，顺序和原来一样。
+            // 没选收取时只直取客位给请走/邀请用，不顺带收取
+            JSONObject seatsMap = null;
+            if (unitSelected("selfHomeSettle")) {
+                JSONObject[] holder = new JSONObject[1];
+                Log.configItem("新村收取", "selfHomeSettle", () -> holder[0] = settleHome(selfHome));
+                seatsMap = holder[0];
+            } else {
+                try {
+                    seatsMap = selfHome.getJSONObject("seatsMap");
+                } catch (Throwable t) {
+                    Log.err(TAG, "selfHomeHandler seatsMap err:", t);
+                    StallLog.runtime("主页没给客位信息，请走/邀请本轮没跑成");
+                }
+            }
+            if (seatsMap != null) {
+                sendBack(seatsMap);
             }
         }
         catch (Throwable t) {
@@ -679,9 +772,9 @@ public class AntStall extends ModelTask {
         }
     }
 
-    /** 邀请一个客位：邀请项的一段（两个客位就两段，计数累计在同一项下）。 */
+    /** 邀请一个客位：邀请项的一段（两个客位就两段，计数累计在同一项下）。△项弹窗只认勾选。 */
     private void inviteSeat(String seatId, int[] tally) {
-        if (inviteOpenShopType.getValue() != InviteOpenShopType.NONE) {
+        if (unitSelected(inviteOpenShopType) && inviteOpenShopType.getValue() != InviteOpenShopType.NONE) {
             Log.configItem("新村邀请摆摊", "inviteOpenShopType", () -> {
                 inviteOpenShop(seatId, tally);
                 // 分段完成行先按当前聚合桶暂报（同键），最终行在末段覆盖，不拆计数也不假未上报
@@ -706,8 +799,9 @@ public class AntStall extends ModelTask {
                     inviteSeat(seatId, inviteTally);
                     continue;
                 }
-                // 请走小摊 未开启直接跳过（关着不记）
-                if (!sendBackShop.getValue()) {
+                // 请走小摊没选或开关没开（✓强制可绕开关）直接跳过：占着的客位不腾，
+                // 只选邀请摆摊也不顺带请走，邀请的说法在收尾给
+                if (!unitSelected(sendBackShop) || !switchOn(sendBackShop)) {
                     continue;
                 }
                 Boolean[] inviteAfter = new Boolean[1];
@@ -727,12 +821,18 @@ public class AntStall extends ModelTask {
             }
             emitSendBackAggregate(sendBackTally, sendBackAmount, inviteTally);
             aggregated[0] = true;
-            // 开着却一段都没轮到（客位全空着/全占着）的那项，收尾给句跳过
-            if (sendBackShop.getValue()) {
+            // 选了/开着却一段都没轮到（客位全空着/全占着）的那项，收尾给句跳过；
+            // 选了但开关/动作没开的同样给句，和其他分发点一个说法
+            if (unitSelected(sendBackShop) && switchOn(sendBackShop)) {
                 Log.configItemSkippedIfEmpty("新村请走小摊", "sendBackShop", "两个客位都空着，没有要请走的小摊");
+            } else if (popupRound() && unitSelected(sendBackShop)) {
+                Log.configItemSkipped("新村请走小摊", "sendBackShop", "需先开开关：请走小摊 | 开启");
             }
-            if (inviteOpenShopType.getValue() != InviteOpenShopType.NONE) {
+            if (unitSelected(inviteOpenShopType) && inviteOpenShopType.getValue() != InviteOpenShopType.NONE) {
                 Log.configItemSkippedIfEmpty("新村邀请摆摊", "inviteOpenShopType", "没有空出来的客位，本轮没邀请");
+            } else if (popupRound() && unitSelected(inviteOpenShopType)) {
+                Log.configItemSkipped("新村邀请摆摊", "inviteOpenShopType",
+                        "邀请摆摊动作设为不邀请摆摊，需先在配置里选邀请范围");
             }
         }
         catch (Throwable t) {
@@ -749,7 +849,7 @@ public class AntStall extends ModelTask {
 
     /** 请走/邀请聚合最终行：各自在自己的配置项作用域里出，计数只算一个内部任务。 */
     private void emitSendBackAggregate(int[] sendBackTally, double[] sendBackAmount, int[] inviteTally) {
-        if (sendBackShop.getValue()
+        if (unitSelected(sendBackShop) && switchOn(sendBackShop)
                 && sendBackTally[0] + sendBackTally[1] + sendBackTally[2] > 0) {
             Log.configItem("新村请走小摊", "sendBackShop", () ->
                     StallLog.task("请走小摊",
@@ -760,7 +860,7 @@ public class AntStall extends ModelTask {
                                     + (sendBackAmount[0] > 0
                                             ? "，共获得 " + sendBackAmount[0] + " 木兰币" : "")));
         }
-        if (inviteOpenShopType.getValue() != InviteOpenShopType.NONE
+        if (unitSelected(inviteOpenShopType) && inviteOpenShopType.getValue() != InviteOpenShopType.NONE
                 && inviteTally[0] + inviteTally[1] + inviteTally[2] > 0) {
             Log.configItem("新村邀请摆摊", "inviteOpenShopType", () ->
                     StallLog.task("邀请摆摊",
@@ -807,11 +907,16 @@ public class AntStall extends ModelTask {
             tally[2]++;
             String taskId = "SB|" + seatId;
             if (!hasChildTask(taskId)) {
+                // 捕获创建轮的选择：蹲点迟到触发时本轮选择多半已清，现读会串到下一轮头上。
+                // 定时轮快照=全选不强制，开关照读触发时的原始值，和原来一样；
+                // 弹窗轮只选请走不顺带邀请，强制选请走开关关着也请
+                ExecContext.Snapshot execSnapshot = ExecContext.snapshot();
                 addChildTask(new ChildModelTask(taskId, "SB", () -> {
-                    if (sendBackShop.getValue()) {
+                    if (execSnapshot.switchOn(sendBackShop, "sendBackShop", ExecUnitType.FORCE_BYPASS)) {
                         // 蹲点触发时原轮多半封口了：请走和顺手邀请都记在这项的迟到汇总下，
                         // 不再拆配置项（收摊蹲点顺手摆摊也是这样）
-                        if (sendBack(rentLastBill, seatId, rentLastShop, rentLastUser, null, null)) {
+                        if (sendBack(rentLastBill, seatId, rentLastShop, rentLastUser, null, null)
+                                && execSnapshot.isUnitSelected("inviteOpenShopType")) {
                             inviteOpenShop(seatId, null);
                         }
                     }
@@ -896,6 +1001,9 @@ public class AntStall extends ModelTask {
                         tally[2]++;
                         String taskId = "SH|" + shopId;
                         if (!hasChildTask(taskId)) {
+                            // 捕获创建轮的选择：弹窗轮只选收摊，蹲点到点不顺带摆摊（△项）；
+                            // 收摊本身照原样不查开关，定时轮行为不变
+                            ExecContext.Snapshot execSnapshot = ExecContext.snapshot();
                             addChildTask(new ChildModelTask(taskId, "SH", () -> {
                                 double[] amount = new double[1];
                                 boolean closed = closeShop(shopId, rentLastBill, rentLastUser, amount);
@@ -904,7 +1012,8 @@ public class AntStall extends ModelTask {
                                                 + "]的新村收摊，获得 " + amount[0] + " 木兰币"
                                                 : "蹲点收摊没收成，下轮再试");
                                 TimeUtil.sleep(300L);
-                                if (openShopType.getValue() != OpenShopType.NONE) {
+                                if (execSnapshot.isUnitSelected("openShopType")
+                                        && openShopType.getValue() != OpenShopType.NONE) {
                                     openShop();
                                 }
                             }, shopTime));
@@ -1126,17 +1235,23 @@ public class AntStall extends ModelTask {
         try {
             String jostr = AntStallRpcCall.taskList();
             if (jostr == null) {
-                // RPC 层见 antstall::blockTask 直接回 null、不发请求，这不是查询失败
-                StallLog.task("新村任务", Log.Bucket.SKIPPED, "今天新村任务已停（设了只做一次，或系统繁忙）");
+                // RPC 层见停试标记直接回 null、不发请求，这不是查询失败。
+                // 标记已拆分：系统繁忙（blockTaskBusy/旧混合标记 blockTask）永不绕，
+                // 只做一次（blockTaskOnce）是已完成标记、✓强制绕（绕了就不会走到这里）
+                boolean busy = limitFlagToday("antstall::blockTaskBusy")
+                        || limitFlagToday("antstall::blockTask");
+                StallLog.task("新村任务", Log.Bucket.SKIPPED, busy
+                        ? "今天查新村任务时系统繁忙，今天不再尝试"
+                        : "设了新村任务仅执行一次，今天已经做过了");
                 return;
             }
             JSONObject jo = new JSONObject(jostr);
             if (!StallLog.resultCodeOk(jo)) {
                 if (jo.has("errorMessage")) {
                     String errorMessage = jo.optString("errorMessage");
-                    //如果出错今天停止兑换
+                    // 系统繁忙今天停试：上限类标记，强制执行也不绕
                     if (errorMessage.equals("系统繁忙，请稍后再试。")) {
-                        Status.flagToday("antstall::blockTask");
+                        Status.flagToday("antstall::blockTaskBusy");
                     }
                 }
                 fail("新村任务", "新村任务", "新村任务 · 列表查询", "com.alipay.antstall.task.list", jo,
@@ -1145,11 +1260,12 @@ public class AntStall extends ModelTask {
             }
             JSONObject signListModel = jo.getJSONObject("signListModel");
             if (signListModel.getBoolean("currentKeySigned")) {
-                // 服务端回读 currentKeySigned=true：今日确实已签 → 落当日标记
+                // 服务端回读 currentKeySigned=true：今日确实已签 → 落当日标记。
+                // 强制绕的是本地已签标记，服务端说已签照样不重复签
                 Status.flagToday("antstall::signToday");
                 StallLog.runtime("新村签到：今天已经签过了");
                 Log.reportTask("新村签到", Log.Bucket.SKIPPED);
-            } else if (!Status.hasFlagToday("antstall::signToday")) {
+            } else if (!doneToday("antstall::signToday", taskList)) {
                 signToday();
             } else {
                 StallLog.runtime("新村签到：今天已经签过了");
@@ -1187,9 +1303,9 @@ public class AntStall extends ModelTask {
                 }
                 receiveTaskAward(taskType, title, key[0], confirmed);
             }
-            //为了防止异常，新村任务只做一次
-            if (doTaskOnce.getValue()) {
-                Status.flagToday("antstall::blockTask");
+            //为了防止异常，新村任务只做一次：已完成标记，✓强制执行可绕
+            if (doTaskOnce.isRawOn()) {
+                Status.flagToday("antstall::blockTaskOnce");
             }
         }
         catch (Throwable t) {
@@ -1230,16 +1346,23 @@ public class AntStall extends ModelTask {
                     Log.reportTask(key[0], answered);
                     return answered ? 1 : 0;
                 case "ANTSTALL_NORMAL_INVITE_REGISTER": {
+                    // 邀请开通是✗整项不列：弹窗轮选新村任务不得顺带邀请，
+                    // 也不交黑名单（没试就拉黑会把定时轮的邀请也堵死），留给定时轮
+                    if (!unlistedAllowed()) {
+                        StallLog.task(key[0], "新村任务[" + title + "]", Log.Bucket.SKIPPED,
+                                "邀请开通不在执行列表里，本轮不顺带邀请，留给定时轮");
+                        return 0;
+                    }
                     // 邀请新用户注册：需要真实好友，模块只能辅助邀请；没邀请成功就用黑名单兜底
-                    boolean invited = inviteRegister.getValue() && inviteRegister();
-                    if (inviteRegister.getValue() && !invited) {
+                    boolean invited = inviteRegister.isRawOn() && inviteRegister();
+                    if (inviteRegister.isRawOn() && !invited) {
                         MessageUtil.MarkTaskBlackList("AntStall", "AntStallTaskList", "新村任务", title);
                     }
                     // 邀请发了还得等好友真注册，算待处理；没开邀请或邀不到人交了黑名单，算跳过
                     StallLog.task(key[0], "新村任务[" + title + "]",
                             invited ? Log.Bucket.PENDING : Log.Bucket.SKIPPED,
                             invited ? "邀请已发出，等好友真注册后下轮复核"
-                                    : inviteRegister.getValue()
+                                    : inviteRegister.isRawOn()
                                             ? "没邀请到可开通的好友，已交黑名单"
                                             : "邀请开通没开，已交黑名单");
                     return 0;
@@ -1342,7 +1465,7 @@ public class AntStall extends ModelTask {
     }
     
     private void signToday() {
-        if (Status.hasFlagToday("antstall::signToday")) {
+        if (doneToday("antstall::signToday", taskList)) {
             StallLog.runtime("新村签到：今天已经签过了");
             Log.reportTask("新村签到", Log.Bucket.SKIPPED);
             return;
@@ -1489,7 +1612,8 @@ public class AntStall extends ModelTask {
     }
     
     private Boolean inviteRegister() {
-        if (!inviteRegister.getValue()) {
+        // ✗项守卫：弹窗轮任何选择都不触发邀请开通
+        if (!unlistedAllowed() || !inviteRegister.isRawOn()) {
             return false;
         }
         try {
@@ -1558,7 +1682,7 @@ public class AntStall extends ModelTask {
         // 逐好友合并计数：助力好友只算一个内部任务，最终行聚合出
         int[] tally = new int[2];
         try {
-            if (Status.hasFlagToday("stall::shareP2PLimit")) {
+            if (limitFlagToday("stall::shareP2PLimit")) {
                 StallLog.task("助力好友", Log.Bucket.SKIPPED, "今天助力他人次数已达上限");
                 return;
             }
@@ -1726,7 +1850,7 @@ public class AntStall extends ModelTask {
                 tallySpending[0] += spending;
                 Log.addSpending("木兰币", spending);
                 if (canUnlockNewVillage(astUserVillageVO)) {
-                    if (nextVillage.getValue()) {
+                    if (unlistedAllowed() && nextVillage.isRawOn()) {
                         // 捐满了顺手解锁：解锁成不成决定还捐不捐下一个，计数记在捐赠项下，
                         // 不嵌套包解锁项（嵌进去配置项层也看不见它）
                         unlockTriedInDonate = true;
@@ -1753,7 +1877,7 @@ public class AntStall extends ModelTask {
 
     /** 今天能不能捐。不能捐的每条路都在这里定论（今天捐过了跳过、查信失败算失败）。 */
     private Boolean canDonateToday() {
-        if (Status.hasFlagToday("stall::donate")) {
+        if (limitFlagToday("stall::donate")) {
             StallLog.task("捐赠", Log.Bucket.SKIPPED, "今天已经捐过了");
             return false;
         }
@@ -1849,7 +1973,7 @@ public class AntStall extends ModelTask {
 
     private void collectManure() {
         try {
-            if (Status.hasFlagToday("stall::queryManureInfo")) {
+            if (limitFlagToday("stall::queryManureInfo")) {
                     StallLog.task("收肥料", Log.Bucket.SKIPPED, "今天查肥料时系统繁忙，今天不再尝试");
                     return;
             }
@@ -1921,7 +2045,7 @@ public class AntStall extends ModelTask {
     }
 
     private void throwManure() {
-        if (Status.hasFlagToday("stall::throwManureLimit")) {
+        if (limitFlagToday("stall::throwManureLimit")) {
             StallLog.task("丢肥料", Log.Bucket.SKIPPED, "今天丢肥料次数已达上限");
             return;
         }
@@ -2009,7 +2133,7 @@ public class AntStall extends ModelTask {
      * 贴罚单
      */
     private void pasteTicket() {
-        if (Status.hasFlagToday("stall::pasteTicketLimit")) {
+        if (limitFlagToday("stall::pasteTicketLimit")) {
             StallLog.task("贴罚单", Log.Bucket.SKIPPED, "今日罚单已贴完");
             return;
         }

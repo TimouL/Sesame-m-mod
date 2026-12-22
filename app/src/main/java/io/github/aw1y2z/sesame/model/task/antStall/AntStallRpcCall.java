@@ -5,6 +5,8 @@ import android.util.Base64;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import io.github.aw1y2z.sesame.data.task.ExecContext;
+import io.github.aw1y2z.sesame.data.task.ExecUnitType;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.RandomUtil;
 import io.github.aw1y2z.sesame.util.Status;
@@ -94,7 +96,16 @@ public class AntStallRpcCall {
 
 
     public static String taskList() {
-        if (Status.hasFlagToday("antstall::blockTask")){return null;}
+        // 停试标记已拆分：系统繁忙（blockTaskBusy，及旧混合标记 blockTask 按繁忙算）永不绕；
+        // 只做一次（blockTaskOnce）是已完成标记，强制执行选中新村任务时绕
+        if (Status.hasFlagToday("antstall::blockTaskBusy")
+                || Status.hasFlagToday("antstall::blockTask")) {
+            return null;
+        }
+        if (Status.hasFlagToday("antstall::blockTaskOnce")
+                && !ExecContext.forceBypasses("taskList", ExecUnitType.FORCE_BYPASS)) {
+            return null;
+        }
         return ApplicationHook.requestString("com.alipay.antstall.task.list",
                 "[{\"source\":\"ch_appcenter__chsub_9patch\",\"systemType\":\"android\",\"version\":\"" +
                         VERSION + "\"}]");
