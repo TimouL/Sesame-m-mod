@@ -38,6 +38,7 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 import javax.crypto.Cipher;
+import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import io.github.aw1y2z.sesame.hook.AlipayMiniMarkHelper;
@@ -235,7 +236,7 @@ public final class MiniGameVendorReporter {
         XWZ, AIDALAN, BEAUTIFULGARDEN, CDWATERBEAR, JINGYOU, LANDINTHEAIR, MANYOUKEJI2024,
         MODYOO, MOXIGAME, MOYANGMOYANG, NHYHTAOBAO, ONEMOXIGAME, SERVER8HALIGAME, TGPAX,
         ULTRALISK, YIGOMOB, YOQU, ZUIQIANGYINGYU, CYGAME666, HONGHUANGXIANYUN, MAOYUMENG,
-        SHEEP, VIP888888, YOUYANTECH
+        SHEEP, VIP888888, YOUYANTECH, VIGAME
     }
 
     /** d3games 仅在同时具备 appKey 与 gameId 的游戏上启用。 */
@@ -395,6 +396,9 @@ public final class MiniGameVendorReporter {
         SDK_VENDORS.put("yoqu", Vendor.YOQU);
         // zuiqiangyingyu（农场火柴人）：登录、上报均为 GET（XR [251]–[254]）
         SDK_VENDORS.put("zuiqiangyingyu", Vendor.ZUIQIANGYINGYU);
+        // vigame / dnsdk v6.0.5（工匠小能手，2026-12-22 自 gr v2.1.4 移植）：
+        // 表单 value=Base64(签名JSON) 换 openid → GZIP(Base64(AES-CBC(事件JSON))) 上报
+        SDK_VENDORS.put("vigame", Vendor.VIGAME);
 
         XWZ_KEYS.put("1.0.7", "hh44aZm5vRC8gcbF78qcHxdQbzxSW/CFj0e");
     }
@@ -443,6 +447,14 @@ public final class MiniGameVendorReporter {
         // aidalan 每款游戏登录/上报 URL 都不同，缺 URL 时不启用
         if (vendor == Vendor.AIDALAN) {
             return !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
+        }
+        // vigame：gameId/appKey/aesKey 与双 URL 齐全才启用
+        if (vendor == Vendor.VIGAME) {
+            return !MiniGameTaskTable.param(appId, "gameId").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "appKey").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "aesKey").isEmpty()
+                    && !MiniGameTaskTable.param(appId, "loginUrl").isEmpty()
                     && !MiniGameTaskTable.param(appId, "submitUrl").isEmpty();
         }
         // beautifulgarden：登录/上报 URL + clientVersion 齐全才启用（表漏补时挡在门外，不发残缺体）
@@ -985,6 +997,8 @@ public final class MiniGameVendorReporter {
                     return loginVip888888(meta, appId, action, headers);
                 case YOUYANTECH:
                     return loginYouyantech(meta, appId, action, headers);
+                case VIGAME:
+                    return loginVigame(meta, appId, action, headers);
                 default:
                     return null;
             }
@@ -1103,6 +1117,8 @@ public final class MiniGameVendorReporter {
                     return submitVip888888(session, meta, appId, action, headers);
                 case YOUYANTECH:
                     return submitYouyantech(session, meta, appId, action, headers);
+                case VIGAME:
+                    return submitVigame(session, meta, appId, action, headers);
                 default:
                     return false;
             }
@@ -8138,6 +8154,257 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         } catch (Throwable ignored) {
         }
         return plain.toString();
+    }
+
+
+    // ---- vigame / dnsdk v6.0.5（工匠小能手，2026-12-22 自 gr v2.1.4 移植）----
+    // 登录：POST 表单 value=Base64(签名JSON)，sign=UPPER(MD5(排序k=v&...&key=appKey))，
+    // 一次性消费 authCode 换 openid。上报：POST GZIP('"' + Base64(AES-128-CBC(事件JSON,
+    // key=iv=aesKey)) + '"')，type="zfb"、data.action_code，解密响应 res==1 确认。
+    // 日志按 mod 口径：过程只进运行、原始返回只进 vendorFailure 长诊断，不整包打日志。
+
+    private static Session loginVigame(Meta meta, String appId, String action,
+                                       Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
+        String gameId = MiniGameTaskTable.param(appId, "gameId");
+        String appKey = MiniGameTaskTable.param(appId, "appKey");
+        if (gameId.isEmpty() || appKey.isEmpty()) {
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#vigame 缺 gameId/appKey（表 param），跳过");
+            return null;
+        }
+        long loginTs = System.currentTimeMillis();
+        Map<String, String> signMap = new LinkedHashMap<>();
+        signMap.put("js_code", authCode);
+        signMap.put("appid", gameId);
+        signMap.put("pid", gameId);
+        signMap.put("channel", "zfb");
+        signMap.put("platform", "Android");
+        signMap.put("timestamp", String.valueOf(loginTs));
+        JSONObject loginPayload = new JSONObject();
+        loginPayload.put("js_code", authCode);
+        loginPayload.put("appid", gameId);
+        loginPayload.put("pid", gameId);
+        loginPayload.put("channel", "zfb");
+        loginPayload.put("platform", "Android");
+        loginPayload.put("timestamp", loginTs);
+        loginPayload.put("sign", vigameGenSign(signMap, appKey));
+        Map<String, String> loginForm = new LinkedHashMap<>();
+        loginForm.put("value", Base64.encodeToString(
+                loginPayload.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
+        String loginResp = postForm(tableUrl(appId, "login", 0,
+                "https://p.vigame.cn/ali/code/v1/one"), loginForm, headers);
+        String openId = findString(loginResp, "openid", "openId");
+        if (openId.isEmpty()) {
+            vendorFailure("游戏任务⏭️[" + meta.name + "]#vigame 登录未取到 openid", loginResp);
+            return null;
+        }
+        Session session = new Session();
+        session.openId = openId;
+        return session;
+    }
+
+    private static boolean submitVigame(Session session, Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        String gameId = MiniGameTaskTable.param(appId, "gameId");
+        String aesKey = MiniGameTaskTable.param(appId, "aesKey");
+        String gameVersion = MiniGameTaskTable.param(appId, "gameVersion");
+        if (gameVersion.isEmpty()) {
+            gameVersion = meta.version;
+        }
+        if (gameId.isEmpty() || aesKey.isEmpty()
+                || session.openId == null || session.openId.isEmpty()) {
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#vigame 缺 gameId/aesKey/openid，跳过");
+            return false;
+        }
+        String uid = UserIdMap.getCurrentUid();
+        String lsn = md5("vigame|" + (uid == null || uid.isEmpty() ? session.openId : uid));
+        String openCode = String.valueOf(10000000 + Math.abs(lsn.hashCode() % 89999999));
+        JSONObject dataObj = new JSONObject();
+        dataObj.put("action_code", action);
+        dataObj.put("extraData", new JSONObject());
+        dataObj.put("lsn", lsn);
+        dataObj.put("source_type", "yinli");
+        JSONObject eventObj = new JSONObject();
+        eventObj.put("type", "zfb");
+        eventObj.put("eventid", action);
+        eventObj.put("openid", session.openId);
+        eventObj.put("appid", gameId);
+        eventObj.put("pid", gameId);
+        eventObj.put("channel", meta.channel);
+        eventObj.put("data", dataObj);
+        eventObj.put("unionid", "");
+        eventObj.put("version", gameVersion);
+        eventObj.put("platform", "Android");
+        eventObj.put("provider", "zfb");
+        eventObj.put("openCode", openCode);
+        eventObj.put("usercode", "0");
+        eventObj.put("loginid", "");
+        eventObj.put("ts_ms", System.currentTimeMillis());
+        eventObj.put("dnsdkVersion", "v6.0.5");
+        eventObj.put("ip", "");
+        eventObj.put("source_type", "yinli");
+        eventObj.put("query", new JSONObject()
+                .put("channel", meta.channel)
+                .put("oriChInfo", "ch_appcenter__chsub_9patch").toString());
+        Map<String, String> streamHeaders = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && !"content-type".equalsIgnoreCase(entry.getKey())) {
+                streamHeaders.put(entry.getKey(), entry.getValue());
+            }
+        }
+        streamHeaders.put("content-type", "application/octet-stream");
+        streamHeaders.put("appid", gameId);
+        streamHeaders.put("channel", "zfb");
+        streamHeaders.put("openid", session.openId);
+        streamHeaders.put("game_version", gameVersion);
+        String plainJson = eventObj.toString();
+        BinaryResult result = postBinary(tableUrl(appId, "submit", 0,
+                        "https://x.vigame.cn/v2/postLittleGameData"),
+                vigameEncryptStream(plainJson, aesKey), streamHeaders, plainJson, aesKey);
+        boolean ok = false;
+        if (result.code >= 200 && result.code <= 207
+                && !result.decResp.startsWith("DECRYPT_ERR")) {
+            if (result.decResp.isEmpty()) {
+                ok = true;
+            } else {
+                try {
+                    JSONObject rj = new JSONObject(result.decResp);
+                    int res = rj.optInt("res", Integer.MIN_VALUE);
+                    int code = rj.optInt("code", Integer.MIN_VALUE);
+                    ok = res == 1 || code == 200 || code == 0
+                            || (res == Integer.MIN_VALUE && code == Integer.MIN_VALUE);
+                } catch (Throwable ignored) {
+                    ok = true;
+                }
+            }
+        }
+        if (!ok) {
+            vendorFailure("游戏任务 厂商上报[" + meta.name + "]#vigame action=" + action
+                    + " HTTP=" + result.code + " 结果=失败", result.decResp);
+        }
+        return ok;
+    }
+
+    /** vigame dnsdk.tools.genSign：按 key 升序过滤空值拼接 k=v&...&key=<appKey>，MD5 转大写。 */
+    private static String vigameGenSign(Map<String, String> params, String appKey) throws Exception {
+        List<String> keys = new ArrayList<>(params.keySet());
+        Collections.sort(keys);
+        StringBuilder sb = new StringBuilder();
+        for (String k : keys) {
+            String v = params.get(k);
+            if (v != null && !v.isEmpty()) {
+                sb.append(k).append('=').append(v).append('&');
+            }
+        }
+        sb.append("key=").append(appKey);
+        return md5(sb.toString()).toUpperCase(Locale.ROOT);
+    }
+
+    /** vigame httpStreamRequest 编码：UTF8 → AES-CBC(key=iv) → Base64 → JSON 引号包裹 → GZIP。 */
+    private static byte[] vigameEncryptStream(String plainJson, String aesKey) throws Exception {
+        byte[] keyBytes = aesKey.getBytes(StandardCharsets.UTF_8);
+        Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(keyBytes, "AES"),
+                new IvParameterSpec(keyBytes));
+        byte[] encrypted = cipher.doFinal(plainJson.getBytes(StandardCharsets.UTF_8));
+        String b64 = Base64.encodeToString(encrypted, Base64.NO_WRAP);
+        byte[] quoted = ("\"" + b64 + "\"").getBytes(StandardCharsets.UTF_8);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (GZIPOutputStream gzos = new GZIPOutputStream(baos)) {
+            gzos.write(quoted);
+        }
+        return baos.toByteArray();
+    }
+
+    /** vigame httpStreamRequest 解码：GZIP 解压 → 去首尾引号 → Base64 解码 → AES-CBC(key=iv) 解密。 */
+    private static String vigameDecryptStream(byte[] respBytes, String aesKey) {
+        if (respBytes == null || respBytes.length == 0) {
+            return "";
+        }
+        try {
+            byte[] unzipped = respBytes;
+            if (respBytes.length >= 2 && (respBytes[0] & 0xFF) == 0x1F
+                    && (respBytes[1] & 0xFF) == 0x8B) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                try (GZIPInputStream gzis = new GZIPInputStream(new ByteArrayInputStream(respBytes))) {
+                    byte[] buf = new byte[1024];
+                    int len;
+                    while ((len = gzis.read(buf)) != -1) {
+                        out.write(buf, 0, len);
+                    }
+                }
+                unzipped = out.toByteArray();
+            }
+            String text = new String(unzipped, StandardCharsets.UTF_8).trim();
+            if (text.startsWith("{") && text.endsWith("}")) {
+                return text;
+            }
+            if (text.length() >= 2 && text.startsWith("\"") && text.endsWith("\"")) {
+                text = text.substring(1, text.length() - 1);
+            }
+            byte[] cipherBytes = Base64.decode(text, Base64.DEFAULT);
+            byte[] keyBytes = aesKey.getBytes(StandardCharsets.UTF_8);
+            Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(keyBytes, "AES"),
+                    new IvParameterSpec(keyBytes));
+            return new String(cipher.doFinal(cipherBytes), StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return "DECRYPT_ERR:" + t.getMessage();
+        }
+    }
+
+    private static final class BinaryResult {
+        final int code;
+        final String decResp;
+
+        BinaryResult(int code, String decResp) {
+            this.code = code;
+            this.decResp = decResp == null ? "" : decResp;
+        }
+    }
+
+    /** 二进制 POST（vigame 上报）：响应按 aesKey 解密后记交换，日志口径同 request。 */
+    private static BinaryResult postBinary(String url, byte[] body, Map<String, String> headers,
+                                           String plainForLog, String aesKey) throws Exception {
+        long startAt = System.currentTimeMillis();
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            for (Map.Entry<String, String> entry : headers.entrySet()) {
+                if (entry.getValue() != null && !entry.getValue().isEmpty()) {
+                    conn.setRequestProperty(entry.getKey(), entry.getValue());
+                }
+            }
+            conn.getOutputStream().write(body);
+            int code = conn.getResponseCode();
+            java.io.InputStream in = code >= 200 && code <= 299
+                    ? conn.getInputStream() : conn.getErrorStream();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            if (in != null) {
+                byte[] buf = new byte[4096];
+                int len;
+                while ((len = in.read(buf)) != -1) {
+                    baos.write(buf, 0, len);
+                }
+                in.close();
+            }
+            conn.disconnect();
+            String decResp = vigameDecryptStream(baos.toByteArray(), aesKey);
+            recordVendorExchange("POST", url, plainForLog, headers, code,
+                    System.currentTimeMillis() - startAt, decResp);
+            return new BinaryResult(code, decResp);
+        } catch (Exception e) {
+            recordVendorExchange("POST", url, plainForLog, headers, -1,
+                    System.currentTimeMillis() - startAt, "异常：" + e);
+            throw e;
+        }
     }
 
     /** 以 application/x-www-form-urlencoded 提交表单字段（值逐个 urlencode）。 */
