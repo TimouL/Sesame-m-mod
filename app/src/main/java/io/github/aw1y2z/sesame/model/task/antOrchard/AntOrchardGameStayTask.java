@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
@@ -17,6 +18,7 @@ import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
  * 农场完成游戏时长任务: 扫描农场乐园悬浮球游戏任务, 极速模拟游玩时长后提交结项领肥料
  */
 public final class AntOrchardGameStayTask {
+    /** 当日已完成标记前缀：游戏时长✓强制选中时绕过（forceBypassesDone），服务端任务状态兜底 */
     private static final String DONE_FLAG_PREFIX = "Orchard::gameStay_";
     private static final Random RANDOM = new Random();
     private static final String SOURCE = "lianyun_nc_sydb";
@@ -41,7 +43,8 @@ public final class AntOrchardGameStayTask {
             int finishedCount = 0;
             int totalManure = 0;
             for (StayTaskInfo taskInfo : taskList) {
-                if (Status.hasFlagToday(DONE_FLAG_PREFIX + taskInfo.appId)) {
+                if ((Status.hasFlagToday(DONE_FLAG_PREFIX + taskInfo.appId)
+                        && !ExecContext.forceBypassesDone("receiveOrchardGameStay"))) {
                     continue;
                 }
                 OrchardLog.runtime("发现游戏时长任务[" + taskInfo.name + "]，要求时长 " + taskInfo.duration + " 秒");
@@ -171,7 +174,8 @@ public final class AntOrchardGameStayTask {
     /* 去重添加任务: 缺taskId/sceneCode或当天已完成或已加入列表的跳过, 时长最少30秒 */
     private static void addTask(List<StayTaskInfo> taskList, String appId, String name, String taskId, String sceneCode, int duration) {
         if (appId == null || appId.length() == 0 || taskId == null || taskId.length() == 0
-                || Status.hasFlagToday(DONE_FLAG_PREFIX + appId)) {
+                || (Status.hasFlagToday(DONE_FLAG_PREFIX + appId)
+                    && !ExecContext.forceBypassesDone("receiveOrchardGameStay"))) {
             return;
         }
         for (StayTaskInfo existing : taskList) {

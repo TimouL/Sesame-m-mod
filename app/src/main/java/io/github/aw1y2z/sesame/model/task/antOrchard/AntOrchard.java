@@ -8,6 +8,8 @@ import io.github.aw1y2z.sesame.entity.AlipayPlantScene;
 import io.github.aw1y2z.sesame.entity.AlipayUser;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.ModelGroup;
+import io.github.aw1y2z.sesame.data.task.ExecUnit;
+import io.github.aw1y2z.sesame.data.task.ExecUnitType;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy.Outcome;
@@ -420,21 +422,23 @@ public class AntOrchard extends ModelTask {
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
         modelFields.addField(executeInterval = new IntegerModelField("executeInterval", "执行间隔(毫秒)", 500, 500, null));
-        modelFields.addField(orchardListTask = new BooleanModelField("orchardListTask", "农场任务", false));
+        // 执行列表标注（计划表 2026-12-22 农场行）：✓强制绕开关与当日已完成标记，
+        // △消耗类开关即长期授权+参数、强制不绕，✗自动合种整项不列、弹窗轮不顺带触发
+        modelFields.addField(orchardListTask = new BooleanModelField("orchardListTask", "农场任务", false).execBypass());
         modelFields.addField(AutoAntOrchardTaskList = new BooleanModelField("AutoAntOrchardTaskList", "农场任务 | 自动黑名单", true).setDependsOn("orchardListTask"));
         modelFields.addField(AntOrchardTaskList = new SelectModelField("AntOrchardTaskList", "农场任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntOrchardTaskList::getList).setDependsOn("AutoAntOrchardTaskList"));
         // 0.1976：施肥 5 行挪到农场任务行之后、种树行之前——分块按字段顺序归组，
         // 不在块表里的字段跟进当前分区；原来施肥行在种树行之后，落进了种树卡。
         // 挪后第一卡 = 农场任务行 + 施肥行（无标题），种树卡 = 种树行 + 合种设置。
-        modelFields.addField(orchardSpreadManure = new BooleanModelField("orchardSpreadManure", "农场施肥 | 开启", false));
+        modelFields.addField(orchardSpreadManure = new BooleanModelField("orchardSpreadManure", "农场施肥 | 开启", false).execRequireSwitch());
         modelFields.addField(orchardSpreadManureSceneList = new SelectModelField("orchardSpreadManureSceneList", "农场施肥 | 场景列表", new LinkedHashSet<>(), AlipayPlantScene::getList)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("只对勾选且服务端已下发的场景施肥"));
         modelFields.addField(orchardSpreadManureCount = new IntegerModelField("orchardSpreadManureCount", "农场施肥 | 每日次数", 3, 0, 219)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("目标次数（上限 219）：设 200 时实际到 204（先单次采样、再 5 次批量，剩 1 次仍浇 5 次）；设大于 200 时剩最后 1 次且肥料够 20 次的量会走 20 倍道具施肥（XR Qa 兑换 watering_times_20，一次浇 20 次）到 219；背包无道具或兑换失败时自动改回普通批次（199+5=204）。批量全自动，与「一键施肥5次」开关无关。"));
-        modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "活动肥料", true));
-        modelFields.addField(activityFertilizerExpand = new BooleanModelField("activityFertilizerExpand", "丰收扩展", true));
+        modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "活动肥料", true).execBypass());
+        modelFields.addField(activityFertilizerExpand = new BooleanModelField("activityFertilizerExpand", "丰收扩展", true).execBypass());
         // 0.1909 单开关“自动种树”替代 orchardHarvest + orchardPlantNew（0.1908 删）。
         // 开时每轮按顺序：有树可收获 → 先收（sa）再种（Ya）；没树 → 直接种（Ya）；
         // 有树未熟 → 不种，走现有施肥流程。默认关。
@@ -443,67 +447,95 @@ public class AntOrchard extends ModelTask {
         // ② “一个开关”也是 mod 的设计——XR 里没有种下/收获总开关，收获只认服务端
         // canExchange，ia/50019 只选 Ya 走新路还是老路。
         // 兑换只是服务端状态流转（清树、允许种新树），不是真商品订单（U-12，用户观察）。
-        modelFields.addField(orchardAutoPlant = new BooleanModelField("orchardAutoPlant", "自动种树 | 开启", false)
+        modelFields.addField(orchardAutoPlant = new BooleanModelField("orchardAutoPlant", "自动种树 | 开启", false).execRequireSwitch()
                 .setDescription("树熟了自动收获再种新树；没树时自动种下。种哪档看自动换种：开种 30 档（淘宝芭芭农场才有），关种 20 档（支付宝芭芭农场）。默认关。兑换只清树、不发货。"));
-        modelFields.addField(orchardAutoChangeSeed = new BooleanModelField("orchardAutoChangeSeed", "自动换种 | 开启", false)
+        modelFields.addField(orchardAutoChangeSeed = new BooleanModelField("orchardAutoChangeSeed", "自动换种 | 开启", false).execRequireSwitch()
                 .setDescription("对应 XR 开关 50019：先种 30 档到 12 级 30% 时自动换种成 20 档（代码比描述低一档，按代码实现，档位以实测为准）；也控制种下走新路还是老路。"));
         // 0.1922 P0-15：XR aa = baseHook.getBoolean(50004)（余额宝种树）。
         // 开时跑 Ia 全流程（切 yeb → totalSpreadChance 单次施肥 → 切回 main →
         // 有未领收益直接 trigger）；关时只在已是 yeb 场景时切回 main，其余不做。
         // 默认开（此前 yeb 施肥走场景列表、无独立开关；XR 50004 的缺省值未证实）。
-        modelFields.addField(orchardYebTree = new BooleanModelField("orchardYebTree", "余额宝种树 | 开启", true)
+        modelFields.addField(orchardYebTree = new BooleanModelField("orchardYebTree", "余额宝种树 | 开启", true).execRequireSwitch()
                 .setDescription("对应 XR 开关 50004：余额宝（金钱树）施肥 + 收益领取。07:00 后、每天只跑一次。"));
         // 0.1940：合种 5 个字段 + 3 个 Gitee 字段下沉到「合种设置」二级页，
         // 农场一级页只留一行入口。5 个字段的定义本身不动（队长/队员分支读的就是它们），
         // 只是主页面过滤掉它们（见 MiuixGroupFieldsActivity.ORCHARD_TEAM_FIELD_CODES）。
-        modelFields.addField(orchardTeamEntry = new OrchardTeamModelField("orchardTeamEntry", "合种设置"));
-        modelFields.addField(orchardTeamMode = new ChoiceModelField("orchardTeamMode", "自动合种 | 模式", TEAM_MODE_OFF, TEAM_MODE_NAMES)
+        modelFields.addField(orchardTeamEntry = new OrchardTeamModelField("orchardTeamEntry", "合种设置").execNotListed());
+        // ✗整项不列：自动合种（建队/入队/邀请/写中转，绑定类），仅非弹窗轮按模式跑，选种树不得顺带建队
+        modelFields.addField(orchardTeamMode = new ChoiceModelField("orchardTeamMode", "自动合种 | 模式", TEAM_MODE_OFF, TEAM_MODE_NAMES).execNotListed()
                 .setDescription("按账号设：关=不组队；队长=建队、定向邀请、把队伍 id/邀请码写进 Gitee 私有库；队员=从私有库取码、接受邀请进队。"));
         // 邀请/接受名单的 dependsOn 只能表达「模式≠关」（框架的 CHOICE 父激活条件是值≠默认值，
         // 区分不了队长/队员）；运行时队长分支只读邀请名单、队员分支只读接受名单，见 runTeamFlow。
-        modelFields.addField(orchardTeamInviteList = new SelectModelField("orchardTeamInviteList", "合种 | 邀请队员名单", new LinkedHashSet<>(), AlipayUser::getList)
+        modelFields.addField(orchardTeamInviteList = new SelectModelField("orchardTeamInviteList", "合种 | 邀请队员名单", new LinkedHashSet<>(), AlipayUser::getList).execNotListed()
                 .setDependsOn("orchardTeamMode")
                 .setDescription("队长模式用：固定邀请的队员（队容量 5，最多 4 人，运行时只取前 4）。StartInvite 本身没有好友参数，定向靠私有库 + 队员侧接受名单保证。"));
-        modelFields.addField(orchardTeamAcceptList = new SelectModelField("orchardTeamAcceptList", "合种 | 接受邀请名单", new LinkedHashSet<>(), AlipayUser::getList)
+        modelFields.addField(orchardTeamAcceptList = new SelectModelField("orchardTeamAcceptList", "合种 | 接受邀请名单", new LinkedHashSet<>(), AlipayUser::getList).execNotListed()
                 .setDependsOn("orchardTeamMode")
                 .setDescription("队员模式用：只接受名单里的人的邀请（按邀请人 id 校验）；名单为空时不加入。"));
-        modelFields.addField(orchardTeamName = new StringModelField("orchardTeamName", "合种 | 队伍名", "相亲相爱一家人")
+        modelFields.addField(orchardTeamName = new StringModelField("orchardTeamName", "合种 | 队伍名", "相亲相爱一家人").execNotListed()
                 .setDependsOn("orchardTeamMode")
                 .setDescription("队长建队用；默认「相亲相爱一家人」（家人队）。"));
-        modelFields.addField(orchardTeamType = new ChoiceModelField("orchardTeamType", "合种 | 队伍类型", 0, TEAM_TYPE_NAMES)
+        modelFields.addField(orchardTeamType = new ChoiceModelField("orchardTeamType", "合种 | 队伍类型", 0, TEAM_TYPE_NAMES).execNotListed()
                 .setDependsOn("orchardTeamMode")
                 .setDescription("家人=family（11-30 实测证实）、朋友=friend（XR 代码证实）。"));
         // Gitee 中转设置（全局配置，存在 config_common.json，不跟账号走）：
         // 私有库 2026-12-08 已建（outj/sesame-team-relay，私有，默认分支 master），
         // team.json 由队长第一次建队写盘时创建；令牌由用户在子页面填同一份（不进公开仓库、不记日志）。
-        modelFields.addField(giteeTeamToken = new AccountSwitchGiteeTokenModelField("giteeTeamToken", "合种 | Gitee 私人令牌", "")
+        modelFields.addField(giteeTeamToken = new AccountSwitchGiteeTokenModelField("giteeTeamToken", "合种 | Gitee 私人令牌", "").execNotListed()
                 .setDependsOn("orchardTeamMode")
                 .setDescription("队长写、队员读共用；只存设置、不进公开仓库、不记日志。"));
-        modelFields.addField(giteeTeamRepo = new AccountSwitchGiteeRepoModelField("giteeTeamRepo", "合种 | Gitee 私有库", "")
+        modelFields.addField(giteeTeamRepo = new AccountSwitchGiteeRepoModelField("giteeTeamRepo", "合种 | Gitee 私有库", "").execNotListed()
                 .setDependsOn("orchardTeamMode")
                 .setDescription("格式 owner/repo；已建私有库 outj/sesame-team-relay。文件路径默认 team.json。"));
-        modelFields.addField(giteeTeamPath = new AccountSwitchGiteePathModelField("giteeTeamPath", "合种 | Gitee JSON 路径", "")
+        modelFields.addField(giteeTeamPath = new AccountSwitchGiteePathModelField("giteeTeamPath", "合种 | Gitee JSON 路径", "").execNotListed()
                 .setDependsOn("orchardTeamMode")
                 .setDescription("文件路径默认 team.json。"));
-        modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "农场乐园 | 游戏宝箱", true));
-        modelFields.addField(receiveOrchardGameStay = new BooleanModelField("receiveOrchardGameStay", "游戏时长任务 | 开启", false));
+        modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "农场乐园 | 游戏宝箱", true).execBypass());
+        modelFields.addField(receiveOrchardGameStay = new BooleanModelField("receiveOrchardGameStay", "游戏时长任务 | 开启", false).execBypass());
         //modelFields.addField(driveAnimalType = new ChoiceModelField("driveAnimalType", "驱赶小鸡 | 动作", DriveAnimalType.NONE, DriveAnimalType.nickNames));
         //modelFields.addField(driveAnimalList = new SelectModelField("driveAnimalList", "驱赶小鸡 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList));
         //modelFields.addField(batchHireAnimal = new BooleanModelField("batchHireAnimal", "捉鸡除草 | 开启", false));
         //modelFields.addField(doNotHireList = new SelectModelField("doNotHireList", "捉鸡除草 | 不捉鸡列表", new LinkedHashSet<>(), AlipayUser::getList));
         //modelFields.addField(doNotWeedingList = new SelectModelField("doNotWeedingList", "捉鸡除草 | 不除草列表", new LinkedHashSet<>(), AlipayUser::getList));
-        modelFields.addField(orchardChouChouLe = new BooleanModelField("orchardChouChouLe", "抽抽乐(阿肥寻宝记)", false));
+        modelFields.addField(orchardChouChouLe = new BooleanModelField("orchardChouChouLe", "抽抽乐(阿肥寻宝记)", false).execBypass());
         modelFields.addField(AutoOrchardChouChouLeTaskList = new BooleanModelField("AutoOrchardChouChouLeTaskList", "抽抽乐任务 | 自动黑名单", true).setDependsOn("orchardChouChouLe"));
         modelFields.addField(OrchardChouChouLeTaskList = new SelectModelField("OrchardChouChouLeTaskList", "抽抽乐任务 | 黑名单列表", new LinkedHashSet<>(), AlipayOrchardChouChouLeTaskList::getList).setDependsOn("AutoOrchardChouChouLeTaskList"));
         // 0.1971：助农刮刮乐独立开关（Sesame-F 移植的最小集）。与抽抽乐开关解耦：
         // 开时单独跑助农专线（领阶段奖励 + 抽奖）；关时助农只跟抽抽乐开关走 GOODS_DRAW 分支。
         // 抽奖本体继续走 mod 现有的 orchardChouChouLeScene（XR qa [108]/Ab 验证过的 RPC 体），
         // 不搬 Sesame-F 的 NORMAL 体 enter/draw/batch 与单抽逻辑。
-        modelFields.addField(supportAgriDraw = new BooleanModelField("supportAgriDraw", "助农刮刮乐 | 开启", false)
+        modelFields.addField(supportAgriDraw = new BooleanModelField("supportAgriDraw", "助农刮刮乐 | 开启", false).execBypass()
                 .setDescription("自动领取助农成就奖励（各阶段肥料）并刮刮乐，与「抽抽乐(阿肥寻宝记)」是两个不同活动。"));
-        modelFields.addField(assistFriend = new BooleanModelField("assistFriend", "分享助力 | 开启", false));
+        modelFields.addField(assistFriend = new BooleanModelField("assistFriend", "分享助力 | 开启", false).execBypass());
         modelFields.addField(assistFriendList = new SelectModelField("assistFriendList", "分享助力 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("assistFriend"));
         return modelFields;
+    }
+
+    /** 无开关字段的 unit：每日肥料包（extraInfoGet，每轮都查的那项）。 */
+    @Override
+    protected List<ExecUnit> extraExecUnits() {
+        return Collections.singletonList(
+                new ExecUnit("dailyFertilizerPacket", "每日肥料包", "领取每日肥料包", ExecUnitType.FORCE_BYPASS));
+    }
+
+    /**
+     * 无独立开关的顺带动作（七日礼包随农场任务、其他肥料随活动肥料、助力码随分享助力）
+     * 本轮跑不跑：非弹窗轮照旧每轮跑（不跟开关，定时行为不变）；弹窗轮只在对应
+     * unit 真跑（选中且开关开/强制绕）时顺带，选别的 unit 不触发。
+     */
+    private boolean sideActionAllowed(BooleanModelField unitField) {
+        return !popupRound() || (unitSelected(unitField) && switchOn(unitField));
+    }
+
+    /** △自动种树本轮真跑：选中且开关开着（强制不绕开关）；浇后复查的收获/种下同此门。 */
+    private boolean autoPlantAllowed() {
+        return orchardAutoPlant != null && unitSelected(orchardAutoPlant) && switchOn(orchardAutoPlant);
+    }
+
+    /** △自动换种本轮真跑：选中且开关开着（强制不绕开关）；浇后复查的换种同此门。 */
+    private boolean autoChangeSeedAllowed() {
+        return orchardAutoChangeSeed != null && unitSelected(orchardAutoChangeSeed)
+                && switchOn(orchardAutoChangeSeed);
     }
 
     @Override
@@ -531,8 +563,10 @@ public class AntOrchard extends ModelTask {
             orchardIndexRespThisRound = null;
             // 0.1905 P0-5：XR na [11]——runAssist 在 oa（checkOrchardOpen）之前跑，
             // 与农场是否开通无关。
-            if (assistFriend.getValue()) {
+            if (unitSelected(assistFriend) && switchOn(assistFriend)) {
                 Log.configItem("农场助力好友", "assistFriend", this::orchardAssistFriend);
+            } else if (popupRound() && unitSelected(assistFriend)) {
+                Log.configItemSkipped("农场助力好友", "assistFriend", "需先开开关：分享助力 | 开启");
             }
             if (!checkOrchardOpen()) {
                 return;
@@ -545,19 +579,28 @@ public class AntOrchard extends ModelTask {
             // 0.1905 P0-5：XR ra [14]——uploadAssistCode 在轮首（wa 之后、xa 之前）；
             // mod 近似位置：checkOrchardOpen 之后、extraInfoGet 之前。XR 无开关，
             // 每轮都调、每日标记拦第二次；mod 同样不跟 assistFriend 开关。
-            uploadOrchardAssistCode();
+            // 弹窗轮只随分享助力真跑时顺带（sideActionAllowed），选别的 unit 不取码。
+            if (sideActionAllowed(assistFriend)) {
+                uploadOrchardAssistCode();
+            }
 
-            //初始任务列表
+            //初始任务列表（目录同步属基础设施，每天首轮照跑，弹窗轮不隔离；
+            // 参数读 getValue：强制选中农场任务/抽抽乐时对应清单也一并同步）
             if (!Status.hasFlagToday("BlackList::initAntOrchard")) {
                 initAntOrchardTaskListMap(AutoAntOrchardTaskList.getValue(), orchardListTask.getValue(), orchardChouChouLe.getValue(), AutoOrchardChouChouLeTaskList.getValue());
                 Status.flagToday("BlackList::initAntOrchard");
             }
-            // 额外信息获取（每日肥料包）
-            extraInfoGet();
+            // 额外信息获取（每日肥料包，无开关字段，走 extraExecUnits 的新 key）
+            if (unitSelected("dailyFertilizerPacket")) {
+                Log.configItem("每日肥料包", "dailyFertilizerPacket", this::extraInfoGet);
+            }
 
-            // 执行农场任务
-            if (orchardListTask.getValue()) {
+            // 执行农场任务（三段共用一个 unit，跳过说明只在第一段记一次）
+            boolean orchardTaskRun = unitSelected(orchardListTask) && switchOn(orchardListTask);
+            if (orchardTaskRun) {
                 Log.configItem("农场任务", "orchardListTask", this::orchardListTask);
+            } else if (popupRound() && unitSelected(orchardListTask)) {
+                Log.configItemSkipped("农场任务", "orchardListTask", "需先开开关：农场任务");
             }
 
             // 0.1953：金蛋（Da）与乐园（Ea）——XR ra [14] 顺序：za → Da → Ea。
@@ -565,18 +608,20 @@ public class AntOrchard extends ModelTask {
             // → 重查 → smashedGoldenEgg 砸蛋；Ea：乐园领奖（含砸金蛋10次 +3000g）。
             // 之前在 checkOrchardOpen 里、主清单之前跑是顺序倒置；现移到主清单之后、
             // Fa/Ga/Ha 之前。兜底保持老路，不改文字秀。开关仍是 drawGameCenterAward。
-            if (drawGameCenterAward.getValue()) {
+            if (unitSelected(drawGameCenterAward) && switchOn(drawGameCenterAward)) {
                 Log.configItem("农场乐园", "drawGameCenterAward", () -> {
                     earnGoldenEggChancesAndSmash(orchardIndexRespThisRound == null ? null
                             : orchardIndexRespThisRound.optJSONObject("goldenEggInfo"));
                     queryOptionalPlay();
                 });
+            } else if (popupRound() && unitSelected(drawGameCenterAward)) {
+                Log.configItemSkipped("农场乐园", "drawGameCenterAward", "需先开开关：农场乐园 | 游戏宝箱");
             }
 
             // 0.1882 P2-4：Ga/Ha/Fa 三入口（主清单外的独有任务，午夜抓包证实）——
             // Fa 懒加载清单（营销弹窗任务走 U）、Ga 快递/配送入口（走 kb）、Ha 信息流（走 kb）。
             // 与主清单共用 orchardListTask 开关（同属农场任务执行），无新增开关。
-            if (orchardListTask.getValue()) {
+            if (orchardTaskRun) {
                 // 同 code 第二段：框架拿同一个作用域累计，完成行标段数
                 Log.configItem("农场任务", "orchardListTask", () -> {
                     orchardLazyIndexTask();
@@ -593,7 +638,8 @@ public class AntOrchard extends ModelTask {
             runSeedLifecycle();
 
             // 执行施肥逻辑（XR oa/va：收获失败即停轮，不浇水；任务已跑完，不跳过任务）
-            if (orchardSpreadManure.getValue()) {
+            // △施肥：开关/场景/次数配置不绕，强制选中开关关着也不浇；熔断与次数上限照旧不绕
+            if (unitSelected(orchardSpreadManure) && switchOn(orchardSpreadManure)) {
                 if (harvestFailedThisRound) {
                     OrchardLog.runtime("农场收获失败，本轮停轮不施肥（施肥项跳过见下行）");
                     Log.configItemSkipped("农场施肥", "orchardSpreadManure",
@@ -601,36 +647,48 @@ public class AntOrchard extends ModelTask {
                 } else {
                     Log.configItem("农场施肥", "orchardSpreadManure", this::orchardSpreadManure);
                 }
+            } else if (popupRound() && unitSelected(orchardSpreadManure)) {
+                Log.configItemSkipped("农场施肥", "orchardSpreadManure", "需先开开关：农场施肥 | 开启");
             }
 
             // 农场抽抽乐
-            if (orchardChouChouLe.getValue()) {
+            if (unitSelected(orchardChouChouLe) && switchOn(orchardChouChouLe)) {
                 Log.configItem("农场抽抽乐", "orchardChouChouLe", this::orchardChouChouLe);
+            } else if (popupRound() && unitSelected(orchardChouChouLe)) {
+                Log.configItemSkipped("农场抽抽乐", "orchardChouChouLe", "需先开开关：抽抽乐(阿肥寻宝记)");
             }
 
             // 助农刮刮乐（独立开关，0.1971 Sesame-F 最小集）：与抽抽乐开关解耦，
             // 单独跑助农专线（领阶段奖励 + 抽奖）。顺序照 Sesame-F：抽抽乐 → 助农 → 游戏时长。
             // 与抽抽乐同时开时 GOODS_DRAW 会跑两遍，但领奖（claimable 翻 false）与抽奖
             //（drawSync 取 blance，抽完为 0）都是幂等的，第二遍自然空转。
-            if (supportAgriDraw.getValue()) {
+            if (unitSelected(supportAgriDraw) && switchOn(supportAgriDraw)) {
                 Log.configItem("助农刮刮乐", "supportAgriDraw", this::orchardSupportAgriDraw);
+            } else if (popupRound() && unitSelected(supportAgriDraw)) {
+                Log.configItemSkipped("助农刮刮乐", "supportAgriDraw", "需先开开关：助农刮刮乐 | 开启");
             }
 
             // 完成游戏时长任务: 极速模拟游玩悬浮球游戏领肥料
-            if (receiveOrchardGameStay.getValue()) {
+            if (unitSelected(receiveOrchardGameStay) && switchOn(receiveOrchardGameStay)) {
                 Log.configItem("游戏时长任务", "receiveOrchardGameStay", AntOrchardGameStayTask::execute);
+            } else if (popupRound() && unitSelected(receiveOrchardGameStay)) {
+                Log.configItemSkipped("游戏时长任务", "receiveOrchardGameStay", "需先开开关：游戏时长任务 | 开启");
             }
 
             // 活动肥料（500/1000 任务）：0.1956 起 Ca [67] 形状统一执行器——每轮只拉一次
             // refinedOperation 清单，两分支同一批处理，有新处理才重拉；XR 的 Ca 是单一执行器，
             // mod 的 500/1000 两开关已合并为一个（0.1956，2026-12-08 21:00 定）。
-            if (activityFertilizer.getValue()) {
+            if (unitSelected(activityFertilizer) && switchOn(activityFertilizer)) {
                 Log.configItem("活动肥料", "activityFertilizer", this::xlightFertilizerUnified);
+            } else if (popupRound() && unitSelected(activityFertilizer)) {
+                Log.configItemSkipped("活动肥料", "activityFertilizer", "需先开开关：活动肥料");
             }
 
             // 丰收扩展：interaction.create(BABA_FARM_EXPAND_FEEDS) → finish，每次 1000g，每天 5 次
-            if (activityFertilizerExpand.getValue()) {
+            if (unitSelected(activityFertilizerExpand) && switchOn(activityFertilizerExpand)) {
                 Log.configItem("丰收扩展", "activityFertilizerExpand", this::xlightFertilizerExpand);
+            } else if (popupRound() && unitSelected(activityFertilizerExpand)) {
+                Log.configItemSkipped("丰收扩展", "activityFertilizerExpand", "需先开开关：丰收扩展");
             }
 
             // 0.1901 P0-1：Ba [65]——子场景活动（XR ra 顺序：Aa 之后、Ca 之前；mod 的 Ca
@@ -638,7 +696,7 @@ public class AntOrchard extends ModelTask {
             // DEFOLIATION / LOTTERY_PLUS 按 Ba 分发；BATTLE / HELP_FARMER /
             // LIMITED_TIME_CHALLENGE 按 XR 无分支；CAMP_TAKEOVER 现有处理保留。
             // 与主清单同一 orchardListTask 开关，无新增开关。
-            if (orchardListTask.getValue()) {
+            if (orchardTaskRun) {
                 Log.configItem("农场任务", "orchardListTask", this::querySubplotsActivity);
                 // 三段（主清单/懒加载快递信息流/子场景）都跑完了还一条没报，
                 // 说明本轮真没活可做：记跳过并写明原因，别留「未上报」让人猜
@@ -654,8 +712,8 @@ public class AntOrchard extends ModelTask {
             // 三种情况的说法不一样，不能无条件包一层再静默返回
             runYebTree();
 
-            // 0.1869④：本轮汇总（只在农场任务开关开着时写，任务轮才有汇总意义）
-            if (orchardListTask.getValue()) {
+            // 0.1869④：本轮汇总（只在农场任务本轮真跑时写，任务轮才有汇总意义）
+            if (orchardTaskRun) {
                 logRoundSummary();
             }
 
@@ -1356,9 +1414,12 @@ public class AntOrchard extends ModelTask {
     private void orchardChouChouLe() {
         try {
             // XR na [110] 每轮调 qa [108] 两次：ANTORCHARD_DRAW_TIMES（抽抽乐）
-            // 与 ORCHARD_GOODS_DRAW（助农刮刮乐）。
+            // 与 ORCHARD_GOODS_DRAW（助农刮刮乐）。弹窗轮只选抽抽乐时不顺带助农：
+            // GOODS_DRAW 只在非弹窗轮（照旧随抽抽乐开关跑）或助农 unit 真跑时进。
             orchardChouChouLeByScene("ANTORCHARD_DRAW_TIMES");
-            orchardChouChouLeByScene("ORCHARD_GOODS_DRAW");
+            if (sideActionAllowed(supportAgriDraw)) {
+                orchardChouChouLeByScene("ORCHARD_GOODS_DRAW");
+            }
         } catch (Throwable t) {
             Log.err(TAG, "orchardChouChouLe err:", t);
         }
@@ -1372,7 +1433,9 @@ public class AntOrchard extends ModelTask {
         try {
             String absentKey = "农场抽抽乐不存在"
                     + (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) > 10 ? "New" : "");
-            if (TaskAlternative.verifiedToday(absentKey)) {
+            // 「活动不存在」当日标记按已完成类处理：对应 unit 强制选中时绕过重查，服务端状态兜底
+            if (doneToday("TaskAlternative::verify::" + absentKey,
+                    "ORCHARD_GOODS_DRAW".equals(sceneCode) ? supportAgriDraw : orchardChouChouLe)) {
                 // 今天早些时候已经确认活动不存在：跳过，但得报，
                 // 不然一整天的抽抽乐配置项都是「未上报」
                 OrchardLog.task("抽抽乐::" + sceneCode, "农场抽抽乐", Log.Bucket.SKIPPED, "今天已确认活动不存在，不再查");
@@ -1871,8 +1934,8 @@ public class AntOrchard extends ModelTask {
             // 0.1922 P0-15：Ia [80] 读本轮响应取 currentPlantScene + yebSceneStatus。
             orchardIndexRespThisRound = jo;
 
-            // 处理七日礼包
-            if (jo.has("lotteryPlusInfo")) {
+            // 处理七日礼包（无开关顺带动作，随农场任务 unit；弹窗选别的 unit 不领）
+            if (jo.has("lotteryPlusInfo") && sideActionAllowed(orchardListTask)) {
                 drawLotteryPlus(jo.getJSONObject("lotteryPlusInfo"));
             }
 
@@ -1887,7 +1950,10 @@ public class AntOrchard extends ModelTask {
 
             // 0.1882 P1-4：xa [69]——orchardIndex 里的 xlightAdActivity（TODO 时）
             // 调 adtask task.finish（ra 顺序第 3 步，在拉主清单之前）。
-            orchardAdTaskFinish(jo);
+            // 无开关顺带动作，随活动肥料 unit；弹窗选别的 unit 不触发。
+            if (sideActionAllowed(activityFertilizer)) {
+                orchardAdTaskFinish(jo);
+            }
 
             // 0.1953：金蛋（Da）与乐园（Ea）已移出 checkOrchardOpen，改到 run() 里主清单
             // 之后跑（XR ra [14] 顺序：za → Da → Ea；之前在清单之前跑是顺序倒置）。
@@ -2318,8 +2384,8 @@ public class AntOrchard extends ModelTask {
             int passes = 0;
             boolean anyProgressed = false;
             for (int arg = 3; ; arg--) {
-                if (Status.hasFlagToday(FLAG_QUERY_OPTIONAL_PLAY)) {
-                    // 这个当日门只有活动 endTime 已过那一处会关，原因写死没错
+                if (limitFlagToday(FLAG_QUERY_OPTIONAL_PLAY)) {
+                    // 这个当日门只有活动 endTime 已过那一处会关（活动结束锁存，非已完成标记，强制不绕），原因写死没错
                     if (!playAnyReported) {
                         Log.taskSkipped("农场乐园限定", "活动已经结束了，今天不再查询");
                     }
@@ -2770,7 +2836,8 @@ public class AntOrchard extends ModelTask {
             // 400000040 兜底门只装在 finish 段入口：清单照拉、浏览/悬浮球/厂商
             // 上报照做，FINISHED 领奖在方法开头、更不被挡——手动玩完照样领得到。
             String finishFuseKey = "orchard::secondFinishUnsupported::" + taskSceneCode + "::" + taskType;
-            if (Status.hasFlagToday(finishFuseKey)) {
+            // finish 熔断标记永不绕（服务端明确拒绝类）
+            if (limitFlagToday(finishFuseKey)) {
                 logSkipOncePerRound("lotteryfinishfuse:" + taskSceneCode + ":" + taskType,
                         "[" + taskName + "] finish 今日已被服务端明确拒绝（400000040），当日不再调（过程）");
                 return false;
@@ -3218,21 +3285,45 @@ public class AntOrchard extends ModelTask {
      * 收获失败 → 置 harvestFailedThisRound 并立即返回（不种、不换种、不浇水、不组队）。
      */
     private void runSeedLifecycle() {
-        boolean autoPlantOn = orchardAutoPlant != null && orchardAutoPlant.getValue();
-        boolean changeSeedOn = orchardAutoChangeSeed != null && orchardAutoChangeSeed.getValue();
+        // △自动种树/△自动换种各自选中+开关开才真跑（强制不绕开关，互不顺带：
+        // 只选换种不收获种下，只选种树不换种；种下走新路老路读换种开关是参数、照读）。
+        // ✗自动合种只在非弹窗轮按模式跑，选种树/换种不得顺带建队入队邀请写中转。
+        boolean plantRun = autoPlantAllowed();
+        boolean changeRun = autoChangeSeedAllowed();
         Integer mode = orchardTeamMode == null ? null : orchardTeamMode.getValue();
         boolean teamOn = mode != null && mode != TEAM_MODE_OFF;
-        if (!autoPlantOn && !changeSeedOn && !teamOn) {
-            // 全关：照旧记一行树状态（未种果树/可兑换仅记录），但不登记配置项。
+        boolean teamRun = unlistedAllowed() && teamOn;
+        if (!plantRun && !changeRun && !teamRun) {
+            if (popupRound()) {
+                // 弹窗选了种树/换种但开关关着：记跳过说明；都没选则整段不跑（含合种✗不触发）
+                if (unitSelected(orchardAutoPlant)) {
+                    Log.configItemSkipped("自动种树", "orchardAutoPlant", "需先开开关：自动种树 | 开启");
+                }
+                if (unitSelected(orchardAutoChangeSeed)) {
+                    Log.configItemSkipped("自动换种", "orchardAutoChangeSeed", "需先开开关：自动换种 | 开启");
+                }
+                return;
+            }
+            // 非弹窗轮全关：照旧记一行树状态（未种果树/可兑换仅记录），但不登记配置项。
             // 原来无条件包一层，关着的账号每轮多一个「自动种树 未上报」
-            runAutoPlantPhase();
+            runAutoPlantPhase(false, false);
             return;
         }
-        Log.configItem("自动种树", "orchardAutoPlant", () -> {
+        // 弹窗选了但开关关着的那项记跳过说明（另一项真跑时也不吞掉这句）
+        if (popupRound() && unitSelected(orchardAutoPlant) && !plantRun) {
+            Log.configItemSkipped("自动种树", "orchardAutoPlant", "需先开开关：自动种树 | 开启");
+        }
+        if (popupRound() && unitSelected(orchardAutoChangeSeed) && !changeRun) {
+            Log.configItemSkipped("自动换种", "orchardAutoChangeSeed", "需先开开关：自动换种 | 开启");
+        }
+        // 配置项面包屑：种树真跑或合种（非弹窗轮）走自动种树项；只有换种真跑时走自动换种项
+        String itemName = (plantRun || teamRun) ? "自动种树" : "自动换种";
+        String itemCode = (plantRun || teamRun) ? "orchardAutoPlant" : "orchardAutoChangeSeed";
+        Log.configItem(itemName, itemCode, () -> {
             try {
                 // 0.1950：自动种树先于自动合种。
-                runAutoPlantPhase();
-                if (!harvestFailedThisRound) {
+                runAutoPlantPhase(plantRun, changeRun);
+                if (!harvestFailedThisRound && teamRun) {
                     // 组队（只在不在队里、且模式开时跑；已在队里时队长按需补写 JSON）。
                     runTeamFlow();
                 }
@@ -3242,13 +3333,13 @@ public class AntOrchard extends ModelTask {
             if (Log.currentScopeEmpty()) {
                 // 绝大多数轮次就是这样：有树未熟、换种没到档位、合种没事要做。
                 // 写明是哪一种，别让「未上报」跟计数没接混在一起
-                Log.taskSkipped("自动种树", !treeSeedPlanted
+                Log.taskSkipped(itemName, !treeSeedPlanted
                         ? "当前没种树，本轮也没种下"
-                        : treeCanExchange && !autoPlantOn
-                        ? "树可兑换了，但自动种树没开，本轮没收获"
+                        : treeCanExchange && !plantRun
+                        ? "树可兑换了，但自动种树本轮没跑（未选或开关未开），本轮没收获"
                         : "有树未熟，本轮不用收种"
-                        + (changeSeedOn ? "，换种也没到档位" : "")
-                        + (teamOn ? (teamInTeam ? "，合种已在队里、邀请码不用重发" : "，合种本轮无需动作") : ""));
+                        + (changeRun ? "，换种也没到档位" : "")
+                        + (teamRun ? (teamInTeam ? "，合种已在队里、邀请码不用重发" : "，合种本轮无需动作") : ""));
             }
         });
     }
@@ -3259,17 +3350,18 @@ public class AntOrchard extends ModelTask {
      * 关时不收不种（0.1908 行为保持），只记一行。返回不代表种树成功，调用方只看
      * harvestFailedThisRound 与 treeSeedPlanted。
      */
-    private void runAutoPlantPhase() {
+    private void runAutoPlantPhase(boolean plantRun, boolean changeRun) {
         try {
-            // 0.1909：单开关“自动种树”。关时不收不种（0.1908 行为保持），只记一行。
-            if (orchardAutoPlant == null || !orchardAutoPlant.getValue()) {
-                // 自动种树关着不记专项，只在运行日志留状态说明
+            // 0.1909：单开关“自动种树”。本轮不跑（开关关/弹窗未选）时不收不种
+            //（0.1908 行为保持），只记一行；有树未熟时换种按 changeRun 单独判断。
+            if (!plantRun) {
+                // 自动种树本轮不跑不记专项，只在运行日志留状态说明
                 if (!treeSeedPlanted) {
-                    OrchardLog.runtime("当前未种果树，自动种树未开（状态说明）");
+                    OrchardLog.runtime("当前未种果树，自动种树本轮没跑（状态说明）");
                 } else if (treeCanExchange) {
                     OrchardLog.runtime("果树可兑换[" + treeSeedName
-                            + "]，自动种树未开，本轮不收获（状态说明）");
-                } else {
+                            + "]，自动种树本轮没跑，本轮不收获（状态说明）");
+                } else if (changeRun) {
                     checkAutoChangeSeed();
                 }
                 return;
@@ -3299,8 +3391,11 @@ public class AntOrchard extends ModelTask {
                 }
                 return;
             }
-            // 有树未熟：自动换种检查（XR oa 的 !canExchange 分支 ta+ua）。
-            checkAutoChangeSeed();
+            // 有树未熟：自动换种检查（XR oa 的 !canExchange 分支 ta+ua），
+            // 只在换种本轮真跑时查（只选种树不顺带换种）
+            if (changeRun) {
+                checkAutoChangeSeed();
+            }
         } catch (Throwable t) {
             Log.err(TAG, "runAutoPlantPhase err:", t);
         }
@@ -3534,7 +3629,8 @@ public class AntOrchard extends ModelTask {
      */
     private void checkAutoChangeSeed() {
         try {
-            if (orchardAutoChangeSeed == null || !orchardAutoChangeSeed.getValue()) {
+            // △自动换种：选中且开关开才换（浇后复查也过这道，只选施肥不顺带换种）
+            if (!autoChangeSeedAllowed()) {
                 return;
             }
             if (!teamD) {
@@ -3628,8 +3724,9 @@ public class AntOrchard extends ModelTask {
             // 可兑换检查：用本次施肥响应的 canExchange（新鲜值）。
             if (lastSpreadCanExchange) {
                 // 0.1909：单开关“自动种树”——XR va：树一熟立即 sa（收+种），失败停轮。
-                if (orchardAutoPlant == null || !orchardAutoPlant.getValue()) {
-                    OrchardLog.runtime("果树可兑换[" + treeSeedName + "]，自动种树未开，本轮不收获（状态说明）");
+                // △门控同种子生命周期：只选施肥（种树未选）时浇熟也不顺带收获种下。
+                if (!autoPlantAllowed()) {
+                    OrchardLog.runtime("果树可兑换[" + treeSeedName + "]，自动种树本轮没跑，本轮不收获（状态说明）");
                 } else if (!harvestTree()) {
                     harvestFailedThisRound = true;
                     OrchardLog.runtime("农场收获失败，本轮停轮（过程，收获失败最终行见上）");
@@ -3658,6 +3755,11 @@ public class AntOrchard extends ModelTask {
      */
     private void runTeamFlow() {
         try {
+            // ✗自动合种整项不列：弹窗轮任何选择都不触发（建队/入队/邀请/写中转），
+            // 仅非弹窗轮按模式跑；选种树不得顺带建队（入口再守一道）
+            if (!unlistedAllowed()) {
+                return;
+            }
             Integer mode = orchardTeamMode == null ? null : orchardTeamMode.getValue();
             if (mode == null || mode == TEAM_MODE_OFF) {
                 return;
@@ -4938,7 +5040,16 @@ public class AntOrchard extends ModelTask {
      * （XR 末尾 expand='yebTreeTalk' 的 mod 等价物）。
      */
     private void runYebTree() {
-        boolean yebEnabled = orchardYebTree.getValue() != null && orchardYebTree.getValue();
+        // △余额宝种树：弹窗未选整段不跑（含切回 main 的收尾，选别的 unit 不动场景）；
+        // 选中但开关关着记跳过说明，强制不绕开关；7 点门与当日标记同样不绕
+        if (!unitSelected(orchardYebTree)) {
+            return;
+        }
+        boolean yebEnabled = switchOn(orchardYebTree);
+        if (popupRound() && !yebEnabled) {
+            Log.configItemSkipped("余额宝种树", "orchardYebTree", "需先开开关：余额宝种树 | 开启");
+            return;
+        }
         // 三道门原来全是静默返回：7 点前的轮次、今天跑过之后的每一轮、
         // 开关关着的账号，余额宝配置项一律「未上报」，三种情况分不出来
         if (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) < 7) {
@@ -4947,7 +5058,7 @@ public class AntOrchard extends ModelTask {
             }
             return;
         }
-        if (Status.hasFlagToday("yebTreeTalk")) {
+        if (limitFlagToday("yebTreeTalk")) {
             if (yebEnabled) {
                 Log.configItemSkipped("余额宝种树", "orchardYebTree", "今天已经跑过了");
             }
@@ -5189,7 +5300,8 @@ public class AntOrchard extends ModelTask {
      * 处理签到任务
      */
     private void handleSignTask(JSONObject signInfo) {
-        if (Status.hasFlagToday("orchardSign")) {
+        // 已签当日标记：农场任务✓强制选中绕过，服务端 signed 回读兜底不重复签
+        if (doneToday("orchardSign", orchardListTask)) {
             return;
         }
 
@@ -6436,7 +6548,8 @@ public class AntOrchard extends ModelTask {
      * 领取七日礼包
      */
     private void drawLotteryPlus(JSONObject lotteryInfo) {
-        if (Status.hasFlagToday("orchardLotteryPlus")) {
+        // 已领当日标记随农场任务✓：强制选中绕过，服务端 received 回读兜底
+        if (doneToday("orchardLotteryPlus", orchardListTask)) {
             return;
         }
 
@@ -6506,7 +6619,9 @@ public class AntOrchard extends ModelTask {
      * 获取额外信息（每日肥料包）
      */
     private void extraInfoGet() {
-        if (Status.hasFlagToday("orchard::fertilizerPacket")) {
+        // 已领完当日标记：每日肥料包✓强制选中绕过重查，服务端 status 回读兜底
+        if (doneToday("orchard::fertilizerPacket", "dailyFertilizerPacket")) {
+            Log.taskSkipped("每日肥料包", "今日已领完（当日标记）");
             return;
         }
         try {
@@ -6543,6 +6658,10 @@ public class AntOrchard extends ModelTask {
                         }
                     }
                 }
+            }
+            if (Log.currentScopeEmpty()) {
+                // 包了配置项就不能静默：服务端没回可领状态也得有一行交代
+                Log.taskSkipped("每日肥料包", "本轮没查到可领的肥料包（服务端没下发或状态不对）");
             }
         } catch (Throwable t) {
             Log.err(TAG, "extraInfoGet err:", t);
@@ -6613,7 +6732,8 @@ public class AntOrchard extends ModelTask {
      */
     private boolean uploadOrchardAssistCode() {
         try {
-            if (Status.hasFlagToday(P2P_CODE_UPLOADED_FLAG)) {
+            // 已上传当日标记随分享助力✓：强制选中绕过重取（码值不进日志、无副作用）
+            if (doneToday(P2P_CODE_UPLOADED_FLAG, assistFriend)) {
                 return false;
             }
             String shareId = p2pFetchCode();
@@ -6645,7 +6765,8 @@ public class AntOrchard extends ModelTask {
      * 4s 取 02:00 拉数实测 pacing，见 spec-0.1906 §1）。
      */
     private void orchardAssistFriend() {
-        if (Status.hasFlagToday(P2P_DONE_FLAG)) {
+        // 助力上限标记永不绕（上限类），强制选中也照读
+        if (limitFlagToday(P2P_DONE_FLAG)) {
             Log.taskSkipped("农场助力", "今天助力他人的次数已到上限");
             return;
         }
@@ -6669,7 +6790,8 @@ public class AntOrchard extends ModelTask {
                 }
                 boolean isLast = (++index >= size);
                 try {
-                    if (Status.hasFlagToday("orchardAssist:" + friendId)) {
+                    // 逐好友当日标记（成功/失败都打）不绕：绕了会对同一人重复助力
+                    if (limitFlagToday("orchardAssist:" + friendId)) {
                         alreadyDone++;
                         continue;
                     }
@@ -7031,8 +7153,8 @@ public class AntOrchard extends ModelTask {
         // 砸没砸已经有定论了没有：异常收尾靠它，别把砸成的成功同键顶成失败
         boolean eggSettled = false;
         try {
-            if (Status.hasFlagToday("AntOrchard::smashedGoldenEgg")) {
-                // 这个当日门只有「机会到上限且过了 4 点」那一处会关
+            if (doneToday("AntOrchard::smashedGoldenEgg", drawGameCenterAward)) {
+                // 这个当日门只有「机会到上限且过了 4 点」那一处会关；乐园宝箱✓强制选中绕过重查，服务端机会数兜底
                 Log.taskSkipped("砸金蛋", "今天的金蛋机会已经到上限了，今天不再查");
                 return;
             }
