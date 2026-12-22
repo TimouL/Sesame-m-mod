@@ -160,7 +160,7 @@ public class AntFarmRpcCall {
     //{"bizKey":"SHH_liyunrui","requestType":"NORMAL","sceneCode":"ANTFARM","source":"H5","version":"1.8.2302070202.46"}]}
     public static String doFarmTask(String bizKey) {
         if (TaskAlternative.isTransactionTask(bizKey)) {
-            Log.i("⏭️跳过交易/履约类任务#bizKey=" + bizKey + "，不自动申报");
+            FarmLog.runtime("跳过交易/履约类任务，不自动申报");
             return "{}";
         }
         String args1 = "[{\"bizKey\":\""+bizKey+"\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\"}]";
@@ -322,7 +322,7 @@ public class AntFarmRpcCall {
             // 标准的md5加密后的结果
             return buffer.toString();
         } catch (NoSuchAlgorithmException e) {
-            e.printStackTrace();
+            Log.err("AntFarmRpcCall", "md5 err:", e);
             return "";
         }
     }
@@ -750,7 +750,7 @@ public class AntFarmRpcCall {
 
             return ApplicationHook.requestString("com.alipay.antcommonweal.exchange.h5.exchangeBenefit", requestData.toString());
         } catch (JSONException e) {
-            Log.printStackTrace("exchangeBenefit Error", e);
+            Log.err("AntFarmRpcCall", "exchangeBenefit err:", e);
             return "";
         }
     }
