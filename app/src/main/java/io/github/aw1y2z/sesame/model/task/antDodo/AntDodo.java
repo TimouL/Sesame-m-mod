@@ -9,6 +9,8 @@ import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
+import io.github.aw1y2z.sesame.data.task.ExecUnit;
+import io.github.aw1y2z.sesame.data.task.ExecUnitType;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.data.task.TaskAward;
@@ -29,8 +31,10 @@ import io.github.aw1y2z.sesame.util.TimeUtil;
 import io.github.aw1y2z.sesame.util.idMap.AntDodoTaskListMap;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -153,10 +157,15 @@ public class AntDodo extends ModelTask {
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
-        modelFields.addField(dodoTaskList = new BooleanModelField("dodoTaskList", "物种任务", false));
+        // 执行列表标注（计划表 2026-12-22 神奇物种行）：✓物种任务/图鉴勋章/自动刮卡
+        // （每日抽卡无开关字段，走 extraExecUnits 新 key）强制绕开关与当日已完成标记；
+        // △使用道具/帮抽卡片消耗类，开关/Choice 动作与道具清单、时机、万能卡条件、
+        // 帮抽名单等参数强制都不绕；✗赠送卡片整项不列、弹窗轮不顺带触发。
+        // 其余清单/时机/条件字段不标注、不进列表。
+        modelFields.addField(dodoTaskList = new BooleanModelField("dodoTaskList", "物种任务", false).execBypass());
         modelFields.addField(AutoAntDodoTaskList = new BooleanModelField("AutoAntDodoTaskList", "物种任务 | 自动黑名单", true).setDependsOn("dodoTaskList"));
         modelFields.addField(AntDodoTaskList = new SelectModelField("AntDodoTaskList", "物种任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntDodoTaskList::getList).setDependsOn("AutoAntDodoTaskList"));
-        modelFields.addField(useProp = new BooleanModelField("useProp", "使用道具 | 开启", false));
+        modelFields.addField(useProp = new BooleanModelField("useProp", "使用道具 | 开启", false).execRequireSwitch());
         modelFields.addField(usePropList = new SelectModelField("usePropList", "使用道具 | 道具列表", new LinkedHashSet<>(), CustomOption::getAntDodoPropList).setDependsOn("useProp"));
         modelFields.addField(useCollectTimingType = new ChoiceModelField("useCollectTimingType", "抽卡道具 | 使用时机", TimingType.EVERY_DAY, TimingType.nickNames).setDependsOn("useProp"));
         modelFields.addField(useUniversalCardBookStatusType = new ChoiceModelField("useUniversalCardBookStatusType", "万能卡片 | 图鉴状态类型", BookStatusType.END, BookStatusType.nickNames).setDependsOn("useProp"));
@@ -164,18 +173,29 @@ public class AntDodo extends ModelTask {
         modelFields.addField(useUniversalCardBookCollectedhasCollected = new BooleanModelField("useUniversalCardBookCollectedhasCollected", "万能卡片 | 优先兑换未获得状态卡片", false).setDependsOn("useProp"));
         modelFields.addField(useUniversalCardMedalGenerationStatusType = new ChoiceModelField("useUniversalCardMedalGenerationStatusType", "万能卡片 | 勋章合成状态", MedalGenerationStatusType.ALL, MedalGenerationStatusType.nickNames).setDependsOn("useProp"));
         modelFields.addField(useUniversalCardFantasticLevelType = new ChoiceModelField("useUniversalCardFantasticLevelType", "万能卡片 | 最低等级", FantasticLevelType.MAGIC, FantasticLevelType.nickNames).setDependsOn("useProp"));
-        modelFields.addField(scratchCard = new BooleanModelField("scratchCard", "自动刮卡 | 开启", false));
-        modelFields.addField(bookMedal = new BooleanModelField("bookMedal", "图鉴勋章 | 开启", false));
+        modelFields.addField(scratchCard = new BooleanModelField("scratchCard", "自动刮卡 | 开启", false).execBypass());
+        modelFields.addField(bookMedal = new BooleanModelField("bookMedal", "图鉴勋章 | 开启", false).execBypass());
         modelFields.addField(bookMedalOptions = new SelectModelField("bookMedalOptions", "图鉴勋章 | 选项", new LinkedHashSet<>(), CustomOption::getAntDodoBookMedalOptions).setDependsOn("bookMedal"));
-        modelFields.addField(collectToFriendType = new ChoiceModelField("collectToFriendType", "帮抽卡片 | 动作", CollectToFriendType.NONE, CollectToFriendType.nickNames));
+        modelFields.addField(collectToFriendType = new ChoiceModelField("collectToFriendType", "帮抽卡片 | 动作", CollectToFriendType.NONE, CollectToFriendType.nickNames).execRequireSwitch());
         modelFields.addField(collectToFriendList = new SelectModelField("collectToFriendList", "帮抽卡片 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("collectToFriendType"));
-        modelFields.addField(giftToFriend = new BooleanModelField("giftToFriend", "赠送卡片 | 开启", false));
+        // ✗赠送卡片是资产转让，整项不列：仅非弹窗轮按原开关跑，
+        // 抽卡/用道具内顺手赠送的旁路在 checkAnimalAndGiftToFriend 一并抑制
+        modelFields.addField(giftToFriend = new BooleanModelField("giftToFriend", "赠送卡片 | 开启", false).execNotListed());
         modelFields.addField(giftToFriendBookStatusType = new ChoiceModelField("giftToFriendBookStatusType", "赠送卡片 | " + "图鉴状态类型", BookStatusType.ALL, BookStatusType.nickNames).setDependsOn("giftToFriend"));
         modelFields.addField(giftToFriendBookCollectedStatusType = new ChoiceModelField("giftToFriendBookCollectedStatusType", "赠送卡片 | 图鉴收集状态", BookCollectedStatusType.ALL, BookCollectedStatusType.nickNames).setDependsOn("giftToFriend"));
         modelFields.addField(giftToFriendMedalGenerationStatusType = new ChoiceModelField("giftToFriendMedalGenerationStatusType", "赠送卡片 | 勋章合成状态", MedalGenerationStatusType.ALL, MedalGenerationStatusType.nickNames).setDependsOn("giftToFriend"));
         modelFields.addField(giftToFriendFantasticLevelType = new ChoiceModelField("giftToFriendFantasticLevelType", "赠送卡片 | 最低等级", FantasticLevelType.COMMON, FantasticLevelType.nickNames).setDependsOn("giftToFriend"));
         modelFields.addField(giftToFriendList = new SelectModelField("giftToFriendList", "赠送卡片 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList, "会赠送所有满足条件的卡片给已选择的好友").setDependsOn("giftToFriend"));
         return modelFields;
+    }
+
+    /** ✓每日抽卡：无开关字段（每轮都跑的那项），走 extraExecUnits 的新 key；
+     *  强制选中绕当日已收集标记，服务端收集状态与免费额度兜底。 */
+    @Override
+    protected List<ExecUnit> extraExecUnits() {
+        return Collections.singletonList(
+                new ExecUnit("dailyCollect", "每日抽卡", "抽取每日免费物种卡",
+                        ExecUnitType.FORCE_BYPASS));
     }
 
     @Override
@@ -190,39 +210,63 @@ public class AntDodo extends ModelTask {
     @Override
     public void run() {
         try {
-            //初始任务列表
+            //初始任务列表（黑名单目录同步为基础设施，每天首轮照跑，不随选择门控；
+            // 强制选中物种任务时 dodoTaskList.getValue() 按 ✓ 绕开关，同步照常跟上）
             if (!Status.hasFlagToday("BlackList::initAntDodo")) {
                 initAntDodoTaskListMap(AutoAntDodoTaskList.getValue(), dodoTaskList.getValue());
                 Status.flagToday("BlackList::initAntDodo");
             }
 
-            if (Status.hasFlagToday("dodo::collect")) {
-                // 收集没开关、今天已收集：没活只记运行过程，不每轮刷专项跳过
-                DodoLog.runtime("神奇物种收集：今天已经收集过了，本轮不再查");
-            } else {
-                Log.configItem("神奇物种收集", "collect", this::collect);
+            // 每个分发点加选择门控：弹窗轮只跑勾选的 unit，选一项不顺带其余已启用项；
+            // ✓ 强制绕开关与当日已完成标记，△ 开关/Choice 动作强制不绕、选了没开记跳过说明，
+            // ✗ 赠送弹窗轮任何选择都不触发。非弹窗轮 unitSelected 全真、照原开关跑。
+            if (unitSelected("dailyCollect")) {
+                if (doneToday("dodo::collect", "dailyCollect")) {
+                    // 收集没开关、今天已收集：定时轮没活只记运行过程，不每轮刷专项跳过；
+                    // 弹窗轮明确勾了却被当日标记挡下，记配置项跳过说明
+                    if (popupRound()) {
+                        Log.configItemSkipped("神奇物种收集", "dailyCollect", "今天已经收集过了");
+                    } else {
+                        DodoLog.runtime("神奇物种收集：今天已经收集过了，本轮不再查");
+                    }
+                } else {
+                    Log.configItem("神奇物种收集", "dailyCollect", this::collect);
+                }
             }
-            if (dodoTaskList.getValue()) {
+            if (unitSelected(dodoTaskList) && switchOn(dodoTaskList)) {
                 Log.configItem("神奇物种任务", "dodoTaskList", this::taskList);
+            } else if (popupRound() && unitSelected(dodoTaskList)) {
+                Log.configItemSkipped("神奇物种任务", "dodoTaskList", "需先开开关：物种任务");
             }
-            if (useProp.getValue()) {
+            if (unitSelected(useProp) && switchOn(useProp)) {
                 Log.configItem("神奇物种道具", "useProp", this::propList);
+            } else if (popupRound() && unitSelected(useProp)) {
+                Log.configItemSkipped("神奇物种道具", "useProp", "需先开开关：使用道具 | 开启");
             }
-            if (collectToFriendType.getValue() != CollectToFriendType.NONE) {
+            if (unitSelected(collectToFriendType)
+                    && collectToFriendType.getValue() != CollectToFriendType.NONE) {
                 Log.configItem("帮好友收集", "collectToFriendType", this::collectToFriend);
+            } else if (popupRound() && unitSelected(collectToFriendType)) {
+                Log.configItemSkipped("帮好友收集", "collectToFriendType",
+                        "需先开开关：帮抽卡片 | 动作当前为不帮抽，需先选帮抽已选好友或帮抽未选好友");
             }
-            if (bookMedal.getValue()) {
+            if (unitSelected(bookMedal) && switchOn(bookMedal)) {
                 Log.configItem("图鉴勋章", "bookMedal", this::generateBookMedal);
+            } else if (popupRound() && unitSelected(bookMedal)) {
+                Log.configItemSkipped("图鉴勋章", "bookMedal", "需先开开关：图鉴勋章 | 开启");
             }
-            if (giftToFriend.getValue()) {
+            // ✗赠送卡片整项不列：仅非弹窗轮按原开关跑，弹窗轮选任何 unit 都不顺带赠送
+            if (unlistedAllowed() && giftToFriend.isRawOn()) {
                 if (getGiftToFriendTargetUserId() == null) {
                     Log.configItemSkipped("赠送好友", "giftToFriend", "没选要赠送的好友");
                 } else {
                     Log.configItem("赠送好友", "giftToFriend", this::giftToFriend);
                 }
             }
-            if (scratchCard.getValue()) {
+            if (unitSelected(scratchCard) && switchOn(scratchCard)) {
                 Log.configItem("刮刮卡", "scratchCard", this::scratchAnimalCard);
+            } else if (popupRound() && unitSelected(scratchCard)) {
+                Log.configItemSkipped("刮刮卡", "scratchCard", "需先开开关：自动刮卡 | 开启");
             }
         } catch (Throwable t) {
             Log.err(TAG, "AntoDodo.start.run err:", t);
@@ -322,7 +366,8 @@ public class AntDodo extends ModelTask {
     private void collect() {
         instantGiftOk = 0;
         instantGiftFail = 0;
-        if (Status.hasFlagToday("dodo::collect")) {
+        // ✓每日抽卡当日已收集标记：强制选中绕过，服务端收集状态与免费额度兜底
+        if (doneToday("dodo::collect", "dailyCollect")) {
             DodoLog.task("每日抽卡", Log.Bucket.SKIPPED, "今天已经收集过了");
             return;
         }
@@ -1234,7 +1279,10 @@ public class AntDodo extends ModelTask {
     }
 
     private void checkAnimalAndGiftToFriend(JSONObject animal) {
-        if (animal == null || !giftToFriend.getValue() || useCollectTimingType.getValue() != TimingType.LAST_DAY) {
+        // ✗顺手赠送旁路（每日抽卡/使用道具抽到神奇卡时触发）：弹窗轮一律抑制，
+        // 选每日抽卡或使用道具不顺带赠送；仅非弹窗轮按赠送开关与时机配置跑，两者强制都不绕
+        if (animal == null || !unlistedAllowed() || !giftToFriend.isRawOn()
+                || useCollectTimingType.getValue() != TimingType.LAST_DAY) {
             return;
         }
         String targetUserId = getGiftToFriendTargetUserId();
