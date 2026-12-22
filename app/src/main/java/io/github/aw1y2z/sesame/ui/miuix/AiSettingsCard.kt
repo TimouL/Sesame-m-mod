@@ -15,7 +15,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.text.style.TextOverflow
@@ -122,22 +132,30 @@ private fun AiPrimaryButton(text: String, primary: Boolean, onClick: () -> Unit)
     }
 }
 
+/**
+ * 模型行结果小字：贴在模型输入框正下方（2026-12-22 预览定稿），
+ * 拉模型/测试/已选都在原地看；空时也占一行高，结果出现不顶页面。
+ */
 @Composable
 private fun AiStatusText(status: String) {
-    if (status.isNotEmpty()) {
-        Text(
-            status,
-            fontSize = 12.sp,
-            color = if (status.contains("失败")) MiuixTheme.colorScheme.error
-            else MiuixTheme.colorScheme.onSurfaceVariantSummary,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-        )
-    }
+    Text(
+        status.ifEmpty { " " },
+        fontSize = 12.sp,
+        color = when {
+            status.contains("失败") -> MiuixTheme.colorScheme.error
+            status.startsWith("连通正常") || status.startsWith("已拉到") ||
+                status.startsWith("已选") -> Color(0xFF2E9E5B)
+            else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+        },
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp).heightIn(min = 18.dp)
+    )
 }
 
 /**
  * 自定义AI卡（2026-12-15 定稿，卡名「自定义AI」由分组页分块 SmallTitle 给）：
- * 地址识别、拉模型单选列表、测试、令牌眼睛、输出上限定位点、显式保存。
+ * 地址识别、拉模型浮层单选列表、测试、令牌眼睛、输出上限定位点、显式保存。
+ * 2026-12-22 预览优化：拉模型/测试结果贴模型输入框下，模型列表改浮层不顶页面、
+ * 选中自动收起、已拉过点输入框重开，未保存提示贴保存按钮上方。
  * 与本地题库是两张独立卡（见 MiuixGroupFieldsActivity 的 ANSWER_AI_BLOCKS）。
  */
 @Composable
@@ -154,7 +172,10 @@ fun AiCustomCard(userId: String? = null) {
     var modelsOpen by remember { mutableStateOf(false) }
     var modelQuery by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("") }
+    // 结果就近：拉模型/测试/已选贴模型行下，保存结果贴保存按钮上，不再共用一行跑到页底
+    var modelStatus by remember { mutableStateOf("") }
+    var saveStatus by remember { mutableStateOf("") }
+    var modelAnchorSize by remember { mutableStateOf(IntSize.Zero) }
     // 不自动保存：输入/选模型/测试都只改当前输入，点「保存」才写配置，
     // 测一个坏地址不会把原来能用的配置冲掉
     var savedSnapshot by remember {
@@ -169,7 +190,7 @@ fun AiCustomCard(userId: String? = null) {
         // 立即落盘：只写内存靠退出保存会被宿主重载冲掉（地址恢复默认的根因）
         val ok = userId != null && ConfigV2.save(userId, true)
         savedSnapshot = listOf(url, model, token, maxTokens.roundToInt().toString())
-        status = if (ok) "已保存" else "保存失败：未获取到账号或写盘失败"
+        saveStatus = if (ok) "已保存" else "保存失败：未获取到账号或写盘失败"
     }
     Column(Modifier.fillMaxWidth().padding(bottom = 14.dp)) {
         Text(
@@ -192,88 +213,162 @@ fun AiCustomCard(userId: String? = null) {
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp)
         )
         HorizontalDivider(modifier = Modifier.padding(start = 16.dp, top = 12.dp))
-        AiSectionLabel("模型名", "点刷新图标拉模型列表点选，也可以直接手填")
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
+        AiSectionLabel("模型名", "点刷新图标拉模型列表点选，也可以直接手填；已拉过时点输入框重新打开列表")
+        // 模型行 + 结果小字为浮层锚点：列表以 Popup 覆盖在卡片上，不展开顶走令牌/保存
+        Box(
+            Modifier.fillMaxWidth().onSizeChanged { modelAnchorSize = it }
         ) {
-            TextField(value = model, onValueChange = { model = it }, label = "", modifier = Modifier.weight(1f))
-            IconButton(onClick = {
-                if (busy) return@IconButton
-                busy = true
-                scope.launch {
-                    status = "拉取模型中…"
-                    try {
-                        val (code, text) = withContext(Dispatchers.IO) {
-                            httpJson(normalizeAiBase(url) + "/models", token, null)
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextField(
+                        value = model, onValueChange = { model = it }, label = "",
+                        // 已拉过模型时点输入框重开列表，不用再刷新；只观察按下不消费，
+                        // 手填编辑照常（焦点没变化时 onFocusChanged 不会再触发，故不用它）
+                        modifier = Modifier.weight(1f).pointerInput(models.isNotEmpty()) {
+                            if (models.isEmpty()) return@pointerInput
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (event.type == PointerEventType.Press) modelsOpen = true
+                                }
+                            }
                         }
-                        if (code !in 200..299) { status = "拉模型失败：HTTP $code"; return@launch }
-                        val data = JSONObject(text).optJSONArray("data")
-                        val list = mutableListOf<String>()
-                        if (data != null) for (i in 0 until data.length()) {
-                            data.optJSONObject(i)?.optString("id")?.takeIf { it.isNotEmpty() }?.let { list.add(it) }
+                    )
+                    IconButton(onClick = {
+                        if (busy) return@IconButton
+                        busy = true
+                        scope.launch {
+                            modelStatus = "拉取模型中…"
+                            try {
+                                val (code, text) = withContext(Dispatchers.IO) {
+                                    httpJson(normalizeAiBase(url) + "/models", token, null)
+                                }
+                                if (code !in 200..299) { modelStatus = "拉模型失败：HTTP $code"; return@launch }
+                                val data = JSONObject(text).optJSONArray("data")
+                                val list = mutableListOf<String>()
+                                if (data != null) for (i in 0 until data.length()) {
+                                    data.optJSONObject(i)?.optString("id")?.takeIf { it.isNotEmpty() }?.let { list.add(it) }
+                                }
+                                models = list
+                                modelQuery = ""
+                                modelsOpen = list.isNotEmpty()
+                                modelStatus = if (list.isEmpty()) "未拉到模型，可手填" else "已拉到 ${list.size} 个模型，点选或手填"
+                            } catch (e: Exception) { modelStatus = "拉模型失败：${e.message}" }
+                            finally { busy = false }
                         }
-                        models = list
-                        modelsOpen = list.isNotEmpty()
-                        status = if (list.isEmpty()) "未拉到模型，可手填" else "已拉到 ${list.size} 个模型，点选或手填"
-                    } catch (e: Exception) { status = "拉模型失败：${e.message}" }
-                    finally { busy = false }
-                }
-            }) {
-                Icon(
-                    Icons.Filled.Refresh, contentDescription = "拉取模型",
-                    tint = if (busy) MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    else MiuixTheme.colorScheme.primary
-                )
-            }
-            AiTextAction("测试") {
-                if (busy) return@AiTextAction
-                busy = true
-                scope.launch {
-                    status = "测试中…"
-                    val started = System.currentTimeMillis()
-                    try {
-                        val body = JSONObject().put("model", model)
-                            .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", "ping")))
-                            .put("stream", false).toString()
-                        val (code, _) = withContext(Dispatchers.IO) {
-                            httpJson(normalizeAiBase(url) + "/chat/completions", token, body)
-                        }
-                        val ms = System.currentTimeMillis() - started
-                        status = if (code in 200..299) "连通正常，耗时 ${ms}ms" else "测试失败：HTTP $code，耗时 ${ms}ms"
-                    } catch (e: Exception) { status = "测试失败：${e.message}" }
-                    finally { busy = false }
-                }
-            }
-        }
-        if (models.isNotEmpty()) {
-            // 同 CHOICE 字段的展开单选（RadioButtonPreference），不用 Material 下拉菜单
-            Row(
-                Modifier.fillMaxWidth().clickable { modelsOpen = !modelsOpen }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "模型列表（共 ${models.size} 个）", fontSize = 14.sp,
-                    color = MiuixTheme.colorScheme.onBackground, modifier = Modifier.weight(1f)
-                )
-                Text(
-                    if (modelsOpen) "收起" else "展开", fontSize = 14.sp,
-                    color = MiuixTheme.colorScheme.primary
-                )
-            }
-            if (modelsOpen) {
-                TextField(
-                    value = modelQuery, onValueChange = { modelQuery = it }, label = "搜索模型",
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-                )
-                Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
-                    models.filter { modelQuery.isBlank() || it.contains(modelQuery, true) }.forEach { m ->
-                        RadioButtonPreference(
-                            title = m,
-                            selected = model == m,
-                            onClick = { model = m }
+                    }) {
+                        Icon(
+                            Icons.Filled.Refresh, contentDescription = "拉取模型",
+                            tint = if (busy) MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            else MiuixTheme.colorScheme.primary
                         )
+                    }
+                    AiTextAction("测试") {
+                        if (busy) return@AiTextAction
+                        busy = true
+                        scope.launch {
+                            modelStatus = "测试中…"
+                            val started = System.currentTimeMillis()
+                            try {
+                                val body = JSONObject().put("model", model)
+                                    .put("messages", org.json.JSONArray().put(JSONObject().put("role", "user").put("content", "ping")))
+                                    .put("stream", false).toString()
+                                val (code, _) = withContext(Dispatchers.IO) {
+                                    httpJson(normalizeAiBase(url) + "/chat/completions", token, body)
+                                }
+                                val ms = System.currentTimeMillis() - started
+                                modelStatus = if (code in 200..299) "连通正常，耗时 ${ms}ms" else "测试失败：HTTP $code，耗时 ${ms}ms"
+                            } catch (e: Exception) { modelStatus = "测试失败：${e.message}" }
+                            finally { busy = false }
+                        }
+                    }
+                }
+                AiStatusText(modelStatus)
+            }
+            if (modelsOpen && models.isNotEmpty()) {
+                val filteredModels = models.filter {
+                    modelQuery.isBlank() || it.contains(modelQuery, true)
+                }
+                val density = LocalDensity.current
+                Popup(
+                    alignment = Alignment.TopStart,
+                    offset = IntOffset(
+                        with(density) { 16.dp.roundToPx() },
+                        modelAnchorSize.height
+                    ),
+                    onDismissRequest = { modelsOpen = false },
+                    properties = PopupProperties(focusable = true)
+                ) {
+                    Column(
+                        Modifier
+                            .width(
+                                with(density) {
+                                    (modelAnchorSize.width - 32.dp.roundToPx())
+                                        .coerceAtLeast(0).toDp()
+                                }
+                            )
+                            .shadow(12.dp, RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MiuixTheme.colorScheme.surface)
+                            .border(
+                                1.dp, MiuixTheme.colorScheme.surfaceVariant,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .padding(bottom = 6.dp)
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextField(
+                                value = modelQuery, onValueChange = { modelQuery = it },
+                                label = "搜索模型", modifier = Modifier.weight(1f),
+                                trailingIcon = {
+                                    if (modelQuery.isNotEmpty()) {
+                                        Text(
+                                            "×", fontSize = 16.sp,
+                                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                            modifier = Modifier.padding(end = 12.dp)
+                                                .clickable { modelQuery = "" }
+                                        )
+                                    }
+                                }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "共 ${filteredModels.size} 个", fontSize = 12.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        if (filteredModels.isEmpty()) {
+                            Text(
+                                "没有匹配的模型，可直接手填", fontSize = 14.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                            )
+                        } else {
+                            Column(
+                                Modifier.fillMaxWidth().heightIn(max = 240.dp)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                filteredModels.forEach { m ->
+                                    RadioButtonPreference(
+                                        title = m,
+                                        selected = model == m,
+                                        onClick = {
+                                            // 选中即填入并自动收起，结果就近显示
+                                            model = m
+                                            modelsOpen = false
+                                            modelStatus = "已选 $m"
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -306,17 +401,23 @@ fun AiCustomCard(userId: String? = null) {
             steps = 0,
             onValueChange = { maxTokens = it }
         )
-        AiStatusText(status)
-        if (dirty) {
-            Text(
-                "有未保存的修改（测试用的是当前输入，不会自动保存）",
-                fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-            )
-        }
+        // 保存状态贴保存按钮上方：未保存橙色圆点，保存后变灰「已保存」
+        Text(
+            when {
+                dirty -> "● 有未保存的修改（测试用的是当前输入，不会自动保存）"
+                saveStatus.isNotEmpty() -> saveStatus
+                else -> "已保存"
+            },
+            fontSize = 12.sp,
+            color = when {
+                dirty -> Color(0xFFE08A00)
+                saveStatus.contains("失败") -> MiuixTheme.colorScheme.error
+                else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+            },
+            modifier = Modifier.padding(horizontal = 16.dp, top = 12.dp, bottom = 6.dp)
+        )
         AiPrimaryButton(text = if (dirty) "保存修改" else "保存", primary = dirty) {
-            if (dirty) save() else status = "没有未保存的修改"
+            if (dirty) save() else saveStatus = "没有未保存的修改"
         }
     }
 }
