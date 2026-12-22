@@ -419,9 +419,13 @@ public class MagicBox extends ModelTask {
                     }
                 });
         // 消费金（2026-12-18 用户拍板恢复）：默认关，任一接口 1009 当日整模块
-        // 熔断只记一行，解析/间隔/计数都已接好，细节见 ConsumeGold 类注释
+        // 熔断只记一行，解析/间隔/计数都已接好，细节见 ConsumeGold 类注释。
+        // 只有入口总开关、无内开关：日志上用同一开关码包一层配置项登记
+        // （作用域键含层级，入口层与配置项层同码不冲突），开关语义不变，
+        // 关着整段不登记、不记行
         entry("消费金", "consumeGoldPlay", ExecContext.switchOn(consumeGoldPlay.getValue(), "consumeGoldPlay"),
-                () -> new ConsumeGold(consumeGoldIntervalHours.getValue()).run());
+                () -> item("签到任务与投币", "consumeGoldPlay",
+                        () -> new ConsumeGold(consumeGoldIntervalHours.getValue()).run()));
         entry("我的快递", "expressPlay",
                 ExecContext.switchOn(expressPlay.getValue(), "expressPlay")
                         && (KuaiDiFuLiJia.getValue() || parcelJourney.getValue()),
