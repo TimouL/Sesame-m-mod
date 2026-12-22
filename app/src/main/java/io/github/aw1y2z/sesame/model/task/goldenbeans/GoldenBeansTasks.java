@@ -11,6 +11,8 @@ import java.util.Set;
 import io.github.aw1y2z.sesame.data.ConfigV2;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
+import io.github.aw1y2z.sesame.data.task.ExecUnitType;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.data.task.TaskAward;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy.Outcome;
@@ -160,7 +162,10 @@ public final class GoldenBeansTasks {
         signFailed = false;
         String taskKey = "金豆签到::" + entry.alias;
         String display = "金豆[" + entry.alias + "]签到";
-        if (Status.hasFlagToday(signFlag(entry))) {
+        // 签到当日已完成标记：✓自动签到强制选中时绕过、照查主页
+        // （signList 今日项 signed=true 服务端兜底，不重复提交）
+        if (Status.hasFlagToday(signFlag(entry))
+                && !ExecContext.forceBypasses("goldenBeansSign", ExecUnitType.FORCE_BYPASS)) {
             Log.reportTask(taskKey, Log.Bucket.SKIPPED);
             return null;
         }
