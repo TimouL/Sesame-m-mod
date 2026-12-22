@@ -12,6 +12,11 @@ final class PuzzleSliderMatcherCore {
     private static final int SOURCE_LEFT = 166;
     private static final int SOURCE_TOP_FROM_SLIDER = -707;
     private static final int SOURCE_BOTTOM_FROM_SLIDER = -287;
+    /* 源拼图块所在左侧条带的宽度，占图片宽度比例。 */
+    private static final float PIECE_STRIP_WIDTH_RATIO = 0.17f;
+    /* 源拼图块纵向搜索带相对滑块按钮的偏移（参考坐标，随高度缩放）。 */
+    private static final int PIECE_BAND_TOP_FROM_SLIDER = -1000;
+    private static final int PIECE_BAND_BOTTOM_FROM_SLIDER = -100;
     /* Search-window dimensions, expressed at the reference screenshot width. */
     private static final int SEARCH_MIN_REFERENCE = 250;
     private static final int INITIAL_SEARCH_TRAVEL_REFERENCE = 720;
@@ -24,6 +29,26 @@ final class PuzzleSliderMatcherCore {
 
     interface PixelReader {
         void read(int left, int top, int width, int height, int[] pixels);
+    }
+
+    /** 源拼图块在截图中的包围盒（绝对坐标）。 */
+    static final class Piece {
+        final int left, top, right, bottom;
+
+        Piece(int left, int top, int right, int bottom) {
+            this.left = left;
+            this.top = top;
+            this.right = right;
+            this.bottom = bottom;
+        }
+
+        int width() {
+            return right - left + 1;
+        }
+
+        int height() {
+            return bottom - top + 1;
+        }
     }
 
     /** Runtime pipeline: bounded texture consensus, then legacy edges with remaining budget. */
@@ -403,6 +428,113 @@ final class PuzzleSliderMatcherCore {
             }
         }
         return refined;
+    }
+
+    /** 在图片左侧条带里找拼图块的深色轮廓，返回其包围盒；找不到返回 null。 */
+    static Piece detectPiece(int width, int height, float sliderScreenY, int screenTop,
+            PixelReader reader, int sourceLeftHint) {
+        if (reader == null || width <= 0 || height <= 0) {
+            return null;
+        }
+        float scaleX = width / (float) REFERENCE_WIDTH;
+        float scaleY = height / (float) REFERENCE_HEIGHT;
+        int sliderY = Math.round(sliderScreenY - screenTop);
+        int expected = Math.max(40, Math.round(TEMPLATE_SIZE * scaleX));
+        int stripLeft = Math.max(1, sourceLeftHint >= 0 ? sourceLeftHint : Math.round(SOURCE_LEFT * scaleX));
+        int stripRight = Math.min(width - 2, stripLeft + Math.round(PIECE_STRIP_WIDTH_RATIO * width));
+        int bandTop = Math.max(1, sliderY + Math.round(PIECE_BAND_TOP_FROM_SLIDER * scaleY));
+        int bandBottom = Math.min(height - 2, sliderY + Math.round(PIECE_BAND_BOTTOM_FROM_SLIDER * scaleY));
+        int w = stripRight - stripLeft + 1;
+        int h = bandBottom - bandTop + 1;
+        if (w < expected / 2 || h < expected / 2 || (long) w * h > 1_000_000) {
+            return null;
+        }
+        int[] pixels = new int[w * h];
+        try {
+            reader.read(stripLeft, bandTop, w, h, pixels);
+        } catch (Throwable invalid) {
+            return null;
+        }
+        boolean[] dark = new boolean[pixels.length];
+        for (int i = 0; i < pixels.length; i++) {
+            int c = pixels[i];
+            int gray = (77 * ((c >>> 16) & 255) + 150 * ((c >>> 8) & 255) + 29 * (c & 255)) >> 8;
+            dark[i] = gray < 96;
+        }
+        // 一次膨胀把抗锯齿造成的断线接起来，避免轮廓被拆成多条细弧。
+        boolean[] linked = new boolean[pixels.length];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int i = y * w + x;
+                linked[i] = dark[i]
+                        || (x > 0 && dark[i - 1]) || (x + 1 < w && dark[i + 1])
+                        || (y > 0 && dark[i - w]) || (y + 1 < h && dark[i + w]);
+            }
+        }
+        boolean[] seen = new boolean[pixels.length];
+        int[] queue = new int[pixels.length];
+        int minW = Math.round(expected * 0.55f), maxW = Math.round(expected * 1.5f);
+        int minH = Math.round(expected * 0.55f), maxH = Math.round(expected * 1.5f);
+        int bestCost = Integer.MAX_VALUE;
+        Piece best = null;
+        for (int y = 1; y < h - 1; y++) {
+            for (int x = 1; x < w - 1; x++) {
+                int index = y * w + x;
+                if (seen[index]) {
+                    continue;
+                }
+                if (!linked[index]) {
+                    seen[index] = true;
+                    continue;
+                }
+                int head = 0, tail = 0;
+                queue[tail++] = index;
+                seen[index] = true;
+                int minX = x, maxX = x, minY = y, maxY = y;
+                while (head < tail) {
+                    int point = queue[head++];
+                    int px = point % w, py = point / w;
+                    minX = Math.min(minX, px);
+                    maxX = Math.max(maxX, px);
+                    minY = Math.min(minY, py);
+                    maxY = Math.max(maxY, py);
+                    if (px > 0 && !seen[point - 1] && linked[point - 1]) {
+                        seen[point - 1] = true;
+                        queue[tail++] = point - 1;
+                    }
+                    if (px + 1 < w && !seen[point + 1] && linked[point + 1]) {
+                        seen[point + 1] = true;
+                        queue[tail++] = point + 1;
+                    }
+                    if (py > 0 && !seen[point - w] && linked[point - w]) {
+                        seen[point - w] = true;
+                        queue[tail++] = point - w;
+                    }
+                    if (py + 1 < h && !seen[point + w] && linked[point + w]) {
+                        seen[point + w] = true;
+                        queue[tail++] = point + w;
+                    }
+                }
+                int bw = maxX - minX + 1, bh = maxY - minY + 1;
+                if (bw < minW || bw > maxW || bh < minH || bh > maxH) {
+                    continue;
+                }
+                // 上下不贴边（横向贴左边是拼图块被图片边缘裁掉，属于正常情况）。
+                if (minY <= 0 || maxY >= h - 1) {
+                    continue;
+                }
+                double fill = tail / (double) (bw * bh);
+                if (fill > 0.5) {
+                    continue;
+                }
+                int cost = Math.abs(bw - expected) + Math.abs(bh - expected) + minX / 2;
+                if (cost < bestCost) {
+                    bestCost = cost;
+                    best = new Piece(stripLeft + minX, bandTop + minY, stripLeft + maxX, bandTop + maxY);
+                }
+            }
+        }
+        return best;
     }
 
     private static int sampleGuard(float scale) {
