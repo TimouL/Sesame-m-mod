@@ -16,6 +16,7 @@ import java.lang.reflect.Type;
 import java.util.Objects;
 
 import io.github.aw1y2z.sesame.R;
+import io.github.aw1y2z.sesame.data.task.ExecUnitType;
 import io.github.aw1y2z.sesame.util.JsonUtil;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.ToastUtil;
@@ -247,6 +248,64 @@ public class ModelField<T> implements Serializable {
 
     public T getValue() {
         return value;
+    }
+
+    /**
+     * 原始值：不带任何强制执行绕过，配置里存的是什么就返回什么。
+     * <p>与 {@link #getValue()} 的区别只在布尔开关上：{@code BooleanModelField.getValue()}
+     * 在强制执行+本字段被选中时可能自动返回 true（✓/未标注的旧单元），
+     * △/✗ 字段的开关判断、以及任何「开关即授权」的位置必须读原始值，
+     * 不能只靠不写 {@code switchOn}。见 {@link ExecUnitType#REQUIRE_SWITCH}。
+     */
+    @JsonIgnore
+    public T getRawValue() {
+        return value;
+    }
+
+    @JsonIgnore
+    private ExecUnitType execUnitType;
+
+    /**
+     * 本字段在「执行任务」弹窗里的列法；未标注（null）默认不进弹窗列表。
+     * 模块一个字段都没标注时弹窗仍是整模块一行；一旦标注了任意字段，
+     * 弹窗只列标注为 ✓/△ 的字段（及 {@code extraExecUnits()}），
+     * 所以逐模块补全必须在同一提交里把分发门控一并接上，
+     * 否则选一项仍跑全模块已启用项（含 ✗ 项）。
+     */
+    @JsonIgnore
+    public ExecUnitType getExecUnitType() {
+        return execUnitType;
+    }
+
+    /**
+     * 标注本字段的执行列法。用泛型自返回以支持链式调用，
+     * 如 {@code new BooleanModelField(...).execBypass().setDescription("...")}。
+     * 三个快捷标注与本方法等价，字段声明处优先用快捷标注，免 import 枚举。
+     */
+    public <F extends ModelField<T>> F setExecUnitType(ExecUnitType execUnitType) {
+        this.execUnitType = execUnitType;
+        @SuppressWarnings("unchecked")
+        F f = (F) this;
+        return f;
+    }
+
+    /** ✓ 可列，强制绕开关与当日已完成标记。见 {@link ExecUnitType#FORCE_BYPASS}。 */
+    public <F extends ModelField<T>> F execBypass() {
+        return setExecUnitType(ExecUnitType.FORCE_BYPASS);
+    }
+
+    /** △ 可列，强制不绕开关（弹窗标注「需先开开关」）。见 {@link ExecUnitType#REQUIRE_SWITCH}。 */
+    public <F extends ModelField<T>> F execRequireSwitch() {
+        return setExecUnitType(ExecUnitType.REQUIRE_SWITCH);
+    }
+
+    /**
+     * ✗ 整项不列：弹窗不出现、任何选择不触发，仅非弹窗轮按原开关跑。
+     * 标注本身只管列表与强制不绕；分发处还须用 {@code unlistedAllowed()} 守卫，
+     * 否则选同模块其他 unit 时本动作仍会顺带跑。见 {@link ExecUnitType#NOT_LISTED}。
+     */
+    public <F extends ModelField<T>> F execNotListed() {
+        return setExecUnitType(ExecUnitType.NOT_LISTED);
     }
 
     @JsonIgnore

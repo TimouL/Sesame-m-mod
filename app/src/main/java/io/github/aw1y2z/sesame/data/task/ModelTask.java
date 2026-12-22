@@ -8,10 +8,13 @@ import io.github.aw1y2z.sesame.util.Status;
 import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 import lombok.Getter;
 import io.github.aw1y2z.sesame.data.Model;
+import io.github.aw1y2z.sesame.data.ModelConfig;
+import io.github.aw1y2z.sesame.data.ModelField;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.ModelType;
 import io.github.aw1y2z.sesame.data.ScriptRunState;
+import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.model.normal.base.BaseModel;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.NotificationUtil;
@@ -558,11 +561,228 @@ public abstract class ModelTask extends Model {
 
     /**
      * 本模块的可执行功能单元（「执行任务」弹窗的列表行）。
-     * <p>默认整模块为一个单元（key 取类名）；有多个独立功能的模块覆盖此方法逐个列出。
+     * <p>默认从字段标注自动生成：标注 ✓（{@code execBypass()}）/△
+     * （{@code execRequireSwitch()}）的字段各成一行，key 取字段 code、
+     * 名称取字段显示名、说明取字段 description，△ 行说明后标注「需先开开关」；
+     * ✗（{@code execNotListed()}）与未标注字段不进列表。另可经
+     * {@link #extraExecUnits()} 补无对应开关字段的 unit（新 key 类）。
+     * <p>一个字段都没标注、也没有 extra unit 时回落旧行为：整模块一行
+     * （key 取类名）。一旦标注了任意字段，整模块行消失、弹窗只列标注项，
+     * 所以逐模块补全必须在同一提交里把每个分发点的选择门控
+     * （{@link #unitSelected(String)}）与 ✗ 守卫（{@link #unlistedAllowed()}）
+     * 一并接上，否则选一项仍跑全模块已启用项（含 ✗ 项）。
+     * <p>魔盒、芝麻信用覆盖本方法手工列 unit，不走自动生成，行为不变；
+     * 其 △ 项逐模块补全时改四参 {@link ExecUnit} 构造或字段标注。
+     * <p>字段从 ModelConfig 注册表读，不再调 {@code getFields()}——
+     * 那会新建一整套字段对象顶掉成员变量，配置里加载的值全丢。
      * UI 进程也会调用（弹窗列数据），实现不得依赖 libxposed 类。
      */
     public List<ExecUnit> getExecUnits() {
-        return Collections.singletonList(new ExecUnit(getClass().getSimpleName(), getName(), ""));
+        List<ExecUnit> units = new ArrayList<>();
+        // 是否已按新口径标注过（含只标了 ✗）：标过就不再回落整模块一行，
+        // 否则全 ✗ 模块仍会在弹窗出现整模块行、强制选中跑全模块
+        boolean migrated = false;
+        try {
+            ModelConfig config = getModelConfigMap().get(getClass().getSimpleName());
+            if (config != null) {
+                for (ModelField<?> field : config.getFields().values()) {
+                    if (field == null || field.getCode() == null) {
+                        continue;
+                    }
+                    ExecUnitType type = field.getExecUnitType();
+                    if (type != null) {
+                        migrated = true;
+                    }
+                    if (type != ExecUnitType.FORCE_BYPASS
+                            && type != ExecUnitType.REQUIRE_SWITCH) {
+                        continue;
+                    }
+                    String title = StringUtil.isEmpty(field.getName())
+                            ? field.getCode() : field.getName();
+                    String desc = field.getDescription() == null ? "" : field.getDescription();
+                    if (type == ExecUnitType.REQUIRE_SWITCH
+                            && !desc.contains("需先开开关")) {
+                        desc = desc.isEmpty() ? "需先开开关" : desc + "（需先开开关）";
+                    }
+                    units.add(new ExecUnit(field.getCode(), title, desc, type));
+                }
+            }
+            List<ExecUnit> extras = extraExecUnits();
+            if (extras != null && !extras.isEmpty()) {
+                migrated = true;
+            }
+            for (ExecUnit extra : extras == null ? Collections.<ExecUnit>emptyList() : extras) {
+                if (extra == null || extra.getKey() == null
+                        || extra.getType() == ExecUnitType.NOT_LISTED) {
+                    continue;
+                }
+                boolean duplicate = false;
+                for (ExecUnit unit : units) {
+                    if (extra.getKey().equals(unit.getKey())) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) {
+                    String desc = extra.getDesc();
+                    if (extra.isRequireSwitch() && !desc.contains("需先开开关")) {
+                        desc = desc.isEmpty() ? "需先开开关" : desc + "（需先开开关）";
+                        extra = new ExecUnit(extra.getKey(), extra.getTitle(), desc, extra.getType());
+                    }
+                    units.add(extra);
+                }
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+            units.clear();
+            migrated = false;
+        }
+        if (units.isEmpty() && !migrated) {
+            return Collections.singletonList(new ExecUnit(getClass().getSimpleName(), getName(), ""));
+        }
+        return units;
+    }
+
+    /**
+     * 无对应开关字段的补充 unit（计划表里的「新 key」类，如新村收取、每日肥料包）：
+     * 覆盖返回手工 unit，与字段标注自动生成的合并（同 key 时字段标注优先）。
+     * △ extra unit 的说明同样自动标注「需先开开关」；✗ extra unit 不进列表。
+     * 实现须廉价、无副作用：弹窗列数据与分发判断都会调。
+     */
+    protected List<ExecUnit> extraExecUnits() {
+        return Collections.emptyList();
+    }
+
+    /**
+     * 选择门控：某 unit 本轮是否该跑。弹窗轮只认勾选的 unit；
+     * 非弹窗轮（定时整轮）全部算选中、全跑。每个分发点都要过这一道，
+     * 基础设施段（进主页、遍历好友）可照跑、其内子动作各自门控。
+     * <pre>{@code
+     * if (unitSelected("collectEnergy") && switchOn(collectEnergy, "collectEnergy")) { ... }
+     * }</pre>
+     */
+    protected final boolean unitSelected(String unitKey) {
+        return ExecContext.isUnitSelected(unitKey);
+    }
+
+    /** 选择门控（字段版）：unit key 取字段 code。 */
+    protected final boolean unitSelected(ModelField<?> field) {
+        return field != null && unitSelected(field.getCode());
+    }
+
+    /** 是否弹窗轮（经过「执行任务」弹窗选择）。弹窗轮才做选择门控。 */
+    protected final boolean popupRound() {
+        return ExecContext.isPopupRound();
+    }
+
+    /**
+     * ✗ 整项不列的动作本轮是否允许跑：仅非弹窗轮按原开关跑，
+     * 弹窗轮任何选择都不触发。✗ 分发点必须加这道守卫：
+     * <pre>{@code
+     * if (unlistedAllowed() && exchangeSwitch.isRawOn()) { ... }
+     * }</pre>
+     */
+    protected final boolean unlistedAllowed() {
+        return ExecContext.isUnlistedAllowed();
+    }
+
+    /**
+     * 本模块某 unit 的标注类型：先查同 code 字段标注，再查 {@link #extraExecUnits()}；
+     * 都没有返回 null（旧手工 unit/整模块 unit，按 ✓ 语义处理）。
+     */
+    protected final ExecUnitType execUnitTypeOf(String unitKey) {
+        if (unitKey == null) {
+            return null;
+        }
+        try {
+            ModelConfig config = getModelConfigMap().get(getClass().getSimpleName());
+            if (config != null) {
+                ModelField<?> field = config.getModelField(unitKey);
+                if (field != null && field.getExecUnitType() != null) {
+                    return field.getExecUnitType();
+                }
+            }
+            for (ExecUnit extra : extraExecUnits()) {
+                if (extra != null && unitKey.equals(extra.getKey())) {
+                    return extra.getType();
+                }
+            }
+        } catch (Throwable t) {
+            Log.printStackTrace(t);
+        }
+        return null;
+    }
+
+    /** 强制执行是否绕某 unit 的开关/当日已完成标记（按本模块标注判定，△/✗ 永不绕）。 */
+    private boolean forceBypassesUnit(String unitKey) {
+        // 非强制/未选中时不必查标注类型，定时轮开关判断不增加开销
+        if (!ExecContext.isForce() || !ExecContext.isExplicitlySelected(unitKey)) {
+            return false;
+        }
+        return ExecContext.forceBypasses(unitKey, execUnitTypeOf(unitKey));
+    }
+
+    /**
+     * 开关判断：读原始值；强制+选中 unitKey 且 unit 为 ✓/旧单元时绕开
+     * （父开关绕过传子 unit 的 key）；△/✗ 字段永不绕，△/✗ unit 的任何开关都不绕。
+     * <pre>{@code
+     * // ✓ 项：自身开关与父开关强制都绕
+     * if (unitSelected(signIn) && switchOn(parentSwitch, "signIn")
+     *         && switchOn(signIn, "signIn") && !doneToday("signIn::done", "signIn")) { ... }
+     * // △ 项：开关关着强制选中也不跑，记跳过说明
+     * if (unitSelected(waterFriend)) {
+     *     if (!switchOn(waterFriend, "waterFriend")) { logSkip("需先开开关"); }
+     *     else { ... }
+     * }
+     * }</pre>
+     */
+    protected final boolean switchOn(BooleanModelField field, String unitKey) {
+        if (field == null) {
+            return false;
+        }
+        if (field.isRawOn()) {
+            return true;
+        }
+        ExecUnitType fieldType = field.getExecUnitType();
+        if (fieldType == ExecUnitType.REQUIRE_SWITCH
+                || fieldType == ExecUnitType.NOT_LISTED) {
+            return false;
+        }
+        return forceBypassesUnit(unitKey);
+    }
+
+    /** 开关判断（自身 unit）：unit key 取字段 code。 */
+    protected final boolean switchOn(BooleanModelField field) {
+        return field != null && switchOn(field, field.getCode());
+    }
+
+    /**
+     * 当日已完成标记（已签到/已领取/已处理类）是否已置：
+     * ✓/旧 unit 在强制+选中时绕过（返回 false，照跑、服务端状态兜底）；
+     * △/✗ 不绕。与 {@link #limitFlagToday(String)} 区分：
+     * 上限/熔断/黑名单/失败计数类标记永不绕，用后者。
+     */
+    protected final boolean doneToday(String flagTag, String unitKey) {
+        return Status.hasFlagToday(flagTag) && !forceBypassesUnit(unitKey);
+    }
+
+    /** 当日已完成标记（字段版）：unit key 取字段 code。 */
+    protected final boolean doneToday(String flagTag, ModelField<?> field) {
+        return doneToday(flagTag, field == null ? null : field.getCode());
+    }
+
+    /**
+     * 当日上限/熔断/封控/黑名单/停试类标记是否已置：永不绕，
+     * 强制执行也照读原值。与 {@link #doneToday(String, String)} 的区别
+     * 只在语义标注，方便逐模块审计时 grep 区分两类标记。
+     */
+    protected final boolean limitFlagToday(String flagTag) {
+        return Status.hasFlagToday(flagTag);
+    }
+
+    /** 当日计数（次数上限/失败计数类）：永不绕，强制执行也照读原值。 */
+    protected final int limitCountToday(String flagTag) {
+        return Status.getIntFlagToday(flagTag);
     }
 
     /**
