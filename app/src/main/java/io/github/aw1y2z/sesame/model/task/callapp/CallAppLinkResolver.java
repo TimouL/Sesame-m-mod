@@ -8,7 +8,6 @@ import java.util.EnumMap;
 import java.util.Map;
 
 import io.github.aw1y2z.sesame.data.ModelGroup;
-import io.github.aw1y2z.sesame.util.Log;
 
 /**
  * 分组跳转动态解析：按 sceneCode 调 queryCallAppSchema，现查现跳。
@@ -28,10 +27,10 @@ import io.github.aw1y2z.sesame.util.Log;
  * <p>解析优先级（XR 实证）：响应 success 为 true → channelLandingUrlLink → 遍历
  * schemaConfigList[]，每项先取 channelDeepLink 再取 channelMarketLink，第一个非空的用。
  * 响应可能包在 data 里，也可能直接在顶层，两层都查。完整 URL 永不记日志（可能带 token）。
+ * <p>日志走 {@link CallAppLog}：过程只进运行（无作用域回落共享桥面包屑），失败原始
+ * 回包只经长诊断进异常、预期业务失败只进运行；本层不计数、不出最终行，提示归调用方。
  */
 public class CallAppLinkResolver {
-
-    private static final String TAG = CallAppLinkResolver.class.getSimpleName();
 
     /** 分组 → sceneCode（只登记代码里真实出现过的，不编造） */
     public static final Map<ModelGroup, String> SCENE_CODES_BY_GROUP;
@@ -42,20 +41,25 @@ public class CallAppLinkResolver {
         SCENE_CODES_BY_GROUP = Collections.unmodifiableMap(map);
     }
 
-    /** 解析分组的跳转链接：成功返回链接，失败返回 null（原因已记入分组日志） */
+    /** 解析分组的跳转链接：成功返回链接，失败返回 null（原因已记运行/异常日志） */
     public static String resolve(ModelGroup group) {
         if (group == null) {
             return null;
         }
         String sceneCode = SCENE_CODES_BY_GROUP.get(group);
         if (sceneCode == null) {
-            log(group, "动态跳转[" + group.getName() + "]未登记 sceneCode");
+            CallAppLog.runtime("动态跳转[" + group.getName()
+                    + "]跳过：未登记 sceneCode，未发查询，定论交调用方");
             return null;
         }
         try {
             String resp = CallAppRpcCall.queryCallAppSchema(sceneCode);
-            if (resp == null) {
-                log(group, "动态跳转[" + sceneCode + "]查询无响应");
+            if (resp == null || resp.isEmpty()) {
+                CallAppLog.failure("动态跳转[" + group.getName() + "]查询",
+                        CallAppRpcCall.OP, "EMPTY_RESPONSE",
+                        "动态跳转[" + sceneCode + "]查询无响应", resp,
+                        "不打开链接，交调用方提示未找到跳转链接",
+                        "分组=" + group.getName() + "；sceneCode=" + sceneCode);
                 return null;
             }
             JSONObject root = new JSONObject(resp);
@@ -64,7 +68,11 @@ public class CallAppLinkResolver {
                 obj = root;
             }
             if (!obj.optBoolean("success", false)) {
-                log(group, "动态跳转[" + sceneCode + "]服务端未成功");
+                CallAppLog.failure("动态跳转[" + group.getName() + "]查询",
+                        CallAppRpcCall.OP, "SUCCESS_FALSE",
+                        "动态跳转[" + sceneCode + "]服务端未成功", resp,
+                        "不打开链接，交调用方提示未找到跳转链接",
+                        "分组=" + group.getName() + "；sceneCode=" + sceneCode);
                 return null;
             }
             String url = optNonEmpty(obj, "channelLandingUrlLink");
@@ -90,13 +98,19 @@ public class CallAppLinkResolver {
                 }
             }
             if (url == null) {
-                log(group, "动态跳转[" + sceneCode + "]无可用链接");
+                CallAppLog.failure("动态跳转[" + group.getName() + "]解析",
+                        CallAppRpcCall.OP, "NO_LINK",
+                        "动态跳转[" + sceneCode + "]无可用链接", resp,
+                        "不打开链接，交调用方提示未找到跳转链接",
+                        "分组=" + group.getName() + "；sceneCode=" + sceneCode);
                 return null;
             }
-            log(group, "动态跳转[" + sceneCode + "]已解析[" + source + "]");
+            CallAppLog.runtime("动态跳转[" + group.getName() + "/" + sceneCode
+                    + "]已解析[" + source + "]（过程）");
             return url;
         } catch (Throwable t) {
-            Log.err(TAG, "resolve err:", t);
+            CallAppLog.exception("动态跳转[" + group.getName() + "]解析",
+                    CallAppRpcCall.OP, t, "返回无链接");
             return null;
         }
     }
@@ -106,12 +120,4 @@ public class CallAppLinkResolver {
         return (v == null || v.isEmpty()) ? null : v;
     }
 
-    /** 按分组路由日志：农场走 farm，其余走 other（仓库无 ocean 分类） */
-    private static void log(ModelGroup group, String msg) {
-        if (group == ModelGroup.ORCHARD) {
-            Log.farm(msg);
-        } else {
-            Log.other(msg);
-        }
-    }
 }

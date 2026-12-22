@@ -2483,7 +2483,8 @@ public class ApplicationHook extends XposedModule {
      * 动态跳转：点分组图标时 UI 经受控通道发来 group code，宿主在后台线程现查现跳。
      * 设置页跑在模块 App 进程，没有 RPC 桥，只能由宿主代查；sceneCode 不从广播里取，
      * 只认 {@link CallAppLinkResolver#SCENE_CODES_BY_GROUP} 注册表里的映射。
-     * 解析成功直接打开链接，失败记日志并弹气泡（原因已由解析器记入分组日志）。
+     * 解析成功直接打开链接，失败记日志并弹气泡（原因已由解析器经 CallAppLog
+     * 记入运行/异常日志，本层不计数、不出最终行）。
      */
     private static void resolveJumpLink(String groupCode) {
         new Thread(() -> {

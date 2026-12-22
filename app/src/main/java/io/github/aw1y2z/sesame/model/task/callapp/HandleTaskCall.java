@@ -7,7 +7,6 @@ import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.model.base.TaskAlternative;
 import io.github.aw1y2z.sesame.model.task.readingDada.ReadingDada;
 import io.github.aw1y2z.sesame.mtop.bridge.MtopCaller;
-import io.github.aw1y2z.sesame.util.Log;
 
 /**
  * handleTask 链共享入口：对一个农场任务跑 XR 的完成上报链。
@@ -25,13 +24,12 @@ import io.github.aw1y2z.sesame.util.Log;
  * 顶层 targetUrl → 顶层 taskJumpUrl → taskDisplayConfig.targetUrl →
  * taskDisplayConfig.taskJumpUrl；任一非空即用。0.1864 只查了第 1、3 个，漏了
  * taskJumpUrl，导致 10:44 轮 handleTask 0 次。
- * <p>本类只做完成上报，不拉任务列表、不找任务、不记调试日志；状态核对由调用方
- * （农场 verifyPendingTasksByList）负责。
- * <p>日志规则（硬性）：永不记 token 值、完整 targetUrl、完整深链。
+ * <p>本类只做完成上报，不拉任务列表、不找任务；状态核对与计数/最终行由调用方
+ * （农场 verifyPendingTasksByList 等）负责，本层不双记。
+ * <p>日志规则（硬性）：统一走 {@link CallAppLog}（过程只进运行带调用方面包屑，
+ * 失败原始回包只进调试样本）；永不记 token 值、完整 targetUrl、完整深链。
  */
 public class HandleTaskCall {
-
-    private static final String TAG = "HandleTaskCall";
 
     private static final String API_NOTIFY = "mtop.tmall.farm.orchard.task.notifyAlipayTaskFinish";
     /** XR 脚本写死的 ttid（淘宝客户端标识常量，非用户凭证）与 referer，照原样传 */
@@ -131,7 +129,8 @@ public class HandleTaskCall {
             return MtopCaller.call(ApplicationHook.getClassLoader(), API_NOTIFY,
                     data.toString(), NOTIFY_HEADERS, false, false, 15000);
         } catch (Throwable t) {
-            Log.err(TAG, "notifyAlipayTaskFinish err:", t);
+            CallAppLog.exception("完成回告 notifyAlipayTaskFinish", API_NOTIFY, t,
+                    "返回无响应");
             return null;
         }
     }
@@ -150,7 +149,8 @@ public class HandleTaskCall {
             return MtopCaller.call(ApplicationHook.getClassLoader(), API_TAOBAO_LIFE,
                     data.toString(), TAOBAO_LIFE_HEADERS, false, false, 15000);
         } catch (Throwable t) {
-            Log.err(TAG, "taobaoLifeFinish err:", t);
+            CallAppLog.exception("淘宝生活回告 taobaoLifeFinish", API_TAOBAO_LIFE, t,
+                    "返回无响应");
             return null;
         }
     }
@@ -497,6 +497,9 @@ public class HandleTaskCall {
         } else if (resp == null || resp.isEmpty()) {
             fail(r, FailKind.NO_RESPONSE, "taobaoLifeFinish 无响应");
         } else {
+            // 原始回包只进调试样本：调用方还有回落腿/列表核对定论，本层不抢先标错
+            CallAppLog.sample("淘宝生活回告 taobaoLifeFinish 未确认成功（sceneCode="
+                    + sceneCode + "）", resp);
             fail(r, FailKind.REJECTED, "taobaoLifeFinish 失败");
         }
         return r;
@@ -542,7 +545,8 @@ public class HandleTaskCall {
      * 收尾先回落淘宝 helper 再定（0.1890：只影响 URL 自带三者的任务，其余 URL helper 必返回
      * null，行为不变）。无 targetUrl 时直接返回失败（reason="无 targetUrl"），不发任何 RPC。
      * 本方法内部不拉任务列表、不重拉核对状态——核对由调用方（农场 verifyPendingTasksByList）负责。
-     * 日志规则（硬性）：本方法不记调试日志；永不记 token 值、完整 targetUrl、完整深链。
+     * 日志规则（硬性）：本方法不计数、不出最终行，失败原始回包只进调试样本；
+     * 永不记 token 值、完整 targetUrl、完整深链。
      * 0.1890：XR 的 [1] 有 seen-memo（每进程每 sceneCode 最多一次 query），mod 不照搬——
      * 每轮调一次 completeBrowseTask、query 是只读 RPC，重查无正确性风险；照搬反而会在
      * 同轮两个任务共用 sceneCode 时少一次 query 机会。
@@ -576,6 +580,8 @@ public class HandleTaskCall {
             }
             String token = extractToken(queryResp);
             if (token == null || token.isEmpty()) {
+                CallAppLog.sample("queryCallAppSchema 未取到 token（sceneCode="
+                        + sceneCode + "）", queryResp);
                 // 0.1890：同上，无 token 时先回落淘宝 helper 再定。
                 Result helper = tryTaobaoLife(targetUrl, sceneCode, r);
                 if (helper.success) {
@@ -588,6 +594,10 @@ public class HandleTaskCall {
             if (r.success) {
                 r.failKind = FailKind.NONE;
                 return r;
+            }
+            if (resp != null && !resp.isEmpty()) {
+                CallAppLog.sample("完成回告 notifyAlipayTaskFinish 未确认成功（sceneCode="
+                        + sceneCode + "）", resp);
             }
             // notify 已真发：分类以 notify 的结果为准，helper 回落失败（多半缺参）
             // 不许把「服务端已拒绝」降级成缺参，否则拉黑判据被回落洗掉。
@@ -602,7 +612,9 @@ public class HandleTaskCall {
             }
             return fail(r, notifyKind, notifyReason);
         } catch (Throwable t) {
-            Log.err(TAG, "completeBrowseTask err:", t);
+            CallAppLog.exception("handleTask 完成回告 completeBrowseTask",
+                    CallAppRpcCall.OP + " / " + API_NOTIFY + " / " + API_TAOBAO_LIFE, t,
+                    "按异常返回");
             return fail(r, FailKind.EXCEPTION, "异常");
         }
     }
@@ -637,14 +649,28 @@ public class HandleTaskCall {
             if (isTaobaoLifeScene(sceneCode)) {
                 return tryTaobaoLife(url, sceneCodeFromUrl(url), new Result()).success;
             }
-            String token = extractToken(CallAppRpcCall.queryCallAppSchema(sceneCode));
-            if (token != null && !token.isEmpty()
-                    && isMtopSuccess(notifyAlipayTaskFinish(sceneCode, token))) {
-                return true;
+            String queryResp = CallAppRpcCall.queryCallAppSchema(sceneCode);
+            String token = extractToken(queryResp);
+            if (token == null || token.isEmpty()) {
+                if (queryResp != null && !queryResp.isEmpty()) {
+                    CallAppLog.sample("queryCallAppSchema 未取到 token（sceneCode="
+                            + sceneCode + "）", queryResp);
+                }
+            } else {
+                String resp = notifyAlipayTaskFinish(sceneCode, token);
+                if (isMtopSuccess(resp)) {
+                    return true;
+                }
+                if (resp != null && !resp.isEmpty()) {
+                    CallAppLog.sample("完成回告 notifyAlipayTaskFinish 未确认成功（sceneCode="
+                            + sceneCode + "）", resp);
+                }
             }
             return tryTaobaoLife(url, sceneCode, new Result()).success;
         } catch (Throwable t) {
-            Log.err(TAG, "handleTaskUrl err:", t);
+            CallAppLog.exception("handleTask 完成回告 handleTaskUrl",
+                    CallAppRpcCall.OP + " / " + API_NOTIFY + " / " + API_TAOBAO_LIFE, t,
+                    "按失败返回");
             return false;
         }
     }
@@ -675,12 +701,14 @@ public class HandleTaskCall {
     public static JSONObject doFarmTask(String bizKey, String taskSceneCode) {
         try {
             if (bizKey != null && DO_FARM_TASK_EXCLUDE.contains(bizKey)) {
-                Log.farm("doFarmTask⏭️跳过[" + bizKey + "]#在 XR 排除表 m 里");
+                CallAppLog.runtime("doFarmTask 跳过[" + bizKey
+                        + "]：在 XR 排除表 m 里，未发请求，定论交调用方");
                 return new JSONObject();
             }
             return new JSONObject(TaskAlternative.request(bizKey, taskSceneCode, TaskAlternative.DEFAULT_VERSION));
         } catch (Throwable t) {
-            Log.err(TAG, "doFarmTask err:", t);
+            CallAppLog.exception("doFarmTask 完成申报", "TaskAlternative.request", t,
+                    "返回空结果");
             return new JSONObject();
         }
     }

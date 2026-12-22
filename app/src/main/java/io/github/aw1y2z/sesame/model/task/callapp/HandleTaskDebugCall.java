@@ -4,7 +4,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import io.github.aw1y2z.sesame.model.task.antOrchard.AntOrchardRpcCall;
-import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 
 /**
@@ -13,12 +12,18 @@ import io.github.aw1y2z.sesame.util.TimeUtil;
  * Mtop taobaolife.get）已抽到共享类 {@link HandleTaskCall}，这里只保留调试版特有的：
  * 按标题找任务、记任务键/URL 位置日志、睡 2 秒重拉核对状态并打 verdict 行。
  * 全程纯 RPC，不打开任何页面。美团链已在 0.1863 上证实 TODO→FINISHED。
- * <p>日志规则（硬性）：永不记 token 值、完整 targetUrl、完整深链；只记 sceneCode、taskId、
- * 成功标志、token 长度（与 CallAppLinkResolver 同款规则）。
+ * <p>日志规则（硬性）：统一走 {@link CallAppLog}——调试过程只进运行带面包屑
+ * （无作用域回落共享桥），不计数、不出任务最终行；调试响应不进运行，成功走
+ * 调试样本、失败经长诊断进异常（预期业务失败只进运行）。永不记 token 值、
+ * 完整 targetUrl、完整深链；只记 sceneCode、taskId、成功标志、token 长度
+ * （与 CallAppLinkResolver 同款规则）。
  */
 public class HandleTaskDebugCall {
 
-    private static final String TAG = "HandleTaskDebug";
+    private static final String API_LIST_TASK = "com.alipay.antfarm.orchardListTask";
+    private static final String API_NOTIFY =
+            "mtop.tmall.farm.orchard.task.notifyAlipayTaskFinish";
+    private static final String API_TAOBAO_LIFE = "mtop.aplatform.taobaolife.get";
 
     /** 默认调试任务：分身农场 12-02 轮次未完成并拉黑的浏览任务 */
     public static final String DEFAULT_TASK = "逛一逛美团领福利";
@@ -133,12 +138,15 @@ public class HandleTaskDebugCall {
         try {
             String listResp = AntOrchardRpcCall.orchardListTask();
             if (listResp == null || listResp.isEmpty()) {
-                Log.record("handleTask 调试#" + taskName + "：拉任务列表无响应");
+                CallAppLog.failure("handleTask 调试#" + taskName + " · 拉任务列表",
+                        API_LIST_TASK, "EMPTY_RESPONSE",
+                        "handleTask 调试#" + taskName + "：拉任务列表无响应", listResp,
+                        "调试停止，不做任务定论", "任务=" + taskName);
                 return;
             }
             JSONObject task = findTaskByTitle(listResp, taskName);
             if (task == null) {
-                Log.record("handleTask 调试#" + taskName + "：任务未在列表中找到，当日列表=" + listTitles(listResp));
+                CallAppLog.runtime("handleTask 调试#" + taskName + "：任务未在列表中找到，当日列表=" + listTitles(listResp));
                 return;
             }
             String taskId = task.optString("taskId", "");
@@ -158,14 +166,14 @@ public class HandleTaskDebugCall {
             }
             int rightsTimes = task.optInt("rightsTimes", 0);
             int rightsTimesLimit = task.optInt("rightsTimesLimit", 0);
-            Log.record("handleTask 调试#" + taskName + "：taskId=" + taskId + "，groupId=" + groupId
+            CallAppLog.runtime("handleTask 调试#" + taskName + "：taskId=" + taskId + "，groupId=" + groupId
                     + "，actionType=" + actionType + "，状态=" + statusBefore
                     + "，次数=" + rightsTimes + "/" + rightsTimesLimit
                     + "，sceneCode字段=" + sceneField
                     + "，targetUrl=" + (targetUrl.isEmpty() ? "无" : "有，长度" + targetUrl.length())
                     + "（顶层" + (task.optString("targetUrl", "").isEmpty() ? "无" : "有")
                     + "，taskDisplayConfig " + (displayTargetUrl.isEmpty() ? "无" : "有，长度" + displayTargetUrl.length()) + "）");
-            Log.record("handleTask 调试#" + taskName + "：任务顶层键=" + taskKeys(task)
+            CallAppLog.runtime("handleTask 调试#" + taskName + "：任务顶层键=" + taskKeys(task)
                     + "；" + urlLikeKeys(task, "taskDisplayConfig")
                     + "；" + urlLikeKeys(task, "extend"));
 
@@ -178,10 +186,10 @@ public class HandleTaskDebugCall {
                 sceneSource = "字段";
             }
             if (sceneCode == null || sceneCode.isEmpty()) {
-                Log.record("handleTask 调试#" + taskName + "：取不到 sceneCode（url 与字段均无），停止");
+                CallAppLog.runtime("handleTask 调试#" + taskName + "：取不到 sceneCode（url 与字段均无），停止");
                 return;
             }
-            Log.record("handleTask 调试#" + taskName + "：sceneCode=" + sceneCode + "（来源" + sceneSource + "）"
+            CallAppLog.runtime("handleTask 调试#" + taskName + "：sceneCode=" + sceneCode + "（来源" + sceneSource + "）"
                     + "，淘宝生活清单=" + (HandleTaskCall.isTaobaoLifeScene(sceneCode) ? "是" : "否"));
 
             boolean queryOk = false;
@@ -203,39 +211,82 @@ public class HandleTaskDebugCall {
                     token = qResp == null ? null : HandleTaskCall.extractToken(qResp);
                     tokenSource = "query(ORCHARD)兜底";
                 }
-                Log.record("handleTask 调试#" + taskName + "：淘宝生活路，taskType=" + taskType
+                CallAppLog.runtime("handleTask 调试#" + taskName + "：淘宝生活路，taskType=" + taskType
                         + "（来源" + typeSource + "），token="
                         + (token == null || token.isEmpty() ? "无（来源" + tokenSource + "）"
                                 : "有，长度" + token.length() + "（来源" + tokenSource + "）"));
                 if (token == null || token.isEmpty() || taskType == null || taskType.isEmpty()) {
-                    Log.record("handleTask 调试#" + taskName + "：淘宝生活路缺 token/taskType，无法上报，停止");
+                    CallAppLog.runtime("handleTask 调试#" + taskName + "：淘宝生活路缺 token/taskType，无法上报，停止");
                 } else {
                     notifyResp = HandleTaskCall.taobaoLifeFinish(sceneCode, taskType, token);
                     notifyOk = HandleTaskCall.isMtopSuccess(notifyResp);
-                    Log.record("handleTask 调试#" + taskName + "：taobaoLifeFinish "
-                            + (notifyOk ? "成功" : "失败")
-                            + "，响应=" + (notifyResp == null ? "null"
-                                    : notifyResp.substring(0, Math.min(300, notifyResp.length()))));
+                    if (notifyOk) {
+                        CallAppLog.runtime("handleTask 调试#" + taskName
+                                + "：taobaoLifeFinish 成功（过程）");
+                        CallAppLog.sample("handleTask 调试#" + taskName
+                                + " taobaoLifeFinish", notifyResp);
+                    } else {
+                        CallAppLog.failure("handleTask 调试#" + taskName
+                                        + " · taobaoLifeFinish",
+                                API_TAOBAO_LIFE,
+                                notifyResp == null || notifyResp.isEmpty()
+                                        ? "EMPTY_RESPONSE" : "MTOP_NOT_SUCCESS",
+                                "handleTask 调试#" + taskName
+                                        + "：taobaoLifeFinish 未确认成功",
+                                notifyResp, "调试继续核对任务状态，不做任务定论",
+                                "任务=" + taskName + "；sceneCode=" + sceneCode
+                                        + "；taskType=" + taskType + "；token=有");
+                    }
                 }
                 queryOk = token != null && !token.isEmpty();
             } else {
                 String queryResp = CallAppRpcCall.queryCallAppSchema(sceneCode);
                 if (queryResp == null || queryResp.isEmpty()) {
-                    Log.record("handleTask 调试#" + taskName + "：queryCallAppSchema 无响应");
+                    CallAppLog.failure("handleTask 调试#" + taskName
+                                    + " · queryCallAppSchema",
+                            CallAppRpcCall.OP, "EMPTY_RESPONSE",
+                            "handleTask 调试#" + taskName
+                                    + "：queryCallAppSchema 无响应",
+                            queryResp, "调试停止，不做任务定论",
+                            "任务=" + taskName + "；sceneCode=" + sceneCode);
                     return;
                 }
                 String token = HandleTaskCall.extractToken(queryResp);
                 queryOk = token != null && !token.isEmpty();
-                Log.record("handleTask 调试#" + taskName + "：queryCallAppSchema "
-                        + (queryOk ? "成功，已取到 token（长度" + token.length() + "）" : "失败，未取到 token"));
+                if (queryOk) {
+                    CallAppLog.runtime("handleTask 调试#" + taskName
+                            + "：queryCallAppSchema 成功，已取到 token（长度"
+                            + token.length() + "）（过程）");
+                } else {
+                    CallAppLog.failure("handleTask 调试#" + taskName
+                                    + " · queryCallAppSchema",
+                            CallAppRpcCall.OP, "NO_TOKEN",
+                            "handleTask 调试#" + taskName
+                                    + "：queryCallAppSchema 未取到 token",
+                            queryResp, "调试继续核对任务状态，不做任务定论",
+                            "任务=" + taskName + "；sceneCode=" + sceneCode);
+                }
 
                 if (queryOk) {
                     notifyResp = HandleTaskCall.notifyAlipayTaskFinish(sceneCode, token);
                     notifyOk = HandleTaskCall.isMtopSuccess(notifyResp);
-                    Log.record("handleTask 调试#" + taskName + "：notifyAlipayTaskFinish "
-                            + (notifyOk ? "成功" : "失败")
-                            + "，响应=" + (notifyResp == null ? "null"
-                                    : notifyResp.substring(0, Math.min(300, notifyResp.length()))));
+                    if (notifyOk) {
+                        CallAppLog.runtime("handleTask 调试#" + taskName
+                                + "：notifyAlipayTaskFinish 成功（过程）");
+                        CallAppLog.sample("handleTask 调试#" + taskName
+                                + " notifyAlipayTaskFinish", notifyResp);
+                    } else {
+                        CallAppLog.failure("handleTask 调试#" + taskName
+                                        + " · notifyAlipayTaskFinish",
+                                API_NOTIFY,
+                                notifyResp == null || notifyResp.isEmpty()
+                                        ? "EMPTY_RESPONSE" : "MTOP_NOT_SUCCESS",
+                                "handleTask 调试#" + taskName
+                                        + "：notifyAlipayTaskFinish 未确认成功",
+                                notifyResp, "调试继续核对任务状态，不做任务定论",
+                                "任务=" + taskName + "；sceneCode=" + sceneCode
+                                        + "；token=有");
+                    }
                 }
             }
 
@@ -250,11 +301,12 @@ public class HandleTaskDebugCall {
                     statusAfter = "（重拉后不在列表中）";
                 }
             }
-            Log.record("handleTask 调试#" + taskName + "：query "
+            CallAppLog.runtime("handleTask 调试#" + taskName + "：query "
                     + (queryOk ? "成功" : "失败") + "，notify "
                     + (notifyOk ? "成功" : "失败") + "，任务状态 " + statusBefore + " → " + statusAfter);
         } catch (Throwable th) {
-            Log.err(TAG, "testHandleTask err:", th);
+            CallAppLog.exception("handleTask 调试#" + taskName,
+                    API_LIST_TASK + " / " + CallAppRpcCall.OP, th, "调试停止");
         }
     }
 }

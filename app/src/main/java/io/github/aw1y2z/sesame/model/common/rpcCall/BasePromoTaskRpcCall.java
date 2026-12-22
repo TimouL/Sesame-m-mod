@@ -51,9 +51,9 @@ public class BasePromoTaskRpcCall {
 
     /**
      * doTask 的日志出口：任务逻辑共用一份，日志口径由调用方选。
-     * 默认口径（{@link #DEFAULT_LOG}）与改造前逐行一致，绿色经营等
-     * 不传回调的调用方行为不变；魔盒网商银行传自己的口径（面包屑
-     * 结果行、失败带诊断、触发成功未领奖记待处理）。
+     * 现行调用方（绿色经营、魔盒网商银行）都传自己的严格口径（面包屑
+     * 结果行、失败带诊断、触发成功未领奖记待处理）；默认口径
+     * （{@link #DEFAULT_LOG}）无现行调用方，只保留给不传回调的旧接法。
      * oldDetail/oldLine 是默认口径的原文，严格口径忽略。
      */
     public interface TaskLogReporter {
@@ -72,7 +72,7 @@ public class BasePromoTaskRpcCall {
         void completed(String key, String display, String oldLine, boolean rewardConfirmed);
     }
 
-    /** 默认日志口径：与加回调前完全一致（手写行、只计数、触发成功即完成）。 */
+    /** 默认日志口径：结果行带面包屑双写运行、跳过出跳过行；计数语义保留旧口径（触发成功即完成），严格定论由调用方回调负责。 */
     private static final TaskLogReporter DEFAULT_LOG = new TaskLogReporter() {
         @Override
         public boolean isSuccess(JSONObject jo) {
@@ -95,12 +95,16 @@ public class BasePromoTaskRpcCall {
         @Override
         public void skipped(String key, String display, String detail) {
             Log.reportTask(key, Log.Bucket.SKIPPED);
+            String crumb = Log.breadcrumb();
+            Log.moduleSummary((crumb.isEmpty() ? "" : crumb + " › ")
+                    + display + " 跳过：" + detail);
         }
 
         @Override
         public void completed(String key, String display, String oldLine,
                               boolean rewardConfirmed) {
-            Log.other(oldLine);
+            String crumb = Log.breadcrumb();
+            Log.moduleSummary((crumb.isEmpty() ? "" : crumb + " › ") + oldLine);
             Log.reportTask(key, true);
         }
     };
@@ -223,13 +227,15 @@ public class BasePromoTaskRpcCall {
                         rewardConfirmed);
             }
         } catch (Throwable th) {
-            Log.i(tag, "doTask err:");
-            Log.printStackTrace(tag, th);
             // 查询回包结构对不上、或中途某条解析抛了把后面的都断了：
-            // 异常键和任务键分开，已经定论的任务不被覆盖
+            // 异常键和任务键分开，已经定论的任务不被覆盖。
+            // 堆栈带来源进异常（Log.err 自带面包屑与诊断编号、运行只留一行摘要），
+            // 任务定论与原始回包诊断交日志出口 failRaw，本层不另出最终行、不双计；
+            // 代际作废不是故障，不打堆栈，只标中断。
             if (th instanceof TaskCancelledException) {
                 Log.markScopeInterrupted();
             } else {
+                Log.err(tag, name + " · doTask 异常（定论交日志出口）：", th);
                 String msg = th.getMessage();
                 String detail = "回包结构对不上（"
                         + th.getClass().getSimpleName()
