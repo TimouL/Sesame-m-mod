@@ -368,8 +368,11 @@ public class MagicBox extends ModelTask {
                 ExecContext.switchOn(huaHuaKaPlay.getValue(), "huaHuaKaPlay")
                         && (huaHuaKaTask.getValue() || huaHuaKaFlop.getValue()),
                 () -> new HuaHuaKa(huaHuaKaTask.getValue(), huaHuaKaFlop.getValue()).run());
+        // 车神卡只有入口总开关、无内开关：日志上用同一开关码包一层配置项登记
+        // （作用域键含层级，入口层与配置项层同码不冲突），开关语义不变，
+        // 关着整段不登记、不记行
         entry("车神卡", "carGodCardPlay", ExecContext.switchOn(carGodCardPlay.getValue(), "carGodCardPlay"),
-                () -> new CarGodCard().run());
+                () -> item("领取车主权益", "carGodCardPlay", () -> new CarGodCard().run()));
         entry("余额宝", "yebPlay",
                 ExecContext.switchOn(yebPlay.getValue(), "yebPlay")
                         && (yebExpGoldPlay.getValue() || yebFishPlay.getValue()),
