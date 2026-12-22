@@ -6,7 +6,6 @@ import org.json.JSONObject;
 import java.util.Iterator;
 
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
-import io.github.aw1y2z.sesame.util.Log;
 
 /** 金豆夺宝的通用解析与辅助方法：响应判定、失败文案、奖励数量、递归查找、间隔休眠 */
 public final class GoldenBeansSupport {
@@ -22,15 +21,26 @@ public final class GoldenBeansSupport {
         return field != null && Boolean.TRUE.equals(field.getValue());
     }
 
-    /** 解析服务端响应字符串，失败返回 null */
+    /** 最近一次解析失败的原始串：整包只经 GoldenBeansLog 长诊断进异常，不在此打行 */
+    private static final ThreadLocal<String> LAST_PARSE_RAW = new ThreadLocal<>();
+
+    public static String lastParseRaw() {
+        String raw = LAST_PARSE_RAW.get();
+        return raw == null ? "" : raw;
+    }
+
+    /** 解析服务端响应字符串，失败返回 null（原始串暂存，定论时交长诊断） */
     public static JSONObject parse(String response) {
         if (response == null || response.isEmpty()) {
+            LAST_PARSE_RAW.set("");
             return null;
         }
         try {
-            return new JSONObject(response);
+            JSONObject jo = new JSONObject(response);
+            LAST_PARSE_RAW.set("");
+            return jo;
         } catch (Exception e) {
-            Log.goldenBeans("金豆夺宝响应解析失败：" + response);
+            LAST_PARSE_RAW.set(response);
             return null;
         }
     }
@@ -50,22 +60,19 @@ public final class GoldenBeansSupport {
         return "100000000".equals(jo.optString("code", ""));
     }
 
-    /** 提取失败原因，无任何文案字段时回退为原始响应 */
+    /** 提取失败原因（人话）：无文案字段只回退固定说法，整包不进专项/运行，只进长诊断 */
     public static String describe(JSONObject jo) {
         if (jo == null) {
-            return "EMPTY";
+            return "无响应（网络或服务端未返回）";
         }
-        String message = jo.optString("desc", "");
-        if (message.isEmpty()) {
-            message = jo.optString("resultDesc", "");
+        for (String field : new String[]{"desc", "resultDesc", "errorMessage",
+                "errorMsg", "memo", "message", "resultMsg"}) {
+            String message = jo.optString(field, "").trim();
+            if (!message.isEmpty()) {
+                return message;
+            }
         }
-        if (message.isEmpty()) {
-            message = jo.optString("errorMessage", "");
-        }
-        if (message.isEmpty()) {
-            message = jo.optString("memo", "");
-        }
-        return message.isEmpty() ? jo.toString() : message;
+        return "服务端未确认成功";
     }
 
     /** 从响应中提取奖励数量，兼容不同接口的字段命名 */
@@ -84,12 +91,6 @@ public final class GoldenBeansSupport {
             count = response.optInt("count", 0);
         }
         return count;
-    }
-
-    /** 奖励文案：#获得[N豆]；响应中没有数量时返回空串 */
-    public static String awardText(JSONObject response) {
-        int count = awardCount(response);
-        return count > 0 ? "#获得[" + count + "豆]" : "";
     }
 
     /** 服务端是否已确认今日签到 */

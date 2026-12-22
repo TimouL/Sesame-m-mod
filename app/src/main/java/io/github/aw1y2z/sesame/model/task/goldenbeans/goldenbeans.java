@@ -86,7 +86,7 @@ public class goldenbeans extends ModelTask {
     @Override
     public Boolean check() {
         if (TaskCommon.IS_ENERGY_TIME) {
-            Log.i("任务暂停⏸️金豆夺宝:当前为仅收能量时间");
+            GoldenBeansLog.runtime("金豆夺宝跳过：当前为仅收能量时间");
             return false;
         }
         return true;
@@ -109,7 +109,7 @@ public class goldenbeans extends ModelTask {
 
             if (!signEnabled && !popupEnabled && !taskEnabled && !gameEnabled
                     && !mineEnabled && !resyncEnabled && !manureEnabled && !sesameEnabled && !mallEnabled) {
-                Log.i(GoldenBeansSupport.TAG, "金豆夺宝功能未开启#本轮跳过");
+                // 关着不记：全部开关未开，本轮无行
                 return;
             }
 
@@ -118,7 +118,8 @@ public class goldenbeans extends ModelTask {
 
             // 每日初始化任务黑白名单
             if (!Status.hasFlagToday(FLAG_BLACKLIST_INIT)) {
-                tasks.initTaskListMap();
+                // 签到/弹窗/任务三开关全关时黑名单同步查询照跑（供配置页），但不记行
+                tasks.initTaskListMap(signEnabled || popupEnabled || taskEnabled);
                 Status.flagToday(FLAG_BLACKLIST_INIT);
             }
 
@@ -148,7 +149,7 @@ public class goldenbeans extends ModelTask {
                 Log.configItem("金豆换芝麻", "goldenBeansAutoSesameExchange", () -> GoldenBeansExchange.exchangeSesame(interval, dailyLimit(goldenBeansSesameExchangeLimit), dailyLimit(goldenBeansSesameExchangeReserve)));
             }
 
-            // 商城可兑列表无条件同步（供配置页勾选），兑换才受开关控制
+            // 商城可兑列表无条件同步（供配置页勾选），兑换才受开关控制；开关关时同步不记行
             GoldenBeansMall.run(interval, GoldenBeansMallItemList.getValue(), mallEnabled);
 
             if (resyncEnabled) {
@@ -164,8 +165,7 @@ public class goldenbeans extends ModelTask {
             // 在农场代码里——金豆 3000 由农场 finishOrchardTask 记）。
             UnsupportedTaskCollector.flush(UserIdMap.getCurrentUid(), ModelGroup.GOLDENBEANS.getCode());
         } catch (Throwable th) {
-            Log.i(GoldenBeansSupport.TAG, "run err:");
-            Log.printStackTrace(GoldenBeansSupport.TAG, th);
+            Log.err(GoldenBeansSupport.TAG, "金豆夺宝 err:", th);
         }
     }
 
@@ -180,14 +180,16 @@ public class goldenbeans extends ModelTask {
             GoldenBeansSupport.pause(interval);
             JSONObject jo = GoldenBeansSupport.parse(goldenbeansRpcCall.pull("JAR_INFO", "TASK_LIST"));
             if (GoldenBeansSupport.ok(jo)) {
-                Log.reportTask("金豆数据同步", true);
+                GoldenBeansLog.task("金豆数据同步", Log.Bucket.SUCCESS, "领奖后回查已确认");
             } else {
-                Log.i("金豆同步⚠️数据同步失败[" + GoldenBeansSupport.describe(jo) + "]");
-                Log.reportTask("金豆数据同步", false);
+                GoldenBeansLog.fail("金豆数据同步", "金豆数据同步",
+                        "金豆数据同步 · 回查", "goldenbean.pull(JAR_INFO,TASK_LIST)",
+                        jo, "本轮同步未确认，下轮再试", "");
             }
         } catch (Throwable th) {
-            Log.i(GoldenBeansSupport.TAG, "resync err:");
-            Log.printStackTrace(GoldenBeansSupport.TAG, th);
+            GoldenBeansLog.task("金豆数据同步", Log.Bucket.FAILED,
+                    "数据同步异常（" + th.getClass().getSimpleName() + "），本轮结果未确认");
+            Log.err(GoldenBeansSupport.TAG, "金豆数据同步 err:", th);
         }
     }
 }
