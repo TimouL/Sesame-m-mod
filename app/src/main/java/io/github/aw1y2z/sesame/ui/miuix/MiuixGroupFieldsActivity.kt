@@ -715,8 +715,9 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
      * 勾选后按选择执行；强制执行跳过当日状态标记。
      * 本进程是模块 App 的 UI 进程，没有 libxposed 类（ApplicationHook/hook.Toast/NotificationUtil 一碰
      * 就 NoClassDefFoundError），任务循环也不能压在主线程上，所以只发广播让注入进程去跑。
-     * BASE 分组由注入侧解释为"执行全部任务"。
+     * 基础与 AI答没有可执行任务单元，不显示执行图标（2026-12-22 用户定）。
      */
+    val showExecIcon = group != ModelGroup.BASE && group != ModelGroup.ANSWER_AI
     var showExecSheet by remember { mutableStateOf(false) }
     val onExecute = remember {
         {
@@ -750,7 +751,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                     else -> group.getName()
                 },
                 onBack = { activity.saveAndFinish() },
-                onExecute = onExecute,
+                onExecute = if (showExecIcon) onExecute else null,
                 actions = {
                     // 体育专用页面搜索没意义，藏搜索、留执行（已知差异，见第二批对照表）
                     if (activeSubpage?.id != "sports") {
