@@ -2,6 +2,9 @@
  * 种花大作战 RpcCall：移植自 Sesame-F plantingFlowers（上游 Xu/Sure-Xu），原样移植，
  * 仅改包名/导入。请求头三套签名（dataCenterEncryption/coffeeEncryption/aesEncryption5）
  * 与 AES 密钥、字典、md5 盐均照 F 原样。
+ * 日志（2026-12-22 合规）：本类不打专项、不打原始返回；authCode/token/uid/口令
+ * 不进任何日志（URL 只记去 query 的路径）；登录失败出长诊断（只带码和文案，
+ * 登录响应 obj 里就是 token 本身），其余请求失败交调用方定论。
  * 全周期文档：xr-reverse mod/移植-F-种花大作战-移植全周期.md。
  */
 package io.github.aw1y2z.sesame.model.task.plantingFlowers;
@@ -26,6 +29,7 @@ import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import io.github.aw1y2z.sesame.hook.AuthCodeHelper;
+import io.github.aw1y2z.sesame.model.task.magicbox.MagicBoxLog;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.TimeUtil;
 
@@ -94,7 +98,16 @@ public class PlantingFlowersRpcCall {
 
         String token = null;
         String uid = null;
+        // 动态登录失败材料：只记阶段/码/文案，authCode 与登录响应（带 token）不进日志
+        String failStage = "种花登录 · 取 authCode";
+        String failApi = "AuthCodeHelper.getAuthCode";
+        String failCode = "EMPTY_AUTHCODE";
+        String failMsg = "获取 authCode 失败（已试3次）";
         if (authCode != null && !authCode.isEmpty()) {
+            failStage = "种花登录 · code 换 token";
+            failApi = "/plantingFlowers/apiLogin/login";
+            failCode = "EMPTY_RESPONSE";
+            failMsg = "登录接口无返回";
             try {
                 String queryUrl = HOST + "/plantingFlowers/apiLogin/login?code="
                         + URLEncoder.encode(authCode, "UTF-8") + "&type=ALIPAY";
@@ -111,6 +124,10 @@ public class PlantingFlowersRpcCall {
                 }
                 if (resStr != null && !resStr.isEmpty()) {
                     JSONObject res = new JSONObject(resStr);
+                    failCode = MagicBoxLog.codeOf(res);
+                    String msg = extractMessage(res);
+                    failMsg = msg.isEmpty() || "null".equals(msg) || "200".equals(failCode)
+                            ? "登录响应未下发 token" : msg;
                     JSONObject obj = extractObj(res);
                     if (obj != null && obj.has("token")) {
                         token = obj.optString("token");
@@ -127,19 +144,45 @@ public class PlantingFlowersRpcCall {
                     }
                 }
             } catch (Throwable t) {
+                failCode = "LOGIN_EXCEPTION";
+                failMsg = "动态登录异常（" + t.getClass().getSimpleName() + "）";
                 Log.err(TAG, "动态登录异常:", t);
             }
             if (token != null && !token.isEmpty()) {
-                Log.other("种花大作战 动态登录成功");
+                MagicBoxLog.runtime("动态登录成功");
                 return new LoginSession(token, uid);
             }
         }
 
         if (manualToken != null && !manualToken.isEmpty()) {
-            Log.other("种花大作战 动态登录不可用，使用手动 token");
+            // 有手动 token 兜底：动态登录失败只是过程，不进异常
+            MagicBoxLog.runtime("动态登录不可用（" + failMsg + "），使用手动 token（token 不记）");
             return new LoginSession(manualToken, "");
         }
+        MagicBoxLog.diagnose(failStage, failApi, failCode, failMsg,
+                "code=" + failCode + "；message=" + failMsg,
+                "本轮不执行，下轮再试", false,
+                "appId=" + APP_ID + "；authCode/token 不记",
+                "登录成功并下发 token", failMsg);
         return null;
+    }
+
+    /** 日志用接口名：只留路径，query 里有 uid/authCode，整段不记。 */
+    private static String safeApi(String url) {
+        if (url == null) {
+            return "";
+        }
+        String u = url;
+        int q = u.indexOf('?');
+        if (q >= 0) {
+            u = u.substring(0, q);
+        }
+        int scheme = u.indexOf("://");
+        if (scheme >= 0) {
+            int slash = u.indexOf('/', scheme + 3);
+            u = slash >= 0 ? u.substring(slash) : "/";
+        }
+        return u;
     }
 
     // ═══════════════════ 通用请求 ═══════════════════
@@ -155,7 +198,7 @@ public class PlantingFlowersRpcCall {
         try {
             headers = buildHeaders(token, uid);
         } catch (JSONException e) {
-            Log.err(TAG, "组装请求头失败: " + fullUrl, e);
+            Log.err(TAG, "组装请求头失败: " + safeApi(fullUrl), e);
             return null;
         }
         String body = null;
@@ -169,7 +212,8 @@ public class PlantingFlowersRpcCall {
         try {
             return new JSONObject(resStr);
         } catch (Throwable t) {
-            Log.err(TAG, "响应解析失败: " + fullUrl, t);
+            // 响应体可能带 token/口令，不进日志；调用方按无响应定论并出诊断
+            Log.err(TAG, "响应解析失败: " + safeApi(fullUrl), t);
             return null;
         }
     }
@@ -211,10 +255,12 @@ public class PlantingFlowersRpcCall {
             }
             return responseText.toString();
         } catch (IOException e) {
-            Log.err(TAG, "请求网络异常(" + url + "):", e);
+            // URL 可能带 uid/authCode，口令池地址路径里也有 uid：整段不记，
+            // 接口名由调用方诊断带（厂商路径），这里只留堆栈
+            Log.err(TAG, "请求网络异常:", e);
             return null;
         } catch (Throwable t) {
-            Log.err(TAG, "请求异常(" + url + "):", t);
+            Log.err(TAG, "请求异常:", t);
             return null;
         } finally {
             if (conn != null) {
@@ -392,7 +438,8 @@ public class PlantingFlowersRpcCall {
             }
         } catch (NumberFormatException ignored) {
         }
-        Log.debug("种花大作战 字典未命中: " + code);
+        // code 是 uid 派生片段，只走调试通道
+        Log.debug("种花大作战 字典未命中");
         return 0;
     }
 
