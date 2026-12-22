@@ -4,7 +4,6 @@ import org.json.JSONObject;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
-import io.github.aw1y2z.sesame.util.MessageUtil;
 
 public class AntSportsRpcCall {
     private static final String chInfo = "ch_appcenter__chsub_9patch", timeZone = "Asia/Shanghai", version = "3.0.1" + ".2", alipayAppVersion = "0.0.852", cityCode = "330100", appId = "2021002116659397";
@@ -161,13 +160,21 @@ public class AntSportsRpcCall {
     public static String queryPathName(String pathId) {
         try {
             JSONObject jo = new JSONObject(queryPath(Log.getFormatDate(), pathId));
-            if (MessageUtil.checkSuccess("queryPathName", jo)) {
+            if (SportsLog.success(jo)) {
                 jo = jo.getJSONObject("data").getJSONObject("path");
                 return jo.getString("name");
             }
+            // 共享查询层不计数、不出最终行：原始返回只经长诊断，定论归调用方
+            if (SportsLog.expectedBusiness(jo)) {
+                SportsLog.runtime("行走路线名称查询失败：" + SportsLog.messageOf(jo));
+            } else {
+                SportsLog.diagnose("行走路线 · 路线名称查询",
+                        "com.alipay.sportsplay.biz.rpc.walk.queryPath", jo,
+                        "按查不到路线名处理", false, "pathId=" + pathId);
+            }
         }
         catch (Throwable t) {
-            Log.record("查询路线:[" + pathId + "]失败！");
+            Log.err("queryPathName", "queryPathName err:", t);
         }
         return null;
     }
