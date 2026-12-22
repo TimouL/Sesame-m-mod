@@ -20,6 +20,7 @@ import java.util.regex.Pattern;
 
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
@@ -89,18 +90,18 @@ public final class AntForestPatrol {
      */
     public static void addFields(ModelFields modelFields) {
         modelFields.addField(protectionGroup = new BooleanModelField("protectionGroup", "保护地及动物伙伴", true));
-        modelFields.addField(userPatrol = new BooleanModelField("userPatrol", "旧版保护地 | 巡护", false).setDependsOn("protectionGroup"));
+        modelFields.addField(userPatrol = new BooleanModelField("userPatrol", "旧版保护地 | 巡护", false).execBypass().setDependsOn("protectionGroup"));
         modelFields.addField(monopolyGroup = new BooleanModelField("monopolyGroup", "新版保护地", true).setDependsOn("protectionGroup"));
-        modelFields.addField(monopolyPatrol = new BooleanModelField("monopolyPatrol", "新版保护地 | 自动前进", false).setDependsOn("monopolyGroup"));
-        modelFields.addField(monopolyTasks = new BooleanModelField("monopolyTasks", "新版保护地 | 自动任务", false).setDependsOn("monopolyGroup"));
+        modelFields.addField(monopolyPatrol = new BooleanModelField("monopolyPatrol", "新版保护地 | 自动前进", false).execBypass().setDependsOn("monopolyGroup"));
+        modelFields.addField(monopolyTasks = new BooleanModelField("monopolyTasks", "新版保护地 | 自动任务", false).execBypass().setDependsOn("monopolyGroup"));
         modelFields.addField(AutoMonopolyTaskList = new BooleanModelField("AutoMonopolyTaskList", "新版保护地 | 自动黑名单", true).setDependsOn("monopolyTasks"));
         modelFields.addField(MonopolyTaskList = new SelectModelField("MonopolyTaskList", "新版保护地 | 黑名单列表", new LinkedHashSet<>(), AlipayMonopolyTaskList::getList).setDependsOn("AutoMonopolyTaskList"));
-        modelFields.addField(monopolyExchangeCert = new BooleanModelField("monopolyExchangeCert", "新版保护地 | 自动兑换证书", false)
+        modelFields.addField(monopolyExchangeCert = new BooleanModelField("monopolyExchangeCert", "新版保护地 | 自动兑换证书", false).execNotListed()
                 .setDescription("每张图消耗 5000g 能量")
                 .setDependsOn("monopolyGroup"));
         modelFields.addField(animalGroup = new BooleanModelField("animalGroup", "动物伙伴", true).setDependsOn("protectionGroup"));
-        modelFields.addField(monopolyAnimalEnergy = new BooleanModelField("monopolyAnimalEnergy", "动物伙伴 | 领取能量", false).setDependsOn("animalGroup"));
-        modelFields.addField(monopolyDispatchAnimal = new BooleanModelField("monopolyDispatchAnimal", "动物伙伴 | 自动派遣", false).setDependsOn("animalGroup"));
+        modelFields.addField(monopolyAnimalEnergy = new BooleanModelField("monopolyAnimalEnergy", "动物伙伴 | 领取能量", false).execBypass().setDependsOn("animalGroup"));
+        modelFields.addField(monopolyDispatchAnimal = new BooleanModelField("monopolyDispatchAnimal", "动物伙伴 | 自动派遣", false).execBypass().setDependsOn("animalGroup"));
         modelFields.addField(animalDispatchRule = new ChoiceModelField("animalDispatchRule", "动物伙伴 | 派遣规则", AnimalDispatchRule.SEQUENCE, AnimalDispatchRule.nickNames).setDependsOn("monopolyDispatchAnimal"));
     }
 
@@ -114,9 +115,10 @@ public final class AntForestPatrol {
 
     /** 新版保护地任务列表开关是否开启（父级关闭时一并视为关闭） */
     public static boolean isTaskListEnabled() {
-        return Boolean.TRUE.equals(protectionGroup.getValue())
-                && Boolean.TRUE.equals(monopolyGroup.getValue())
-                && Boolean.TRUE.equals(monopolyTasks.getValue());
+        // 父开关（保护地三层）随自动任务 unit 一起绕
+        return ExecContext.switchOn(protectionGroup, "monopolyTasks")
+                && ExecContext.switchOn(monopolyGroup, "monopolyTasks")
+                && ExecContext.switchOn(monopolyTasks, "monopolyTasks");
     }
 
     /**
@@ -132,38 +134,52 @@ public final class AntForestPatrol {
      */
     public static void run(boolean canConsumeAnimalProp) {
         monopolyDoneThisRun.clear();
-        if (!Boolean.TRUE.equals(protectionGroup.getValue())) {
-            return;
-        }
-        if (Boolean.TRUE.equals(userPatrol.getValue())) {
+        // 各子项各自门控；父开关（保护地三层/动物伙伴）随子 unit 一起绕
+        if (ExecContext.isUnitSelected("userPatrol")
+                && ExecContext.switchOn(protectionGroup, "userPatrol")
+                && ExecContext.switchOn(userPatrol, "userPatrol")) {
             Log.configItem("旧版保护地巡护", "userPatrol", AntForestPatrol::queryUserPatrol);
         }
-        if (Boolean.TRUE.equals(monopolyGroup.getValue())) {
-            if (Boolean.TRUE.equals(monopolyPatrol.getValue())) {
-                // 自动任务和兑换证书都挂在逐区域前进里面跑（掷骰解锁新任务，顺序不能拆），
-                // 各自在里面包自己的开关，计数往这一项上汇总
-                Log.configItem("新版保护地自动前进", "monopolyPatrol", AntForestPatrol::monopolyPatrol);
-            } else {
-                // 这两项单独开是跑不了的，以前静默不做，现在说清楚
-                if (Boolean.TRUE.equals(monopolyTasks.getValue())) {
-                    Log.configItemSkipped("新版保护地自动任务", "monopolyTasks",
-                            "自动任务挂在自动前进里面，要先开自动前进");
-                }
-                if (Boolean.TRUE.equals(monopolyExchangeCert.getValue())) {
-                    Log.configItemSkipped("新版保护地兑换证书", "monopolyExchangeCert",
-                            "兑换证书挂在自动前进里面，要先开自动前进");
-                }
+        boolean patrolRun = ExecContext.isUnitSelected("monopolyPatrol")
+                && ExecContext.switchOn(protectionGroup, "monopolyPatrol")
+                && ExecContext.switchOn(monopolyGroup, "monopolyPatrol")
+                && ExecContext.switchOn(monopolyPatrol, "monopolyPatrol");
+        boolean tasksRun = ExecContext.isUnitSelected("monopolyTasks")
+                && ExecContext.switchOn(protectionGroup, "monopolyTasks")
+                && ExecContext.switchOn(monopolyGroup, "monopolyTasks")
+                && ExecContext.switchOn(monopolyTasks, "monopolyTasks");
+        if (patrolRun || (ExecContext.isPopupRound() && tasksRun)) {
+            // 自动任务和兑换证书都挂在逐区域前进里面跑（掷骰解锁新任务，顺序不能拆），
+            // 各自在里面包自己的开关/门控，计数往这一项上汇总。
+            // 只选自动任务时只跑任务段、不掷骰前进（见 patrolMonopolyRegion）。
+            Log.configItem("新版保护地自动前进", "monopolyPatrol", AntForestPatrol::monopolyPatrol);
+        } else if (!ExecContext.isPopupRound()
+                && Boolean.TRUE.equals(protectionGroup.getValue())
+                && Boolean.TRUE.equals(monopolyGroup.getValue())
+                && !Boolean.TRUE.equals(monopolyPatrol.getValue())) {
+            // 定时轮这两项单独开是跑不了的，以前静默不做，现在说清楚
+            if (Boolean.TRUE.equals(monopolyTasks.getValue())) {
+                Log.configItemSkipped("新版保护地自动任务", "monopolyTasks",
+                        "自动任务挂在自动前进里面，要先开自动前进");
+            }
+            if (Boolean.TRUE.equals(monopolyExchangeCert.getValue())) {
+                Log.configItemSkipped("新版保护地兑换证书", "monopolyExchangeCert",
+                        "兑换证书挂在自动前进里面，要先开自动前进");
             }
         }
-        if (Boolean.TRUE.equals(animalGroup.getValue())) {
-            if (Boolean.TRUE.equals(monopolyAnimalEnergy.getValue())) {
-                Log.configItem("动物伙伴领取能量", "monopolyAnimalEnergy",
-                        AntForestPatrol::collectMonopolyAnimalEnergy);
-            }
-            if (Boolean.TRUE.equals(monopolyDispatchAnimal.getValue())) {
-                Log.configItem("动物伙伴自动派遣", "monopolyDispatchAnimal",
-                        () -> dispatchAnimal(canConsumeAnimalProp));
-            }
+        if (ExecContext.isUnitSelected("monopolyAnimalEnergy")
+                && ExecContext.switchOn(protectionGroup, "monopolyAnimalEnergy")
+                && ExecContext.switchOn(animalGroup, "monopolyAnimalEnergy")
+                && ExecContext.switchOn(monopolyAnimalEnergy, "monopolyAnimalEnergy")) {
+            Log.configItem("动物伙伴领取能量", "monopolyAnimalEnergy",
+                    AntForestPatrol::collectMonopolyAnimalEnergy);
+        }
+        if (ExecContext.isUnitSelected("monopolyDispatchAnimal")
+                && ExecContext.switchOn(protectionGroup, "monopolyDispatchAnimal")
+                && ExecContext.switchOn(animalGroup, "monopolyDispatchAnimal")
+                && ExecContext.switchOn(monopolyDispatchAnimal, "monopolyDispatchAnimal")) {
+            Log.configItem("动物伙伴自动派遣", "monopolyDispatchAnimal",
+                    () -> dispatchAnimal(canConsumeAnimalProp));
         }
     }
 
@@ -466,7 +482,10 @@ public final class AntForestPatrol {
                 return;
             }
             String regionCode = regionInfo.optString("regionCode");
-            boolean tasksEnabled = Boolean.TRUE.equals(monopolyTasks.getValue());
+            boolean tasksEnabled = ExecContext.isUnitSelected("monopolyTasks")
+                    && ExecContext.switchOn(monopolyTasks, "monopolyTasks");
+            boolean advanceEnabled = ExecContext.isUnitSelected("monopolyPatrol")
+                    && ExecContext.switchOn(monopolyPatrol, "monopolyPatrol");
             // 掷骰会解锁新任务，所以骰子用完后需要再补跑一次任务
             boolean tasksMayHaveChanged = false;
             // 本区域前进这边真动过没有：没骰子时靠它决定要不要补一项跳过
@@ -475,9 +494,14 @@ public final class AntForestPatrol {
             if (tasksEnabled) {
                 Log.configItem("新版保护地自动任务", "monopolyTasks", () -> monopolyTask(regionCode));
             }
-            if (Boolean.TRUE.equals(monopolyExchangeCert.getValue())) {
+            // 兑换证书整项不列：弹窗轮任何选择都不触发
+            if (ExecContext.isUnlistedAllowed() && monopolyExchangeCert.isRawOn()) {
                 Log.configItem("新版保护地兑换证书", "monopolyExchangeCert",
                         () -> exchangeMonopolyCertificate(regionCode));
+            }
+            if (!advanceEnabled) {
+                // 只选了自动任务：任务段跑完就收工，不领骰子不掷骰
+                return;
             }
             // 首次进入地图时服务端要求带引导参数掷骰
             boolean guideRoll = userInfo.optBoolean("firstEnterMonopoly");
@@ -1106,7 +1130,8 @@ public final class AntForestPatrol {
     private static boolean lastAnimalPropQueryFailed;
 
     private static void dispatchAnimal(boolean canConsumeAnimalProp) {
-        if (!Boolean.TRUE.equals(monopolyDispatchAnimal.getValue())) {
+        if (!ExecContext.isUnitSelected("monopolyDispatchAnimal")
+                || !ExecContext.switchOn(monopolyDispatchAnimal, "monopolyDispatchAnimal")) {
             return;
         }
         Integer rule = animalDispatchRule.getValue();

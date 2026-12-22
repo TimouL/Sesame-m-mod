@@ -9,6 +9,7 @@ import java.util.Map;
 import io.github.aw1y2z.sesame.data.ConfigV2;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.data.modelFieldExt.EmptyModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.TextModelField;
 import io.github.aw1y2z.sesame.util.Log;
@@ -52,14 +53,14 @@ public final class AntForestDress {
 
     /** 注册装扮相关配置项。必须在 getFields() 中被调用一次，否则字段为 null。 */
     public static void addFields(ModelFields modelFields) {
-        modelFields.addField(dressEnabled = new BooleanModelField("dress", "装扮保护 | 开启", false));
+        modelFields.addField(dressEnabled = new BooleanModelField("dress", "装扮保护 | 开启", false).execBypass());
         modelFields.addField(dressDetailList = new TextModelField("dressDetailList", "装扮保护 | " + "装扮信息", "").setDependsOn("dress"));
         modelFields.addField(new EmptyModelField("dressDetailListClear", "装扮保护 | 装扮信息清除", () -> dressDetailList.reset()).setDependsOn("dress"));
     }
 
     /** 开关注入后再判断，避免 getFields() 尚未执行时 NPE。 */
     public static boolean isEnabled() {
-        return dressEnabled != null && Boolean.TRUE.equals(dressEnabled.getValue());
+        return ExecContext.switchOn(dressEnabled, "dress");
     }
 
     public static void run() {

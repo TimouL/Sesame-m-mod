@@ -3,6 +3,7 @@ package io.github.aw1y2z.sesame.model.task.antForest;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy.Outcome;
 import io.github.aw1y2z.sesame.hook.Toast;
@@ -167,7 +168,8 @@ final class AntForestGreenLife {
     private static void sendEnergyByAction(String sourceType) {
         try {
             // 线上逛街每天仅可完成一次：当天已发出或额度用尽后不再问询
-            if (Status.hasFlagToday("forest::greenLifeSendEnergy::" + sourceType)) {
+            if (Status.hasFlagToday("forest::greenLifeSendEnergy::" + sourceType)
+                    && !ExecContext.forceBypassesDone("greenLife")) {
                 Log.reportTask("森林集市线上逛街", Log.Bucket.SKIPPED);
                 return;
             }

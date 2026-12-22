@@ -9,6 +9,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import io.github.aw1y2z.sesame.hook.Toast;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.data.task.TaskAward;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy.Outcome;
@@ -28,7 +29,7 @@ public class ForestChouChouLe {
     /** 能量奖励的数值写在 prizeName 里（如 188g能量），prizeNum 只是份数 */
     private static final Pattern ENERGY_PRIZE_PATTERN = Pattern.compile("(\\d+)g能量");
 
-    void chouChouLe(Boolean ForestHuntDraw, Boolean ForestHuntHelp, Set<String> shareIds, Boolean NORMALForestHuntHelp, Boolean ACTIVITYForestHuntHelp, Set<String> AntForestHuntTaskList) {
+    void chouChouLe(Boolean ForestHuntDraw, Boolean ForestHuntHelp, Set<String> shareIds, Boolean NORMALForestHuntHelp, Boolean ACTIVITYForestHuntHelp, Set<String> AntForestHuntTaskList, boolean huntTasksRun) {
         try {
             ForestHuntIdMap.load();
             // String source = "task_entry";
@@ -52,7 +53,7 @@ public class ForestChouChouLe {
                 String drawScenename = drawActivity.getString("name");
                 String sceneCode = drawActivity.getString("sceneCode");
 
-                chouChouLescene(ForestHuntDraw, activityId, drawScenename, sceneCode, ForestHuntHelp, shareIds, NORMALForestHuntHelp, ACTIVITYForestHuntHelp, AntForestHuntTaskList);
+                chouChouLescene(ForestHuntDraw, activityId, drawScenename, sceneCode, ForestHuntHelp, shareIds, NORMALForestHuntHelp, ACTIVITYForestHuntHelp, AntForestHuntTaskList, huntTasksRun);
             }
         } catch (Exception e) {
             Log.printStackTrace(e);
@@ -60,7 +61,7 @@ public class ForestChouChouLe {
         }
     }
 
-    void chouChouLescene(Boolean ForestHuntDraw, String activityId, String drawScenename, String sceneCode, Boolean ForestHuntHelp, Set<String> shareIds, Boolean NORMALForestHuntHelp, Boolean ACTIVITYForestHuntHelp, Set<String> AntForestHuntTaskList) {
+    void chouChouLescene(Boolean ForestHuntDraw, String activityId, String drawScenename, String sceneCode, Boolean ForestHuntHelp, Set<String> shareIds, Boolean NORMALForestHuntHelp, Boolean ACTIVITYForestHuntHelp, Set<String> AntForestHuntTaskList, boolean huntTasksRun) {
         String taskUid = UserIdMap.getCurrentUid();
         try {
             boolean doublecheck;
@@ -91,6 +92,9 @@ public class ForestChouChouLe {
        */
             do {
                 doublecheck = false;
+                if (!huntTasksRun) {
+                    break;
+                }
                 JSONObject listTaskopengreen = new JSONObject(AntForestRpcCall.listTaskopengreen(sceneCode + "_TASK", "task_entry"));
                 boolean listOk = MessageUtil.checkSuccess(TAG, listTaskopengreen);
                 if (!listOk) {
@@ -146,7 +150,8 @@ public class ForestChouChouLe {
                             String claimKey = "forest::chouchoule::exchange::award::" + taskSceneCode
                                     + "/" + taskType + "#" + rightsTimes;
                             if ((taskStatus.equals("FINISHED") || taskStatus.equals("RECEIVED"))
-                                    && !Status.hasFlagToday(claimKey)) {
+                                    && (!Status.hasFlagToday(claimKey)
+                                    || ExecContext.forceBypassesDone("ForestHunt"))) {
                                 TimeUtil.sleep(2000);
                                 JSONObject sginRes = new JSONObject(AntForestRpcCall.receiveTaskAwardopengreen("task_entry", taskSceneCode, taskType));
                                 boolean claimed = false;
@@ -181,6 +186,13 @@ public class ForestChouChouLe {
                                 continue;
                             }
                             // TODO 起步，或 FINISHED 但尚有余次：补齐剩余兑换次数（每档兑换后顺带领奖）
+                            // 活力值兑换抽奖次数是兑换动作：弹窗轮不触发，只领已达档位的奖
+                            if (!ExecContext.isUnlistedAllowed()) {
+                                if (!claimedThisRun.contains(reportKey)) {
+                                    Log.reportTask(reportKey, Log.Bucket.SKIPPED);
+                                }
+                                continue;
+                            }
                             int remain = rightsTimesLimit - rightsTimes;
                             if (remain <= 0) {
                                 continue;
@@ -243,7 +255,8 @@ public class ForestChouChouLe {
                                 // 同样按"任务+档位"打当日标记，避免重拉列表时重复领奖/重复刷日志
                                 String loopClaimKey = "forest::chouchoule::exchange::award::" + taskSceneCode
                                         + "/" + taskType + "#" + (rightsTimes + cnt + 1);
-                                if (!Status.hasFlagToday(loopClaimKey)) {
+                                if (!Status.hasFlagToday(loopClaimKey)
+                                        || ExecContext.forceBypassesDone("ForestHunt")) {
                                     TimeUtil.sleep(1500);
                                     JSONObject sginRes2 = new JSONObject(AntForestRpcCall.receiveTaskAwardopengreen("task_entry", taskSceneCode, taskType));
                                     if (MessageUtil.checkSuccess(TAG, sginRes2)) {

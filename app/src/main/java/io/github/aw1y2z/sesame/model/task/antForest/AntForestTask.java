@@ -16,6 +16,7 @@ import java.util.function.BooleanSupplier;
 import io.github.aw1y2z.sesame.data.ConfigV2;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy.Outcome;
@@ -71,27 +72,29 @@ final class AntForestTask {
      */
     static void addFields(ModelFields modelFields) {
         modelFields.addField(forestTaskGroup = new BooleanModelField("forestTaskGroup", "森林任务", true));
-        modelFields.addField(forestSign = new BooleanModelField("forestSign", "森林签到", false).setDependsOn("forestTaskGroup"));
-        modelFields.addField(forest7DaySign = new BooleanModelField("forest7DaySign", "森林7日签到", false).setDependsOn("forestTaskGroup"));
-        modelFields.addField(receiveForestTaskAward = new BooleanModelField("receiveForestTaskAward", "活力值任务", false).setDependsOn("forestTaskGroup"));
+        modelFields.addField(forestSign = new BooleanModelField("forestSign", "森林签到", false).execBypass().setDependsOn("forestTaskGroup"));
+        modelFields.addField(forest7DaySign = new BooleanModelField("forest7DaySign", "森林7日签到", false).execBypass().setDependsOn("forestTaskGroup"));
+        modelFields.addField(receiveForestTaskAward = new BooleanModelField("receiveForestTaskAward", "活力值任务", false).execBypass().setDependsOn("forestTaskGroup"));
         modelFields.addField(AutoAntForestVitalityTaskList = new BooleanModelField("AutoAntForestVitalityTaskList", "活力值任务 | 自动黑名单", true).setDependsOn("receiveForestTaskAward"));
         modelFields.addField(AntForestVitalityTaskList = new SelectModelField("AntForestVitalityTaskList", "活力值任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntForestVitalityTaskList::getList).setDependsOn("AutoAntForestVitalityTaskList"));
     }
 
     /** 森林签到（复活能量）：父级关闭时一并跳过 */
     static boolean isForestSignEnabled() {
-        return Boolean.TRUE.equals(forestTaskGroup.getValue()) && Boolean.TRUE.equals(forestSign.getValue());
+        return ExecContext.switchOn(forestTaskGroup, "forestSign")
+                && ExecContext.switchOn(forestSign, "forestSign");
     }
 
     /** 森林7日签到 */
     static boolean isForest7DaySignEnabled() {
-        return Boolean.TRUE.equals(forestTaskGroup.getValue()) && Boolean.TRUE.equals(forest7DaySign.getValue());
+        return ExecContext.switchOn(forestTaskGroup, "forest7DaySign")
+                && ExecContext.switchOn(forest7DaySign, "forest7DaySign");
     }
 
     /** 活力值任务（拉列表、领奖、上报站内行为，黑名单也挂在这一项下） */
     static boolean isVitalityTaskEnabled() {
-        return Boolean.TRUE.equals(forestTaskGroup.getValue())
-                && receiveForestTaskAward != null && Boolean.TRUE.equals(receiveForestTaskAward.getValue());
+        return ExecContext.switchOn(forestTaskGroup, "receiveForestTaskAward")
+                && ExecContext.switchOn(receiveForestTaskAward, "receiveForestTaskAward");
     }
 
     static boolean isAutoVitalityBlackListEnabled() {
@@ -267,7 +270,8 @@ final class AntForestTask {
 
     /** 森林签到（复活能量） */
     static void vantiepSign() {
-        if (Status.hasFlagToday("forest::vantiepSign")) {
+        if (Status.hasFlagToday("forest::vantiepSign")
+                && !ExecContext.forceBypassesDone("forestSign")) {
             Log.record("森林签到📆今日已签到");
             Log.reportTask("森林签到", Log.Bucket.SKIPPED);
             return;
@@ -468,7 +472,10 @@ final class AntForestTask {
      * @param waterFriendEnergy 浇水动作
      */
     static void queryTaskList(BooleanSupplier canWaterFriend, Runnable waterFriendEnergy) {
-        queryVitalityYouthTaskList();
+        // 青春特权是独立 unit：弹窗轮没选它，活力值任务里不顺带跑
+        if (!ExecContext.isPopupRound() || ExecContext.isUnitSelected("youthPrivilege")) {
+            queryVitalityYouthTaskList();
+        }
         try {
             boolean doubleCheck = true;
             // 复核最多 5 轮：领奖/上报后要重取列表（新判定完成的任务要能接着处理），
@@ -630,13 +637,15 @@ final class AntForestTask {
         }
         // 真需要浇水的才走浇水，且要有可浇的对象：配置为"不浇水"或没选好友时浇不动，
         // 此时不伪造（否则等于谎报做过），留给下一轮
-        if (isWaterVitalityTask(taskType, taskTitle) && canWaterFriend.getAsBoolean()) {
+        if (isWaterVitalityTask(taskType, taskTitle) && canWaterFriend.getAsBoolean()
+                && ExecContext.isUnitSelected("waterFriendType")) {
             return () -> {
                 waterFriendEnergy.run();
                 return probeVitalityDone(sceneCode, taskType);
             };
         }
-        if (isEnergyRainVitalityTask(taskType, taskTitle)) {
+        if (isEnergyRainVitalityTask(taskType, taskTitle)
+                && ExecContext.isUnitSelected("energyRain")) {
             return () -> {
                 // 活力值任务里的能量雨就是普通一局，按次卡/赠送额度走
                 AntForestGame.startEnergyRain();
@@ -702,7 +711,8 @@ final class AntForestTask {
 
     private static void queryYouthForestTask(YouthForestRoute route) {
         String key = "青春特权::" + route.firstTaskType;
-        if (Status.hasFlagToday("vitalityTask::" + route.firstTaskType)) {
+        if (Status.hasFlagToday("vitalityTask::" + route.firstTaskType)
+                && !ExecContext.forceBypassesDone("youthPrivilege")) {
             Log.record("青春特权道具[" + route.displayName + "]今日已领取");
             Log.reportTask(key, Log.Bucket.SKIPPED);
             return;

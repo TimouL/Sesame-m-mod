@@ -16,6 +16,7 @@ import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy.Outcome;
 import io.github.aw1y2z.sesame.entity.AlipayUser;
@@ -92,12 +93,12 @@ public final class AntForestGame {
 
     /** 注册「森林乐园 | 游戏宝箱」，位置与原 getFields() 中一致。 */
     public static void addGameCenterFields(ModelFields modelFields) {
-        modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "森林乐园 | 游戏宝箱", true));
+        modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "森林乐园 | 游戏宝箱", true).execBypass());
     }
 
     /** 注册「6秒拼手速」相关配置，位置与原 getFields() 中一致。 */
     public static void addWhackMoleFields(ModelFields modelFields) {
-        modelFields.addField(whackModeName = new ChoiceModelField("whackModeName", "6秒拼手速 | 运行模式", whackModeNames.CLOSE, whackModeNames.nickNames));
+        modelFields.addField(whackModeName = new ChoiceModelField("whackModeName", "6秒拼手速 | 运行模式", whackModeNames.CLOSE, whackModeNames.nickNames).execNotListed());
         modelFields.addField(whackModeGames = new IntegerModelField("whackModeGames", "6秒拼手速 | 激进模式局数", 5).setDependsOn("whackModeName"));
         modelFields.addField(whackModeCount = new IntegerModelField("whackModeCount", "6秒拼手速 | 兼容模式击打数", 15).setDependsOn("whackModeName"));
         modelFields.addField(earliestwhackMoleTime = new IntegerModelField("earliestwhackMoleTime", "6秒拼手速 | 最早执行(24小时制)", 8, 0, 23).setDependsOn("whackModeName"));
@@ -105,9 +106,9 @@ public final class AntForestGame {
 
     /** 注册能量雨相关配置，位置与原 getFields() 中一致。 */
     public static void addEnergyRainFields(ModelFields modelFields) {
-        modelFields.addField(energyRain = new BooleanModelField("energyRain", "收集能量雨", false));
-        modelFields.addField(giveEnergyRainList = new SelectModelField("giveEnergyRainList", "赠送能量雨好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("energyRain"));
-        modelFields.addField(useEnergyRainLimit = new BooleanModelField("useEnergyRainLimit", "兑换使用限时能量雨卡", false));
+        modelFields.addField(energyRain = new BooleanModelField("energyRain", "收集能量雨", false).execBypass());
+        modelFields.addField(giveEnergyRainList = new SelectModelField("giveEnergyRainList", "赠送能量雨好友列表", new LinkedHashSet<>(), AlipayUser::getList).execNotListed().setDependsOn("energyRain"));
+        modelFields.addField(useEnergyRainLimit = new BooleanModelField("useEnergyRainLimit", "兑换使用限时能量雨卡", false).execNotListed());
     }
 
     /** 拼手速是否为「关闭」模式：主类据此决定要不要关掉服务端的强制弹窗。 */
@@ -117,13 +118,17 @@ public final class AntForestGame {
 
     /** 能量雨开关 */
     public static boolean isEnergyRainEnabled() {
-        return energyRain != null && Boolean.TRUE.equals(energyRain.getValue());
+        return ExecContext.switchOn(energyRain, "energyRain");
     }
 
     /**
      * 检查并处理6秒拼手速逻辑（每天主动执行一次）
      */
     public static void whackMole() {
+        // 拼手速未列入执行列表（模式=CLOSE 时强制怎么跑待定）：弹窗轮不触发
+        if (!ExecContext.isUnlistedAllowed()) {
+            return;
+        }
         try {
             if (whackModeName.getValue() == whackModeNames.CLOSE) {
                 // 检查今天是否已执行过打地鼠
@@ -157,6 +162,9 @@ public final class AntForestGame {
     }
 
     public static void checkAndHandleWhackMole() {
+        if (!ExecContext.isUnlistedAllowed()) {
+            return;
+        }
         if (whackReportedThisRound || whackModeName == null || whackModeName.getValue() == 0) {
             return;
         }
@@ -294,7 +302,9 @@ public final class AntForestGame {
      * @param exchangeCard 按 skuId 兑换，返回成功/预期跳过/失败；主类传商城的兑换方法
      */
     public static void useEnergyRainCard(Function<String, AntForestMall.ExchangeOutcome> exchangeCard) {
-        if (useEnergyRainLimit == null || !Boolean.TRUE.equals(useEnergyRainLimit.getValue())) {
+        // 兑换能量雨卡整项不列：弹窗轮任何选择都不触发
+        if (!ExecContext.isUnlistedAllowed()
+                || useEnergyRainLimit == null || !useEnergyRainLimit.isRawOn()) {
             return;
         }
         // 今日兑换已达上限/停兑：不再空转兑换与背包轮询
@@ -361,7 +371,7 @@ public final class AntForestGame {
      * <p>受赠局由好友随时送来，故每轮都要先复查现有额度，不能因「今日已开满」而整体跳过。
      */
     public static void runEnergyRain() {
-        if (!isEnergyRainEnabled()) {
+        if (!ExecContext.isUnitSelected("energyRain") || !isEnergyRainEnabled()) {
             return;
         }
         rainGameSeq = 0;
@@ -380,7 +390,9 @@ public final class AntForestGame {
             if (!homeOk) {
                 Log.reportTask("能量雨::主页查询", false);
             }
-            if (homeOk && joEnergyRainHome.getBoolean("canGrantStatus")) {
+            // 能量雨内顺带赠送整项不列：弹窗轮只收自己的额度，不赠送
+            if (homeOk && ExecContext.isUnlistedAllowed()
+                    && joEnergyRainHome.getBoolean("canGrantStatus")) {
                 Log.record("有送能量雨的机会");
                 JSONObject joGrantList = new JSONObject(AntForestRpcCall.queryEnergyRainCanGrantList());
                 TimeUtil.sleep(500);
@@ -417,14 +429,16 @@ public final class AntForestGame {
             }
 
             // 3. 游戏局：今天已换到过就收工
-            if (Status.hasFlagToday("EnergyRain::PlayGame")) {
+            if (Status.hasFlagToday("EnergyRain::PlayGame")
+                    && !ExecContext.forceBypassesDone("energyRain")) {
                 if (Log.currentScopeEmpty()) {
                     Log.reportTask("能量雨::本轮额度", Log.Bucket.SKIPPED);
                 }
                 return;
             }
             // SLJYD_FLAG 只挡重复上报，不挡「把已下发的额度开掉」
-            if (!Status.hasFlagToday(SLJYD_FLAG)) {
+            if (!Status.hasFlagToday(SLJYD_FLAG)
+                    || ExecContext.forceBypassesDone("energyRain")) {
                 checkAndDoEndGameTask();
                 TimeUtil.sleep(4000);
             }
@@ -626,7 +640,8 @@ public final class AntForestGame {
      * @param blackList 环境任务黑名单（原类里的 {@code AntForestVitalityTaskList}）
      */
     public static void runGameCenter(Set<String> blackList) {
-        if (drawGameCenterAward == null || !Boolean.TRUE.equals(drawGameCenterAward.getValue())) {
+        if (!ExecContext.isUnitSelected("drawGameCenterAward")
+                || !ExecContext.switchOn(drawGameCenterAward, "drawGameCenterAward")) {
             return;
         }
         // 宝箱和乐园限定任务共用这一个开关，归同一项；限定任务的成败本来就由
@@ -836,7 +851,8 @@ public final class AntForestGame {
                     // 已完成待领：领奖。已领满（awardCountForReceive<=0）不再重复请求；
                     // 当日已领过的同一阶段也不再重复请求（见 awardKey 注释：重复领会造成统计虚高）
                     if (TaskStatus.FINISHED.name().equals(taskStatus)) {
-                        if (awardCountForReceive > 0 && !Status.hasFlagToday(awardKey)) {
+                        if (awardCountForReceive > 0 && (!Status.hasFlagToday(awardKey)
+                                || ExecContext.forceBypassesDone("drawGameCenterAward"))) {
                             progressed = true;
                             JSONObject joReceived = new JSONObject(AntForestRpcCall.receiveTaskAwardopengreen(source, sceneCode, taskType));
                             if (MessageUtil.checkSuccess(TAG, joReceived)) {

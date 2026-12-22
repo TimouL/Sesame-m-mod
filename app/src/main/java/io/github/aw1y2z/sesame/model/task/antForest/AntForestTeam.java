@@ -5,6 +5,7 @@ import org.json.JSONObject;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.Toast;
 import io.github.aw1y2z.sesame.util.Log;
@@ -41,9 +42,9 @@ public final class AntForestTeam {
 
     /** 注册合种浇水相关配置项，调用顺序与原先在 getFields() 里一致。 */
     public static void addFields(ModelFields modelFields) {
-        modelFields.addField(partnerWaterEnabled = new BooleanModelField("partnerteamWater", "组队合种浇水", false));
+        modelFields.addField(partnerWaterEnabled = new BooleanModelField("partnerteamWater", "组队合种浇水", false).execRequireSwitch());
         modelFields.addField(partnerWaterNum = new IntegerModelField("partnerteamWaterNum", "组队合种浇水" + "(g)", 10, 10, 5000).setDependsOn("partnerteamWater"));
-        modelFields.addField(loveWaterEnabled = new BooleanModelField("loveteamWater", "真爱合种浇水", false));
+        modelFields.addField(loveWaterEnabled = new BooleanModelField("loveteamWater", "真爱合种浇水", false).execRequireSwitch());
         modelFields.addField(loveWaterNum = new IntegerModelField("loveteamWaterNum", "真爱合种浇水" + "(g)", 20, 20, 10000).setDependsOn("loveteamWater"));
     }
 
@@ -53,10 +54,21 @@ public final class AntForestTeam {
      * @param teamPriority 组队优先开关的当前值，决定组队合种浇水后是否立刻切回个人模式
      */
     public static void run(boolean teamPriority) {
-        if (partnerWaterEnabled != null && Boolean.TRUE.equals(partnerWaterEnabled.getValue())) {
+        // 合种浇水是消耗型：可单独选，开关与浇水量配置不绕
+        if (ExecContext.isPopupRound() && ExecContext.isUnitSelected("partnerteamWater")
+                && (partnerWaterEnabled == null || !partnerWaterEnabled.isRawOn())) {
+            Log.configItemSkipped("组队合种浇水", "partnerteamWater", "需先开开关：组队合种浇水");
+        }
+        if (ExecContext.isUnitSelected("partnerteamWater")
+                && partnerWaterEnabled != null && partnerWaterEnabled.isRawOn()) {
             Log.configItem("组队合种浇水", "partnerteamWater", () -> teamCooperateWater(teamPriority));
         }
-        if (loveWaterEnabled != null && Boolean.TRUE.equals(loveWaterEnabled.getValue())) {
+        if (ExecContext.isPopupRound() && ExecContext.isUnitSelected("loveteamWater")
+                && (loveWaterEnabled == null || !loveWaterEnabled.isRawOn())) {
+            Log.configItemSkipped("真爱合种浇水", "loveteamWater", "需先开开关：真爱合种浇水");
+        }
+        if (ExecContext.isUnitSelected("loveteamWater")
+                && loveWaterEnabled != null && loveWaterEnabled.isRawOn()) {
             int waterNum = loveWaterNum == null ? 0 : loveWaterNum.getValue();
             if (waterNum >= 20 && waterNum <= 10000) {
                 Log.configItem("真爱合种浇水", "loveteamWater", () -> loveteam(waterNum));

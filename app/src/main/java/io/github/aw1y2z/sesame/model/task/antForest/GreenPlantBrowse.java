@@ -3,6 +3,7 @@ package io.github.aw1y2z.sesame.model.task.antForest;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
@@ -57,7 +58,8 @@ public class GreenPlantBrowse {
      */
     public static void run() {
         try {
-            if (Status.hasFlagToday(FLAG_DONE)) {
+            if (Status.hasFlagToday(FLAG_DONE)
+                    && !ExecContext.forceBypassesDone("marketBrowseTask")) {
                 Log.record("绿植浏览⏭️今日已做，跳过");
                 Log.reportTask("绿植浏览", Log.Bucket.SKIPPED);
                 return;

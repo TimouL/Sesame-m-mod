@@ -17,6 +17,7 @@ import io.github.aw1y2z.sesame.entity.RpcEntity;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.Toast;
 import io.github.aw1y2z.sesame.model.normal.base.BaseModel;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.NotificationUtil;
@@ -358,10 +359,12 @@ final class AntForestEnergy {
             if (getType.equals("PK")) {
                 JSONObject userBaseInfo = userHomeObject.getJSONObject("userBaseInfo");
                 userName = userBaseInfo.optString("displayName") + "(PK森友)";
-                isCollectEnergy = true;
+                isCollectEnergy = ExecContext.isUnitSelected("pkEnergy");
             } else {
                 userName = UserIdMap.getMaskName(userId);
-                isCollectEnergy = host.collectEnergy.getValue() && !host.dontCollectMap.contains(userId);
+                isCollectEnergy = ExecContext.isUnitSelected("collectEnergy")
+                        && ExecContext.switchOn(host.collectEnergy, "collectEnergy")
+                        && !host.dontCollectMap.contains(userId);
             }
 
             if (isSelf) {
@@ -560,7 +563,9 @@ final class AntForestEnergy {
                             userHomeObject = collectFriendEnergy(userId, getType);
                         }
                     } else {
-                        if (host.collectEnergy.getValue() && !host.dontCollectMap.contains(userId)) {
+                        if (ExecContext.isUnitSelected("collectEnergy")
+                                && ExecContext.switchOn(host.collectEnergy, "collectEnergy")
+                                && !host.dontCollectMap.contains(userId)) {
                             boolean collectEnergy = true;
                             if (!friendObject.optBoolean("canCollectEnergy")) {
                                 long canCollectLaterTime = friendObject.getLong("canCollectLaterTime");
@@ -575,7 +580,9 @@ final class AntForestEnergy {
               }*/
                         }
 
-                        if (host.helpFriendCollectType.getValue() != AntForestV2.HelpFriendCollectType.NONE && friendObject.optBoolean("canProtectBubble") && !Status.hasFlagToday("forest::protectBubble")) {
+                        // 复活是消耗型：弹窗轮只认勾选，动作配置不绕；protectBubble 是次数用尽标记，永不绕
+                        if (ExecContext.isUnitSelected("helpFriendCollectType")
+                                && host.helpFriendCollectType.getValue() != AntForestV2.HelpFriendCollectType.NONE && friendObject.optBoolean("canProtectBubble") && !Status.hasFlagToday("forest::protectBubble")) {
                             boolean isHelpCollect = host.helpFriendCollectList.getValue().contains(userId);
                             if (host.helpFriendCollectType.getValue() != AntForestV2.HelpFriendCollectType.HELP) {
                                 isHelpCollect = !isHelpCollect;
@@ -589,7 +596,9 @@ final class AntForestEnergy {
                                 }
                             }
                         }
-                        if (host.collectGiftBox.getValue() && friendObject.getBoolean("canCollectGiftBox")) {
+                        if (ExecContext.isUnitSelected("collectGiftBox")
+                                && ExecContext.switchOn(host.collectGiftBox, "collectGiftBox")
+                                && friendObject.getBoolean("canCollectGiftBox")) {
                             if (userHomeObject == null) {
                                 userHomeObject = queryFriendHome(userId);
                             }
@@ -700,6 +709,11 @@ final class AntForestEnergy {
     }
 
     void collectEnergy(CollectEnergyEntity collectEnergyEntity, Boolean joinThread, String username) {
+        collectEnergy(collectEnergyEntity, joinThread, username, ExecContext.snapshot());
+    }
+
+    void collectEnergy(CollectEnergyEntity collectEnergyEntity, Boolean joinThread, String username,
+                       ExecContext.Snapshot execSnapshot) {
         // 一颗球（一批球）一个键：实体身份 + 第几次收。重试复用同一个实体、collectCount 不变，
         // 所以重试几次都还是一个任务；双击会让 collectCount 加一，那是真多收一次，单独算。
         // 派发时先记待处理——收取在子任务里异步跑，配置项那段先结束，记了待处理完成行才不会说未上报，
@@ -764,7 +778,7 @@ final class AntForestEnergy {
                     }
                     if (tryCount < host.tryCountInt) {
                         collectEnergyEntity.setNeedRetry();
-                        collectEnergy(collectEnergyEntity, username);
+                        collectEnergy(collectEnergyEntity, false, username, execSnapshot);
                     } else {
                         rep(reportKey, false);
                     }
@@ -796,7 +810,7 @@ final class AntForestEnergy {
                     Log.forest("[" + username + "]" + resultDesc);
                     if (tryCount < host.tryCountInt) {
                         collectEnergyEntity.setNeedRetry();
-                        collectEnergy(collectEnergyEntity, username);
+                        collectEnergy(collectEnergyEntity, false, username, execSnapshot);
                     } else {
                         rep(reportKey, false);
                     }
@@ -849,7 +863,7 @@ final class AntForestEnergy {
                         collectEnergyEntity.setRpcEntity(AntForestRpcCall.getCollectBatchEnergyRpcEntity(userId, newBubbleIdList));
                         collectEnergyEntity.setNeedDouble();
                         collectEnergyEntity.resetTryCount();
-                        collectEnergy(collectEnergyEntity, username);
+                        collectEnergy(collectEnergyEntity, false, username, execSnapshot);
                     }
                 } else if (jaBubbleLength == 1) {
                     JSONObject bubble = jaBubbles.getJSONObject(0);
@@ -888,7 +902,7 @@ final class AntForestEnergy {
                     if (bubble.getBoolean("canBeRobbedAgain")) {
                         collectEnergyEntity.setNeedDouble();
                         collectEnergyEntity.resetTryCount();
-                        collectEnergy(collectEnergyEntity, username);
+                        collectEnergy(collectEnergyEntity, false, username, execSnapshot);
                         return;
                     }
                     JSONObject userHome = collectEnergyEntity.getUserHome();
@@ -899,7 +913,7 @@ final class AntForestEnergy {
                     if (bizNo.isEmpty()) {
                         return;
                     }
-                    if (host.returnWater.getValue()) {
+                    if (execSnapshot.isUnitSelected("returnWater") && host.returnWater.isRawOn()) {
                         int returnCount = 0;
                         if (collected >= host.returnWater33.getValue()) {
                             returnCount = 33;
@@ -963,7 +977,8 @@ final class AntForestEnergy {
      * 必须等子任务跑完再查，否则查到的仍是未累积的旧值。
      */
     void collectRobExpandEnergy() {
-        if (!host.collectRobExpandEnergyEnable.getValue()) {
+        if (!ExecContext.isUnitSelected("collectRobExpandEnergyEnable")
+                || !ExecContext.switchOn(host.collectRobExpandEnergyEnable, "collectRobExpandEnergyEnable")) {
             return;
         }
         int mark = localReportMark();
@@ -1026,7 +1041,7 @@ final class AntForestEnergy {
             return;
         }
         // 关闭"倍卡额外能量"开关：不收取额外能量
-        if (!host.collectRobExpandEnergyEnable.getValue()) {
+        if (!ExecContext.switchOn(host.collectRobExpandEnergyEnable, "collectRobExpandEnergyEnable")) {
             return;
         }
         try {
@@ -1177,6 +1192,8 @@ final class AntForestEnergy {
 
         private final long produceTime;
         private final String userName;
+        /** 创建蹲点时那一轮的选择快照：到点触发时原轮选择多半已清，不能现读 */
+        private final ExecContext.Snapshot execSnapshot = ExecContext.snapshot();
 
         BubbleTimerTask(String ui, long bi, long pt, String un) {
             super(getBubbleTimerTid(ui, bi), pt - host.advanceTimeInt);
@@ -1195,6 +1212,11 @@ final class AntForestEnergy {
                     Log.record("小号模式：跳过蹲点收取[" + userName + "]，只收被复活能量");
                     return;
                 }
+                if (execSnapshot.isPopupRound() && !execSnapshot.isUnitSelected("collectEnergy")
+                        && !execSnapshot.isUnitSelected("pkEnergy")) {
+                    Log.record("跳过蹲点收取[" + userName + "]：创建那轮没选收集能量/PK榜");
+                    return;
+                }
                 //String userName = UserIdMap.getMaskName(userId);
                 int averageInteger = AntForestV2.offsetTimeMath.getAverageInteger();
                 long readyTime = produceTime - host.advanceTimeInt + averageInteger - host.delayTimeMath.getAverageInteger() - System.currentTimeMillis() + 70;
@@ -1207,7 +1229,7 @@ final class AntForestEnergy {
                     }
                 }
                 Log.record("执行蹲点收取[" + userName + "]" + "时差[" + averageInteger + "]ms" + "提前[" + host.advanceTimeInt + "]ms");
-                collectEnergy(new CollectEnergyEntity(userId, null, AntForestRpcCall.getCollectEnergyRpcEntity(null, userId, bubbleId)), userName);
+                collectEnergy(new CollectEnergyEntity(userId, null, AntForestRpcCall.getCollectEnergyRpcEntity(null, userId, bubbleId)), false, userName, execSnapshot);
             };
         }
     }

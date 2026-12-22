@@ -106,7 +106,8 @@ public final class ReadForestTask {
                 readOutcome = Log.Bucket.FAILED;
                 return;
             }
-            if (Status.hasFlagToday(DONE_FLAG)) {
+            if (Status.hasFlagToday(DONE_FLAG)
+                    && !io.github.aw1y2z.sesame.data.task.ExecContext.forceBypassesDone("readForest")) {
                 Log.i(TAG, "自动阅读任务今日已执行，跳过");
                 readOutcome = Log.Bucket.SKIPPED;
                 return;

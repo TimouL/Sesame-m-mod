@@ -14,6 +14,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.MessageUtil;
 import io.github.aw1y2z.sesame.util.Statistics;
@@ -47,9 +48,11 @@ final class AntForestProp {
     void continuousUseCardOptions() {
         // 三个开关各包一项，但请求顺序照旧（双击→倍卡→保护罩→隐身），
         // 所以连续用卡分成两段，框架按同一 code 累计。没选任何卡的段根本不记。
-        boolean smart = host.smartUseRobExpandCard != null && host.smartUseRobExpandCard.getValue();
-        if (host.continuousUseCardOptions.contains("doubleClick")
-                || (!smart && host.continuousUseCardOptions.contains("robExpandCard"))) {
+        boolean smart = host.smartUseRobExpandCard != null && host.smartUseRobExpandCard.isRawOn();
+        // 连续兑换使用道具卡整项不列：弹窗轮任何选择都不触发
+        if (ExecContext.isUnlistedAllowed()
+                && (host.continuousUseCardOptions.contains("doubleClick")
+                || (!smart && host.continuousUseCardOptions.contains("robExpandCard")))) {
             Log.configItem("连续用卡", "continuousUseCardOptions", () -> {
                 continuousUseAndExchangeCard("doubleClick", "SK20240805004754");
                 if (!smart) {
@@ -58,7 +61,10 @@ final class AntForestProp {
             });
         }
         //收能量倍卡：智能使用开走路线规划，关照旧连续逻辑（原开关保留）
-        if (smart) {
+        if (ExecContext.isPopupRound() && ExecContext.isUnitSelected("smartUseRobExpandCard") && !smart) {
+            Log.configItemSkipped("翻倍卡智能使用", "smartUseRobExpandCard", "需先开开关：翻倍卡 | 智能使用");
+        }
+        if (smart && ExecContext.isUnitSelected("smartUseRobExpandCard")) {
           Log.configItem("翻倍卡智能使用", "smartUseRobExpandCard", () -> {
             Map<String, Integer> limits = host.robExpandCardLimits.getValue();
             MultiplierCardPlanner.planAndUse(MultiplierCardPlanner.defaultConfig(
@@ -73,12 +79,12 @@ final class AntForestProp {
           });
         }
         //保护罩：自动续用为独立开关，不受「连续兑换使用道具卡片」选项限制
-        if (host.autoUseShieldCard.getValue()) {
+        if (ExecContext.isUnlistedAllowed() && host.autoUseShieldCard.isRawOn()) {
             Log.configItem("自动续用保护罩", "autoUseShieldCard",
                     () -> continuousUseAndExchangeCard("shield", "CR20230516000370"));
         }
         //隐身卡
-        if (host.continuousUseCardOptions.contains("stealthCard")) {
+        if (ExecContext.isUnlistedAllowed() && host.continuousUseCardOptions.contains("stealthCard")) {
             Log.configItem("连续用卡", "continuousUseCardOptions",
                     () -> continuousUseAndExchangeCard("stealthCard", "SK20230521000206"));
         }
@@ -549,6 +555,10 @@ final class AntForestProp {
 
     /* 赠送道具 */
     void giveProp() {
+        // 赠送道具整项不列：弹窗轮任何选择都不触发
+        if (!ExecContext.isUnlistedAllowed()) {
+            return;
+        }
         Set<String> set = host.whoYouWantToGiveTo.getValue();
         // 没选好友等于关着，不记；选了才包配置项
         if (set.isEmpty()) {
