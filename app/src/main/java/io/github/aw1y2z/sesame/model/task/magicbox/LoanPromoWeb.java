@@ -174,6 +174,7 @@ public class LoanPromoWeb {
             });
         }
         if (lotteryEnabled) {
+            // 过期福利金抽奖是 △ 面：每天只跑一次的标记强制不绕
             if (Status.hasFlagToday("wsyhLottery")) {
                 Log.configItemSkipped("过期福利金抽奖", "wsyhLotteryPlay", "今天已跑过，每天只跑一次");
             } else {
@@ -197,7 +198,9 @@ public class LoanPromoWeb {
 
     /** 数币签到（XR 函数 f） */
     private void signIn() {
-        if (!ExecContext.isForce() && Status.hasFlagToday("wsyhConsultSignInInfo")) {
+        // 已处理标记：✓网商银行任务强制选中时绕过、照查签到日历
+        if (Status.hasFlagToday("wsyhConsultSignInInfo")
+                && !ExecContext.forceBypassesDone("wsyhPlay")) {
             MagicBoxLog.task("数币签到", Log.Bucket.SKIPPED,
                     "今天已处理（已签到，或服务端没给这个账号下发签到日历）");
             return;

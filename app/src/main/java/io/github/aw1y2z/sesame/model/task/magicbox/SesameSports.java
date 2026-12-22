@@ -15,6 +15,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.model.normal.answerAI.AnswerAI;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.NotificationUtil;
@@ -32,7 +33,7 @@ import io.github.aw1y2z.sesame.util.TimeUtil;
  * 当已验证。主干（签到、任务、前进、事件）还是 F 加 Lovesky 那套实轮跑通过的，
  * 这次是在它前面加只读分档和新手分支、把开城前移到前进前、把收尾补齐。
  *
- * <p>一轮顺序：探测 → 只读分档 → 新手分支（内嵌无开关）→ 自动开城（开关，与奖品绑死）
+ * <p>一轮顺序：探测 → 只读分档 → 新手分支（内嵌无开关，弹窗轮抑制、未开通记待处理）→ 自动开城（开关，与奖品绑死）
  * → 领体力 → 前进（换城内嵌）→ 补体力最多两轮 → 刮刮乐/集卡提醒 → 帮遛 → 提现。
  * 轮末不切回开局城市：平时根本不换城，真换了说明开局城走完或到上限，切回去没意义
  * 还多一次接口，新人城市走完就消失、切回更是错的（2026-12-19 收口）。
@@ -167,15 +168,18 @@ public class SesameSports {
     }
 
     public void run() {
-        // 强制执行说明行（2026-12-19 晚用户定）：提现是真钱、开城选的是实物，
-        // 强制执行不绕这两个开关，其余照绕；运行日志里必须有一行写清两个开关的实际状态。
+        // 强制执行说明行（2026-12-19 晚用户定，2026-12-22 补帮遛）：提现是真钱、
+        // 开城选的是实物、帮遛是绑定关系，强制执行不绕这三个开关，其余照绕；
+        // 运行日志里必须有一行写清三个开关的实际状态。
         // 说明行是过程判断，只进运行日志（带面包屑），不进专项结果。
         if (cfg.force) {
             runtime("体育乐游记: 本次强制执行：自动开启新城市开关"
                     + (cfg.autoOpenCity ? "开着照常执行" : "关着没开城")
                     + "、自动提现开关"
                     + (cfg.autoWithdraw ? "开着照常执行" : "关着没提现")
-                    + "（强制执行不绕这两个开关；新手预开上海无开关，不算自动开城）");
+                    + "、自动帮遛开关"
+                    + (cfg.autoAssist ? "开着照常执行" : "关着没帮遛")
+                    + "（强制执行不绕这三个开关；新手自动开通弹窗轮抑制，未开通只记待处理）");
         }
         // 旧邀请码迁移不等帮遛开关开：开关关着时用户先进对象页加了人，
         // 旧实现会因为列表非空把旧码整批丢掉还打上已迁移标记（第三批自审抓到）
@@ -357,6 +361,14 @@ public class SesameSports {
         boolean initialize = "INITIALIZE".equals(playState);
         if (initialize) {
             newcomerRound = true;
+            // 新手自动开通是无开关开通面：弹窗轮抑制（选了体育也不代开通），
+            // 未开通只记待处理；非弹窗轮照旧建档+预开上海
+            if (ExecContext.isPopupRound()) {
+                taskLine("新手开通", Log.Bucket.PENDING,
+                        "账号还没开通体育乐游记，弹窗轮不自动开通；等定时轮自动开通，或先在支付宝手动开通");
+                fatal = true;
+                return;
+            }
             runtime("体育乐游记: 这个账号还没开通，本轮自动开通：建档、预开上海、切回新人城市");
         }
         if (!refreshIndex("体育首页")) {
@@ -384,9 +396,19 @@ public class SesameSports {
         if (current != null && (current.city.isNewcomer()
                 || (initialize && normalRecords().isEmpty()))) {
             newcomerRound = true;
-            if (normalRecords().isEmpty() && !preOpenShanghai(current)) {
-                fatal = true;
-                return;
+            if (normalRecords().isEmpty()) {
+                // 已建档还没预开上海同样是新手开通面：弹窗轮抑制、记待处理，
+                // 不硬走新人城市（走完断在半路），非弹窗轮照旧预开
+                if (ExecContext.isPopupRound()) {
+                    taskLine("新手开通", Log.Bucket.PENDING,
+                            "新手城市还没预开上海，弹窗轮不自动开通；等定时轮自动开通，或先在支付宝手动开通");
+                    fatal = true;
+                    return;
+                }
+                if (!preOpenShanghai(current)) {
+                    fatal = true;
+                    return;
+                }
             }
         }
         canPlay = true;
@@ -414,6 +436,12 @@ public class SesameSports {
         JSONObject shanghai = cityByName(cities, "上海");
         if (normalRecords().isEmpty() && shanghai != null) {
             newcomerRound = true;
+            // 停滞档预开上海也是新手开通面：弹窗轮抑制、记待处理
+            if (ExecContext.isPopupRound()) {
+                taskLine("新手开通", Log.Bucket.PENDING,
+                        "账号还没开通普通城市，弹窗轮不自动预开上海；等定时轮自动开通，或先在支付宝手动开通");
+                return;
+            }
             if (openShanghai(shanghai, r) && refreshIndex("开上海后首页")) {
                 records = listRecords();
                 canPlay = "PLAYING".equals(nodeState);

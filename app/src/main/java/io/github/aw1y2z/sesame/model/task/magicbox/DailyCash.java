@@ -7,6 +7,7 @@ import java.math.BigDecimal;
 import java.util.Calendar;
 import java.util.TimeZone;
 
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
@@ -190,7 +191,9 @@ public class DailyCash {
             abortReason = "缺少签到场景，本轮未查领取";
             return;
         }
-        if (Status.hasFlagToday("dailyCash::doSign")) {
+        // 已调用签到标记：✓每日签到强制选中时绕过、照查服务端（todaySignFlag 兜底）
+        if (Status.hasFlagToday("dailyCash::doSign")
+                && !ExecContext.forceBypassesDone("dailyCashPlay")) {
             MagicBoxLog.task(SIGN_KEY, "签到", Log.Bucket.SKIPPED,
                     "今日已调用签到接口，待复核确认");
             return;
@@ -226,6 +229,7 @@ public class DailyCash {
                     "尚未达到领取门槛（累计" + amountText + "元）");
             return;
         }
+        // 满5元领取是 △ 面：已调用领取标记强制不绕，防重复领取真钱
         if (Status.hasFlagToday("dailyCash::receiveCash")) {
             MagicBoxLog.task(RECEIVE_KEY, "领取", Log.Bucket.SKIPPED,
                     "今日已调用领取接口，待核对到账");

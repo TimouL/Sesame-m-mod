@@ -3,7 +3,6 @@ package io.github.aw1y2z.sesame.model.task.magicbox;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
@@ -64,7 +63,8 @@ public class CarGodCard {
         // 定论时原始返回只经诊断进异常，不进专项/运行正文
         String emptyTriggerResp = "";
         try {
-            if (!ExecContext.isForce() && Status.hasFlagToday(NOT_ADMITTED_FLAG)) {
+            // 没准入停试标记永不绕：强制执行也照读，次日再查
+            if (Status.hasFlagToday(NOT_ADMITTED_FLAG)) {
                 MagicBoxLog.task("车主权益", Log.Bucket.SKIPPED,
                         "今天已查过：账号没被准入/没开通车神卡，今天不再查");
                 return;

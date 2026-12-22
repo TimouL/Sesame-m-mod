@@ -29,6 +29,7 @@ import io.github.aw1y2z.sesame.util.idMap.MagicBoxP2eTaskListMap;
 import io.github.aw1y2z.sesame.util.idMap.WanzhuanTaskListMap;
 import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.data.task.ExecUnit;
+import io.github.aw1y2z.sesame.data.task.ExecUnitType;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.data.task.TaskAttemptPolicy;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
@@ -141,27 +142,27 @@ public class MagicBox extends ModelTask {
         ModelFields modelFields = new ModelFields();
         // 入口总开关（2026-12-11）：各二级入口行上的开关，只作该入口任务是否执行的逻辑开关；
         // 默认开，不改变已有用户行为；二级页内各配置项的显示不与它挂钩
-        modelFields.addField(gameCenterP2EPlay = new BooleanModelField("gameCenterP2EPlay", "游戏中心赚现金", true).setDescription("赚现金入口总开关：关掉后签到和任务都不跑"));
-        modelFields.addField(gameCenterP2ESignIn = new BooleanModelField("gameCenterP2ESignIn", "游戏中心 | 赚现金签到", false));
-        modelFields.addField(gameCenterP2ETask = new BooleanModelField("gameCenterP2ETask", "游戏中心 | 赚现金任务", false));
-        modelFields.addField(gameCenterP2EGameBrowse = new BooleanModelField("gameCenterP2EGameBrowse", "游戏中心 | 赚现金游戏时长任务", true).setDependsOn("gameCenterP2ETask"));
-        modelFields.addField(gameCenterP2EMiniGame = new BooleanModelField("gameCenterP2EMiniGame", "游戏中心 | 赚现金小游戏过关", false).setDependsOn("gameCenterP2ETask"));
+        modelFields.addField(gameCenterP2EPlay = new BooleanModelField("gameCenterP2EPlay", "游戏中心赚现金", true).execBypass().setDescription("赚现金入口总开关：关掉后签到和任务都不跑"));
+        modelFields.addField(gameCenterP2ESignIn = new BooleanModelField("gameCenterP2ESignIn", "游戏中心 | 赚现金签到", false).execBypass());
+        modelFields.addField(gameCenterP2ETask = new BooleanModelField("gameCenterP2ETask", "游戏中心 | 赚现金任务", false).execBypass());
+        modelFields.addField(gameCenterP2EGameBrowse = new BooleanModelField("gameCenterP2EGameBrowse", "游戏中心 | 赚现金游戏时长任务", true).execBypass().setDependsOn("gameCenterP2ETask"));
+        modelFields.addField(gameCenterP2EMiniGame = new BooleanModelField("gameCenterP2EMiniGame", "游戏中心 | 赚现金小游戏过关", false).execBypass().setDependsOn("gameCenterP2ETask"));
         // 0.1854⑦ 小游戏表快照自动更新：开关默认关；URL 为空时不拉取；每天最多拉一次，失败保留旧表
-        modelFields.addField(miniGameTableAutoUpdate = new BooleanModelField("miniGameTableAutoUpdate", "小游戏表 | 自动更新快照", false).setDependsOn("gameCenterP2ETask"));
+        modelFields.addField(miniGameTableAutoUpdate = new BooleanModelField("miniGameTableAutoUpdate", "小游戏表 | 自动更新快照", false).execNotListed().setDependsOn("gameCenterP2ETask"));
         modelFields.addField(miniGameTableUpdateUrl = new StringModelField("miniGameTableUpdateUrl", "小游戏表 | 快照更新地址（拉取失败保留旧表）", "").setDependsOn("miniGameTableAutoUpdate"));
-        modelFields.addField(gameCenterP2EMilestone = new BooleanModelField("gameCenterP2EMilestone", "游戏中心 | 赚现金累计任务奖励", true).setDependsOn("gameCenterP2ETask"));
-        modelFields.addField(AutoMagicBoxP2eTaskList = new BooleanModelField("AutoMagicBoxP2eTaskList", "游戏中心 | 赚现金自动黑名单", true).setDependsOn("gameCenterP2ETask"));
+        modelFields.addField(gameCenterP2EMilestone = new BooleanModelField("gameCenterP2EMilestone", "游戏中心 | 赚现金累计任务奖励", true).execBypass().setDependsOn("gameCenterP2ETask"));
+        modelFields.addField(AutoMagicBoxP2eTaskList = new BooleanModelField("AutoMagicBoxP2eTaskList", "游戏中心 | 赚现金自动黑名单", true).execNotListed().setDependsOn("gameCenterP2ETask"));
         modelFields.addField(MagicBoxP2eTaskList = new SelectModelField("MagicBoxP2eTaskList", "游戏中心 | 赚现金黑名单列表", new LinkedHashSet<>(), AlipayMagicBoxP2eTaskList::getList).setDependsOn("AutoMagicBoxP2eTaskList"));
-        modelFields.addField(chongyaPlay = new BooleanModelField("chongyaPlay", "冲鸭攒话费", true).setDescription("冲鸭入口总开关：关掉后签到和任务都不跑"));
-        modelFields.addField(chongyaSignIn = new BooleanModelField("chongyaSignIn", "冲鸭攒话费 | 签到", false));
-        modelFields.addField(chongyaTask = new BooleanModelField("chongyaTask", "冲鸭攒话费 | 浏览任务", false));
-        modelFields.addField(AutoChongyaTaskList = new BooleanModelField("AutoChongyaTaskList", "冲鸭攒话费 | 自动黑名单", true).setDependsOn("chongyaTask"));
+        modelFields.addField(chongyaPlay = new BooleanModelField("chongyaPlay", "冲鸭攒话费", true).execBypass().setDescription("冲鸭入口总开关：关掉后签到和任务都不跑"));
+        modelFields.addField(chongyaSignIn = new BooleanModelField("chongyaSignIn", "冲鸭攒话费 | 签到", false).execBypass());
+        modelFields.addField(chongyaTask = new BooleanModelField("chongyaTask", "冲鸭攒话费 | 浏览任务", false).execBypass());
+        modelFields.addField(AutoChongyaTaskList = new BooleanModelField("AutoChongyaTaskList", "冲鸭攒话费 | 自动黑名单", true).execNotListed().setDependsOn("chongyaTask"));
         modelFields.addField(ChongyaTaskList = new SelectModelField("ChongyaTaskList", "冲鸭攒话费 | 黑名单列表", new LinkedHashSet<>(), AlipayChongyaTaskList::getList).setDependsOn("AutoChongyaTaskList"));
         // 魔盒各业务字段在一级页只留入口行，字段本体在各自二级页渲染（见 MiuixGroupFieldsActivity 的 MAGICBOX_SUBPAGES）
-        modelFields.addField(wanzhuanPlay = new BooleanModelField("wanzhuanPlay", "玩赚支付宝", true).setDescription("玩赚入口总开关：关掉后签到和任务都不跑"));
-        modelFields.addField(wanzhuanSignIn = new BooleanModelField("wanzhuanSignIn", "玩赚 | 签到", false));
-        modelFields.addField(wanzhuanTask = new BooleanModelField("wanzhuanTask", "玩赚 | 浏览任务", false));
-        modelFields.addField(AutoWanzhuanTaskList = new BooleanModelField("AutoWanzhuanTaskList", "玩赚 | 自动黑名单", true).setDependsOn("wanzhuanTask"));
+        modelFields.addField(wanzhuanPlay = new BooleanModelField("wanzhuanPlay", "玩赚支付宝", true).execBypass().setDescription("玩赚入口总开关：关掉后签到和任务都不跑"));
+        modelFields.addField(wanzhuanSignIn = new BooleanModelField("wanzhuanSignIn", "玩赚 | 签到", false).execBypass());
+        modelFields.addField(wanzhuanTask = new BooleanModelField("wanzhuanTask", "玩赚 | 浏览任务", false).execBypass());
+        modelFields.addField(AutoWanzhuanTaskList = new BooleanModelField("AutoWanzhuanTaskList", "玩赚 | 自动黑名单", true).execNotListed().setDependsOn("wanzhuanTask"));
         modelFields.addField(WanzhuanTaskList = new SelectModelField("WanzhuanTaskList", "玩赚 | 黑名单列表", new LinkedHashSet<>(), AlipayWanzhuanTaskList::getList).setDependsOn("AutoWanzhuanTaskList"));
         // 体育游乐记（2026-12-10 移植自 F + Lovesky 1.5.38 任务自动完成）：字段本体在体育游乐记二级页渲染
         // 体育乐游记（2026-12-19 重构第一批）：跑前领体力、自动领奖励、自动做任务、任务上限 20、
@@ -169,22 +170,22 @@ public class MagicBox extends ModelTask {
         // 已批删（用户当面定，覆盖原开关保留准则的这几项）。删注册等于下次保存丢旧值，这正是要的；
         // 回滚旧版本这几项会回到默认。字段名保留「体育游乐记 | 」前缀供搜索命中，第二批专用页面
         // 自己按确认稿给标题，不读字段名。
-        modelFields.addField(sportsPlay = new BooleanModelField("sportsPlay", "体育游乐记", false).setDescription("体育乐游记入口总开关：关掉后前进、做任务、开城都不跑。没开通过的账号会自动开通"));
+        modelFields.addField(sportsPlay = new BooleanModelField("sportsPlay", "体育游乐记", false).execBypass().setDescription("体育乐游记入口总开关：关掉后前进、做任务、开城都不跑。没开通过的账号定时轮会自动开通，弹窗轮不代开通"));
         modelFields.addField(sportsMaxForwardPerRun = new IntegerModelField("sportsMaxForwardPerRun", "体育游乐记 | 单轮前进次数上限", 200, 0, 200).setDescription("跨城市总预算，拉到 0 不限制、跑到体力没有为止；每步最多 2000，临近站点和终点按剩余距离扣"));
-        modelFields.addField(sportsAutoOpenCity = new BooleanModelField("sportsAutoOpenCity", "体育游乐记 | 自动开启新城市", false).setDescription("只开选好奖品的城，没选的不开；默认关。下一轮检查，没开通按预选开通、开通过跳过"));
-        modelFields.addField(sportsAutoWithdraw = new BooleanModelField("sportsAutoWithdraw", "体育游乐记 | 自动提现奖励余额", false).setDescription("一天只能提现一次，真钱，默认关"));
+        modelFields.addField(sportsAutoOpenCity = new BooleanModelField("sportsAutoOpenCity", "体育游乐记 | 自动开启新城市", false).execRequireSwitch().setDescription("只开选好奖品的城，没选的不开；默认关。下一轮检查，没开通按预选开通、开通过跳过"));
+        modelFields.addField(sportsAutoWithdraw = new BooleanModelField("sportsAutoWithdraw", "体育游乐记 | 自动提现奖励余额", false).execRequireSwitch().setDescription("一天只能提现一次，真钱，默认关"));
         // 2026-12-19 晚用户定：界面是 0–10 元、步进 0.1 的拉条，存储仍是分，所以范围 0–1000。
         // 存量超过 10 元的字段加载时先夹到 1000；非整角的对齐在 SesameSports.normalizeWithdrawMinFen，
         // 界面和运行共用，向上对齐、正数绝不变成 0（0 只表示用户自己拉到不限制）
         modelFields.addField(sportsWithdrawMinFen = new IntegerModelField("sportsWithdrawMinFen", "体育游乐记 | 最低提现金额(分)", 100, 0, SesameSports.WITHDRAW_MIN_MAX_FEN).setDescription("余额大于等于这个数才提现；0 是不限制，有余额就提。一天只能提现一次"));
-        modelFields.addField(sportsAutoAssist = new BooleanModelField("sportsAutoAssist", "体育游乐记 | 自动帮遛好友", false).setDescription("只帮单选启用的那一位；关系没到期前只能绑一位，切换了服务端也不认，要等到期"));
+        modelFields.addField(sportsAutoAssist = new BooleanModelField("sportsAutoAssist", "体育游乐记 | 自动帮遛好友", false).execRequireSwitch().setDescription("只帮单选启用的那一位；关系没到期前只能绑一位，切换了服务端也不认，要等到期"));
         modelFields.addField(sportsAssistCodes = new StringModelField("sportsAssistCodes", "体育游乐记 | 好友邀请码（旧，只读迁移）", "").setDescription("旧字段，已迁到帮遛对象里，这里只留作迁移来源，不用再填"));
         // 种花大作战（2026-12-11 从 OTHER 分组搬进魔盒）：总开关 plantingFlowersPlay 已搬到魔盒一级页的入口行上，
         // 二级页内留 7 个配置项（F 原有的自动任务开关 plantingFlowers 原样补回，排第一），显示不再与 plantingFlowersPlay
         // 挂钩（不 dependsOn），全部常显；每个配置项带小字简要说明（description）；入口开关与自动任务开关默认都关
-        modelFields.addField(plantingFlowersPlay = new BooleanModelField("plantingFlowersPlay", "种花大作战", false).setDescription("种花大作战入口总开关：关掉后签到、做任务、浇水、收花豆都不跑"));
-        modelFields.addField(plantingFlowers = new BooleanModelField("plantingFlowers", "种花大作战 | 自动任务", false).setDescription("种花大作战自动任务：签到、做任务、浇水、收花豆")); 
-        modelFields.addField(plantingFlowersShareEnable = new BooleanModelField("plantingFlowersShareEnable", "种花大作战 | 口令助力", false).setDescription("每天最多帮 3 个好友助力，需填口令池地址"));
+        modelFields.addField(plantingFlowersPlay = new BooleanModelField("plantingFlowersPlay", "种花大作战", false).execBypass().setDescription("种花大作战入口总开关：关掉后签到、做任务、浇水、收花豆都不跑"));
+        modelFields.addField(plantingFlowers = new BooleanModelField("plantingFlowers", "种花大作战 | 自动任务", false).execBypass().setDescription("种花大作战自动任务：签到、做任务、浇水、收花豆"));
+        modelFields.addField(plantingFlowersShareEnable = new BooleanModelField("plantingFlowersShareEnable", "种花大作战 | 口令助力", false).execRequireSwitch().setDescription("每天最多帮 3 个好友助力，需填口令池地址"));
         modelFields.addField(plantingFlowersManualToken = new StringModelField("plantingFlowersManualToken", "种花大作战 | 手动Token(可选)", "").setDescription("动态登录失败时才用，留空就走授权码登录"));
         modelFields.addField(plantingFlowersManualSecret = new StringModelField("plantingFlowersManualSecret", "种花大作战 | 手动助力口令(可选)", "").setDescription("填一个好友的助力口令，优先帮他"));
         modelFields.addField(plantingFlowersAssistListUrl = new StringModelField("plantingFlowersAssistListUrl", "种花大作战 | 口令池-取列表URL", "").setDescription("口令池取好友列表的地址，留空不取"));
@@ -195,30 +196,39 @@ public class MagicBox extends ModelTask {
         // 每个开关带小字简要说明（description）；入口开关默认关。
         // 注意：KuaiDiFuLiJia 字段码与会员组原值相同，但配置按模块分开存，
         // 搬过来后开关会回到默认关（之前在会员组开过的话，搬后需重新打开一次）。
-        modelFields.addField(expressPlay = new BooleanModelField("expressPlay", "我的快递", false).setDescription("我的快递入口总开关：关掉后福利加和裹粒橙都不跑"));
-        modelFields.addField(KuaiDiFuLiJia = new BooleanModelField("KuaiDiFuLiJia", "福利加", false).setDescription("我的快递福利加：推荐任务+普通任务，做完领森林活力、海洋碎片、积分等"));
-        modelFields.addField(parcelJourney = new BooleanModelField("parcelJourney", "包裹游历裹粒橙", false).setDescription("包裹游历裹粒橙：攒芝麻粒、一键领裹力橙、连续向前冲棋盘领红包"));
-        modelFields.addField(huaHuaKaPlay = new BooleanModelField("huaHuaKaPlay", "花花卡", false).setDescription("花花卡入口总开关：关掉后做任务和翻卡都不跑"));
-        modelFields.addField(huaHuaKaTask = new BooleanModelField("huaHuaKaTask", "花花卡 | 做任务", false).setDescription("做花花卡任务得翻卡次数并领奖"));
-        modelFields.addField(huaHuaKaFlop = new BooleanModelField("huaHuaKaFlop", "花花卡 | 翻卡合卡", false).setDescription("翻卡集碎片，碎片齐了自动合卡领奖"));
-        modelFields.addField(carGodCardPlay = new BooleanModelField("carGodCardPlay", "车神卡", false).setDescription("车神卡入口总开关：查可领车主权益并自动领取"));
-        modelFields.addField(yebPlay = new BooleanModelField("yebPlay", "余额宝", false).setDescription("余额宝入口总开关：关掉后体验金和养鱼都不跑"));
-        modelFields.addField(yebExpGoldPlay = new BooleanModelField("yebExpGoldPlay", "余额宝体验金", false).setDescription("签到、做任务领体验金、激活体验金算收益"));
-        modelFields.addField(yebFishPlay = new BooleanModelField("yebFishPlay", "余额宝养鱼", false).setDescription("签到、喂鱼任务、领金泡泡、喂鱼、金泡泡兑换奖品"));
-        modelFields.addField(stickerWorldPlay = new BooleanModelField("stickerWorldPlay", "贴纸世界", false).setDescription("贴纸世界入口总开关：领贴纸、积木合成与章节奖励、贴纸升级、每日产币"));
-        modelFields.addField(threeHoursPlay = new BooleanModelField("threeHoursPlay", "3小时公益", false).setDescription("3小时公益入口总开关：投票、捐步、益起读、写回复、派对爱能、捐赠健康能量"));
+        modelFields.addField(expressPlay = new BooleanModelField("expressPlay", "我的快递", false).execBypass().setDescription("我的快递入口总开关：关掉后福利加和裹粒橙都不跑"));
+        modelFields.addField(KuaiDiFuLiJia = new BooleanModelField("KuaiDiFuLiJia", "福利加", false).execBypass().setDescription("我的快递福利加：推荐任务+普通任务，做完领森林活力、海洋碎片、积分等"));
+        modelFields.addField(parcelJourney = new BooleanModelField("parcelJourney", "包裹游历裹粒橙", false).execBypass().setDescription("包裹游历裹粒橙：攒芝麻粒、一键领裹力橙、连续向前冲棋盘领红包"));
+        modelFields.addField(huaHuaKaPlay = new BooleanModelField("huaHuaKaPlay", "花花卡", false).execBypass().setDescription("花花卡入口总开关：关掉后做任务和翻卡都不跑"));
+        modelFields.addField(huaHuaKaTask = new BooleanModelField("huaHuaKaTask", "花花卡 | 做任务", false).execBypass().setDescription("做花花卡任务得翻卡次数并领奖"));
+        modelFields.addField(huaHuaKaFlop = new BooleanModelField("huaHuaKaFlop", "花花卡 | 翻卡合卡", false).execRequireSwitch().setDescription("翻卡集碎片，碎片齐了自动合卡领奖"));
+        modelFields.addField(carGodCardPlay = new BooleanModelField("carGodCardPlay", "车神卡", false).execBypass().setDescription("车神卡入口总开关：查可领车主权益并自动领取"));
+        modelFields.addField(yebPlay = new BooleanModelField("yebPlay", "余额宝", false).execBypass().setDescription("余额宝入口总开关：关掉后体验金和养鱼都不跑"));
+        modelFields.addField(yebExpGoldPlay = new BooleanModelField("yebExpGoldPlay", "余额宝体验金", false).execRequireSwitch().setDescription("签到、做任务领体验金、激活体验金算收益"));
+        modelFields.addField(yebFishPlay = new BooleanModelField("yebFishPlay", "余额宝养鱼", false).execRequireSwitch().setDescription("签到、喂鱼任务、领金泡泡、喂鱼、金泡泡兑换奖品"));
+        modelFields.addField(stickerWorldPlay = new BooleanModelField("stickerWorldPlay", "贴纸世界", false).execBypass().setDescription("贴纸世界入口总开关：领贴纸、积木合成与章节奖励、贴纸升级、每日产币"));
+        modelFields.addField(threeHoursPlay = new BooleanModelField("threeHoursPlay", "3小时公益", false).execRequireSwitch().setDescription("3小时公益入口总开关：投票、捐步、益起读、写回复、派对爱能、捐赠健康能量"));
         modelFields.addField(threeHoursTtsUrl = new StringModelField("threeHoursTtsUrl", "TTS接口地址", "https://fanyi.baidu.com/gettts?lan=zh&text={text}&spd=3&source=web").setDescription("益起读语音合成地址，{text} 为文本占位；默认百度翻译免费朗读"));
-        modelFields.addField(wsyhPlay = new BooleanModelField("wsyhPlay", "网商银行", false).setDescription("网商银行入口总开关：关掉后福利日/福利金任务、数币签到任务、抽奖都不跑"));
-        modelFields.addField(wsyhTaskPlay = new BooleanModelField("wsyhTaskPlay", "网商银行任务", false).setDescription("福利日/福利金任务、数币签到、数币任务领福利金"));
-        modelFields.addField(wsyhLotteryPlay = new BooleanModelField("wsyhLotteryPlay", "过期福利金抽奖", false).setDescription("今天到期的福利金每 300 抽一次奖，每天只跑一次"));
-        modelFields.addField(dailyCashPlay = new BooleanModelField("dailyCashPlay", "天天赚现金", false).setDescription("天天赚现金入口总开关：关掉后签到和满5元领取都不跑"));
-        modelFields.addField(dailyCashCheckIn = new BooleanModelField("dailyCashCheckIn", "每日签到", false).setDescription("搜索入口签到，用查询返回的场景码签"));
-        modelFields.addField(dailyCashReceiveCash = new BooleanModelField("dailyCashReceiveCash", "累计满5元领取(每日最多一次)", false).setDescription("累计满5元自动领取到账"));
-        modelFields.addField(consumeGoldPlay = new BooleanModelField("consumeGoldPlay", "消费金", false).setDescription("消费金入口总开关：签到开箱、做任务领消费金、投币抽奖；接口风控严，被拒绝（1009）当天自动停"));
+        modelFields.addField(wsyhPlay = new BooleanModelField("wsyhPlay", "网商银行", false).execBypass().setDescription("网商银行入口总开关：关掉后福利日/福利金任务、数币签到任务、抽奖都不跑"));
+        modelFields.addField(wsyhTaskPlay = new BooleanModelField("wsyhTaskPlay", "网商银行任务", false).execBypass().setDescription("福利日/福利金任务、数币签到、数币任务领福利金"));
+        modelFields.addField(wsyhLotteryPlay = new BooleanModelField("wsyhLotteryPlay", "过期福利金抽奖", false).execRequireSwitch().setDescription("今天到期的福利金每 300 抽一次奖，每天只跑一次"));
+        modelFields.addField(dailyCashPlay = new BooleanModelField("dailyCashPlay", "天天赚现金", false).execBypass().setDescription("天天赚现金入口总开关：关掉后签到和满5元领取都不跑"));
+        modelFields.addField(dailyCashCheckIn = new BooleanModelField("dailyCashCheckIn", "每日签到", false).execBypass().setDescription("搜索入口签到，用查询返回的场景码签"));
+        modelFields.addField(dailyCashReceiveCash = new BooleanModelField("dailyCashReceiveCash", "累计满5元领取(每日最多一次)", false).execRequireSwitch().setDescription("累计满5元自动领取到账"));
+        modelFields.addField(consumeGoldPlay = new BooleanModelField("consumeGoldPlay", "消费金", false).execRequireSwitch().setDescription("消费金入口总开关：签到开箱、做任务领消费金、投币抽奖；接口风控严，被拒绝（1009）当天自动停"));
         modelFields.addField(consumeGoldIntervalHours = new IntegerModelField("consumeGoldIntervalHours", "运行间隔(小时)", 6, 1, 24).setDescription("多久跑一轮消费金；F 原版固定 6 小时"));
         return modelFields;
     }
 
+    /**
+     * 17 unit 保留不拆（游戏中心/冲鸭/玩赚已拆签到/任务，其余一入口一行），
+     * 手工列表不走字段标注自动生成；字段标注只表强制语义（✓ 良性开关强制绕、
+     * △ 消耗/真钱/绑定面强制不绕、✗ 自动黑名单/外部地址拉取不绕），
+     * 删本方法改自动生成前必须先把入口 unit 与内部开关的对应关系重新对齐。
+     * 3小时公益、消费金无内开关，入口即同意开关，unit 本身是 △；
+     * 其余入口 unit 是 ✓，△ 面在入口内开关上（见 run() 分发），
+     * 说明里写清哪一项需先开开关，免得选了没跑被当 bug。
+     */
     @Override
     public List<ExecUnit> getExecUnits() {
         List<ExecUnit> units = new ArrayList<>();
@@ -228,17 +238,17 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("chongyaTask", "冲鸭攒话费任务", "冲鸭攒话费小程序：浏览任务报名与完成"));
         units.add(new ExecUnit("wanzhuanSignIn", "玩赚签到", "玩赚支付宝：每日签到领现金与抽卡"));
         units.add(new ExecUnit("wanzhuanTask", "玩赚任务", "玩赚支付宝：浏览任务报名与完成"));
-        units.add(new ExecUnit("sportsPlay", "体育游乐记", "体育游乐记：前进刷城市进度、做任务领体力"));
-        units.add(new ExecUnit("plantingFlowersPlay", "种花大作战", "种花大作战：签到、做任务、浇水、收花豆"));
+        units.add(new ExecUnit("sportsPlay", "体育游乐记", "体育游乐记：前进刷城市进度、做任务领体力（自动开城/提现/帮遛需先开各自开关，强制不绕；未开通弹窗轮不代开通）"));
+        units.add(new ExecUnit("plantingFlowersPlay", "种花大作战", "种花大作战：签到、做任务、浇水、收花豆（口令助力需先开开关，强制不绕）"));
         units.add(new ExecUnit("expressPlay", "我的快递", "我的快递：福利加任务、包裹游历裹粒橙"));
-        units.add(new ExecUnit("huaHuaKaPlay", "花花卡", "花花卡：做任务、翻卡集碎片合卡领奖"));
+        units.add(new ExecUnit("huaHuaKaPlay", "花花卡", "花花卡：做任务、翻卡集碎片合卡领奖（翻卡合卡需先开开关，强制不绕）"));
         units.add(new ExecUnit("carGodCardPlay", "车神卡", "车神卡：查可领车主权益并自动领取"));
-        units.add(new ExecUnit("yebPlay", "余额宝", "余额宝：体验金签到任务激活、养鱼喂鱼领金泡泡兑换"));
+        units.add(new ExecUnit("yebPlay", "余额宝", "余额宝：体验金签到任务激活、养鱼喂鱼领金泡泡兑换（体验金/养鱼需先开各自开关，强制不绕）"));
         units.add(new ExecUnit("stickerWorldPlay", "贴纸世界", "贴纸世界：领贴纸、积木合成、章节奖励、贴纸升级"));
-        units.add(new ExecUnit("threeHoursPlay", "3小时公益", "3小时公益：投票、捐步、益起读、写回复、派对爱能"));
-        units.add(new ExecUnit("wsyhPlay", "网商银行", "网商银行：福利日/福利金任务、数币签到任务、过期福利金抽奖"));
-        units.add(new ExecUnit("dailyCashPlay", "天天赚现金", "天天赚现金：每日签到、累计满5元领取"));
-        units.add(new ExecUnit("consumeGoldPlay", "消费金", "消费金：签到开箱、做任务、投币抽奖"));
+        units.add(new ExecUnit("threeHoursPlay", "3小时公益", "3小时公益：投票、捐步、益起读、写回复、派对爱能（需先开开关）", ExecUnitType.REQUIRE_SWITCH));
+        units.add(new ExecUnit("wsyhPlay", "网商银行", "网商银行：福利日/福利金任务、数币签到任务、过期福利金抽奖（过期福利金抽奖需先开开关，强制不绕）"));
+        units.add(new ExecUnit("dailyCashPlay", "天天赚现金", "天天赚现金：每日签到、累计满5元领取（满5元领取需先开开关，强制不绕）"));
+        units.add(new ExecUnit("consumeGoldPlay", "消费金", "消费金：签到开箱、做任务、投币抽奖（需先开开关）", ExecUnitType.REQUIRE_SWITCH));
         return units;
     }
 
@@ -279,6 +289,16 @@ public class MagicBox extends ModelTask {
     }
 
     /**
+     * 弹窗轮选了 unit 却没跑（开关没开）：记一行跳过说明，不让它无声消失。
+     * 非弹窗轮关着不记（日志规范），本方法只在弹窗轮出声。
+     */
+    private void skipIfSelected(String name, String code, boolean enabled, String reason) {
+        if (popupRound() && unitSelected(code) && !enabled) {
+            Log.configItemSkipped(name, code, reason);
+        }
+    }
+
+    /**
      * catch 里的定论（魔盒各入口共用）：Log.err 会记错误、结果词不会假完成，
      * 但没报任务计数时内部任务数还是空的，这里补上；代际作废单列中断，
      * 不把「本轮提前结束」记成这个任务做失败了（Log.err 对它本来也静音，
@@ -294,146 +314,223 @@ public class MagicBox extends ModelTask {
 
     @Override
     public void run() {
+        // 每个分发点加选择门控（2026-12-22 执行列表补全）：弹窗轮只跑勾选的
+        // 17 unit；✓ 入口开关与良性内部开关强制绕（switchOn 按字段标注判定），
+        // △ 内部面（花花翻卡合卡、余额宝体验金/养鱼、网商过期福利金抽奖、
+        // 天天赚现金满5元领取、体育开城/提现/帮遛、种花口令助力）只读原始值、
+        // 强制不绕；3小时公益、消费金无内开关，入口即同意开关，强制不绕入口；
+        // 自动黑名单、外部地址拉取（小游戏表快照）不绕。贴纸合成/升级无内
+        // 开关随 unit 跑。非弹窗轮 unitSelected 全真、switchOn 读原始值，
+        // 行为与改造前一致（良性内部开关关着、△ 开着时入口照跑，同改造前）。
         // 游戏中心/冲鸭/玩赚：一个入口两个配置项（旧法签到和任务各算一个入口，
         // 入口层汇总不出「游戏中心这轮一共怎样」）
-        boolean p2eSign = eligible("gameCenterP2ESignIn",
-                ExecContext.switchOn(gameCenterP2EPlay.getValue(), "gameCenterP2ESignIn") && ExecContext.switchOn(gameCenterP2ESignIn.getValue(), "gameCenterP2ESignIn"));
-        boolean p2eTask = eligible("gameCenterP2ETask",
-                ExecContext.switchOn(gameCenterP2EPlay.getValue(), "gameCenterP2ETask") && ExecContext.switchOn(gameCenterP2ETask.getValue(), "gameCenterP2ETask"));
+        boolean p2eSign = unitSelected("gameCenterP2ESignIn")
+                && switchOn(gameCenterP2EPlay, "gameCenterP2ESignIn")
+                && switchOn(gameCenterP2ESignIn, "gameCenterP2ESignIn");
+        boolean p2eTask = unitSelected("gameCenterP2ETask")
+                && switchOn(gameCenterP2EPlay, "gameCenterP2ETask")
+                && switchOn(gameCenterP2ETask, "gameCenterP2ETask");
+        skipIfSelected("赚现金签到", "gameCenterP2ESignIn", p2eSign,
+                "需先开开关：游戏中心赚现金入口和赚现金签到都要开");
+        skipIfSelected("赚现金任务", "gameCenterP2ETask", p2eTask,
+                "需先开开关：游戏中心赚现金入口和赚现金任务都要开");
         if (p2eSign || p2eTask) {
             io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("游戏中心");
             Log.entry("游戏中心", "gameCenterP2EPlay", () -> {
                 if (p2eSign) {
-                    item("赚现金签到", "gameCenterP2ESignIn", () -> p2eCheckAndSignIn(ExecContext.isForce()));
+                    item("赚现金签到", "gameCenterP2ESignIn",
+                            () -> p2eCheckAndSignIn(ExecContext.forceBypassesDone("gameCenterP2ESignIn")));
                 }
                 if (p2eTask) {
                     item("赚现金任务", "gameCenterP2ETask", () -> {
-                        // 0.1854⑦：每轮开始时检查小游戏表快照更新（开关开且 URL 非空时每天最多拉一次）
-                        MiniGameReporter.maybeAutoUpdateTable(miniGameTableAutoUpdate.getValue(), miniGameTableUpdateUrl.getValue());
-                        p2eDoViewTasks(ExecContext.isForce(), gameCenterP2EGameBrowse.getValue(), gameCenterP2EMiniGame.getValue(), AutoMagicBoxP2eTaskList.getValue(), gameCenterP2EMilestone.getValue());
+                        // 0.1854⑦：每轮开始时检查小游戏表快照更新（开关开且 URL 非空时每天最多拉一次）；
+                        // 外部地址拉取强制不绕，只读原始值
+                        MiniGameReporter.maybeAutoUpdateTable(miniGameTableAutoUpdate.isRawOn(), miniGameTableUpdateUrl.getValue());
+                        p2eDoViewTasks(ExecContext.forceBypassesDone("gameCenterP2ETask"),
+                                switchOn(gameCenterP2EGameBrowse, "gameCenterP2ETask"),
+                                switchOn(gameCenterP2EMiniGame, "gameCenterP2ETask"),
+                                AutoMagicBoxP2eTaskList.isRawOn(),
+                                switchOn(gameCenterP2EMilestone, "gameCenterP2ETask"));
                     });
                 }
             });
         }
-        boolean cySign = eligible("chongyaSignIn",
-                ExecContext.switchOn(chongyaPlay.getValue(), "chongyaSignIn") && ExecContext.switchOn(chongyaSignIn.getValue(), "chongyaSignIn"));
-        boolean cyTask = eligible("chongyaTask",
-                ExecContext.switchOn(chongyaPlay.getValue(), "chongyaTask") && ExecContext.switchOn(chongyaTask.getValue(), "chongyaTask"));
+        boolean cySign = unitSelected("chongyaSignIn")
+                && switchOn(chongyaPlay, "chongyaSignIn")
+                && switchOn(chongyaSignIn, "chongyaSignIn");
+        boolean cyTask = unitSelected("chongyaTask")
+                && switchOn(chongyaPlay, "chongyaTask")
+                && switchOn(chongyaTask, "chongyaTask");
+        skipIfSelected("冲鸭签到", "chongyaSignIn", cySign,
+                "需先开开关：冲鸭入口和冲鸭签到都要开");
+        skipIfSelected("冲鸭浏览任务", "chongyaTask", cyTask,
+                "需先开开关：冲鸭入口和冲鸭浏览任务都要开");
         if (cySign || cyTask) {
             io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("冲鸭");
             Log.entry("冲鸭", "chongyaPlay", () -> {
                 if (cySign) {
-                    item("冲鸭签到", "chongyaSignIn", () -> ChongYaSign.checkAndSignIn(ExecContext.isForce()));
+                    item("冲鸭签到", "chongyaSignIn",
+                            () -> ChongYaSign.checkAndSignIn(ExecContext.forceBypassesDone("chongyaSignIn")));
                 }
                 if (cyTask) {
-                    item("冲鸭浏览任务", "chongyaTask", () -> ChongYaTask.doTasks(ExecContext.isForce(), AutoChongyaTaskList.getValue()));
+                    item("冲鸭浏览任务", "chongyaTask",
+                            () -> ChongYaTask.doTasks(ExecContext.forceBypassesDone("chongyaTask"),
+                                    AutoChongyaTaskList.isRawOn()));
                 }
             });
         }
-        boolean wzSign = eligible("wanzhuanSignIn",
-                ExecContext.switchOn(wanzhuanPlay.getValue(), "wanzhuanSignIn") && ExecContext.switchOn(wanzhuanSignIn.getValue(), "wanzhuanSignIn"));
-        boolean wzTask = eligible("wanzhuanTask",
-                ExecContext.switchOn(wanzhuanPlay.getValue(), "wanzhuanTask") && ExecContext.switchOn(wanzhuanTask.getValue(), "wanzhuanTask"));
+        boolean wzSign = unitSelected("wanzhuanSignIn")
+                && switchOn(wanzhuanPlay, "wanzhuanSignIn")
+                && switchOn(wanzhuanSignIn, "wanzhuanSignIn");
+        boolean wzTask = unitSelected("wanzhuanTask")
+                && switchOn(wanzhuanPlay, "wanzhuanTask")
+                && switchOn(wanzhuanTask, "wanzhuanTask");
+        skipIfSelected("玩赚签到", "wanzhuanSignIn", wzSign,
+                "需先开开关：玩赚入口和玩赚签到都要开");
+        skipIfSelected("玩赚浏览任务", "wanzhuanTask", wzTask,
+                "需先开开关：玩赚入口和玩赚浏览任务都要开");
         if (wzSign || wzTask) {
             io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("玩赚");
             Log.entry("玩赚", "wanzhuanPlay", () -> {
                 if (wzSign) {
-                    item("玩赚签到", "wanzhuanSignIn", () -> wanzhuanCheckAndSignIn(ExecContext.isForce()));
+                    item("玩赚签到", "wanzhuanSignIn",
+                            () -> wanzhuanCheckAndSignIn(ExecContext.forceBypassesDone("wanzhuanSignIn")));
                 }
                 if (wzTask) {
-                    item("玩赚浏览任务", "wanzhuanTask", () -> wanzhuanDoTasks(ExecContext.isForce(), AutoWanzhuanTaskList.getValue()));
+                    item("玩赚浏览任务", "wanzhuanTask",
+                            () -> wanzhuanDoTasks(ExecContext.forceBypassesDone("wanzhuanTask"),
+                                    AutoWanzhuanTaskList.isRawOn()));
                 }
             });
         }
-        // 强制执行口径（2026-12-19 晚用户定）：提现是真钱、开城选的是实物，这两个开关
-        // 传原始值、强制执行不绕；总闸和帮遛照绕。说明行由 SesameSports 写进运行日志。
-        entry("体育乐游记", "sportsPlay", ExecContext.switchOn(sportsPlay.getValue(), "sportsPlay"),
+        // 体育：入口总开关强制绕；自动开城（实物奖品）、自动提现（真钱）、
+        // 自动帮遛（绑定关系）三个 △ 开关传原始值、强制不绕（帮遛此前照绕，
+        // 本次改不绕）。新手自动开通弹窗轮抑制在 SesameSports 内，说明行也在那。
+        boolean sports = unitSelected("sportsPlay") && switchOn(sportsPlay, "sportsPlay");
+        skipIfSelected("体育乐游记", "sportsPlay", sports, "需先开开关：体育游乐记入口");
+        entry("体育乐游记", "sportsPlay", sports,
                 () -> new SesameSports(new SesameSports.Config(
                         io.github.aw1y2z.sesame.util.idMap.UserIdMap.getCurrentUid(),
                         ExecContext.isForce(),
                         sportsMaxForwardPerRun.getValue(),
-                        sportsAutoOpenCity.getValue(),
-                        ExecContext.switchOn(sportsAutoAssist.getValue(), "sportsPlay"),
-                        sportsAutoWithdraw.getValue(), sportsWithdrawMinFen.getValue(),
+                        sportsAutoOpenCity.isRawOn(),
+                        sportsAutoAssist.isRawOn(),
+                        sportsAutoWithdraw.isRawOn(), sportsWithdrawMinFen.getValue(),
                         sportsAssistCodes.getValue())).run());
-        // 入口总开关只管入口是否跑，F 原有的自动任务开关管具体做不做任务：两处都开才跑；
-        // 自动任务关着时整段不登记，不再记一个分不清的跳过
-        entry("种花大作战", "plantingFlowersPlay",
-                ExecContext.switchOn(plantingFlowersPlay.getValue(), "plantingFlowersPlay") && plantingFlowers.getValue(),
+        // 入口总开关只管入口是否跑，F 原有的自动任务开关管具体做不做任务：
+        // 两处都是良性开关、强制都绕；口令助力是外部共享，△ 不绕、传原始值
+        boolean planting = unitSelected("plantingFlowersPlay")
+                && switchOn(plantingFlowersPlay, "plantingFlowersPlay")
+                && switchOn(plantingFlowers, "plantingFlowersPlay");
+        skipIfSelected("种花大作战", "plantingFlowersPlay", planting,
+                "需先开开关：种花大作战入口和自动任务都要开");
+        entry("种花大作战", "plantingFlowersPlay", planting,
                 () -> item("自动任务", "plantingFlowers",
-                        () -> new PlantingFlowers(this, plantingFlowersShareEnable.getValue(), plantingFlowersManualToken.getValue(),
+                        () -> new PlantingFlowers(this, plantingFlowersShareEnable.isRawOn(), plantingFlowersManualToken.getValue(),
                                 plantingFlowersManualSecret.getValue(), plantingFlowersAssistListUrl.getValue(),
                                 plantingFlowersAssistPushUrl.getValue(), plantingFlowersRecordPushUrl.getValue()).run()));
-        entry("花花卡", "huaHuaKaPlay",
-                ExecContext.switchOn(huaHuaKaPlay.getValue(), "huaHuaKaPlay")
-                        && (huaHuaKaTask.getValue() || huaHuaKaFlop.getValue()),
-                () -> new HuaHuaKa(huaHuaKaTask.getValue(), huaHuaKaFlop.getValue()).run());
+        // 花花卡：入口与做任务强制绕，翻卡合卡 △ 不绕；两项都关整段不登记
+        boolean huaTask = switchOn(huaHuaKaTask, "huaHuaKaPlay");
+        boolean huaFlop = huaHuaKaFlop.isRawOn();
+        boolean hua = unitSelected("huaHuaKaPlay")
+                && switchOn(huaHuaKaPlay, "huaHuaKaPlay") && (huaTask || huaFlop);
+        skipIfSelected("花花卡", "huaHuaKaPlay", hua,
+                "需先开开关：花花卡入口，做任务/翻卡合卡至少开一个（翻卡合卡强制不绕）");
+        entry("花花卡", "huaHuaKaPlay", hua,
+                () -> new HuaHuaKa(huaTask, huaFlop).run());
         // 车神卡只有入口总开关、无内开关：日志上用同一开关码包一层配置项登记
         // （作用域键含层级，入口层与配置项层同码不冲突），开关语义不变，
         // 关着整段不登记、不记行
-        entry("车神卡", "carGodCardPlay", ExecContext.switchOn(carGodCardPlay.getValue(), "carGodCardPlay"),
+        boolean carGod = unitSelected("carGodCardPlay") && switchOn(carGodCardPlay, "carGodCardPlay");
+        skipIfSelected("车神卡", "carGodCardPlay", carGod, "需先开开关：车神卡入口");
+        entry("车神卡", "carGodCardPlay", carGod,
                 () -> item("领取车主权益", "carGodCardPlay", () -> new CarGodCard().run()));
-        entry("余额宝", "yebPlay",
-                ExecContext.switchOn(yebPlay.getValue(), "yebPlay")
-                        && (yebExpGoldPlay.getValue() || yebFishPlay.getValue()),
+        // 余额宝：入口强制绕，体验金（激活算收益）/养鱼（金泡泡兑换）△ 不绕，
+        // 两个内开关都关时入口不跑、弹窗轮记跳过说明
+        boolean yebExp = yebExpGoldPlay.isRawOn();
+        boolean yebFish = yebFishPlay.isRawOn();
+        boolean yeb = unitSelected("yebPlay")
+                && switchOn(yebPlay, "yebPlay") && (yebExp || yebFish);
+        skipIfSelected("余额宝", "yebPlay", yeb,
+                "需先开开关：余额宝入口，体验金/养鱼至少开一个（强制不绕）");
+        entry("余额宝", "yebPlay", yeb,
                 () -> {
-                    if (yebExpGoldPlay.getValue()) {
+                    if (yebExp) {
                         io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("余额宝体验金");
                         item("余额宝体验金", "yebExpGoldPlay", () -> new YebExpGold().run());
                     }
-                    if (yebFishPlay.getValue()) {
+                    if (yebFish) {
                         io.github.aw1y2z.sesame.util.RiskControlLogger.setModule("余额宝养鱼");
                         item("余额宝养鱼", "yebFishPlay", () -> new YebFish().run());
                     }
                 });
-        // 贴纸世界只有入口总开关、无内开关：日志上用同一开关码包一层配置项登记
-        // （作用域键含层级，入口层与配置项层同码不冲突），开关语义不变，
-        // 关着整段不登记、不记行
-        entry("贴纸世界", "stickerWorldPlay", ExecContext.switchOn(stickerWorldPlay.getValue(), "stickerWorldPlay"),
+        // 贴纸世界只有入口总开关、无内开关：合成/升级随 unit 跑，入口强制绕。
+        // 日志上用同一开关码包一层配置项登记（作用域键含层级，入口层与
+        // 配置项层同码不冲突），关着整段不登记、不记行
+        boolean sticker = unitSelected("stickerWorldPlay") && switchOn(stickerWorldPlay, "stickerWorldPlay");
+        skipIfSelected("贴纸世界", "stickerWorldPlay", sticker, "需先开开关：贴纸世界入口");
+        entry("贴纸世界", "stickerWorldPlay", sticker,
                 () -> item("贴纸领取与合成", "stickerWorldPlay", () -> new StickerWorld().run()));
-        // 3小时公益只有入口总开关、无内开关：日志上用同一开关码包一层配置项登记
-        // （作用域键含层级，入口层与配置项层同码不冲突），开关语义不变，
-        // 关着整段不登记、不记行
-        entry("3小时公益", "threeHoursPlay", ExecContext.switchOn(threeHoursPlay.getValue(), "threeHoursPlay"),
+        // 3小时公益只有入口总开关、无内开关，内含捐步/捐赠爱能/捐赠健康能量，
+        // 入口即同意开关：unit 是 △，强制不绕入口，只读原始值。
+        // 日志上用同一开关码包一层配置项登记，关着整段不登记、不记行
+        boolean threeHours = unitSelected("threeHoursPlay") && threeHoursPlay.isRawOn();
+        skipIfSelected("3小时公益", "threeHoursPlay", threeHours, "需先开开关：3小时公益入口");
+        entry("3小时公益", "threeHoursPlay", threeHours,
                 () -> item("3小时公益任务", "threeHoursPlay",
                         () -> new ThreeHours(threeHoursTtsUrl.getValue()).run()));
-        entry("网商银行", "wsyhPlay",
-                ExecContext.switchOn(wsyhPlay.getValue(), "wsyhPlay")
-                        && (wsyhTaskPlay.getValue() || wsyhLotteryPlay.getValue()),
-                () -> new LoanPromoWeb(wsyhTaskPlay.getValue(), wsyhLotteryPlay.getValue()).run());
-        // 签到和领取都关着就整段不登记（与余额宝/网商/快递一致）：以前只看入口开关，
-        // 内开关全关也会进 Log.entry，里面查完日历什么都不报，入口直接未上报。
+        // 网商银行：入口与任务强制绕，过期福利金抽奖 △ 不绕
+        boolean wsyhTask = switchOn(wsyhTaskPlay, "wsyhPlay");
+        boolean wsyhLottery = wsyhLotteryPlay.isRawOn();
+        boolean wsyh = unitSelected("wsyhPlay")
+                && switchOn(wsyhPlay, "wsyhPlay") && (wsyhTask || wsyhLottery);
+        skipIfSelected("网商银行", "wsyhPlay", wsyh,
+                "需先开开关：网商银行入口，网商银行任务/过期福利金抽奖至少开一个（抽奖强制不绕）");
+        entry("网商银行", "wsyhPlay", wsyh,
+                () -> new LoanPromoWeb(wsyhTask, wsyhLottery).run());
+        // 天天赚现金：入口与每日签到强制绕，累计满5元领取 △ 不绕。
+        // 签到和领取都关着就整段不登记（与余额宝/网商/快递一致）；
         // 两个内开关各是一个配置项，关着不登记不记行；同一实例串行跑，
-        // 原链顺序与中止语义（日历查不到领取不查）不变，开关语义不变
-        entry("天天赚现金", "dailyCashPlay",
-                ExecContext.switchOn(dailyCashPlay.getValue(), "dailyCashPlay")
-                        && (dailyCashCheckIn.getValue() || dailyCashReceiveCash.getValue()),
+        // 原链顺序与中止语义（日历查不到领取不查）不变
+        boolean dailyCheckIn = switchOn(dailyCashCheckIn, "dailyCashPlay");
+        boolean dailyReceive = dailyCashReceiveCash.isRawOn();
+        boolean dailyCash = unitSelected("dailyCashPlay")
+                && switchOn(dailyCashPlay, "dailyCashPlay") && (dailyCheckIn || dailyReceive);
+        skipIfSelected("天天赚现金", "dailyCashPlay", dailyCash,
+                "需先开开关：天天赚现金入口，每日签到/累计满5元领取至少开一个（领取强制不绕）");
+        entry("天天赚现金", "dailyCashPlay", dailyCash,
                 () -> {
-                    DailyCash dailyCash = new DailyCash(
-                            dailyCashCheckIn.getValue(), dailyCashReceiveCash.getValue());
-                    if (dailyCashCheckIn.getValue()) {
-                        item("每日签到", "dailyCashCheckIn", dailyCash::runCheckIn);
+                    DailyCash daily = new DailyCash(dailyCheckIn, dailyReceive);
+                    if (dailyCheckIn) {
+                        item("每日签到", "dailyCashCheckIn", daily::runCheckIn);
                     }
-                    if (dailyCashReceiveCash.getValue()) {
-                        item("累计满5元领取", "dailyCashReceiveCash", dailyCash::runReceive);
+                    if (dailyReceive) {
+                        item("累计满5元领取", "dailyCashReceiveCash", daily::runReceive);
                     }
                 });
         // 消费金（2026-12-18 用户拍板恢复）：默认关，任一接口 1009 当日整模块
         // 熔断只记一行，解析/间隔/计数都已接好，细节见 ConsumeGold 类注释。
-        // 只有入口总开关、无内开关：日志上用同一开关码包一层配置项登记
-        // （作用域键含层级，入口层与配置项层同码不冲突），开关语义不变，
-        // 关着整段不登记、不记行
-        entry("消费金", "consumeGoldPlay", ExecContext.switchOn(consumeGoldPlay.getValue(), "consumeGoldPlay"),
+        // 只有入口总开关、无内开关，内含投币抽奖，入口即同意开关：
+        // unit 是 △，强制不绕入口，只读原始值。日志上用同一开关码包一层
+        // 配置项登记，关着整段不登记、不记行
+        boolean consumeGold = unitSelected("consumeGoldPlay") && consumeGoldPlay.isRawOn();
+        skipIfSelected("消费金", "consumeGoldPlay", consumeGold, "需先开开关：消费金入口");
+        entry("消费金", "consumeGoldPlay", consumeGold,
                 () -> item("签到任务与投币", "consumeGoldPlay",
                         () -> new ConsumeGold(consumeGoldIntervalHours.getValue()).run()));
-        entry("我的快递", "expressPlay",
-                ExecContext.switchOn(expressPlay.getValue(), "expressPlay")
-                        && (KuaiDiFuLiJia.getValue() || parcelJourney.getValue()),
+        // 我的快递：入口、福利加、裹粒橙都是良性开关、强制都绕
+        boolean expressFuLiJia = switchOn(KuaiDiFuLiJia, "expressPlay");
+        boolean expressParcel = switchOn(parcelJourney, "expressPlay");
+        boolean express = unitSelected("expressPlay")
+                && switchOn(expressPlay, "expressPlay") && (expressFuLiJia || expressParcel);
+        skipIfSelected("我的快递", "expressPlay", express,
+                "需先开开关：我的快递入口，福利加/包裹游历裹粒橙至少开一个");
+        entry("我的快递", "expressPlay", express,
                 () -> {
-                    if (KuaiDiFuLiJia.getValue()) {
+                    if (expressFuLiJia) {
                         item("福利加", "KuaiDiFuLiJia", () -> new ExpressFuLiJia().run());
                     }
-                    if (parcelJourney.getValue()) {
+                    if (expressParcel) {
                         item("包裹游历裹粒橙", "parcelJourney", () -> new ParcelJourney().run());
                     }
                 });
@@ -1437,7 +1534,8 @@ public class MagicBox extends ModelTask {
                 wanzhuanDrawCard();
                 return;
             }
-            if (!force && Status.hasFlagToday("wanzhuanSignInBlocked")) {
+            // 被拒停试标记永不绕：强制执行也照读，次日再试（验证码风控不硬撞）
+            if (Status.hasFlagToday("wanzhuanSignInBlocked")) {
                 MagicBoxLog.task("玩赚签到", Log.Bucket.SKIPPED,
                         "今日签到已被拒，可能需要验证码，今日跳过");
                 return;
@@ -1558,7 +1656,9 @@ public class MagicBox extends ModelTask {
 
     /** 签到抽卡：每日一次，奖品文案取 prizeInfo.benefitDesc */
     private static void wanzhuanDrawCard() {
-        if (Status.hasFlagToday("wanzhuanDrawCard")) {
+        // 已抽卡标记：✓玩赚签到强制选中时绕过、照查服务端（status 兜底）
+        if (Status.hasFlagToday("wanzhuanDrawCard")
+                && !ExecContext.forceBypassesDone("wanzhuanSignIn")) {
             MagicBoxLog.task("签到抽卡", Log.Bucket.SKIPPED, "今日已抽卡");
             return;
         }

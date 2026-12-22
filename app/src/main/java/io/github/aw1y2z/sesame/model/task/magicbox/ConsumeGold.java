@@ -33,9 +33,9 @@ import io.github.aw1y2z.sesame.util.TaskCancelledException;
  * 只认码不混文案），整波立刻停、打当日布尔标记、只记一行人话 + 风控日志一条；
  * 当天后续轮次在入口就跳过。1009 是预期业务失败，不进异常、
  * 不打堆栈（桥层也声明了消费金族调用方自判，见 RpcBridge）。</li>
- * <li><b>三道门与强制执行</b>：能量时间 / 当日熔断 / 运行间隔。强制执行
- * 跳过能量时间与间隔；熔断关着时强制只发一个只读探针（签到日历），
- * 探成功才清标记并接着跑，探到 1009 或别的失败标记都留着。</li>
+ * <li><b>三道门与强制执行</b>：能量时间 / 当日熔断 / 运行间隔。消费金
+ * unit 是 △（无内开关，入口即同意开关）：强制不绕入口、间隔与熔断，
+ * 熔断当天不发探针、次日再试；只能量时间门随框架 check() 一起被强制绕。</li>
  * <li><b>间隔跨午夜</b>：上次运行存 epoch 分钟（Status 跨天保留字段，
  * 抄 decorationWeek），不再用当日标记——23:00 跑过，午夜重置后间隔不失效。
  * 跑完一波、撞 1009、业务失败都写上次运行（失败也冷却一整个间隔）；
@@ -114,8 +114,9 @@ public class ConsumeGold {
             return;
         }
         boolean fused = Status.hasFlagToday(FUSE_FLAG);
-        // 门二：当日熔断。正常轮次直接跳过并记跳过原因；强制执行放行到探针那一步
-        if (fused && !force) {
+        // 门二：当日熔断永不绕（消费金 unit 是 △，入口/间隔/熔断强制都不绕）：
+        // 熔断当天任何轮次直接跳过记原因，不发探针请求，次日再试
+        if (fused) {
             MagicBoxLog.task(FUSE_KEY, "当日熔断", Log.Bucket.SKIPPED,
                     "今天已被服务端拒绝（1009），整模块停，明天再试");
             return;
@@ -125,30 +126,21 @@ public class ConsumeGold {
         long elapsed = nowMinutes - lastMinutes;
         // 门三：运行间隔（epoch 分钟，跨午夜照算；时钟回拨出负数就当到期，
         // 别把模块卡死到时钟追上来）
-        if (!force && lastMinutes > 0 && elapsed >= 0 && elapsed < intervalHours * 60L) {
+        // 运行间隔是配置参数，△ 强制不绕：间隔未到照样跳过
+        if (lastMinutes > 0 && elapsed >= 0 && elapsed < intervalHours * 60L) {
             MagicBoxLog.task("消费金间隔未到", "运行间隔", Log.Bucket.SKIPPED,
                     "距上次运行未满" + intervalHours + "小时，还差约"
                             + (intervalHours * 60L - elapsed) + "分钟");
             return;
         }
         try {
-            // 签到日历是只读的，先拿它当探针：熔断状态下强制执行也只会
-            // 发出这一个请求，成功才清标记
             JSONObject calendar = call(SIGN_KEY, "签到", "签到 · 查签到日历",
                     ConsumeGoldRpcCall.API_SIGNIN_CALENDAR, "请求体为空对象",
                     "签到记失败，其余段照跑；失败冷却一整个间隔", true, false,
                     ConsumeGoldRpcCall.signinCalendar());
             if (calendar == null) {
-                // 失败已定论并出专项最终行。熔断状态下探针没成功就到此为止
-                // （标记留着）；平时签到段失败不连坐任务和投币，照 F 各段独立
-                if (fused) {
-                    return;
-                }
+                // 失败已定论并出专项最终行；签到段失败不连坐任务和投币，照 F 各段独立
             } else {
-                if (fused) {
-                    Status.clearFlag(FUSE_FLAG);
-                    MagicBoxLog.runtime("探针已通（服务端不再拒绝），清掉当日熔断，接着跑");
-                }
                 signin(calendar);
             }
             for (String scene : TASK_SCENES) {
@@ -215,8 +207,8 @@ public class ConsumeGold {
             return jo;
         }
         if (MessageUtil.isRiskCode(jo, "1009")) {
-            // 当天正常轮次只会走到这里一次：标记一打，后续轮次在入口就
-            // 被挡了。强制探针再撞到会再记一行——那是用户当场点的，该让他看见。
+            // 当天只会走到这里一次：标记一打，后续轮次在入口就被挡了
+            // （熔断永不绕，强制执行也不发探针）。
             Status.flagToday(FUSE_FLAG);
             MessageUtil.recordRiskSignal(jo);
             MagicBoxLog.result("服务端拒绝了" + stage + "（1009 "
@@ -282,7 +274,7 @@ public class ConsumeGold {
         deferredTaskLines.clear();
     }
 
-    /** 签到：日历探针已成功，未签才开箱（F 原逻辑）。 */
+    /** 签到：签到日历已查到，未签才开箱（F 原逻辑）。 */
     private void signin(JSONObject calendar) {
         try {
             if (calendar.optBoolean("isSignInToday")) {

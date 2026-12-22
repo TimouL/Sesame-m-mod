@@ -3,6 +3,7 @@ package io.github.aw1y2z.sesame.model.task.magicbox;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.model.task.antMember.AntMemberRpcCall;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
@@ -80,7 +81,9 @@ public class ExpressFuLiJia {
                         welfareName = "WELFARE_PLUS_ANT_FOREST".equals(taskCode)
                                 ? "森林活力" : "海洋碎片";
                     }
-                    if (Status.hasFlagToday(welfareFlag)) {
+                    // 今日已处理标记：✓我的快递强制选中时绕过、照查服务端状态
+                    if (Status.hasFlagToday(welfareFlag)
+                            && !ExecContext.forceBypassesDone("expressPlay")) {
                         MagicBoxLog.task(taskCode, welfareName, Log.Bucket.SKIPPED,
                                 "今日已处理");
                         continue;

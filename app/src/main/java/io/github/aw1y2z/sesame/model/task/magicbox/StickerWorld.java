@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
@@ -649,7 +650,9 @@ MagicBoxLog.task("领贴纸", Log.Bucket.SKIPPED, "没有可领的贴纸");
 }
 
 private void blockWorld() {
-if (Status.hasFlagToday("stickerBlockWorld")) {
+// 已处理标记：贴纸随 unit 跑（✓），强制选中时绕过、照查服务端状态
+if (Status.hasFlagToday("stickerBlockWorld")
+        && !ExecContext.forceBypassesDone("stickerWorldPlay")) {
 MagicBoxLog.task("积木合成", Log.Bucket.SKIPPED,
 "今日已处理（当日标记已存在），不再跑状态机");
 return;
@@ -790,7 +793,8 @@ MagicBoxLog.task("贴纸升级", Log.Bucket.SKIPPED, "没有可升级的贴纸")
 }
 
 private void collectDailyCoin() {
-if (Status.hasFlagToday("collectDailyProductCoin")) {
+if (Status.hasFlagToday("collectDailyProductCoin")
+        && !ExecContext.forceBypassesDone("stickerWorldPlay")) {
 MagicBoxLog.task("每日产币", Log.Bucket.SKIPPED,
 "今日已处理（当日标记已存在），不再领取");
 return;

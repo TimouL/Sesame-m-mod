@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 import io.github.aw1y2z.sesame.data.RuntimeInfo;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
@@ -104,7 +105,9 @@ public class ParcelJourney {
 
     private void runInternal() {
         try {
-            if (Status.hasFlagToday(FLAG_DONE)) {
+            // 今日已处理标记：✓我的快递强制选中时绕过、照查服务端状态
+            if (Status.hasFlagToday(FLAG_DONE)
+                    && !ExecContext.forceBypassesDone("expressPlay")) {
                 String info = RuntimeInfo.getInstance().getString(INFO_KEY);
                 if (!info.isEmpty()) {
                     MagicBoxLog.runtime(info);

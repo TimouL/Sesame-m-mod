@@ -23,7 +23,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.hook.AlipayMiniMarkHelper;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.AuthCodeHelper;
@@ -1674,8 +1673,8 @@ public class ThreeHours {
             }
         }
         Set<String> seen = new HashSet<>();
-        if (!ExecContext.isForce()
-                && Status.hasFlagToday("加入派对无社区")) {
+        // 无社区停试标记永不绕（3小时公益 unit 是 △，强制本就不绕开关与标记）
+        if (Status.hasFlagToday("加入派对无社区")) {
             skipTask("加入派对", "加入派对", "今天已查过：账号没有社区信息，今天不再打");
             return;
         }
