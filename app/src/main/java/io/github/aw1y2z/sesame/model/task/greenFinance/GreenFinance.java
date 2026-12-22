@@ -5,6 +5,9 @@ import org.json.JSONObject;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
+import io.github.aw1y2z.sesame.data.task.ExecUnit;
+import io.github.aw1y2z.sesame.data.task.ExecUnitType;
 import io.github.aw1y2z.sesame.data.task.ModelTask;
 import io.github.aw1y2z.sesame.model.base.TaskCommon;
 import io.github.aw1y2z.sesame.model.common.rpcCall.BasePromoTaskRpcCall;
@@ -17,7 +20,9 @@ import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.TreeMap;
 
@@ -215,14 +220,39 @@ public class GreenFinance extends ModelTask {
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
-        modelFields.addField(greenFinanceLsxd = new BooleanModelField("greenFinanceLsxd", "打卡 | 绿色行动", false));
-        modelFields.addField(greenFinanceLscg = new BooleanModelField("greenFinanceLscg", "打卡 | 绿色采购", false));
-        modelFields.addField(greenFinanceLsbg = new BooleanModelField("greenFinanceLsbg", "打卡 | 绿色办公", false));
-        modelFields.addField(greenFinanceWdxd = new BooleanModelField("greenFinanceWdxd", "打卡 | 绿色销售", false));
-        modelFields.addField(greenFinanceLswl = new BooleanModelField("greenFinanceLswl", "打卡 | 绿色物流", false));
-        modelFields.addField(greenFinancePointFriend = new BooleanModelField("greenFinancePointFriend", "收取 | 好友金币", false));
-        modelFields.addField(greenFinanceDonation = new BooleanModelField("greenFinanceDonation", "捐助 | 快过期金币", false));
+        // 执行列表标注（计划表 2026-12-22 经营行）：✓打卡五项（各一 unit）/
+        // 收好友金币，强制绕开关、08:36 时间门与打卡当日标记；△捐助快过期
+        // 金币是消耗类，开关与当日标记强制都不绕。首页收集/绿色签到/推广任务
+        // 没开关字段，走 extraExecUnits 新 key 按 ✓ 列。无 ✗ 项：未开通只跳过
+        // 不代开通（首页查询守卫，见 run）。
+        modelFields.addField(greenFinanceLsxd = new BooleanModelField("greenFinanceLsxd", "打卡 | 绿色行动", false).execBypass());
+        modelFields.addField(greenFinanceLscg = new BooleanModelField("greenFinanceLscg", "打卡 | 绿色采购", false).execBypass());
+        modelFields.addField(greenFinanceLsbg = new BooleanModelField("greenFinanceLsbg", "打卡 | 绿色办公", false).execBypass());
+        modelFields.addField(greenFinanceWdxd = new BooleanModelField("greenFinanceWdxd", "打卡 | 绿色销售", false).execBypass());
+        modelFields.addField(greenFinanceLswl = new BooleanModelField("greenFinanceLswl", "打卡 | 绿色物流", false).execBypass());
+        modelFields.addField(greenFinancePointFriend = new BooleanModelField("greenFinancePointFriend", "收取 | 好友金币", false).execBypass());
+        modelFields.addField(greenFinanceDonation = new BooleanModelField("greenFinanceDonation", "捐助 | 快过期金币", false).execRequireSwitch());
         return modelFields;
+    }
+
+    /**
+     * ✓首页收集 / ✓绿色签到 / ✓推广任务：无独立开关字段（每轮都跑），走
+     * extraExecUnits 新 key（与各自配置项 code 同名）。强制绕签到当日标记
+     * （服务端 isTodaySignin 兜底）；首页收集/推广任务无当日标记，服务端
+     * 状态兜底。
+     */
+    @Override
+    protected List<ExecUnit> extraExecUnits() {
+        return Arrays.asList(
+                new ExecUnit("greenFinanceIndex", "首页收集",
+                        "收集首页金币叶子；无独立开关，未开通只跳过不代开通",
+                        ExecUnitType.FORCE_BYPASS),
+                new ExecUnit("greenFinanceSignIn", "绿色签到",
+                        "两个场景签到；无独立开关，强制绕当日已签标记",
+                        ExecUnitType.FORCE_BYPASS),
+                new ExecUnit("greenFinancePromoTask", "推广任务",
+                        "做推广任务领奖；无独立开关",
+                        ExecUnitType.FORCE_BYPASS));
     }
 
     @Override
@@ -236,66 +266,139 @@ public class GreenFinance extends ModelTask {
 
     @Override
     public void  run() {
-        // 首页收集没开关、每轮都跑：按配置项归属，查询失败/未开通仍整轮到此结束
+        // 每个分发点加选择门控：弹窗轮只跑勾选的 unit，选一项不顺带其余已启用项；
+        // ✓ 强制绕开关/08:36 时间门/签到打卡当日标记，△捐助开关与当日标记强制
+        // 不绕、选了没开记跳过说明。非弹窗轮 unitSelected 全真、照原开关跑。
+        //
+        // 首页去留（计划表「首页挡前面定去留」）：首页查询是开通守卫、作基础设施
+        // 每轮照查——未开通只跳过不代开通、查询失败整轮到此结束，与改造前一致；
+        // 但收集金币叶子只随 ✓首页收集勾选跑，弹窗轮选其他 unit 不顺带收叶子，
+        // 守卫通过时记一行运行说明。非弹窗轮首页恒选中，行为不变。
         boolean[] proceed = {true};
-        Log.configItem("绿色经营首页", "greenFinanceIndex",
-                () -> proceed[0] = indexAndCollect());
+        if (unitSelected("greenFinanceIndex")) {
+            Log.configItem("绿色经营首页", "greenFinanceIndex",
+                    () -> proceed[0] = indexAndCollect(true));
+        } else {
+            proceed[0] = indexAndCollect(false);
+        }
         if (!proceed[0]) {
             return;
         }
 
-        // 签到没开关：今日两个场景都已签时没活，只记运行过程，不进配置项刷开始/完成
-        String scene1 = "PLAY102632271";
+        // 签到没开关：今日两个场景都已签时没活，只记运行过程，不进配置项刷开始/完成；
+        // 强制选中绿色签到时当日已签标记绕过、照查服务端（isTodaySignin 兜底）
+        if (unitSelected("greenFinanceSignIn")) {
+            String scene1 = "PLAY102632271";
 //            signIn("PLAY102932217");
-        String scene2 = "PLAY102232206";
-        if (Status.hasFlagToday("greenFinance::signIn::" + scene1)
-                && Status.hasFlagToday("greenFinance::signIn::" + scene2)) {
-            GreenFinanceLog.runtime("绿色签到今日都已签到，本轮不再查");
-        } else {
-            Log.configItem("绿色签到", "greenFinanceSignIn", () -> {
-                signIn(scene1);
-                signIn(scene2);
-            });
+            String scene2 = "PLAY102232206";
+            if (doneToday("greenFinance::signIn::" + scene1, "greenFinanceSignIn")
+                    && doneToday("greenFinance::signIn::" + scene2, "greenFinanceSignIn")) {
+                GreenFinanceLog.runtime("绿色签到今日都已签到，本轮不再查");
+            } else {
+                Log.configItem("绿色签到", "greenFinanceSignIn", () -> {
+                    signIn(scene1);
+                    signIn(scene2);
+                });
+            }
         }
 
-        // 开关判断放在入口：以前三项无条件进配置项、开关在里面才看，
-        // 关着的也记开始/完成，然后必然未上报
-        boolean anyTick = greenFinanceLsxd.getValue() || greenFinanceLscg.getValue()
-                || greenFinanceLswl.getValue() || greenFinanceLsbg.getValue()
-                || greenFinanceWdxd.getValue();
-        if(TimeUtil.isNowAfterOrCompareTimeStr("0836")) {
-            if (anyTick) {
-                Log.configItem("绿色打卡", "behaviorTick", this::behaviorTick);
-            }
-            if (greenFinancePointFriend.getValue()) {
-                Log.configItem("收好友金币", "batchStealFriend", this::batchStealFriend);
-            }
-        } else {
-            if (anyTick) {
-                Log.configItemSkipped("绿色打卡", "behaviorTick", "还没到08:36，到点再打卡");
-            }
-            if (greenFinancePointFriend.getValue()) {
-                Log.configItemSkipped("收好友金币", "batchStealFriend", "还没到08:36，到点再巡查");
-            }
+        boolean after0836 = TimeUtil.isNowAfterOrCompareTimeStr("0836");
+        dispatchTicks(after0836);
+
+        // ✓收好友金币：强制绕开关与 08:36 时间门；当日巡查已跑完标记
+        // （canGreenFinancePointFriend）计划表未列入强制绕项，不绕，见 batchStealFriend
+        if (unitSelected(greenFinancePointFriend) && switchOn(greenFinancePointFriend)
+                && (after0836 || ExecContext.forceBypasses(
+                        greenFinancePointFriend.getCode(), ExecUnitType.FORCE_BYPASS))) {
+            Log.configItem("收好友金币", "greenFinancePointFriend", this::batchStealFriend);
+        } else if (popupRound() && unitSelected(greenFinancePointFriend)) {
+            Log.configItemSkipped("收好友金币", "greenFinancePointFriend",
+                    !switchOn(greenFinancePointFriend)
+                            ? "需先开开关：收取 | 好友金币"
+                            : "还没到08:36，到点再巡查；强制执行可绕时间门");
+        } else if (!popupRound() && !after0836 && greenFinancePointFriend.isRawOn()) {
+            Log.configItemSkipped("收好友金币", "greenFinancePointFriend",
+                    "还没到08:36，到点再巡查");
         }
-        //捐助
-        if (greenFinanceDonation.getValue()) {
+
+        // △捐助快过期金币：消耗类，开关强制不绕（switchOn 对 △ 字段读原始值），
+        // 选了没开记跳过说明；当日标记在 donation 内 limitFlagToday 永不绕
+        if (unitSelected(greenFinanceDonation) && switchOn(greenFinanceDonation)) {
             Log.configItem("绿色捐助", "greenFinanceDonation", this::donation);
+        } else if (popupRound() && unitSelected(greenFinanceDonation)) {
+            Log.configItemSkipped("绿色捐助", "greenFinanceDonation",
+                    "需先开开关：捐助 | 快过期金币");
         }
-        //评级奖品（CP14664674 已结束，暂时注释）
-        // 推广任务没自己的开关、每轮都跑：给它单独一项归属，
-        // 不然计数直接落分组，汇总里看不出这段跑没跑（空列表/全已领完由 doTask 记跳过）
-        Log.configItem("绿色经营推广任务", "greenFinancePromoTask",
-                () -> GreenFinanceRpcCall.doTask("AP13159535", TAG, "绿色经营", PROMO_LOG));
+        //评级奖品（CP14664674 已结束，暂时注释，无活分发点，不进执行列表）
+        // ✓推广任务没自己的开关：单独一项归属，不然计数直接落分组，
+        // 汇总里看不出这段跑没跑（空列表/全已领完由 doTask 记跳过）
+        if (unitSelected("greenFinancePromoTask")) {
+            Log.configItem("绿色经营推广任务", "greenFinancePromoTask",
+                    () -> GreenFinanceRpcCall.doTask("AP13159535", TAG, "绿色经营", PROMO_LOG));
+        }
         TimeUtil.sleep(500);
     }
 
     /**
-     * 首页查询与收集金币叶子。返回 false 表示本轮绿色经营到此结束
+     * 打卡五项分发：各一 unit、各过选择门控与开关/08:36 判断（✓ 强制都绕），
+     * 跑的仍合进一个「绿色打卡」配置项（日志归属不变）；弹窗轮选了没跑的
+     * 逐项记跳过说明，非弹窗轮没到 08:36 照旧合记一条跳过。
+     */
+    private void dispatchTicks(boolean after0836) {
+        BooleanModelField[] fields = {greenFinanceLsxd, greenFinanceLscg,
+                greenFinanceLswl, greenFinanceLsbg, greenFinanceWdxd};
+        String[] types = {"lsxd", "lscg", "lswl", "lsbg", "wdxd"};
+        String[] names = {"绿色行动", "绿色采购", "绿色物流", "绿色办公", "绿色销售"};
+        List<Integer> runnable = new ArrayList<>();
+        boolean anyRawOn = false;
+        for (int i = 0; i < fields.length; i++) {
+            if (fields[i].isRawOn()) {
+                anyRawOn = true;
+            }
+            if (!unitSelected(fields[i])) {
+                continue;
+            }
+            if (!switchOn(fields[i])) {
+                if (popupRound()) {
+                    Log.configItemSkipped("绿色打卡[" + names[i] + "]", fields[i].getCode(),
+                            "需先开开关：打卡 | " + names[i]);
+                }
+                continue;
+            }
+            if (!after0836 && !ExecContext.forceBypasses(
+                    fields[i].getCode(), ExecUnitType.FORCE_BYPASS)) {
+                if (popupRound()) {
+                    Log.configItemSkipped("绿色打卡[" + names[i] + "]", fields[i].getCode(),
+                            "还没到08:36，到点再打卡；强制执行可绕时间门");
+                }
+                continue;
+            }
+            runnable.add(i);
+        }
+        if (!runnable.isEmpty()) {
+            Log.configItem("绿色打卡", "behaviorTick", () -> {
+                for (int i : runnable) {
+                    tickIfEnabled(fields[i], types[i], names[i]);
+                }
+                if (Log.currentScopeEmpty()) {
+                    // 本轮要打的今日都已打卡：整项没活只出一条跳过定论，不逐类刷专项
+                    GreenFinanceLog.task("绿色打卡", Log.Bucket.SKIPPED,
+                            "开启的打卡今日都已打卡");
+                }
+            });
+        } else if (!popupRound() && !after0836 && anyRawOn) {
+            Log.configItemSkipped("绿色打卡", "behaviorTick", "还没到08:36，到点再打卡");
+        }
+    }
+
+    /**
+     * 首页查询（开通守卫）与收集金币叶子。collect=false 是弹窗轮未勾选
+     * ✓首页收集：只查开通状态、不收叶子，选其他 unit 不顺带首页收集；
+     * 未开通只跳过不代开通。返回 false 表示本轮绿色经营到此结束
      * （查询失败/响应缺 result/未开通），与改造前直接 return 的去向一致；
      * 解析异常只记失败、后面签到打卡照跑，也与改造前一致。
      */
-    private boolean indexAndCollect() {
+    private boolean indexAndCollect(boolean collect) {
         String s = GreenFinanceRpcCall.greenFinanceIndex();
         CollectTally tally = new CollectTally();
         try {
@@ -314,8 +417,13 @@ public class GreenFinance extends ModelTask {
             }
             if (!result.optBoolean("greenFinanceSigned", false)) {
                 GreenFinanceLog.task("绿色经营::未开通", "绿色经营", Log.Bucket.SKIPPED,
-                        "未开通，本轮到此结束");
+                        "未开通，本轮到此结束，不代开通");
                 return false;
+            }
+            if (!collect) {
+                GreenFinanceLog.runtime("首页查询守卫通过：未勾选首页收集，"
+                        + "本轮不收金币叶子，其余勾选项照跑");
+                return true;
             }
             // 缺字段只跳过收集:这里抛出去会把下面的签到/打卡/捐助一起跳过
             JSONObject mcaGreenLeafResult = result.optJSONObject("mcaGreenLeafResult");
@@ -401,8 +509,9 @@ public class GreenFinance extends ModelTask {
         String signFlag = "greenFinance::signIn::" + sceneId;
         String key = "绿色签到::" + sceneId;
         String display = "绿色签到[" + sceneId + "]";
-        if (Status.hasFlagToday(signFlag)) {
-            // 今日已签是没活：只记运行过程，不占专项计数
+        if (doneToday(signFlag, "greenFinanceSignIn")) {
+            // 今日已签是没活：只记运行过程，不占专项计数；
+            // 强制选中绿色签到时本标记绕过、照查服务端（isTodaySignin 兜底）
             GreenFinanceLog.runtime(display + "今日已签到");
             return;
         }
@@ -452,32 +561,15 @@ public class GreenFinance extends ModelTask {
         }
     }
 
-    /**
-     * 打卡
-     */
-    private void behaviorTick() {
-        tickIfEnabled(greenFinanceLsxd.getValue(), "lsxd", "绿色行动");
-        tickIfEnabled(greenFinanceLscg.getValue(), "lscg", "绿色采购");
-        tickIfEnabled(greenFinanceLswl.getValue(), "lswl", "绿色物流");
-        tickIfEnabled(greenFinanceLsbg.getValue(), "lsbg", "绿色办公");
-        tickIfEnabled(greenFinanceWdxd.getValue(), "wdxd", "绿色销售");
-        if (Log.currentScopeEmpty()) {
-            // 开着的打卡今日都已打卡：整项没活只出一条跳过定论，不逐类刷专项
-            GreenFinanceLog.task("绿色打卡", Log.Bucket.SKIPPED, "开启的打卡今日都已打卡");
-        }
-    }
-
-    private void tickIfEnabled(boolean enabled, String type, String name) {
-        if (!enabled) {
-            return;
-        }
-        if (Status.hasFlagToday("greenFinance::tick::" + type)) {
-            // 今日已打卡是没活：只记运行过程，不占专项计数（整项没活由 behaviorTick 兜底）
+    private void tickIfEnabled(BooleanModelField field, String type, String name) {
+        if (doneToday("greenFinance::tick::" + type, field)) {
+            // 今日已打卡是没活：只记运行过程，不占专项计数（整项没活由 dispatchTicks 兜底）；
+            // 强制选中本项时当日标记绕过、照查服务端（status=Y 兜底）
             GreenFinanceLog.runtime("绿色打卡[" + name + "]今日已打卡");
             return;
         }
         TimeUtil.sleep(1000);
-        doTick(type, name);
+        doTick(field, type, name);
         TimeUtil.sleep(1500);
     }
 
@@ -487,11 +579,11 @@ public class GreenFinance extends ModelTask {
      * @param type 打开类型
      * @param name 打卡类别名（展示用）
      */
-    private void doTick(final String type, final String name) {
+    private void doTick(BooleanModelField field, final String type, final String name) {
         String tickFlag = "greenFinance::tick::" + type;
         String key = "绿色打卡::" + type;
         String display = "绿色打卡[" + name + "]";
-        if (Status.hasFlagToday(tickFlag)) {
+        if (doneToday(tickFlag, field)) {
             GreenFinanceLog.runtime(display + "今日已打卡");
             return;
         }
@@ -607,7 +699,8 @@ public class GreenFinance extends ModelTask {
      */
     private void donation() {
         String key = "绿色捐助";
-        if (Status.hasFlagToday("greenFinance::donation")) {
+        // △捐助当日标记强制不绕（limitFlagToday 永不绕）：绕了可能重复捐
+        if (limitFlagToday("greenFinance::donation")) {
             GreenFinanceLog.task(key, Log.Bucket.SKIPPED, "今日已处理完快过期的金币");
             return;
         }
@@ -799,8 +892,9 @@ public class GreenFinance extends ModelTask {
         long totalCollected = 0;
         String firstFail = null;
         try {
+            // 当日巡查已跑完标记计划表未列入强制绕项：强制选中也照读、不重复巡查
             if (!Status.canGreenFinancePointFriend()) {
-                GreenFinanceLog.task(key, Log.Bucket.SKIPPED, "金币巡查今日已跑完");
+                GreenFinanceLog.task(key, Log.Bucket.SKIPPED, "金币巡查今日已跑完，强制不绕当日巡查标记");
                 return;
             }
             int n = 0;
