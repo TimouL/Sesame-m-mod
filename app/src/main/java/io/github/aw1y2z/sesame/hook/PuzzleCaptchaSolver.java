@@ -132,7 +132,7 @@ public final class PuzzleCaptchaSolver {
      * 验证被要求时调用（任意线程）：接口返回“请验证”、或验证码弹窗出现。重复调用只会把 60 秒窗口期重新计时。
      */
     public static void arm(String source) {
-        arm(source, null, null);
+        arm(source, (Dialog) null, null);
     }
 
     /** dialog 是验证码弹窗对象时传进来，扫描时直接用它，不依赖窗口跟踪列表。 */
@@ -151,7 +151,7 @@ public final class PuzzleCaptchaSolver {
     /** 带结果回调：成功走 onSuccess，失败走 onFallback，调用方据结果触发后续行为。 */
     public static boolean arm(String source, Runnable onFallback, Runnable onSuccess) {
         successCallback = onSuccess;
-        boolean armed = arm(source, null, onFallback, MAX_POLLS);
+        boolean armed = arm(source, (Dialog) null, onFallback, MAX_POLLS);
         if (!armed && onFallback != null) {
             onFallback.run();
         }
