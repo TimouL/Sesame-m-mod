@@ -172,8 +172,7 @@ public class PlantingFlowers {
             doFeedFactory(session);
             roundDrawsDone = doDailyDraw(session);
             roundTasksDone = doTasks(session);
-            // 加速卡任务接口 /receive/acceleratorCard 已 404 下线（2026-12-23 实证），停调免每轮报错
-            // doAcceleratorCardTasks(session);
+            doAcceleratorCardTasks(session);
             doWatering(session);
             collectBeans(session);
             flushCollectBeans();
@@ -1089,31 +1088,27 @@ public class PlantingFlowers {
             for (int[] cfg : configs) {
                 currentKey = "加速卡任务::" + cfg[0];
                 currentDisplay = "加速卡任务[类型" + cfg[0] + "]";
-                JSONObject body = new JSONObject();
-                body.put("type", cfg[0]);
-                body.put("isFinish", false);
-                JSONObject res = PlantingFlowersRpcCall.requestApi("/plantingFlowers/api/receive/acceleratorCard", "POST",
-                        body, session.token, session.uid);
+                JSONObject res = PlantingFlowersRpcCall.requestApi(
+                        "/plantingFlowers/api/receive/acceleratorCardTask?isFinish=false&type=" + cfg[0], "POST",
+                        null, session.token, session.uid);
                 JSONObject obj = PlantingFlowersRpcCall.extractObj(res);
                 if (obj == null) {
                     failMsg(currentKey, currentDisplay, currentDisplay + " · 查询",
-                            "/plantingFlowers/api/receive/acceleratorCard", res,
+                            "/plantingFlowers/api/receive/acceleratorCardTask", res,
                             res == null ? reasonOf(null) : "查询响应缺 obj 数据：" + reasonOf(res),
                             "本轮不确认，下轮再查", "type=" + cfg[0] + "；isFinish=false");
                     continue;
                 }
                 if (obj.optBoolean("state") && !obj.optBoolean("alreadyFinish")) {
-                    JSONObject finishBody = new JSONObject();
-                    finishBody.put("type", cfg[0]);
-                    finishBody.put("isFinish", true);
-                    JSONObject finishRes = PlantingFlowersRpcCall.requestApi("/plantingFlowers/api/receive/acceleratorCard", "POST",
-                            finishBody, session.token, session.uid);
+                    JSONObject finishRes = PlantingFlowersRpcCall.requestApi(
+                            "/plantingFlowers/api/receive/acceleratorCardTask?isFinish=true&type=" + cfg[0], "POST",
+                            null, session.token, session.uid);
                     if (PlantingFlowersRpcCall.isOk(finishRes)) {
                         MagicBoxLog.task(currentKey, currentDisplay, Log.Bucket.SUCCESS,
                                 "服务端已确认完成");
                     } else {
                         fail(currentKey, currentDisplay, currentDisplay + " · 完成领取",
-                                "/plantingFlowers/api/receive/acceleratorCard", finishRes,
+                                "/plantingFlowers/api/receive/acceleratorCardTask", finishRes,
                                 "本轮不确认，下轮再试", "type=" + cfg[0] + "；isFinish=true");
                     }
                 } else {
