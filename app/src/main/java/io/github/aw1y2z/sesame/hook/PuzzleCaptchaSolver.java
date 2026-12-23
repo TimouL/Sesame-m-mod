@@ -113,6 +113,8 @@ public final class PuzzleCaptchaSolver {
     /** 拼图方案失败时执行的兜底逻辑（项目原有的滑动到底方案），只会执行一次。 */
     private static Runnable fallback;
     private static boolean fallbackFired;
+    /** 拼图验证成功时执行的回调（调用方据此继续后续行为），只会执行一次。 */
+    private static Runnable successCallback;
     /** 拼图方案是否正在接管验证（供页面处理器判断是否要先让路）。 */
     private static volatile boolean handling;
     /** 本轮是否真的识别到并拖动过拼图：页面兜底的“请手动完成”只在这种情况下提示。 */
@@ -144,6 +146,16 @@ public final class PuzzleCaptchaSolver {
      */
     public static boolean arm(String source, Dialog dialog, Runnable onFallback) {
         return arm(source, dialog, onFallback, MAX_POLLS);
+    }
+
+    /** 带结果回调：成功走 onSuccess，失败走 onFallback，调用方据结果触发后续行为。 */
+    public static boolean arm(String source, Runnable onFallback, Runnable onSuccess) {
+        successCallback = onSuccess;
+        boolean armed = arm(source, null, onFallback, MAX_POLLS);
+        if (!armed && onFallback != null) {
+            onFallback.run();
+        }
+        return armed;
     }
 
     /**
@@ -633,6 +645,15 @@ public final class PuzzleCaptchaSolver {
                             return;
                         }
                         handling = false;
+                        Runnable onSuccess = successCallback;
+                        successCallback = null;
+                        if (onSuccess != null) {
+                            try {
+                                onSuccess.run();
+                            } catch (Throwable t) {
+                                Log.printStackTrace(TAG, t);
+                            }
+                        }
                         ATTEMPTS.remove(web); // 验证成功：尝试次数归零
                         Log.record("拼图验证✅成功（拖动后验证窗口已关闭）");
                         commitHistory(pending); // 记录成功位移，并保存补齐缺口的完整图

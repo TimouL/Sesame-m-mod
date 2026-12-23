@@ -1806,6 +1806,29 @@ public class MagicBox extends ModelTask {
                     return TaskAttemptPolicy.Outcome.RETRY;
                 }
                 JSONObject upJo = new JSONObject(upResp);
+                if (!MagicBoxLog.success(upJo)
+                        && "CAPTCHA_BLOCK".equals(MagicBoxLog.codeOf(upJo))) {
+                    // 遇拼图主动调 puzzle：arm 后等处理结束，通过了立刻重试报名一次
+                    MagicBoxLog.runtime("逛一逛[" + title + "] 报名遇拼图，主动调 puzzle 处理");
+                    java.util.concurrent.CountDownLatch latch =
+                            new java.util.concurrent.CountDownLatch(1);
+                    java.util.concurrent.atomic.AtomicBoolean passed =
+                            new java.util.concurrent.atomic.AtomicBoolean(false);
+                    io.github.aw1y2z.sesame.hook.PuzzleCaptchaSolver.arm("玩赚报名",
+                            () -> latch.countDown(),
+                            () -> {
+                                passed.set(true);
+                                latch.countDown();
+                            });
+                    latch.await();
+                    if (passed.get()) {
+                        MagicBoxLog.runtime("逛一逛[" + title + "] puzzle 已通过，1秒后重试报名");
+                        TimeUtil.sleep(1000L);
+                        upResp = WanZhuanRpcCall.taskSignUp(task);
+                        upJo = upResp == null || upResp.isEmpty()
+                                ? new JSONObject() : new JSONObject(upResp);
+                    }
+                }
                 if (!MagicBoxLog.success(upJo)) {
                     // 报名被拒多半是验证码风控、当日停试；专项最终行由 policy 出，
                     // 这里诊断走非预期分支只进运行摘要/异常，避免与 policy 双行（冲鸭口径）
