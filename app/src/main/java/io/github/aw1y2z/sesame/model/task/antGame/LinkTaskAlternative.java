@@ -1303,15 +1303,29 @@ public final class LinkTaskAlternative {
      * 解码后在内层链接里继续找（任务链接常把真实落地页编码在 targetUrl 里）。
      */
     private static String urlParamDeep(String url, String key) {
+        // 递归解嵌套：token 可埋在 targetUrl/tab 等多层编码参数里（如农场逛淘宝看视频
+        // channelLandingUrlLink 的 tab JSON 内），只解两层取不到。深度上限防环。
+        return urlParamDeep(url, key, 0);
+    }
+
+    private static String urlParamDeep(String url, String key, int depth) {
+        if (url == null || url.isEmpty() || depth > 6) {
+            return "";
+        }
         String value = urlParam(url, key);
         if (!value.isEmpty()) {
             return value;
         }
-        String nested = urlParam(url, "targetUrl");
-        if (nested.isEmpty()) {
-            nested = urlParam(url, "url");
+        for (String nestKey : new String[]{"targetUrl", "url", "tab"}) {
+            String nested = urlParam(url, nestKey);
+            if (!nested.isEmpty()) {
+                value = urlParamDeep(nested, key, depth + 1);
+                if (!value.isEmpty()) {
+                    return value;
+                }
+            }
         }
-        return nested.isEmpty() ? "" : urlParam(nested, key);
+        return "";
     }
 
     /** 阶梯任务下发的动作码 + 还需上报次数（totalProgress-currentProgress）。 */
