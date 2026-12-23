@@ -999,6 +999,8 @@ public class PlantingFlowers {
             }
             int seen = 0;
             int skipped = 0;
+            int succeeded = 0;
+            int failed = 0;
             for (int i = 0; i < taskList.length(); i++) {
                 JSONObject task = taskList.optJSONObject(i);
                 if (task == null) {
@@ -1013,16 +1015,20 @@ public class PlantingFlowers {
                     continue;
                 }
                 seen++;
+                String taskName = task.optString("title", "");
+                if (taskName.isEmpty()) {
+                    taskName = taskId;
+                }
                 currentTaskKey = "日常::" + taskId;
                 if (taskType >= TASK_TYPE_BLACK_MIN && taskType <= TASK_TYPE_BLACK_MAX) {
                     skipped++;
-                    MagicBoxLog.runtime("日常任务[" + taskId + "] 跳过：任务类型在黑名单内");
+                    MagicBoxLog.runtime("日常任务[" + taskName + "] 跳过：任务类型在黑名单内");
                     Log.reportTask(currentTaskKey, Log.Bucket.SKIPPED);
                     continue;
                 }
                 if (task.optBoolean("alreadyFinish") || task.optBoolean("finished")) {
                     skipped++;
-                    MagicBoxLog.runtime("日常任务[" + taskId + "] 跳过：今日已完成");
+                    MagicBoxLog.runtime("日常任务[" + taskName + "] 跳过：今日已完成");
                     Log.reportTask(currentTaskKey, Log.Bucket.SKIPPED);
                     continue;
                 }
@@ -1053,19 +1059,26 @@ public class PlantingFlowers {
                 recordBody.put("taskType", taskType);
                 recordBody.put("outUserId", dataCenterUserId);
                 recordBody.put("positionMark", "PLANTING_FLOWERS_JJEGG_LIST");
-                PlantingFlowersRpcCall.requestApi("/plantingFlowers/api/task/record", "POST",
+                JSONObject recordRes = PlantingFlowersRpcCall.requestApi("/plantingFlowers/api/task/record", "POST",
                         recordBody, session.token, session.uid);
-                // 四个请求的响应 F 原版都没看，done 是无条件加的：逐个记待处理不假报完成，
-                // 专项只出一条合并结果行，逐条过程进运行
-                MagicBoxLog.runtime("日常任务[" + taskId + "] 已上报点击/完成/领奖，服务端未确认");
-                Log.reportTask(currentTaskKey, Log.Bucket.PENDING);
+                if (PlantingFlowersRpcCall.isOk(recordRes)) {
+                    JSONObject robj = PlantingFlowersRpcCall.extractObj(recordRes);
+                    int reward = robj != null ? robj.optInt("reward") : 0;
+                    MagicBoxLog.runtime("日常任务[" + taskName + "] 完成：奖励" + reward);
+                    Log.reportTask(currentTaskKey, Log.Bucket.SUCCESS);
+                    succeeded++;
+                } else {
+                    MagicBoxLog.runtime("日常任务[" + taskName + "] 失败：" + reasonOf(recordRes));
+                    Log.reportTask(currentTaskKey, Log.Bucket.FAILED);
+                    failed++;
+                }
                 done++;
             }
             currentTaskKey = "日常任务";
             if (seen == 0) {
                 MagicBoxLog.task("日常任务", Log.Bucket.SKIPPED, "列表里没有可用任务");
             } else if (done > 0) {
-                MagicBoxLog.result("日常任务 待处理：已上报" + done + "个，服务端未确认奖励"
+                MagicBoxLog.result("日常任务 完成：成功" + succeeded + "个，失败" + failed + "个"
                         + (skipped > 0 ? "；跳过" + skipped + "个" : ""));
             } else {
                 MagicBoxLog.result("日常任务 跳过：" + skipped + "个（黑名单/今日已完成）");
