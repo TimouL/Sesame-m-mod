@@ -1812,11 +1812,11 @@ public class MagicBox extends ModelTask {
                     String reason = MagicBoxLog.messageOf(upJo);
                     MagicBoxLog.diagnose("逛一逛[" + title + "] · 报名", "taskSignUp",
                             MagicBoxLog.codeOf(upJo),
-                            "报名被拒绝，可能需要验证码"
+                            "报名遇拼图，等待处理"
                                     + (reason.isEmpty() ? "" : "（" + reason + "）"),
-                            upResp, "今日不再试", false, params, "报名成功",
+                            upResp, "下轮重试", false, params, "报名成功",
                             reason.isEmpty() ? "服务端未确认成功" : reason);
-                    return TaskAttemptPolicy.Outcome.UNABLE;
+                    return TaskAttemptPolicy.Outcome.RETRY;
                 }
                 MagicBoxLog.runtime("逛一逛[" + title + "] 已报名，停留15秒后回传完成");
                 // 模拟浏览停留：真实页内流程从报名到完成约 20 秒
