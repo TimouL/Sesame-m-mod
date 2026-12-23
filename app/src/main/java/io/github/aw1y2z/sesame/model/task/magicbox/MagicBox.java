@@ -1820,7 +1820,11 @@ public class MagicBox extends ModelTask {
                                 passed.set(true);
                                 latch.countDown();
                             });
-                    latch.await();
+                    try {
+                        latch.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
                     if (passed.get()) {
                         MagicBoxLog.runtime("逛一逛[" + title + "] puzzle 已通过，1秒后重试报名");
                         TimeUtil.sleep(1000L);
