@@ -3134,7 +3134,8 @@ public class AntSesameCredit extends ModelTask {
                         "无模板广告任务缺少 bizId，本轮不做");
             } else {
                 JSONObject jo = new JSONObject(AntSesameCreditRpcCall.adTaskFinish(bizId));
-                if (SesameCreditLog.resultCodeOk(jo)) {
+                // adTaskFinish 成功形态 success=true/errCode=0，无 resultCode（2026-12-23 实证）
+                if (jo.optBoolean("success") || SesameCreditLog.resultCodeOk(jo)) {
                     taskOnce(keyPrefix + taskTitle, display,
                             Log.Bucket.SUCCESS, "无模板广告任务完成");
                 } else {

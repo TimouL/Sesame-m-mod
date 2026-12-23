@@ -172,7 +172,8 @@ public class PlantingFlowers {
             doFeedFactory(session);
             roundDrawsDone = doDailyDraw(session);
             roundTasksDone = doTasks(session);
-            doAcceleratorCardTasks(session);
+            // 加速卡任务接口 /receive/acceleratorCard 已 404 下线（2026-12-23 实证），停调免每轮报错
+            // doAcceleratorCardTasks(session);
             doWatering(session);
             collectBeans(session);
             flushCollectBeans();
