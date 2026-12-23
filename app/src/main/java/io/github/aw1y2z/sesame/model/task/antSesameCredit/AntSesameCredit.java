@@ -877,6 +877,9 @@ public class AntSesameCredit extends ModelTask {
                     break;
                 }
             }
+            if (Log.currentScopeEmpty()) {
+                SesameCreditLog.task("芝麻树任务", Log.Bucket.SKIPPED, "无可做任务");
+            }
             int[] exchangeResult = handleSesameTreeExchange(treeComplete);
             int remain = 0;
             JSONArray fresh = fetchSesameTreeTasks();
@@ -986,10 +989,8 @@ public class AntSesameCredit extends ModelTask {
                 int remain = task.optInt("periodTotalCompleteNum", 1)
                         - task.optInt("periodCurrentCompleteNum", 0);
                 if (remain <= 0) {
-                    // 任务列表最多跑两遍：第一遍做成的，第二遍次数为 0 不能覆盖成跳过
-                    if (!treeTasksOk.contains(taskKey)) {
-                        taskOnce(taskKey, display, Log.Bucket.SKIPPED, "今日次数已完成，无剩余轮次");
-                    }
+                    // 已完成任务不逐个报跳过、不计数（日志全局规范 2026-12-23）：
+                    // 本轮无新完成时由配置项汇总报无可做任务，历史完成数不再报。
                     continue;
                 }
                 boolean taskSuccess = true;
