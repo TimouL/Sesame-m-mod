@@ -524,7 +524,8 @@ public class ApplicationHook extends XposedModule {
                         }
                         if (offline) {
                             offline = false;
-                            execHandler();
+                            // 不立即 execHandler：reLogin 已按退避排期，立即重开会绕过退避
+                            // 造成登录失效时 10 秒一轮空转（2026-12-23 分身日志实证）
                             ((Activity) param.thisObject).finish();
                             Log.i(TAG, "Activity reLogin");
                         }
@@ -704,7 +705,6 @@ public class ApplicationHook extends XposedModule {
                                             reLogin();
                                             return;
                                         }
-                                        reLoginCount.set(0);
                                     } catch (InterruptedException | ExecutionException |
                                              TimeoutException e) {
                                         // 切号/重载会中断本线程（stopTask 里 old.interrupt()），
@@ -725,6 +725,7 @@ public class ApplicationHook extends XposedModule {
                                     }
                                     TaskCommon.update();
                                     ModelTask.startAllTask(false);
+                                    reLoginCount.set(0);
                                     AccountSwitchController.onTasksStarted();
                                     lastExecTime = System.currentTimeMillis();
 
@@ -2602,6 +2603,10 @@ public class ApplicationHook extends XposedModule {
             if (reLoginCount.get() < 5) {
                 execDelayedHandler((reLoginCount.getAndIncrement() + 1) * 10000L);
             } else {
+                if (reLoginCount.getAndIncrement() == 5) {
+                    io.github.aw1y2z.sesame.util.NotificationUtil.notifyReward(
+                            "登录失效连续重试 5 次未恢复，已停到检查间隔，请手动处理", null);
+                }
                 execDelayedHandler(Math.max(BaseModel.getCheckInterval().getValue(), 180_000));
             }
             Intent intent = new Intent(Intent.ACTION_VIEW);

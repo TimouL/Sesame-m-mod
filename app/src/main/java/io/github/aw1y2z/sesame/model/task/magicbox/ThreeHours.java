@@ -558,6 +558,35 @@ public class ThreeHours {
         return r == null ? "" : r.trim();
     }
 
+    /**
+     * AI 正文长度收口：目标长度在 80–130 内随机取、与上一条不一样（上一条长度存当日标记），
+     * 超长按句号往前断、不截半句。服务端字数上限未抠到，130 是提示词原上限。
+     */
+    private String fitLength(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        int last = Status.getIntFlagToday("threeHours::lastTextLength");
+        int target;
+        do {
+            target = 80 + RANDOM.nextInt(51);
+        } while (target == last);
+        String out = text;
+        if (out.length() > target) {
+            int cut = -1;
+            for (int i = target - 1; i >= 20; i--) {
+                char c = out.charAt(i);
+                if (c == '。' || c == '！' || c == '？' || c == '…' || c == '\n') {
+                    cut = i + 1;
+                    break;
+                }
+            }
+            out = cut > 0 ? out.substring(0, cut) : out.substring(0, target);
+        }
+        Status.setIntFlagToday("threeHours::lastTextLength", out.length());
+        return out;
+    }
+
     private static int remaining(JSONObject task) {
         double target = num(task == null ? null : task.opt("targetValue"));
         double process = num(task == null ? null : task.opt("processValue"));
@@ -1175,11 +1204,11 @@ public class ThreeHours {
                 + (red ? (redView == null ? "" : redView.optString("content", ""))
                 : (blueView == null ? "" : blueView.optString("content", ""))) + "\n"
                 + "【本次评论策略】\n" + structure + "；" + focus + "。\n"
-                + "正文控制在" + length + "个汉字左右。\n"
+                + "正文严格控制在" + length + "个汉字以内，不得超过。\n"
                 + "要求：明确支持我的选择并给出理由，不要转为相反或中立立场；不要照抄代表观点；"
                 + "不要表现出你AI的身份或行为；表达自然、理性、尊重，不包含攻击、歧视、广告或虚构个人经历；"
                 + "内容简短，适合公开评论区；只输出观点正文，不输出标题、引号、分析过程或规则说明。";
-        String comment = aiGenerate(prompt, 0.85, 0.9);
+        String comment = fitLength(aiGenerate(prompt, 0.85, 0.9));
         if (comment.isEmpty()) {
             // AI 没配/没通：这一项跳过，其余照跑（aiGenerate 的原约定）
             skipTask("发表观点", "发表观点", "AI没生成出文本");
@@ -1492,7 +1521,7 @@ public class ThreeHours {
                     + "性别：" + (question == null ? "" : question.optString("gender", "")) + "\n"
                     + "问题：" + (question == null ? "" : question.optString("content", "")) + "\n"
                     + "【本次写作策略】\n" + opening + "；" + structure + "；" + focus + "。\n"
-                    + "正文控制在" + length + "个汉字左右。\n"
+                    + "正文严格控制在" + length + "个汉字以内，不得超过。\n"
                     + "避免套话：不要使用“" + avoid + "”这类空泛表达，要结合孩子的具体问题。\n"
                     + "【要求】\n不要表现出你AI的身份或行为。\n"
                     + "先共情接纳，再给出温和、具体、可执行的建议；结合处境，但不刻板化或过度推测。\n"
@@ -1500,7 +1529,7 @@ public class ThreeHours {
                     + "如有明显安全风险，建议联系可信赖的成年人或专业机构。\n"
                     + "避免违法有害、攻击歧视、广告引流等内容。正文不少于20个汉字。\n"
                     + "只输出回复正文，不输出标题、分析过程或规则说明。";
-            String reply = aiGenerate(prompt, 0.85, 0.9);
+            String reply = fitLength(aiGenerate(prompt, 0.85, 0.9));
             if (reply.isEmpty()) {
                 skipTask("写回复", "写回复", "AI没生成出文本");
             } else {

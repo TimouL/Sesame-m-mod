@@ -218,7 +218,7 @@ public class AntOrchard extends ModelTask {
     /** 丰收扩展：interaction.create(BABA_FARM_EXPAND_FEEDS) → finish（XR AntOrchard.js [65] Aa）。 */
     private static final String XLIGHT_SPACE_CODE_EXPAND_FEEDS = "BABA_FARM_EXPAND_FEEDS";
     /** 丰收扩展每轮最多 create 会话数（XR 每天固定 5 次，留余量防空转）。 */
-    private static final int MAX_XLIGHT_EXPAND_SESSIONS = 10;
+    private static final int MAX_XLIGHT_EXPAND_SESSIONS = 3;
 
     /* ============ 种子生命周期 + 自动合种（0.1884，照 XR AntOrchard.js） ============ */
 
@@ -785,8 +785,15 @@ public class AntOrchard extends ModelTask {
      * 得奖），跳过详情仍在运行日志里可查，轮末“重复跳过 N”口径不变。
      */
     private static boolean logSkipOncePerRound(String key, String line) {
+        return logSkipOncePerRound(key, line, true);
+    }
+
+    /** emitProcess=false：紧跟最终行双写运行+专项，过程行不再重复进运行。 */
+    private static boolean logSkipOncePerRound(String key, String line, boolean emitProcess) {
         if (roundLoggedKeys.add(key)) {
-            OrchardLog.runtime(line);
+            if (emitProcess) {
+                OrchardLog.runtime(line);
+            }
             return true;
         }
         roundRepeatSkipCount++;
@@ -1367,6 +1374,10 @@ public class AntOrchard extends ModelTask {
         // 0.1892：不加 Ca 级失败列表。XR 的 Aa [68]（丰收扩展）不走 Ca/lb，
         // 没有 description 门控；失败由 frequencyLimit / finish 无奖励停，
         // 与 Ca 级列表无关。按 XR 不自创。
+        if (Status.hasFlagToday("xlightExpand::dayGate")) {
+            OrchardLog.task("丰收扩展", Log.Bucket.SKIPPED, "今日已试满，当日关门");
+            return;
+        }
         int count = 0;
         int totalGrams = 0;
         String stopReason = null;
@@ -1420,6 +1431,11 @@ public class AntOrchard extends ModelTask {
             }
         } catch (Throwable t) {
             Log.err(TAG, "xlightFertilizerExpand err:", t);
+        }
+        // 当轮试过或服务端报上限，当日关门（XR 无门，用户 2026-12-24 定）；
+        // 一次都没试成（异常）不关门，下轮再试
+        if (count > 0 || stopReason != null) {
+            Status.flagToday("xlightExpand::dayGate");
         }
         if (totalGrams > 0) {
             OrchardLog.task("丰收扩展", Log.Bucket.SUCCESS,
@@ -1729,7 +1745,7 @@ public class AntOrchard extends ModelTask {
                 // 0.1944 C 类：首遍记 1 次，后几遍静默（已进 unsupported-tasks.json，信息不丢）。
                 if (OrchardChouChouLeTaskList.getValue().contains(taskName)) {
                     if (logSkipOncePerRound("lotteryblacklist:" + taskName,
-                            "抽抽乐第二清单[" + taskName + "]在黑名单里（过程）")) {
+                            "抽抽乐第二清单[" + taskName + "]在黑名单里（过程）", false)) {
                         OrchardLog.task(taskSceneCode + "::" + taskName,
                                 "抽抽乐第二清单[" + taskName + "]", Log.Bucket.SKIPPED, "在黑名单里");
                     } else {
@@ -2531,7 +2547,7 @@ public class AntOrchard extends ModelTask {
             if (AntOrchardTaskList.getValue().contains(title)) {
                 playAnyReported = true;
                 if (logSkipOncePerRound("blacklist:" + title,
-                        "[" + title + "]黑名单任务，不做（过程）")) {
+                        "[" + title + "]黑名单任务，不做（过程）", false)) {
                     OrchardLog.task(playKey, "[" + title + "]", Log.Bucket.SKIPPED, "黑名单任务，不做");
                 } else {
                     Log.reportTask(playKey, Log.Bucket.SKIPPED);
@@ -2562,7 +2578,7 @@ public class AntOrchard extends ModelTask {
             if (Status.getIntFlagToday(playFailKey) >= FUSE_LIMIT) {
                 playAnyReported = true;
                 if (logSkipOncePerRound("playcircuit:" + title,
-                        "[" + title + "]今日已失败" + FUSE_LIMIT + "轮，当日跳过（过程）")) {
+                        "[" + title + "]今日已失败" + FUSE_LIMIT + "轮，当日跳过（过程）", false)) {
                     OrchardLog.task(playKey, "[" + title + "]", Log.Bucket.SKIPPED,
                             "今日已失败" + FUSE_LIMIT + "轮，当日熔断跳过（领奖不受影响）");
                 } else {
@@ -2625,7 +2641,7 @@ public class AntOrchard extends ModelTask {
                 OrchardLog.sample("农场乐园[" + title + "]领奖", resp);
                 playAnyReported = true;
                 if (logSkipOncePerRound("claimfail:" + title,
-                        "农场乐园[" + title + "]领奖未确认，下遍重查（过程）")) {
+                        "农场乐园[" + title + "]领奖未确认，下遍重查（过程）", false)) {
                     OrchardLog.task(playKey, "[" + title + "]", Log.Bucket.PENDING,
                             "领奖未确认（" + MessageUtil.readableReason(joReceived)
                                     + "），下遍重查再定");
@@ -5416,7 +5432,7 @@ public class AntOrchard extends ModelTask {
                 if (AntOrchardTaskList.getValue().contains(title)) {
                     String key = jo.optString("taskId", title);
                     if (logSkipOncePerRound("blacklist:" + title,
-                            "[" + title + "]黑名单任务，不做（过程）")) {
+                            "[" + title + "]黑名单任务，不做（过程）", false)) {
                         OrchardLog.task(key, "[" + title + "]", Log.Bucket.SKIPPED, "黑名单任务，不做");
                     } else {
                         Log.reportTask(key, Log.Bucket.SKIPPED);
@@ -5639,7 +5655,7 @@ public class AntOrchard extends ModelTask {
             Log.reportTask(taskId, Log.Bucket.PENDING);
         } else if (noUrlSkippedTasks.contains(taskId)) {
             if (logSkipOncePerRound("nourl-final:" + taskId,
-                    "[" + title + "]无 targetUrl（过程）")) {
+                    "[" + title + "]无 targetUrl（过程）", false)) {
                 OrchardLog.task(taskId, "[" + title + "]", Log.Bucket.SKIPPED,
                         "无 targetUrl，非浏览任务，本轮不做");
             } else {
@@ -5664,13 +5680,13 @@ public class AntOrchard extends ModelTask {
         PendingGameReport pending = loadPendingGameReports().get(taskId);
         if (pending != null && System.currentTimeMillis() - pending.reportedAt < GAME_VERIFY_INTERVAL_MS) {
             logSkipOncePerRound("gamewindow:" + taskId,
-                    "[" + title + "]游戏已上报、还在核对窗里，本轮不重报（过程）");
+                    "[" + title + "]游戏已上报、还在核对窗里，本轮不重报（过程）", false);
             return null;
         }
         String failKey = "farmTaskFail:" + taskId;
         if (Status.getIntFlagToday(failKey) >= FUSE_LIMIT) {
             logSkipOncePerRound("circuit:" + taskId,
-                    "[" + title + "]今日已失败" + FUSE_LIMIT + "轮，当日跳过（过程）");
+                    "[" + title + "]今日已失败" + FUSE_LIMIT + "轮，当日跳过（过程）", false);
             return null;
         }
         roundTasks++;
