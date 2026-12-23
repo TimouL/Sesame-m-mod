@@ -3478,27 +3478,44 @@ public class AntOrchard extends ModelTask {
                 OrchardLog.result("农场收获 失败：初始化兑换页未成功");
                 return false;
             }
-            // 3. 取可兑换商品的 petId
-            String petId = EXCHANGE_DEFAULT_PET_ID;
+            // 3. 取可兑换商品的 petId：2026-12-23 实包 tabList 已无 goodsStatus，
+            // 改认 anchor/hasEligibility；旧字段保留兼容。找不到不拿默认 petId 硬提
+            // （默认提交服务端回权益资格查询异常，07:37 实证）。
+            String petId = "";
             JSONObject model = init.optJSONObject("model");
             JSONArray tabList = model == null ? null : model.optJSONArray("tabList");
             if (tabList != null) {
-                for (int i = 0; i < tabList.length(); i++) {
-                    JSONObject tab = tabList.optJSONObject(i);
-                    if (tab != null && "OK".equals(tab.optString("goodsStatus", ""))) {
-                        String id = tab.optString("petId", "");
-                        if (!id.isEmpty()) {
-                            petId = id;
+                for (int pass = 0; pass < 3 && petId.isEmpty(); pass++) {
+                    for (int i = 0; i < tabList.length(); i++) {
+                        JSONObject tab = tabList.optJSONObject(i);
+                        if (tab == null) {
+                            continue;
                         }
-                        break;
+                        boolean match = pass == 0
+                                ? tab.optBoolean("anchor") && tab.optBoolean("hasEligibility")
+                                : pass == 1 ? tab.optBoolean("hasEligibility")
+                                : "OK".equals(tab.optString("goodsStatus", ""));
+                        String id = tab.optString("petId", "");
+                        if (match && !id.isEmpty()) {
+                            petId = id;
+                            break;
+                        }
                     }
                 }
+            }
+            if (petId.isEmpty()) {
+                OrchardLog.fail("农场收获", "农场收获", "自动种树 · 收获取 petId",
+                        "plantTree.exchangePageInit", init, "本轮停收获，下轮再试", false,
+                        "tabList 无 anchor/hasEligibility/goodsStatus=OK 的 petId");
+                return false;
             }
             // 4. 提交兑换
             String partResp = AntOrchardRpcCall.exchangePart(areaId, petId);
             JSONObject part = AntOrchardRpcCall.parseMtopData(partResp);
             if (part == null || !part.optBoolean("succeed", false)) {
-                OrchardLog.result("农场收获 失败：提交兑换未成功");
+                OrchardLog.fail("农场收获", "农场收获", "自动种树 · 提交兑换",
+                        "plantTree.exchangePart", part, "本轮停收获，下轮再试", false,
+                        "petId 来源=tabList");
                 return false;
             }
             OrchardLog.task("农场收获", Log.Bucket.SUCCESS, "[" + displayName + "]");
