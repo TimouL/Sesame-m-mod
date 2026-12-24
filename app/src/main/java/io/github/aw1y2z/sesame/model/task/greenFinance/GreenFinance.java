@@ -285,20 +285,16 @@ public class GreenFinance extends ModelTask {
             return;
         }
 
-        // 签到没开关：今日两个场景都已签时没活，只记运行过程，不进配置项刷开始/完成；
-        // 强制选中绿色签到时当日已签标记绕过、照查服务端（isTodaySignin 兜底）
+        // 签到没开关：今日已签时没活，只记运行过程，不进配置项刷开始/完成；
+        // 强制选中绿色签到时当日已签标记绕过、照查服务端（isTodaySignin 兜底）。
+        // 场景照 XR 脚本 PLAY1020177229（旧两场景 PLAY102632271/PLAY102232206
+        // 已失效，服务端回 100001 人气大爆发，2026-12-24 核 XR 脚本更正）
         if (unitSelected("greenFinanceSignIn")) {
-            String scene1 = "PLAY102632271";
-//            signIn("PLAY102932217");
-            String scene2 = "PLAY102232206";
-            if (doneToday("greenFinance::signIn::" + scene1, "greenFinanceSignIn")
-                    && doneToday("greenFinance::signIn::" + scene2, "greenFinanceSignIn")) {
-                GreenFinanceLog.runtime("绿色签到今日都已签到，本轮不再查");
+            String scene = "PLAY1020177229";
+            if (doneToday("greenFinance::signIn::" + scene, "greenFinanceSignIn")) {
+                GreenFinanceLog.runtime("绿色签到今日已签到，本轮不再查");
             } else {
-                Log.configItem("绿色签到", "greenFinanceSignIn", () -> {
-                    signIn(scene1);
-                    signIn(scene2);
-                });
+                Log.configItem("绿色签到", "greenFinanceSignIn", () -> signIn(scene));
             }
         }
 
