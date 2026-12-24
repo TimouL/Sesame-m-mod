@@ -755,6 +755,7 @@ private fun groupIcon(group: ModelGroup): ImageVector = when (group) {
     ModelGroup.GREEN_FINANCE -> Icons.Filled.AccountBalance
     ModelGroup.ANSWER_AI -> Icons.Filled.Quiz
     ModelGroup.MAGIC_BOX -> Icons.Filled.CardGiftcard
+    ModelGroup.FRIEND -> Icons.Filled.MoreHoriz
     ModelGroup.OTHER -> Icons.Filled.MoreHoriz
 }
 
