@@ -225,7 +225,7 @@ public class FriendModel extends ModelTask {
 
         // 展开/收起只保留两级：分组开关直接控制整组明细，二级与三级项目平铺在一起
         modelFields.bindParent("addEnable",
-                "sourceGroup", "groupIds", "sourceFish", "sourcePvp", "sourcePk", "sourceOther",
+                "sourceGroup", "groupList", "sourceFish", "sourcePvp", "sourcePk", "sourceOther",
                 "greetingTemplates",
                 "startHour", "intervalMaxMin", "dailyLimit", "failPauseMin", "maxFailPerDay",
                 "filterNoAvatar", "filterNotRealName", "filterProtected", "filterNoGender",
