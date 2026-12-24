@@ -43,7 +43,9 @@ jobs:
 
       # build.gradle 的 versionName 取 -P version 或 git tag，这里显式传 commit 数版本
       - name: Build ${{ inputs.build_type }} APK
-        run: ./gradlew assembleNormal${{ inputs.build_type == 'debug' && 'Debug' || 'Release' }} -P "version=${{ steps.resolve_version.outputs.VERSION }}"
+        run: |
+          set -o pipefail
+          ./gradlew assembleNormal${{ inputs.build_type == 'debug' && 'Debug' || 'Release' }} -P "version=${{ steps.resolve_version.outputs.VERSION }}" 2>&1 | tee build.log || { grep -E "error:|FAILED|What went wrong" -A 3 build.log | head -100 >> "$GITHUB_STEP_SUMMARY"; exit 1; }
 
       # release 包已用 debug 签名（build.gradle 里 signingConfig signingConfigs.debug），
       # 与 debug 包同签名，可直接覆盖升级，不用临时密钥重签
