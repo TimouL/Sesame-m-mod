@@ -205,6 +205,23 @@ public class FriendWatch extends IdAndName {
         return allGet;
     }
 
+    public int getTotalEnergy() {
+        return -1;
+    }
+
+    public long getStartTimeMillis() {
+        try {
+            if (startTime == null || startTime.isEmpty() || "无".equals(startTime)) return 0L;
+            return new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).parse(startTime).getTime();
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    public static List<FriendWatch> getList(String selfId) {
+        return getList();
+    }
+
     public static List<FriendWatch> getList() {
         ArrayList<FriendWatch> list = new ArrayList<>();
         String strFriendWatch = FileUtil.readFromFile(FileUtil.getFriendWatchFile());

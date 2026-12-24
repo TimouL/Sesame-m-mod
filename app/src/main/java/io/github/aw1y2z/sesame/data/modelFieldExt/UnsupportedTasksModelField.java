@@ -12,7 +12,7 @@ package io.github.aw1y2z.sesame.data.modelFieldExt;
 public class UnsupportedTasksModelField extends EmptyModelField {
 
     public UnsupportedTasksModelField(String code, String name) {
-        super(code, name, null);
+        super(code, name, (Runnable) null);
     }
 
     @Override
