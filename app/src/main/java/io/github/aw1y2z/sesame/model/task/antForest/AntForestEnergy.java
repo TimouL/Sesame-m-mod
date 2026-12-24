@@ -401,6 +401,7 @@ final class AntForestEnergy {
             if (!jo.has("myself")) {
                 return;
             }
+            FriendWatch.updateEnergySummation(jo);
             myself = jo.getJSONObject("myself");
             int totalenergySummation = myself.optInt("energySummation", 0);
             int totalrank = myself.optInt("rank", 0);

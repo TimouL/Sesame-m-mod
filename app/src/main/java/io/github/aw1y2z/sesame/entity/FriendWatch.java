@@ -29,6 +29,8 @@ public class FriendWatch extends IdAndName {
 
     private int weekGet;
 
+    private int totalEnergy = -1;
+
     public FriendWatch(String id, String name) {
         this.id = id;
         this.name = name;
@@ -206,7 +208,43 @@ public class FriendWatch extends IdAndName {
     }
 
     public int getTotalEnergy() {
-        return -1;
+        return totalEnergy;
+    }
+
+    public static synchronized int updateEnergySummation(JSONObject friendsObject) {
+        int count = 0;
+        try {
+            if (joFriendWatch == null) load();
+            if (joFriendWatch == null) return 0;
+            boolean changed = false;
+            for (String key : new String[]{"friendRanking", "totalDatas"}) {
+                org.json.JSONArray ranking = friendsObject.optJSONArray(key);
+                if (ranking == null) continue;
+                for (int i = 0; i < ranking.length(); i++) {
+                    JSONObject item = ranking.optJSONObject(i);
+                    if (item == null || !item.has("energySummation")) continue;
+                    String fid = item.optString("userId", "");
+                    if (fid.isEmpty()) continue;
+                    JSONObject friend = joFriendWatch.optJSONObject(fid);
+                    if (friend == null) {
+                        friend = new JSONObject();
+                        String name = UserIdMap.getMaskName(fid);
+                        friend.put("name", name == null ? fid : name);
+                        friend.put("startTime", TimeUtil.getDateStr());
+                        friend.put("weekGet", 0);
+                        friend.put("allGet", 0);
+                        joFriendWatch.put(fid, friend);
+                    }
+                    friend.put("totalEnergy", item.optInt("energySummation"));
+                    changed = true;
+                    count++;
+                }
+            }
+            if (changed) save();
+        } catch (Throwable t) {
+            Log.err(TAG, "updateEnergySummation err:", t);
+        }
+        return count;
     }
 
     public long getStartTimeMillis() {
@@ -247,6 +285,7 @@ public class FriendWatch extends IdAndName {
                 FriendWatch friendWatch = new FriendWatch(id, name);
                 friendWatch.startTime = friend.optString("startTime", "无");
                 friendWatch.weekGet = friend.optInt("weekGet", 0);
+                friendWatch.totalEnergy = friend.has("totalEnergy") ? friend.optInt("totalEnergy", 0) : -1;
                 friendWatch.allGet = friend.optInt("allGet", 0) + friendWatch.weekGet;
                 list.add(friendWatch);
             }
