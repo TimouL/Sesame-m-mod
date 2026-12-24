@@ -14,8 +14,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XposedBridge;
+import io.github.aw1y2z.sesame.util.compat.XC_MethodHook;
+import io.github.aw1y2z.sesame.util.compat.XposedBridge;
 import io.github.aw1y2z.sesame.util.XHelpers;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.model.task.antFarm.AntFarmRpcCall;
