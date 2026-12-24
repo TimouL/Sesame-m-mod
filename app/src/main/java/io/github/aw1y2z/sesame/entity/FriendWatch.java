@@ -239,4 +239,19 @@ public class FriendWatch extends IdAndName {
         }
         return list;
     }
+
+    public static synchronized void remove(String userId) {
+        try {
+            String str = FileUtil.readFromFile(FileUtil.getFriendWatchFile());
+            if (StringUtil.isEmpty(str)) return;
+            JSONObject jo = new JSONObject(str);
+            if (jo.has(userId)) {
+                jo.remove(userId);
+                FileUtil.write2File(jo.toString(), FileUtil.getFriendWatchFile());
+            }
+            if (joFriendWatch != null) joFriendWatch.remove(userId);
+        } catch (Throwable t) {
+            Log.err(TAG, "FriendWatch remove: ", t);
+        }
+    }
 }
