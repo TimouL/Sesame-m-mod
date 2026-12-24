@@ -895,6 +895,22 @@ public class FileUtil {
         return exportedStatisticsFile;
     }
     
+    public static File getFriendAddCandidatesFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "friendAddCandidates.json");
+    }
+
+    public static File getFriendAddStateFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "friendAddState.json");
+    }
+
+    public static File getFriendCleanupFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "friendCleanup.json");
+    }
+
+    public static File getFriendGroupListFile() {
+        return getFile(MAIN_DIRECTORY_FILE, "friendGroupList.json");
+    }
+
     public static File getFriendWatchFile() {
         File friendWatchFile = getFile(MAIN_DIRECTORY_FILE, "friendWatch.json");
         return friendWatchFile;

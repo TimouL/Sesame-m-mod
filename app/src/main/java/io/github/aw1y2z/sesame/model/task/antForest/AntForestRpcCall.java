@@ -835,4 +835,9 @@ public class AntForestRpcCall {
         String args1 = "[{\"bizType\":\"ANTFOREST\",\"commonDegradeFilterRequest\":{\"appMode\":\"normal\",\"deviceLevel\":\"high\",\"platform\":\"Android\",\"unityDeviceLevel\":\"high\"},\"playTypeList\":[\"TASK_TRIGGER\",\"TOP_UP_COUPON\"],\"recentAppRecordList\":[],\"requestType\":\"RPC\",\"sceneCode\":\"ANTFOREST_COMMON\",\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"version\":\"" + VERSION + "\"}]";
         return ApplicationHook.requestString("com.alipay.charitygamecenter.queryOptionalPlay", args1);
     }
+
+    // 好友管理（gr 移植）组队种树活动排行
+    public static String queryDessertBattleRankInfo() {
+        return ApplicationHook.requestString("alipay.antforest.forest.h5.queryDessertBattleRankInfo", "[{\"source\":\"chInfo_ch_appcenter__chsub_9patch\"}]");
+    }
 }

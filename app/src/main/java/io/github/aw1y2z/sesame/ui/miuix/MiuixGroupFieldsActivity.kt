@@ -777,7 +777,13 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
         // 按分区（Header）归组：一个分组 = 一张 CardColumn（四角 16dp 圆角、行无缝），
         // 与一级页「一张卡里排多行」完全一致；行作为 Card 的子项，背景/裁剪/按压观感都由它负责。
         // 注意：必须在这里算（@Composable 上下文），不能放进 LazyColumn 的 content lambda
-        val sections = remember(rows, searchQuery) {
+        var friendTab by remember { mutableStateOf(0) }
+        val friendTabCodes = listOf(
+            setOf("addEnable","sourceGroup","groupList","sourceFish","sourcePvp","sourcePk","sourceOther","greetingTemplates","startHour","intervalMaxMin","dailyLimit","failPauseMin","maxFailPerDay","filterNoAvatar","filterNotRealName","filterProtected","filterNoGender","targetGender","minForestEnergy","sourcePhoneSearch","sourceContacts","contactsStats","contactsSearchOnly","contactsCommonOnly","contactPrefixEnabled","contactPrefix","contactsImport","contactsGenerate","contactsClear","clearAddInterval"),
+            setOf("cleanupEnable","dryRun","shieldEnable","shieldHours","weekEnable","weekEnergy","avgEnable","avgEnergy","totalEnable","totalEnergy","maxPerDay","keepMin","retryIntervalMin","retryCount","forceCleanup","whiteList","viewPendingList"),
+            setOf("manageEnable","delSingleDeleted","singleDeletedList")
+        )
+        val sections = remember(rows, searchQuery, friendTab) {
                 val query = searchQuery.trim()
                 val list = ArrayList<Pair<String?, MutableList<GroupFieldsRow.Field>>>()
                 var title: String? = null
@@ -790,7 +796,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                             fields = ArrayList()
                         }
                         is GroupFieldsRow.Field -> {
-                            if (query.isBlank() || fieldMatchesSearch(query, row.field)) {
+                            if ((group != ModelGroup.FRIEND || row.field.code in friendTabCodes[friendTab] || row.field.code == "enable") && (query.isBlank() || fieldMatchesSearch(query, row.field))) {
                                 fields.add(row)
                             }
                         }
@@ -898,6 +904,21 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                             }
                         }
                     )
+                }
+            }
+            if (group == ModelGroup.FRIEND) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    listOf("自动加好友", "清理好友", "单向好友").forEachIndexed { i, label ->
+                        Box(
+                            Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                .background(if (friendTab == i) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.surfaceVariant)
+                                .clickable { friendTab = i }.padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(label, color = if (friendTab == i) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurface)
+                        }
+                        if (i < 2) Spacer(Modifier.width(8.dp))
+                    }
                 }
             }
             LazyColumn(

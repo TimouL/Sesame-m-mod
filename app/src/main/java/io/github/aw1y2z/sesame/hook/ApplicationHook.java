@@ -2561,6 +2561,10 @@ public class ApplicationHook extends XposedModule {
         return microApplicationContextObject;
     }
 
+    public static ClassLoader getClassLoader() {
+        return classLoader;
+    }
+
     public static Object getServiceObject(String service) {
         try {
             return XHelpers.callMethod(getMicroApplicationContext(), "findServiceByInterface", service);

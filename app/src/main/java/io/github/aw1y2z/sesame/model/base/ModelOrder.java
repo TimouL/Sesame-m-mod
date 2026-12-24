@@ -18,6 +18,7 @@ import io.github.aw1y2z.sesame.model.task.antOrchard.AntOrchard;
 import io.github.aw1y2z.sesame.model.task.antSports.AntSports;
 import io.github.aw1y2z.sesame.model.task.antStall.AntStall;
 import io.github.aw1y2z.sesame.model.task.greenFinance.GreenFinance;
+import io.github.aw1y2z.sesame.model.task.friend.FriendModel;
 import io.github.aw1y2z.sesame.model.task.goldenbeans.goldenbeans;
 import io.github.aw1y2z.sesame.model.task.magicbox.MagicBox;
 import io.github.aw1y2z.sesame.model.task.protectEcology.ProtectEcology;
@@ -42,6 +43,7 @@ public class ModelOrder {
         clazzList.add(AntMember.class);
         clazzList.add(AntSesameCredit.class);
         clazzList.add(GreenFinance.class);
+        clazzList.add(FriendModel.class);
         clazzList.add(goldenbeans.class);
         clazzList.add(MagicBox.class);
         clazzList.add(AnswerAI.class);

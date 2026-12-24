@@ -288,4 +288,9 @@ public class AntOceanRpcCall {
         return ApplicationHook.requestString("alipay.antaifish.h5.fishAppraise",
             "[{\"appraiseType\":\"LIKE\",\"imageId\":\"" + imageId + "\",\"seasonId\":\"" + seasonId + "\",\"source\":\"ANT_OCEAN\",\"targetUserId\":\"" + targetUserId + "\",\"uniqueId\":\"" + uniqueId + "\"}]");
     }
+
+    // 好友管理（gr 移植）别名
+    public static String antfishQueryAppraiseList() {
+        return antfishQueryNeedAppraiseFishList();
+    }
 }

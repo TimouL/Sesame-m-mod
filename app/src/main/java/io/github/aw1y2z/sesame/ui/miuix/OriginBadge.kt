@@ -86,12 +86,18 @@ internal val LOVESKY_ORIGIN_FIELD_CODES: Set<String> = setOf(
     "memberPointExchangeSecKill", "memberPointExchangeSecKillTimes", "memberPointExchangeCustom"
 )
 
-internal enum class FieldOrigin { F, XR, LOVESKY }
+internal val GR_ORIGIN_FIELD_CODES: Set<String> = setOf(
+    // 好友管理（gr，2026-12-24 移植）
+    "addEnable", "avgEnable", "avgEnergy", "cleanupEnable", "clearAddInterval", "contactPrefix", "contactPrefixEnabled", "contactsClear", "contactsCommonOnly", "contactsGenerate", "contactsImport", "contactsSearchOnly", "contactsStats", "dailyLimit", "delSingleDeleted", "dryRun", "failPauseMin", "filterNoAvatar", "filterNoGender", "filterNotRealName", "filterProtected", "forceCleanup", "greetingTemplates", "groupList", "intervalMaxMin", "keepMin", "manageEnable", "maxFailPerDay", "maxPerDay", "minForestEnergy", "retryCount", "retryIntervalMin", "shieldEnable", "shieldHours", "singleDeletedList", "sourceContacts", "sourceFish", "sourceGroup", "sourceOther", "sourcePhoneSearch", "sourcePk", "sourcePvp", "startHour", "targetGender", "totalEnable", "totalEnergy", "viewPendingList", "weekEnable", "weekEnergy", "whiteList"
+)
+
+internal enum class FieldOrigin { F, XR, LOVESKY, GR }
 
 internal fun fieldOrigin(code: String): FieldOrigin? = when (code) {
     in F_ORIGIN_FIELD_CODES -> FieldOrigin.F
     in XR_ORIGIN_FIELD_CODES -> FieldOrigin.XR
     in LOVESKY_ORIGIN_FIELD_CODES -> FieldOrigin.LOVESKY
+    in GR_ORIGIN_FIELD_CODES -> FieldOrigin.GR
     else -> null
 }
 
@@ -101,6 +107,7 @@ internal fun originBlockColor(origin: FieldOrigin): Color =
         FieldOrigin.F -> Color(0xFF2E9E4F).copy(alpha = 0.16f)
         FieldOrigin.XR -> Color(0xFF2F6FDE).copy(alpha = 0.16f)
         FieldOrigin.LOVESKY -> Color(0xFFE07B24).copy(alpha = 0.16f)
+        FieldOrigin.GR -> Color(0xFF7B4FD0).copy(alpha = 0.16f)
     }
 
 /*

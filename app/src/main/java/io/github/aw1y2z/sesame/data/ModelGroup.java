@@ -23,6 +23,7 @@ public enum ModelGroup {
     , GREEN_FINANCE("GREEN_FINANCE", "经营", "svg/group/other.svg")
     , ANSWER_AI("ANSWER_AI", "AI答", "svg/group/other.svg")
     , MAGIC_BOX("MAGIC_BOX", "魔盒", "svg/group/other.svg")
+    , FRIEND("FRIEND", "好友", "svg/group/friend.svg")
     , OTHER("OTHER", "其他", "svg/group/other.svg")
 
     ;
