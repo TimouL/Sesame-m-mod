@@ -702,6 +702,10 @@ public class Log {
         writeError(s);
     }
 
+    public static void error(String tag, String s) {
+        writeError(tag + ": " + s);
+    }
+
     public static void printStackTrace(Throwable t) {
         // 代际作废不是故障：不写堆栈，避免切号/重载时在每个剩余动作上刷屏
         if (t instanceof TaskCancelledException) {
