@@ -49,12 +49,11 @@ jobs:
 
       # release 包已用 debug 签名（build.gradle 里 signingConfig signingConfigs.debug），
       # 与 debug 包同签名，可直接覆盖升级，不用临时密钥重签
-      - name: Upload build error
+      - name: Report build error
         if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-error
-          path: build-error.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue create --title "build error ${{ github.run_id }}" --body-file build-error.txt || true
 
       - name: Collect APKs with checksums
         run: |
