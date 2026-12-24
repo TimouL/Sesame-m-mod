@@ -75,6 +75,10 @@ public abstract class ModelTask extends Model {
     /** 执行槽（只限本实例；重载后是新对象，跨实例靠代际令牌在检查点退出）：抢不到即放弃，不用实例锁 */
     private final AtomicBoolean running = new AtomicBoolean(false);
 
+    public boolean isRunning() {
+        return running.get();
+    }
+
     private static final int MODEL_COUNT = Math.max(getModelArray().length, 1);
 
     /**
