@@ -1299,6 +1299,11 @@ public class AntDodo extends ModelTask {
             if (!FantasticLevel.MAGIC.name().equals(animal.getString("fantasticLevel"))) {
                 return;
             }
+            if ("SPECIAL".equals(animal.optString("quality"))) {
+                DodoLog.runtime("赠送卡片[" + UserIdMap.getMaskName(targetUserId) + "]"
+                        + getAnimalInfo(animal) + "为特典卡，跳过赠送");
+                return;
+            }
             String bookId = animal.getString("bookId");
             JSONObject jo = new JSONObject(AntDodoRpcCall.homePage());
             if (!DodoLog.resultCodeOk(jo)) {
@@ -1329,6 +1334,25 @@ public class AntDodo extends ModelTask {
                 Log.reportTask("赠送神奇卡", aggregateBucket(instantGiftOk, instantGiftFail, 0));
             }
         }
+    }
+
+    /** 统计收集详情中特典卡(quality=SPECIAL)数量，旧版响应无cardList字段时返回0（照 gr 2.1.5） */
+    private static int countSpecialCard(JSONObject collectDetail) {
+        if (collectDetail == null) {
+            return 0;
+        }
+        JSONArray cardList = collectDetail.optJSONArray("cardList");
+        if (cardList == null) {
+            return 0;
+        }
+        int specialCount = 0;
+        for (int i = 0; i < cardList.length(); i++) {
+            JSONObject card = cardList.optJSONObject(i);
+            if (card != null && "SPECIAL".equals(card.optString("quality"))) {
+                specialCount++;
+            }
+        }
+        return specialCount;
     }
 
     private String getGiftToFriendTargetUserId() {
@@ -1440,11 +1464,19 @@ public class AntDodo extends ModelTask {
                 if (animalForUser.optInt("star") < star) {
                     continue;
                 }
-                int count = animalForUser.getJSONObject("collectDetail").optInt("count");
+                JSONObject collectDetail = animalForUser.getJSONObject("collectDetail");
+                int count = collectDetail.optInt("count");
                 if (count <= 0) {
                     continue;
                 }
                 JSONObject animal = animalForUser.getJSONObject("animal");
+                // 特典卡不能赠送（照 gr 2.1.5）：从可赠数里扣掉，不拿它试赠挡住后面的卡
+                int specialCount = countSpecialCard(collectDetail);
+                if (specialCount > 0) {
+                    DodoLog.runtime("赠送卡片[" + UserIdMap.getMaskName(targetUserId) + "]"
+                            + getAnimalInfo(animal) + "含特典卡" + specialCount + "张，跳过赠送");
+                    count = Math.max(0, count - specialCount);
+                }
                 for (int j = 0; j < count; j++) {
                     if (!giftToFriend(animal, targetUserId)) {
                         giftFail++;

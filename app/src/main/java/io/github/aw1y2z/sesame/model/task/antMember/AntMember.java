@@ -114,6 +114,9 @@ public class AntMember extends BaseAntMember {
     private BooleanModelField AutoWelfareFundTaskList;
     private SelectModelField WelfareFundTaskList;
 
+    /** 赚工分（职业权益中心，照 gr 2.1.5 移植） */
+    private final ZhuanGongFen zhuanGongFen = new ZhuanGongFen();
+
 
 
     @Override
@@ -145,6 +148,7 @@ public class AntMember extends BaseAntMember {
         modelFields.addField(welfareFundTask = new BooleanModelField("welfareFundTask", "福利金 | 任务", true).setDependsOn("welfareFund"));
         modelFields.addField(AutoWelfareFundTaskList = new BooleanModelField("AutoWelfareFundTaskList", "福利金任务 | 自动黑名单", true).setDependsOn("welfareFundTask"));
         modelFields.addField(WelfareFundTaskList = new SelectModelField("WelfareFundTaskList", "福利金任务 | 黑名单列表", new LinkedHashSet<>(), AlipayWelfareFundTaskList::getList).setDependsOn("AutoWelfareFundTaskList"));
+        zhuanGongFen.addFields(modelFields);
         return modelFields;
     }
     
@@ -204,6 +208,7 @@ public class AntMember extends BaseAntMember {
             boolean goldEnabled = unitSelected(enableGoldTicketTask) && switchOn(enableGoldTicketTask);
             boolean gameEnabled = unitSelected(enableGameCenter) && switchOn(enableGameCenter);
             boolean welfareEnabled = unitSelected(welfareFund) && switchOn(welfareFund);
+            boolean gongFenEnabled = unitSelected(zhuanGongFen.getEnabledField()) && switchOn(zhuanGongFen.getEnabledField());
             if (popupRound()) {
                 if (unitSelected(memberSign) && !signEnabled) {
                     Log.configItemSkipped("会员签到", "memberSign", "需先开开关：会员签到");
@@ -222,6 +227,9 @@ public class AntMember extends BaseAntMember {
                 }
                 if (unitSelected(welfareFund) && !welfareEnabled) {
                     Log.configItemSkipped("福利金", "welfareFund", "需先开开关：福利金 | 开启");
+                }
+                if (unitSelected(zhuanGongFen.getEnabledField()) && !gongFenEnabled) {
+                    Log.configItemSkipped("赚工分", "zhuanGongFen", "需先开开关：赚工分");
                 }
             }
             // 映射是进程内存态，重启后为空，每轮先按账号载入（当天不会重复拉列表）
@@ -318,6 +326,9 @@ public class AntMember extends BaseAntMember {
                 //查询玩乐豆小球列表，有则领取
                 queryPointBallList();
               });
+            }
+            if (gongFenEnabled) {
+                Log.configItem("赚工分", "zhuanGongFen", zhuanGongFen::run);
             }
             if (welfareEnabled) {
                 // 福利金内部签到/任务开关随 ✓福利金强制选中一并绕（传 unit key 判定）

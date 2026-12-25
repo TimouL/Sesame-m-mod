@@ -1193,4 +1193,78 @@ public class AntMemberRpcCall {
         return ApplicationHook.requestString("com.alipay.finscbff.activitiesV2.betting.doBetting",
                 "[{\"direction\":\"" + direction + "\",\"points\":\"" + points + "\"}]", STOCK_GUESS_HEADERS);
     }
+
+    // ===== 赚工分（职业权益中心，照 gr 2.1.5 移植 2026-12-25）=====
+    private static final String JOB_RIGHT_OPERATION_ID = "independent_component_program2024121902034600";
+    private static final String JIAOFEI_QUERY_COMPONENT =
+            "independent_component_task_reward_01961455_independent_component_task_reward_query";
+    private static final String JIAOFEI_APPLY_COMPONENT =
+            "independent_component_task_reward_01961455_independent_component_task_reward_apply";
+    private static final String JIAOFEI_PROCESS_COMPONENT =
+            "independent_component_task_reward_01961455_independent_component_task_reward_process";
+    private static final String JIAOFEI_SIGNIN_COMPONENT =
+            "independent_component_sign_in_01961456_independent_component_sign_in";
+    private static final String JIAOFEI_SIGNIN_CODE = "SIG2025010702647012";
+
+    public static String jiaoFeiProgramInvoke(JSONObject components) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("channel", "job-right-center");
+            body.put("operationParamIdentify", JOB_RIGHT_OPERATION_ID);
+            body.put("source", "job-right-center");
+            body.put("components", components);
+            return ApplicationHook.requestString("alipay.imasp.program.programInvoke",
+                    new JSONArray().put(body).toString());
+        } catch (Throwable th) {
+            return null;
+        }
+    }
+
+    public static String jiaoFeiCardQueryTask() {
+        try {
+            JSONObject components = new JSONObject();
+            components.put(JIAOFEI_QUERY_COMPONENT, new JSONObject());
+            return jiaoFeiProgramInvoke(components);
+        } catch (Throwable th) {
+            return null;
+        }
+    }
+
+    public static String jiaoFeiCardApplyTask(String code) {
+        try {
+            JSONObject compBody = new JSONObject();
+            compBody.put("code", code);
+            JSONObject components = new JSONObject();
+            components.put(JIAOFEI_APPLY_COMPONENT, compBody);
+            return jiaoFeiProgramInvoke(components);
+        } catch (Throwable th) {
+            return null;
+        }
+    }
+
+    public static String jiaoFeiCardProcessTask(String code, String recordNo) {
+        try {
+            JSONObject compBody = new JSONObject();
+            compBody.put("code", code);
+            compBody.put("outBizNo", System.currentTimeMillis());
+            compBody.put("recordNo", recordNo);
+            JSONObject components = new JSONObject();
+            components.put(JIAOFEI_PROCESS_COMPONENT, compBody);
+            return jiaoFeiProgramInvoke(components);
+        } catch (Throwable th) {
+            return null;
+        }
+    }
+
+    public static String jiaoFeiCardSignIn() {
+        try {
+            JSONObject component = new JSONObject();
+            component.put("code", JIAOFEI_SIGNIN_CODE);
+            JSONObject components = new JSONObject();
+            components.put(JIAOFEI_SIGNIN_COMPONENT, component);
+            return jiaoFeiProgramInvoke(components);
+        } catch (Throwable th) {
+            return null;
+        }
+    }
 }
