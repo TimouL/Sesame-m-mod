@@ -1117,12 +1117,16 @@ public class ApplicationHook extends XposedModule {
                         }
                     }, 2000);
                 }
+                // 只有 load() 成功才挂全局（照 F v3.9.1）：先赋后 load 抛异常会残留
+                // 反射成员为 null 的半成品桥，后续请求对 null Method invoke 直接 NPE
+                RpcBridge loadingBridge;
                 if (AppConfig.INSTANCE.getNewRpc()) {
-                    rpcBridge = new NewRpcBridge();
+                    loadingBridge = new NewRpcBridge();
                 } else {
-                    rpcBridge = new OldRpcBridge();
+                    loadingBridge = new OldRpcBridge();
                 }
-                rpcBridge.load();
+                loadingBridge.load();
+                rpcBridge = loadingBridge;
                 rpcVersion = rpcBridge.getVersion();
                 if (BaseModel.getStayAwake().getValue()) {
                     try {
@@ -1907,16 +1911,19 @@ public class ApplicationHook extends XposedModule {
         if (rpcBridge != null) {
             return;
         }
+        RpcBridge loadingBridge;
         if (AppConfig.INSTANCE.getNewRpc()) {
-            rpcBridge = new NewRpcBridge();
+            loadingBridge = new NewRpcBridge();
         } else {
-            rpcBridge = new OldRpcBridge();
+            loadingBridge = new OldRpcBridge();
         }
         try {
-            rpcBridge.load();
+            loadingBridge.load();
         } catch (Exception e) {
             Log.printStackTrace(TAG, e);
+            return;
         }
+        rpcBridge = loadingBridge;
         rpcVersion = rpcBridge.getVersion();
         Log.record("手动拉库补初始化 RPC 桥");
     }

@@ -2,6 +2,7 @@ package io.github.aw1y2z.sesame.mtop.bridge;
 
 import io.github.aw1y2z.sesame.util.XHelpers;
 import io.github.aw1y2z.sesame.mtop.intervallimit.MtopIntervalLimit;
+import io.github.aw1y2z.sesame.rpc.bridge.RpcCallTimeout;
 import io.github.aw1y2z.sesame.util.Log;
 
 import java.lang.reflect.Method;
@@ -115,7 +116,16 @@ public class MtopCaller {
             put.invoke(map, "headers", headersObj);
 
             long startAt = System.currentTimeMillis();
-            Object ret = XHelpers.callMethod(svc, "syncRequestFastJson", map);
+            // 硬超时兜底（照 F v3.9.1）：syncRequestFastJson 阻塞调用基座异常时可能无限挂起，
+            // 超时（请求超时 + 5 秒余量）放弃等待，本轮快速失败不拖死线程
+            int hardTimeoutMs = (timeoutMs > 0 ? timeoutMs : 15000) + 5000;
+            Object ret;
+            try {
+                ret = RpcCallTimeout.call(() -> XHelpers.callMethod(svc, "syncRequestFastJson", map), hardTimeoutMs);
+            } catch (java.util.concurrent.TimeoutException e) {
+                Log.i(TAG, "call 超时(" + hardTimeoutMs + "ms)已放弃等待，api=" + apiName);
+                return null;
+            }
             Log.capture("MTOP", "记录\n时间: " + startAt + "\n方法: MTOP " + apiName + " v" + apiVersion
                     + "\n参数: " + dataText + "\n数据: " + String.valueOf(ret) + "\n");
             if (ret == null) {

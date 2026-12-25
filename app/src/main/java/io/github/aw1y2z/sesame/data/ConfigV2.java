@@ -327,19 +327,20 @@ public class ConfigV2 {
                 JsonUtil.copyMapper().readerForUpdating(INSTANCE).readValue(json);
                 String formatted = INSTANCE.toSaveStr();
                 if (formatted != null && !formatted.equals(json)) {
-                    // 回写允许改格式、也允许清掉代码里已删除的废弃键；其余数据差异一律保留磁盘原文
-                    Set<String> knownPaths = INSTANCE.collectKnownFieldPaths();
-                    if (!JsonUtil.isRewriteLossless(json, formatted, knownPaths)) {
+                    // 只允许改格式，不允许任何键消失（照 F v3.9.1，2026-12-25）：
+                    // 旧逻辑把「当前进程不认识的键」当废弃键清掉回写，
+                    // 新版才有的开关会被旧进程加载一次就删掉、复位成关闭。
+                    if (!JsonUtil.isRewriteLossless(json, formatted, null)) {
                         Log.record("配置加载结果与磁盘数据不一致，已跳过格式化回写以免覆盖丢失: " + userName
-                                + "（" + JsonUtil.describeRewriteDiff(json, formatted, knownPaths) + "）");
+                                + "（" + JsonUtil.describeRewriteDiff(json, formatted, null) + "）");
+                        List<String> keptKeys = JsonUtil.removedKeys(json, formatted);
+                        if (!keptKeys.isEmpty()) {
+                            Log.record("以下键当前代码未识别，已原样保留不清理: " + userName + " " + keptKeys);
+                        }
                     } else {
                         Log.i(TAG, "格式化配置: " + userName);
                         FileUtil.backupConfigV2WithRolling(userId);
                         FileUtil.write2File(formatted, configV2File);
-                        List<String> removedKeys = JsonUtil.removedKeys(json, formatted);
-                        if (!removedKeys.isEmpty()) {
-                            Log.record("清理配置里的废弃键: " + userName + " " + removedKeys);
-                        }
                     }
                 }
             } else {
