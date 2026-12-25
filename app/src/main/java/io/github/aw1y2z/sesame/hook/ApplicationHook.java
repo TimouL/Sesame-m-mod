@@ -2286,8 +2286,9 @@ public class ApplicationHook extends XposedModule {
                 }
                 return null;
             case "debugStealthProbe": {
-                // 离屏 A/B 探针：data 为 "A|url|lifetimeMs"、"B|url|lifetimeMs" 或 "end"；
-                // 只写隐形标记并打开链接，不接任务主链，标记过期由容器自行关闭。
+                // 离屏 A/B 探针：data 为 "A|url|lifetimeMs[|sign]"、"B|url|lifetimeMs" 或 "end"；
+                // 只写隐形标记并打开链接，不接任务主链，标记过期由容器自行关闭；
+                // 末段 sign 时开窗后裸调一次玩赚签到诊断拼图触发。
                 if (context == null) {
                     return "no context";
                 }
@@ -2295,10 +2296,11 @@ public class ApplicationHook extends XposedModule {
                     StealthProbe.endStealth(context);
                     return null;
                 }
-                String[] parts = data == null ? null : data.split("\\|", 3);
-                if (parts == null || parts.length != 3
-                        || (!"A".equals(parts[0]) && !"B".equals(parts[0]))) {
-                    return "usage: A|url|lifetimeMs or B|url|lifetimeMs or end";
+                String[] parts = data == null ? null : data.split("\\|", 4);
+                if (parts == null || parts.length < 3 || parts.length > 4
+                        || (!"A".equals(parts[0]) && !"B".equals(parts[0]))
+                        || (parts.length == 4 && !"sign".equals(parts[3].trim()))) {
+                    return "usage: A|url|lifetimeMs[|sign] or B|url|lifetimeMs or end";
                 }
                 String url = parts[1].trim();
                 if (!url.startsWith("alipays://") && !url.startsWith("https://")) {
@@ -2315,6 +2317,9 @@ public class ApplicationHook extends XposedModule {
                 }
                 if (!StealthProbe.openStealth(context, url, lifetimeMs, "B".equals(parts[0]))) {
                     return "open stealth failed";
+                }
+                if (parts.length == 4) {
+                    StealthProbe.triggerWanzhuanSignIn();
                 }
                 return null;
             }

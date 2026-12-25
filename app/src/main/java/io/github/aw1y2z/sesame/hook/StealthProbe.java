@@ -85,6 +85,32 @@ public final class StealthProbe {
         }
     }
 
+    /** 离屏窗口打开后裸调一次玩赚签到；被拒时启动拼图扫描，仅作诊断，不写 Status 标记。 */
+    public static void triggerWanzhuanSignIn() {
+        new Thread(() -> {
+            try {
+                Thread.sleep(1500L);
+                String resp = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.doSign();
+                if (resp == null || resp.isEmpty()) {
+                    Log.record("离屏探针[" + processName + "] 玩赚签到无返回，arm 拼图扫描");
+                    PuzzleCaptchaSolver.arm("玩赚签到");
+                    return;
+                }
+                org.json.JSONObject jo = new org.json.JSONObject(resp);
+                boolean ok = io.github.aw1y2z.sesame.model.task.magicbox.MagicBoxLog.success(jo);
+                String code = io.github.aw1y2z.sesame.model.task.magicbox.MagicBoxLog.codeOf(jo);
+                Log.record("离屏探针[" + processName + "] 玩赚签到返回 success=" + ok + " code=" + code);
+                if (!ok) {
+                    boolean armed = PuzzleCaptchaSolver.arm("玩赚签到");
+                    Log.record("离屏探针[" + processName + "] 玩赚签到被拒，arm 拼图=" + armed);
+                }
+            } catch (Throwable t) {
+                Log.record("离屏探针[" + processName + "] 玩赚签到诊断异常 "
+                        + t.getClass().getSimpleName());
+            }
+        }, "Sesame-StealthSignProbe").start();
+    }
+
     public static void endStealth(Context context) {
         try {
             Files.deleteIfExists(new File(context.getFilesDir(), MARKER).toPath());
