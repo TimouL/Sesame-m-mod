@@ -1303,8 +1303,33 @@ public final class LinkTaskAlternative {
      * 解码后在内层链接里继续找（任务链接常把真实落地页编码在 targetUrl 里）。
      */
     private static String urlParamDeep(String url, String key) {
-        // 递归解嵌套：token 可埋在 targetUrl/tab 等多层编码参数里（如农场逛淘宝看视频
-        // channelLandingUrlLink 的 tab JSON 内），只解两层取不到。深度上限防环。
+        // XR 抠法：反复解码后直接搜 key=，不依赖嵌套结构（tab JSON 内 url 再嵌一层也能取，
+        // 2026-12-25：逐层解 targetUrl/url/tab 漏 tab JSON 这一层，callapp 取不到 token）
+        if (url != null && !url.isEmpty()) {
+            String decoded = url;
+            java.util.regex.Pattern pattern = java.util.regex.Pattern.compile(
+                    "(?<![A-Za-z0-9_])" + java.util.regex.Pattern.quote(key) + "=([^&\\s\"'}]+)");
+            for (int i = 0; i < 6; i++) {
+                java.util.regex.Matcher m = pattern.matcher(decoded);
+                if (m.find() && !m.group(1).isEmpty()) {
+                    try {
+                        return java.net.URLDecoder.decode(m.group(1), "UTF-8");
+                    } catch (Throwable t) {
+                        return m.group(1);
+                    }
+                }
+                try {
+                    String next = java.net.URLDecoder.decode(decoded, "UTF-8");
+                    if (next.equals(decoded)) {
+                        break;
+                    }
+                    decoded = next;
+                } catch (Throwable t) {
+                    break;
+                }
+            }
+        }
+        // 递归解嵌套兜底。深度上限防环。
         return urlParamDeep(url, key, 0);
     }
 

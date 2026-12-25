@@ -836,7 +836,12 @@ public class PlantingFlowers {
                     JSONObject rewardRes = PlantingFlowersRpcCall.requestApi("/plantingFlowers/api/feedFactory/reward", "POST",
                             body, session.token, session.uid);
                     Object rewObj = PlantingFlowersRpcCall.extractObjOrArray(rewardRes);
-                    if (rewObj instanceof JSONObject) {
+                    if (rewObj instanceof Number && ((Number) rewObj).intValue() > 0) {
+                        // 服务端 obj 直接是水滴数（数字），不是对象（2026-12-25 实包 obj=5）
+                        int feeds = ((Number) rewObj).intValue();
+                        MagicBoxLog.task("水滴加工厂", Log.Bucket.SUCCESS,
+                                "生产完成 +" + feeds + "ml水滴");
+                    } else if (rewObj instanceof JSONObject) {
                         int feeds = ((JSONObject) rewObj).optInt("feeds", 0);
                         if (feeds > 0) {
                             MagicBoxLog.task("水滴加工厂", Log.Bucket.SUCCESS,
@@ -1102,7 +1107,7 @@ public class PlantingFlowers {
                 currentKey = "加速卡任务::" + cfg[0];
                 currentDisplay = "加速卡任务[类型" + cfg[0] + "]";
                 JSONObject res = PlantingFlowersRpcCall.requestApi(
-                        "/plantingFlowers/api/receive/acceleratorCardTask?isFinish=false&type=" + cfg[0], "POST",
+                        "/plantingFlowers/api/receive/acceleratorCardTask?isFinish=false&type=" + cfg[0], "GET",
                         null, session.token, session.uid);
                 JSONObject obj = PlantingFlowersRpcCall.extractObj(res);
                 if (obj == null) {
@@ -1114,7 +1119,7 @@ public class PlantingFlowers {
                 }
                 if (obj.optBoolean("state") && !obj.optBoolean("alreadyFinish")) {
                     JSONObject finishRes = PlantingFlowersRpcCall.requestApi(
-                            "/plantingFlowers/api/receive/acceleratorCardTask?isFinish=true&type=" + cfg[0], "POST",
+                            "/plantingFlowers/api/receive/acceleratorCardTask?isFinish=true&type=" + cfg[0], "GET",
                             null, session.token, session.uid);
                     if (PlantingFlowersRpcCall.isOk(finishRes)) {
                         MagicBoxLog.task(currentKey, currentDisplay, Log.Bucket.SUCCESS,

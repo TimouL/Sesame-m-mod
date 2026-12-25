@@ -346,26 +346,36 @@ public class ParcelJourney {
                 }
                 continue;
             }
-            // 进度未满：掷骰子走格
+            // 进度未满：掷骰子走格。掷前先看棋盘状态，不是 RUNNING 不掷
+            // （2026-12-25 完善，F 原版不查状态/余额、失败连掷 20 次）
             JSONObject consumerRule = data.optJSONObject("consumerRule");
             int rollTimes = consumerRule == null ? 10 : consumerRule.optInt("rollTimesMax", 10);
             if (rollTimes <= 0) {
                 rollTimes = 1;
             }
+            String boardStatus = data.optString("status", "");
+            String diagParams = "orderId=" + orderId + "；rollTimes=" + rollTimes
+                    + "；status=" + boardStatus + "；progress=" + progress
+                    + "；consumerRule=" + (consumerRule == null ? "null" : consumerRule.toString());
+            if (!boardStatus.isEmpty() && !"RUNNING".equals(boardStatus)) {
+                boardFail("连续向前冲 · 掷骰", RPC_BOARD_QUERY_LATEST, latest,
+                        "棋盘状态不是 RUNNING（" + boardStatus + "），不掷", diagParams + "；balance=" + queryPointBalance());
+                break;
+            }
             JSONObject rollResp = rpc(RPC_BOARD_ROLL, json("orderId", orderId, "rollTimes", rollTimes));
             rolls++;
             if (rollResp == null) {
                 boardFail("连续向前冲 · 掷骰", RPC_BOARD_ROLL, null,
-                        "掷骰无返回", "orderId=" + orderId + "；rollTimes=" + rollTimes);
+                        "掷骰无返回", diagParams + "；balance=" + queryPointBalance());
                 break;
             }
-            // 掷骰响应要看：success/S200 才算掷成一轮，未确认不跟着报成功
+            // 掷骰响应要看：success/S200 才算掷成一轮；失败立即停，不连掷
             if (rollResp.optBoolean("success")
                     || "S200".equals(rollResp.optString("errorCode"))) {
                 rollsOk++;
             } else {
-                boardFail("连续向前冲 · 掷骰", RPC_BOARD_ROLL, rollResp, "",
-                        "orderId=" + orderId + "；rollTimes=" + rollTimes);
+                boardFail("连续向前冲 · 掷骰", RPC_BOARD_ROLL, rollResp, "", diagParams + "；balance=" + queryPointBalance());
+                break;
             }
             TimeUtil.sleep(800L);
         }

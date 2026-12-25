@@ -5383,6 +5383,11 @@ public class AntOrchard extends ModelTask {
                 roundSuccess++;
                 Status.flagToday("orchardSign", userId);
                 Log.addReward("肥料g", award);
+            } else if ("H85".equals(signJo.optString("resultCode"))) {
+                // 列表 signed=false 但服务端已签（H85 重复签到）：按今日已签处理，
+                // 打当日标记记跳过，不进异常（2026-12-25）
+                Status.flagToday("orchardSign", userId);
+                OrchardLog.task("七天签到", Log.Bucket.SKIPPED, "今日已签到（服务端 H85 重复签到）");
             } else {
                 // 签到请求发出去了、服务端明确没认：失败最终行+诊断，下轮还会再试
                 OrchardLog.fail("七天签到", "七天签到", "七天签到", "orchardSign",
