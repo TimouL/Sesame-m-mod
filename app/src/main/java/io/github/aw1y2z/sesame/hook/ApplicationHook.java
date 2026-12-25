@@ -151,7 +151,7 @@ public class ApplicationHook extends XposedModule {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "memberBenefitRefresh", "memberBenefitPreview", "memberBenefitBatch", "sportsAwardRefresh", "sportsInviteCode", "sportsAssistPreview", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "manualSwitch", "startRotation"));
+            "restart", "reloadConfig", "execute", "memberBenefitRefresh", "memberBenefitPreview", "memberBenefitBatch", "sportsAwardRefresh", "sportsInviteCode", "sportsAssistPreview", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "debugStealthProbe", "manualSwitch", "startRotation"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -428,6 +428,7 @@ public class ApplicationHook extends XposedModule {
                 hooked = true;
             }
             classLoader = lpparam.classLoader;
+            StealthProbe.install(classLoader, lpparam.processName);
             // 持锁标记「宿主主进程在运行」：模块 App 删账号前靠它判断，
             // 宿主活着的时候不能删（注入进程会把账号目录立刻写回来）
             FileUtil.acquireHostLock();
@@ -1311,6 +1312,7 @@ public class ApplicationHook extends XposedModule {
             return;
         }
         liteMiniProbeInstalled = true;
+        StealthProbe.install(lpparam.classLoader, lpparam.processName);
         final ClassLoader cl = lpparam.classLoader;
         final String proc = lpparam.processName;
         try {
@@ -2075,6 +2077,8 @@ public class ApplicationHook extends XposedModule {
             case "sportsAssistPreview":
                 // 添加帮遛对象时连着试几个码很正常，照会员 preview 给 2 秒
                 return CONTROL_MIN_INTERVAL_STATUS;
+            case "debugStealthProbe":
+                return CONTROL_MIN_INTERVAL_STATUS;
             case "openProfile":
                 return CONTROL_MIN_INTERVAL_OPEN_PROFILE;
             case "startRotation":
@@ -2281,6 +2285,39 @@ public class ApplicationHook extends XposedModule {
                     resolveJumpLink(group);
                 }
                 return null;
+            case "debugStealthProbe": {
+                // 离屏 A/B 探针：data 为 "A|url|lifetimeMs"、"B|url|lifetimeMs" 或 "end"；
+                // 只写隐形标记并打开链接，不接任务主链，标记过期由容器自行关闭。
+                if (context == null) {
+                    return "no context";
+                }
+                if ("end".equals(data)) {
+                    StealthProbe.endStealth(context);
+                    return null;
+                }
+                String[] parts = data == null ? null : data.split("\\|", 3);
+                if (parts == null || parts.length != 3
+                        || (!"A".equals(parts[0]) && !"B".equals(parts[0]))) {
+                    return "usage: A|url|lifetimeMs or B|url|lifetimeMs or end";
+                }
+                String url = parts[1].trim();
+                if (!url.startsWith("alipays://") && !url.startsWith("https://")) {
+                    return "unsupported url scheme";
+                }
+                long lifetimeMs;
+                try {
+                    lifetimeMs = Long.parseLong(parts[2].trim());
+                } catch (NumberFormatException e) {
+                    return "invalid lifetimeMs";
+                }
+                if (lifetimeMs <= 0 || lifetimeMs > 600_000L) {
+                    return "lifetimeMs out of range";
+                }
+                if (!StealthProbe.openStealth(context, url, lifetimeMs, "B".equals(parts[0]))) {
+                    return "open stealth failed";
+                }
+                return null;
+            }
             case "debugQueryPackage":
                 // 功能调试页手动触发：查 3 款未启动游戏的包地址，结果记日志；频控走默认 10s 窗口
                 new Thread(() -> {
