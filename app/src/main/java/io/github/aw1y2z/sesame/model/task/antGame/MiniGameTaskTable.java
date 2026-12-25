@@ -199,6 +199,15 @@ public final class MiniGameTaskTable {
             "2021004163645297|次神：光之觉醒||tuyoo|csgzjs_game_wave_every_1^1^击败/胜/波|cloud_id=152;sdkAppId=20586;gtGroup=tuyoo;tableRev=gametask20261126u1;loginUrl=https://152-slmsq-sdk-online01.bjxuejing.cn/open/v6/user/LoginBySnsIdNoVerify;loginMethod=POST_FORM",
             "2021005121619727|英雄没有闪||yxmys|yxmys_game_pass_every_1^1^通关/通过/闯关|appid=37zfbxyx;game_id=363;cgame_id=android.game.yxmys_zfbxyxtg;sdk=gzyxnetwork;gtGroup=yxmys;tableRev=gametask20261126u1;loginUrl=https://gapigameh5.gzyxnetwork.com/api/v1/quickAppEnter?pt_type=1&appid=37zfbxyx&c=enter&a=quickAppEnter&game_id=363;loginMethod=POST",
             "2021006159622573|赵云与阿斗||mihuangame|zyyad_game_duiju_every_1^1^对局|channelAppId=1229;gtGroup=mihuangame;tableRev=gametask20261126u1;loginUrl=https://api01.mihuangame.com/api/v2/sys/user/login;submitUrl=https://api01.mihuangame.com/api/v2/sys/alipay/submit;loginMethod=POST;submitMethod=POST",
+            "2021006163641057|遮天：帝路争锋|1.0.0|askb48|ztdlzf_game_zhaohuan_every_10^10^召唤|gameId=0G18JEWF0X5V3D3FE6;api=https://sdk.askb48.com/game/;gtGroup=askb48;tableRev=gametask20261225u1",
+            "2021005173690177|仙逆|1.0.0|askb48|xnh5_game_zhaomu_every_10^10^招募|gameId=9WCANL36I3CX2PV51W;api=https://sdk.askb48.com/game/;gtGroup=askb48;tableRev=gametask20261225u1",
+            "2021005189656621|传奇霸主|1.0.0|askb48|cqbz_game_jingying_every_1^1^经营|gameId=HSOSZ7LTEG4LVL7W50;api=https://sdk.askb48.com/game/;gtGroup=askb48;tableRev=gametask20261225u1",
+            "2060170000411921|我叫MT：崛起|1.2|mg|wjmt_game_zhanyi_every_1^1^战役|gameid=60;pkgid=1600;pkgbnd=com.wjmtjq.aliminigame;mgid=104;devid=f75f436ce62577e5c44325c0a0d7f472;gtGroup=mg;tableRev=gametask20261225u1",
+            "2021006171615475|彩块砰砰消|1.0.0|ckppx|ckppx_game_pass_every_1^1^通关/通过/闯关,ckppx_game_daily_every_1^1^每日,ckppx_game_task_every_1^1^任务|gtGroup=ckppx;tableRev=gametask20261225u1",
+            "2021006129632086|疯狂水世界|1.0.0|ewan|fkssj_game_tanxian_every_1^1^探险,fkssj_game_dingdan_every_1^1^订单|appid=26028759;aid=14021588;packetid=70000410;cid=1711;gameversion=1.0.0;gtGroup=ewan;tableRev=gametask20261225u1",
+            "2021006193673147|下方了|1.0.0|nebulamy|xfl_game_pass_every_1^1^通关/通过/闯关|nebulaAppId=30562;channelId=3056220;companyId=69;nbAppKey=2c9618cb446d270177cf67bdbf10cd17;passportCode=alipayminigame;paymentCode=alipayminigame;gtGroup=nebulamy;tableRev=gametask20261225u1",
+            "2060170000401223|欢乐战三国||awsdk|hlzsg_game_zhanyi_every_1^1^战役|awAppId=hiis7zq603r8f60x;channelId=sdk3000092000;packageName=com.awsdk.hlzsg.zfb;gtGroup=awsdk;tableRev=gametask20261225u1",
+            "2021006102645225|不良人破局||huanyou7|blrpj_game_zhaomu_every_10^10^招募|appId=23;channelId=23031;appKey=WVJoPlne1LFJDKVIIPC2YLoPWr;gtGroup=huanyou7;tableRev=gametask20261225u1",
             "2060170000410174|工匠小能手|0.1.0|vigame|gjxns_game_dingdan_every_1^1^订单,gjxns_game_hecheng_every_10^10^合成/合并|gameId=44693;gameVersion=0.1.0;appKey=xgh1nwmfq8mu8yglcb4bgj58x56ouzgu60pr7gedc90m7ci220;aesKey=guessthekey66666;gtGroup=vigame;alias=订单:gjxns_game_dingdan_every_1|合成:gjxns_game_hecheng_every_10|合并:gjxns_game_hecheng_every_10|:gjxns_game_dingdan_every_1;tableRev=gametask20261128u1;loginUrl=https://p.vigame.cn/ali/code/v1/one;submitUrl=https://x.vigame.cn/v2/postLittleGameData;loginMethod=POST_FORM;submitMethod=POST",
     };
 
@@ -511,6 +520,11 @@ public final class MiniGameTaskTable {
         }
         for (Game g : games) {
             TABLE.put(g.appId, g);
+        }
+        // 内置表新增游戏补进磁盘表（2026-12-25）：磁盘表版本够新时整表用磁盘的，
+        // 新版本内置行进不来；只补磁盘没有的 appId，不覆盖磁盘已有行
+        for (Game g : defaultGames) {
+            TABLE.putIfAbsent(g.appId, g);
         }
     }
 
