@@ -101,8 +101,8 @@ public final class StealthProbe {
                 String code = io.github.aw1y2z.sesame.model.task.magicbox.MagicBoxLog.codeOf(jo);
                 Log.record("离屏探针[" + processName + "] 玩赚签到返回 success=" + ok + " code=" + code);
                 if (!ok) {
-                    boolean armed = PuzzleCaptchaSolver.arm("玩赚签到");
-                    Log.record("离屏探针[" + processName + "] 玩赚签到被拒，arm 拼图=" + armed);
+                    PuzzleCaptchaSolver.arm("玩赚签到");
+                    Log.record("离屏探针[" + processName + "] 玩赚签到被拒，已 arm 拼图扫描");
                 }
             } catch (Throwable t) {
                 Log.record("离屏探针[" + processName + "] 玩赚签到诊断异常 "
