@@ -437,7 +437,7 @@ public final class StealthProbe {
                     + "var s=((c.innerText||'')+(c.textContent||'')).trim();"
                     + "if(s&&s.length<=40&&!seen[s]&&/逛|浏览|任务|完成|去/.test(s)&&texts.length<30){seen[s]=1;texts.push(s);}"
                     + "if(!e){for(var j=0;j<nm.length;j++){if(nm[j]&&s.indexOf(nm[j])>=0){e=c;matched=nm[j];break;}}}"
-                    + "if(!e&&(s.indexOf('去逛逛')>=0||s.indexOf('去完成')>=0)){e=c;matched=s;}}"
+                    + "if(!e&&/逛15秒|浏览商品得奖励|去答题|去逛逛|去完成/.test(s)){e=c;matched=s;}}"
                     + "if(!e)return {found:false,texts:texts,v:document.visibilityState,"
                     + "pause:window.__sesamePauseCount||0};"
                     + "var fired=false,cur=e;"
