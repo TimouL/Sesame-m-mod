@@ -183,6 +183,7 @@ public final class StealthProbe {
                         }
                     }
                 }
+                final boolean finalNeedSign = needSign;
                 Log.record("离屏探针[" + processName + "] 前置决策 needSign=" + needSign
                         + " browse=" + browse.size() + " names=" + names.length());
                 long deadline = System.currentTimeMillis() + 25_000L;
@@ -197,7 +198,7 @@ public final class StealthProbe {
                             try {
                                 View decor = activity.getWindow().getDecorView();
                                 View web = findWebView(decor);
-                                if (needSign) {
+                                if (finalNeedSign) {
                                     View button = findSignInButton(decor);
                                     if (button != null) {
                                         button.performClick();
