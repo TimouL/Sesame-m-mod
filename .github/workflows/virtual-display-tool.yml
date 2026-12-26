@@ -12,13 +12,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - name: Install SDK components
-        run: yes | sdkmanager "platforms;android-33" "build-tools;34.0.0"
       - name: Compile tool DEX
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          JAR="$SDK/platforms/android-33/android.jar"
+          JAR=$(find "$SDK/platforms" -name android.jar | sort -V | tail -1)
           D8=$(find "$SDK/build-tools" -name d8 | sort -V | tail -1)
           mkdir -p /tmp/vd/classes
           javac -source 8 -target 8 -cp "$JAR" -d /tmp/vd/classes tools/VirtualDisplayTool.java
