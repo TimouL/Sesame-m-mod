@@ -7,6 +7,8 @@ import android.hardware.display.VirtualDisplay;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.DisplayMetrics;
+import android.graphics.SurfaceTexture;
+import android.view.Surface;
 
 public final class VirtualDisplayTool {
 
@@ -14,6 +16,10 @@ public final class VirtualDisplayTool {
     private static final int FLAG_OWN_CONTENT_ONLY = 1 << 3;
     private static final int FLAG_TRUSTED = 1 << 10;
     private static final int FLAG_OWN_DISPLAY_GROUP = 1 << 11;
+    private static final int FLAG_SUPPORTS_TOUCH = 1 << 6;
+    private static final int FLAG_ALWAYS_UNLOCKED = 1 << 12;
+
+    private static SurfaceTexture sTexture;
 
     public static void main(String[] args) {
         try {
@@ -40,9 +46,21 @@ public final class VirtualDisplayTool {
             int width = args.length > 0 ? Integer.parseInt(args[0]) : 1080;
             int height = args.length > 1 ? Integer.parseInt(args[1]) : 2400;
             int dpi = args.length > 2 ? Integer.parseInt(args[2]) : metrics.densityDpi;
-            int flags = FLAG_PUBLIC | FLAG_OWN_CONTENT_ONLY | FLAG_TRUSTED | FLAG_OWN_DISPLAY_GROUP;
+            int flags = FLAG_PUBLIC | FLAG_OWN_CONTENT_ONLY | FLAG_TRUSTED
+                    | FLAG_OWN_DISPLAY_GROUP | FLAG_SUPPORTS_TOUCH | FLAG_ALWAYS_UNLOCKED;
+            sTexture = new SurfaceTexture(false);
+            Surface surface = new Surface(sTexture);
+            new Thread(() -> {
+                while (!Thread.currentThread().isInterrupted()) {
+                    try {
+                        sTexture.updateTexImage();
+                        Thread.sleep(16L);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }, "vd-consumer").start();
             VirtualDisplay vd = dm.createVirtualDisplay(
-                    "sesame-offscreen", width, height, dpi, null, flags,
+                    "sesame-offscreen", width, height, dpi, surface, flags,
                     new VirtualDisplay.Callback() {
                         @Override
                         public void onStopped() {
