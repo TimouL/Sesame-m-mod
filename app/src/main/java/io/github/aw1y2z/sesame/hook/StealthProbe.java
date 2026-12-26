@@ -7,7 +7,10 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -197,9 +200,18 @@ public final class StealthProbe {
 
     private static void injectSignInClick(View web, boolean[] result, CountDownLatch latch) {
         try {
-            String script = "(function(){var n=document.querySelectorAll('*');for(var i=0;i<n.length;i++)"
-                    + "{var e=n[i];if(!e.children.length&&((e.innerText||'')+(e.textContent||''))"
-                    + ".indexOf('立即签到')>=0){e.click();return true;}}return false;})()";
+            String script = "(function(){if(!window.__sesamePauseHooked){window.__sesamePauseHooked=1;"
+                    + "window.__sesamePauseCount=0;document.addEventListener('pause',function(){window.__sesamePauseCount++;});}"
+                    + "var n=document.querySelectorAll('*'),e=null;for(var i=0;i<n.length;i++)"
+                    + "{var c=n[i];if(!c.children.length&&((c.innerText||'')+(c.textContent||''))"
+                    + ".indexOf('立即签到')>=0){e=c;break;}}"
+                    + "if(!e){return {found:false,v:document.visibilityState,"
+                    + "f:document.hasFocus(),pause:window.__sesamePauseCount};}"
+                    + "var r=e.getBoundingClientRect();return {found:true,"
+                    + "v:document.visibilityState,f:document.hasFocus(),h:document.hidden,"
+                    + "tag:e.tagName,cls:String(e.className||''),dis:!!e.disabled,"
+                    + "x:r.left+r.width/2,y:r.top+r.height/2,w:r.width,h:r.height,"
+                    + "pause:window.__sesamePauseCount};})()";
             for (java.lang.reflect.Method m : web.getClass().getMethods()) {
                 if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
                         && m.getParameterTypes()[0] == String.class
@@ -210,10 +222,26 @@ public final class StealthProbe {
                             (proxy, method, args) -> {
                                 try {
                                     if ("onReceiveValue".equals(method.getName()) && args != null
-                                            && args.length > 0
-                                            && "true".equals(String.valueOf(args[0]).replace("\"", ""))) {
-                                        result[0] = true;
-                                        Log.record("离屏探针[" + processName + "] 已注入 H5 签到点击");
+                                            && args.length > 0) {
+                                        String raw = String.valueOf(args[0]).trim();
+                                        if (raw.startsWith("\"") && raw.endsWith("\"")) {
+                                            raw = new JSONObject("{\"v\":" + raw + "}").getString("v");
+                                        }
+                                        JSONObject info = new JSONObject(raw);
+                                        Log.record("离屏探针[" + processName + "] H5诊断 "
+                                                + info.toString().substring(0,
+                                                        Math.min(300, info.toString().length())));
+                                        if (info.optBoolean("found")
+                                                && info.optDouble("w") > 0 && info.optDouble("h") > 0
+                                                && !info.optBoolean("dis")) {
+                                            float density = web.getResources().getDisplayMetrics().density;
+                                            float x = (float) (info.optDouble("x") * density);
+                                            float y = (float) (info.optDouble("y") * density);
+                                            tapWebView(web, x, y);
+                                            result[0] = true;
+                                            Log.record("离屏探针[" + processName + "] 已注入原生触摸签到点击"
+                                                    + "(" + (int) x + "," + (int) y + ")");
+                                        }
                                     }
                                 } finally {
                                     latch.countDown();
@@ -227,6 +255,19 @@ public final class StealthProbe {
         } catch (Throwable ignored) {
         }
         latch.countDown();
+    }
+
+    private static void tapWebView(View web, float x, float y) {
+        long now = SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0);
+        down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        boolean consumed = web.dispatchTouchEvent(down);
+        down.recycle();
+        MotionEvent up = MotionEvent.obtain(now, now + 20L, MotionEvent.ACTION_UP, x, y, 0);
+        up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        web.dispatchTouchEvent(up);
+        up.recycle();
+        Log.record("离屏探针[" + processName + "] 触摸按下消费=" + consumed);
     }
 
     private static View findSignInButton(View view) {
