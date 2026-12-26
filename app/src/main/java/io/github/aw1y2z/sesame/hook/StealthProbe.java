@@ -184,6 +184,7 @@ public final class StealthProbe {
                 }
                 if (!clicked) {
                     Log.record("离屏探针[" + processName + "] 未找到页内签到按钮，保持页面级被动扫描");
+                    runBrowseRpcCheck();
                     return;
                 }
                 for (int i = 0; i < 10; i++) {
@@ -205,7 +206,7 @@ public final class StealthProbe {
                     if (signed) {
                         Log.record("离屏探针[" + processName + "] 签到回包确认已签，sawPuzzle="
                                 + PuzzleCaptchaSolver.sawPuzzle());
-                        browseAfterSignIn();
+                        runBrowseRpcCheck();
                         return;
                     }
                 }
@@ -361,7 +362,7 @@ public final class StealthProbe {
         }
     }
 
-    private static void browseAfterSignIn() {
+    private static void runBrowseRpcCheck() {
         try {
             Thread.sleep(3000L);
             Activity activity = SimplePageManager.getTopActivity();
