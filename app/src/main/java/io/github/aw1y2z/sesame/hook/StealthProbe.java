@@ -238,7 +238,21 @@ public final class StealthProbe {
 
     private static void injectSignInClick(View web, boolean[] result, CountDownLatch latch) {
         try {
-            String script = "(function(){if(!window.__sesamePauseHooked){window.__sesamePauseHooked=1;"
+            String hook = "(function(){if(!window.__sesameCapHooked&&window.APCaptcha"
+                    + "&&typeof window.APCaptcha.createCaptcha==='function'){window.__sesameCapHooked=1;"
+                    + "var orig=window.APCaptcha.createCaptcha.bind(window.APCaptcha);"
+                    + "window.APCaptcha.createCaptcha=function(opt,cb){window.__sesameCapCreated=1;"
+                    + "var o2=Object.assign({},opt,{onError:function(e){window.__sesameCapError="
+                    + "String((e&&e.code)||e||'unknown');if(opt&&opt.onError)opt.onError(e);}});"
+                    + "return orig(o2,function(inst){window.__sesameCapCb=1;"
+                    + "if(inst&&typeof inst.appendTo==='function'){var ap=inst.appendTo.bind(inst);"
+                    + "inst.appendTo=function(s){window.__sesameAppend=String(s);return ap(s);};}"
+                    + "if(inst&&typeof inst.onReady==='function'){var rd=inst.onReady.bind(inst);"
+                    + "inst.onReady=function(fn){return rd(function(c){window.__sesameCapReady=1;if(fn)fn(c);});};}"
+                    + "if(inst&&typeof inst.showCaptcha==='function'){var sh=inst.showCaptcha.bind(inst);"
+                    + "inst.showCaptcha=function(){window.__sesameShown=1;return sh();};}"
+                    + "if(cb)cb(inst);});};}})();";
+            String script = hook + "(function(){if(!window.__sesamePauseHooked){window.__sesamePauseHooked=1;"
                     + "window.__sesamePauseCount=0;document.addEventListener('pause',function(){window.__sesamePauseCount++;});}"
                     + "var n=document.querySelectorAll('*'),e=null;"
                     + "for(var i=0;i<n.length;i++){var c=n[i],t=c.tagName;"
@@ -300,6 +314,7 @@ public final class StealthProbe {
                                                 Log.record("离屏探针[" + processName + "] 已注入原生触摸签到点击"
                                                         + "(" + (int) x + "," + (int) y + ")");
                                             }
+                                            web.postDelayed(() -> readCaptchaDiag(web), 2500L);
                                         }
                                     }
                                 } finally {
@@ -314,6 +329,35 @@ public final class StealthProbe {
         } catch (Throwable ignored) {
         }
         latch.countDown();
+    }
+
+    private static void readCaptchaDiag(View web) {
+        try {
+            String script = "(function(){var q=document.querySelectorAll('iframe,[class*=captcha],[id*=captcha]');"
+                    + "return {sdk:!!window.APSecuritySdk,cap:!!window.APCaptcha,"
+                    + "created:!!window.__sesameCapCreated,cb:!!window.__sesameCapCb,"
+                    + "ready:!!window.__sesameCapReady,shown:!!window.__sesameShown,"
+                    + "append:window.__sesameAppend||'',err:window.__sesameCapError||'',"
+                    + "dom:q.length,v:document.visibilityState};})()";
+            for (java.lang.reflect.Method m : web.getClass().getMethods()) {
+                if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
+                        && m.getParameterTypes()[0] == String.class
+                        && m.getParameterTypes()[1].isInterface()) {
+                    Object callback = java.lang.reflect.Proxy.newProxyInstance(
+                            m.getParameterTypes()[1].getClassLoader(),
+                            new Class<?>[]{m.getParameterTypes()[1]},
+                            (proxy, method, args) -> {
+                                if ("onReceiveValue".equals(method.getName()) && args != null && args.length > 0) {
+                                    Log.record("离屏探针[" + processName + "] H5风控诊断 " + args[0]);
+                                }
+                                return null;
+                            });
+                    m.invoke(web, script, callback);
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void tapWebView(View web, float x, float y) {
