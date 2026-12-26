@@ -27,7 +27,7 @@ public final class VirtualDisplayTool {
             int dpi = args.length > 2 ? Integer.parseInt(args[2]) : metrics.densityDpi;
             int flags = FLAG_PUBLIC | FLAG_OWN_CONTENT_ONLY | FLAG_TRUSTED | FLAG_OWN_DISPLAY_GROUP;
             VirtualDisplay vd = dm.createVirtualDisplay(
-                    "sesame-offscreen", width, height, dpi, flags, null,
+                    "sesame-offscreen", width, height, dpi, null, flags,
                     new VirtualDisplay.Callback() {
                         @Override
                         public void onStopped() {
