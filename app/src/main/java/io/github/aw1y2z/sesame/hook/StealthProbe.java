@@ -255,7 +255,13 @@ public final class StealthProbe {
                     + "||st.cursor==='pointer'||typeof target.onclick==='function')&&r.width>0&&r.height>0)break;"
                     + "target=target.parentElement;}"
                     + "if(!target||target.getBoundingClientRect().width<=0)target=e;"
-                    + "var rr=target.getBoundingClientRect();return {found:true,"
+                    + "var rr=target.getBoundingClientRect(),fired=false,cur=target;"
+                    + "for(var j=0;j<6&&cur&&!fired;j++){for(var k in cur)"
+                    + "{if(k.indexOf('__reactProps')===0||k.indexOf('__reactEventHandlers')===0)"
+                    + "{var pr=cur[k];if(pr&&typeof pr.onClick==='function')"
+                    + "{pr.onClick(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));fired=true;break;}}}"
+                    + "cur=cur.parentElement;}"
+                    + "return {found:true,reactFire:fired,"
                     + "v:document.visibilityState,f:document.hasFocus(),h:document.hidden,"
                     + "tag:target.tagName,cls:String(target.className||''),dis:!!target.disabled,"
                     + "x:rr.left+rr.width/2,y:rr.top+rr.height/2,w:rr.width,h:rr.height,"
@@ -282,13 +288,18 @@ public final class StealthProbe {
                                         if (info.optBoolean("found")
                                                 && info.optDouble("w") > 0 && info.optDouble("h") > 0
                                                 && !info.optBoolean("dis")) {
-                                            float density = web.getResources().getDisplayMetrics().density;
-                                            float x = (float) (info.optDouble("x") * density);
-                                            float y = (float) (info.optDouble("y") * density);
-                                            tapWebView(web, x, y);
-                                            result[0] = true;
-                                            Log.record("离屏探针[" + processName + "] 已注入原生触摸签到点击"
-                                                    + "(" + (int) x + "," + (int) y + ")");
+                                            if (info.optBoolean("reactFire")) {
+                                                result[0] = true;
+                                                Log.record("离屏探针[" + processName + "] 已直调 React onClick");
+                                            } else {
+                                                float density = web.getResources().getDisplayMetrics().density;
+                                                float x = (float) (info.optDouble("x") * density);
+                                                float y = (float) (info.optDouble("y") * density);
+                                                tapWebView(web, x, y);
+                                                result[0] = true;
+                                                Log.record("离屏探针[" + processName + "] 已注入原生触摸签到点击"
+                                                        + "(" + (int) x + "," + (int) y + ")");
+                                            }
                                         }
                                     }
                                 } finally {
