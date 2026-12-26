@@ -362,20 +362,23 @@ public final class StealthProbe {
     }
 
     private static void browseAfterSignIn() {
-        try {
-            Thread.sleep(3000L);
-            Activity activity = SimplePageManager.getTopActivity();
-            if (activity == null || activity.isFinishing() || activity.getWindow() == null
-                    || markerUntil(activity) <= System.currentTimeMillis()) {
+        for (int round = 0; round < 2; round++) {
+            try {
+                Thread.sleep(round == 0 ? 3000L : 15000L);
+                Activity activity = SimplePageManager.getTopActivity();
+                if (activity == null || activity.isFinishing() || activity.getWindow() == null
+                        || markerUntil(activity) <= System.currentTimeMillis()) {
+                    return;
+                }
+                activity.runOnUiThread(() -> {
+                    View web = findWebView(activity.getWindow().getDecorView());
+                    if (web != null) {
+                        injectBrowseClick(web);
+                    }
+                });
+            } catch (Throwable ignored) {
                 return;
             }
-            activity.runOnUiThread(() -> {
-                View web = findWebView(activity.getWindow().getDecorView());
-                if (web != null) {
-                    injectBrowseClick(web);
-                }
-            });
-        } catch (Throwable ignored) {
         }
     }
 
