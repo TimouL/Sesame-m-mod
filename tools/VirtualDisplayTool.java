@@ -1,6 +1,7 @@
 package com.sesame;
 
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.os.Handler;
@@ -20,7 +21,17 @@ public final class VirtualDisplayTool {
             Object at = Class.forName("android.app.ActivityThread")
                     .getMethod("systemMain").invoke(null);
             Context ctx = (Context) at.getClass().getMethod("getSystemContext").invoke(at);
-            Context shellCtx = ctx.createPackageContext("com.android.shell", 0);
+            Context shellCtx = new ContextWrapper(ctx) {
+                @Override
+                public String getPackageName() {
+                    return "com.android.shell";
+                }
+
+                @Override
+                public String getOpPackageName() {
+                    return "com.android.shell";
+                }
+            };
             DisplayManager dm = (DisplayManager) shellCtx.getSystemService(Context.DISPLAY_SERVICE);
             DisplayMetrics metrics = shellCtx.getResources().getDisplayMetrics();
             int width = args.length > 0 ? Integer.parseInt(args[0]) : 1080;
