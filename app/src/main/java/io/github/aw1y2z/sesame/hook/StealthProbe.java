@@ -421,12 +421,15 @@ public final class StealthProbe {
 
     private static void injectBrowseClick(View web) {
         try {
-            String script = "(function(){var n=document.querySelectorAll('*'),e=null;"
+            String script = "(function(){var n=document.querySelectorAll('*'),e=null,texts=[],seen={};"
                     + "for(var i=0;i<n.length;i++){var c=n[i],t=c.tagName;"
                     + "if(t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='META'||t==='TITLE'||c.children.length)continue;"
-                    + "if(((c.innerText||'')+(c.textContent||'')).indexOf('去逛逛')>=0){var r=c.getBoundingClientRect();"
-                    + "if(r.width>0&&r.height>0){e=c;break;}}}"
-                    + "if(!e)return {found:false,v:document.visibilityState,pause:window.__sesamePauseCount||0};"
+                    + "var r=c.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;"
+                    + "var s=((c.innerText||'')+(c.textContent||'')).trim();"
+                    + "if(s&&s.length<=16&&!seen[s]&&texts.length<40){seen[s]=1;texts.push(s);}"
+                    + "if(!e&&(s.indexOf('去逛逛')>=0||s.indexOf('去完成')>=0))e=c;}"
+                    + "if(!e)return {found:false,texts:texts,v:document.visibilityState,"
+                    + "pause:window.__sesamePauseCount||0};"
                     + "var fired=false,cur=e;"
                     + "for(var j=0;j<6&&cur&&!fired;j++){for(var k in cur)"
                     + "{if(k.indexOf('__reactProps')===0||k.indexOf('__reactEventHandlers')===0)"
@@ -434,9 +437,10 @@ public final class StealthProbe {
                     + "{pr.onClick(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));fired=true;break;}}}"
                     + "cur=cur.parentElement;}"
                     + "var rr=e.getBoundingClientRect();"
-                    + "return {found:true,reactFire:fired,cls:String(e.className||''),"
-                    + "x:rr.left+rr.width/2,y:rr.top+rr.height/2,"
-                    + "v:document.visibilityState,f:document.hasFocus(),pause:window.__sesamePauseCount||0};})()";
+                    + "return {found:true,reactFire:fired,text:((e.innerText||'')+(e.textContent||'')).trim(),"
+                    + "cls:String(e.className||''),x:rr.left+rr.width/2,y:rr.top+rr.height/2,"
+                    + "texts:texts,v:document.visibilityState,f:document.hasFocus(),"
+                    + "pause:window.__sesamePauseCount||0};})()";
             for (java.lang.reflect.Method m : web.getClass().getMethods()) {
                 if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
                         && m.getParameterTypes()[0] == String.class
