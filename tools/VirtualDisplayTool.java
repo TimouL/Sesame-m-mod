@@ -32,7 +32,10 @@ public final class VirtualDisplayTool {
                     return "com.android.shell";
                 }
             };
-            DisplayManager dm = new DisplayManager(shellCtx);
+            java.lang.reflect.Constructor<DisplayManager> ctor =
+                    DisplayManager.class.getDeclaredConstructor(Context.class);
+            ctor.setAccessible(true);
+            DisplayManager dm = ctor.newInstance(shellCtx);
             DisplayMetrics metrics = shellCtx.getResources().getDisplayMetrics();
             int width = args.length > 0 ? Integer.parseInt(args[0]) : 1080;
             int height = args.length > 1 ? Integer.parseInt(args[1]) : 2400;
