@@ -77,8 +77,44 @@ public final class StealthProbe {
                             }
                         }
                     });
+            installWindowFocusHook(classLoader);
             Log.record("离屏探针[" + processName + "] 已安装");
         } catch (Throwable ignored) {
+        }
+    }
+
+    private static void installWindowFocusHook(ClassLoader classLoader) {
+        try {
+            XHelpers.findAndHookMethod("android.view.View", classLoader, "hasWindowFocus", new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        View view = (View) param.thisObject;
+                        if (view == null || !view.getClass().getName().contains("WebView")) {
+                            return;
+                        }
+                        Context context = view.getContext();
+                        if (context == null) {
+                            return;
+                        }
+                        File marker = new File(context.getFilesDir(), MARKER);
+                        if (!marker.exists()) {
+                            return;
+                        }
+                        String text = new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8).trim();
+                        int sep = text.indexOf('|');
+                        long until = Long.parseLong(sep > 0 ? text.substring(0, sep) : text);
+                        if (until > System.currentTimeMillis()) {
+                            param.setResult(true);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            Log.record("离屏探针[" + processName + "] hasWindowFocus hook 已安装");
+        } catch (Throwable t) {
+            Log.record("离屏探针[" + processName + "] hasWindowFocus hook 安装失败 "
+                    + t.getClass().getSimpleName());
         }
     }
 
