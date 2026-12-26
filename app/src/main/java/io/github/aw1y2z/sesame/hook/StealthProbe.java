@@ -344,8 +344,7 @@ public final class StealthProbe {
                 lp.x = activity.getResources().getDisplayMetrics().widthPixels;
                 lp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
             }
-            lp.flags |= WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                    | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                     | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
             window.setAttributes(lp);
