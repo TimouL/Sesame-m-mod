@@ -362,23 +362,59 @@ public final class StealthProbe {
     }
 
     private static void browseAfterSignIn() {
-        for (int round = 0; round < 2; round++) {
-            try {
-                Thread.sleep(round == 0 ? 3000L : 15000L);
-                Activity activity = SimplePageManager.getTopActivity();
-                if (activity == null || activity.isFinishing() || activity.getWindow() == null
-                        || markerUntil(activity) <= System.currentTimeMillis()) {
-                    return;
-                }
-                activity.runOnUiThread(() -> {
-                    View web = findWebView(activity.getWindow().getDecorView());
-                    if (web != null) {
-                        injectBrowseClick(web);
-                    }
-                });
-            } catch (Throwable ignored) {
+        try {
+            Thread.sleep(3000L);
+            Activity activity = SimplePageManager.getTopActivity();
+            if (activity == null || activity.isFinishing() || activity.getWindow() == null
+                    || markerUntil(activity) <= System.currentTimeMillis()) {
                 return;
             }
+            activity.runOnUiThread(() -> {
+                View web = findWebView(activity.getWindow().getDecorView());
+                if (web != null) {
+                    injectBrowseClick(web);
+                }
+            });
+            Thread.sleep(18000L);
+            String list = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.queryTaskList();
+            if (list == null || list.isEmpty()) {
+                Log.record("离屏探针[" + processName + "] 窗口期RPC任务列表为空");
+                return;
+            }
+            JSONObject task = null;
+            org.json.JSONArray groups = new JSONObject(list).optJSONArray("taskGroupList");
+            if (groups != null) {
+                for (int g = 0; g < groups.length() && task == null; g++) {
+                    org.json.JSONArray tasks = groups.optJSONObject(g).optJSONArray("taskList");
+                    if (tasks == null) {
+                        continue;
+                    }
+                    for (int i = 0; i < tasks.length(); i++) {
+                        JSONObject t = tasks.optJSONObject(i);
+                        if (t != null && "VIEW_TASK".equals(t.optString("taskType"))
+                                && "SIGNUP".equals(t.optString("taskAction"))) {
+                            task = t;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (task == null) {
+                Log.record("离屏探针[" + processName + "] 窗口期RPC未找到 VIEW_TASK");
+                return;
+            }
+            String code = task.optString("taskCode");
+            String up = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.taskSignUp(task);
+            Log.record("离屏探针[" + processName + "] 窗口期RPC报名 " + code + " resp="
+                    + (up == null ? "null" : up.length() + "B"));
+            if (up != null && new JSONObject(up).optBoolean("success")) {
+                Thread.sleep(15000L);
+                String done = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.taskComplete(task);
+                Log.record("离屏探针[" + processName + "] 窗口期RPC完成 " + code + " resp="
+                        + (done == null ? "null" : done.length() + "B"));
+            }
+        } catch (Throwable t) {
+            Log.record("离屏探针[" + processName + "] 窗口期RPC验证异常 " + t.getClass().getSimpleName());
         }
     }
 
