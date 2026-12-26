@@ -20,8 +20,9 @@ public final class VirtualDisplayTool {
             Object at = Class.forName("android.app.ActivityThread")
                     .getMethod("systemMain").invoke(null);
             Context ctx = (Context) at.getClass().getMethod("getSystemContext").invoke(at);
-            DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
-            DisplayMetrics metrics = ctx.getResources().getDisplayMetrics();
+            Context shellCtx = ctx.createPackageContext("com.android.shell", 0);
+            DisplayManager dm = (DisplayManager) shellCtx.getSystemService(Context.DISPLAY_SERVICE);
+            DisplayMetrics metrics = shellCtx.getResources().getDisplayMetrics();
             int width = args.length > 0 ? Integer.parseInt(args[0]) : 1080;
             int height = args.length > 1 ? Integer.parseInt(args[1]) : 2400;
             int dpi = args.length > 2 ? Integer.parseInt(args[2]) : metrics.densityDpi;
