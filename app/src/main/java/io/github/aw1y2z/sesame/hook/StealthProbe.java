@@ -396,11 +396,17 @@ public final class StealthProbe {
                     || markerUntil(activity) <= System.currentTimeMillis()) {
                 return;
             }
-            String clickName = browse.get(0).optString("taskName");
+            org.json.JSONArray names = new org.json.JSONArray();
+            for (JSONObject t : browse) {
+                String nm = t.optString("taskName");
+                if (!nm.isEmpty()) {
+                    names.put(nm);
+                }
+            }
             activity.runOnUiThread(() -> {
                 View web = findWebView(activity.getWindow().getDecorView());
                 if (web != null) {
-                    injectBrowseClick(web, clickName);
+                    injectBrowseClick(web, names);
                 }
             });
             Thread.sleep(18000L);
@@ -420,18 +426,18 @@ public final class StealthProbe {
         }
     }
 
-    private static void injectBrowseClick(View web, String taskName) {
+    private static void injectBrowseClick(View web, org.json.JSONArray names) {
         try {
-            String nameLit = taskName == null || taskName.isEmpty() ? "''" : JSONObject.quote(taskName);
-            String script = "(function(){var n=document.querySelectorAll('*'),e=null,texts=[],seen={};"
+            String namesLit = names == null ? "[]" : names.toString();
+            String script = "(function(){var n=document.querySelectorAll('*'),e=null,matched='',texts=[],seen={};"
+                    + "var nm=" + namesLit + ";"
                     + "for(var i=0;i<n.length;i++){var c=n[i],t=c.tagName;"
                     + "if(t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='META'||t==='TITLE'||c.children.length)continue;"
                     + "var r=c.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;"
                     + "var s=((c.innerText||'')+(c.textContent||'')).trim();"
-                    + "if(s&&s.length<=40&&!seen[s]&&texts.length<40){seen[s]=1;texts.push(s);}"
-                    + "var nm=" + nameLit + ";"
-                    + "if(!e&&nm&&s.indexOf(nm)>=0)e=c;"
-                    + "if(!e&&(s.indexOf('去逛逛')>=0||s.indexOf('去完成')>=0))e=c;}"
+                    + "if(s&&s.length<=40&&!seen[s]&&/逛|浏览|任务|完成|去/.test(s)&&texts.length<30){seen[s]=1;texts.push(s);}"
+                    + "if(!e){for(var j=0;j<nm.length;j++){if(nm[j]&&s.indexOf(nm[j])>=0){e=c;matched=nm[j];break;}}}"
+                    + "if(!e&&(s.indexOf('去逛逛')>=0||s.indexOf('去完成')>=0)){e=c;matched=s;}}"
                     + "if(!e)return {found:false,texts:texts,v:document.visibilityState,"
                     + "pause:window.__sesamePauseCount||0};"
                     + "var fired=false,cur=e;"
@@ -441,7 +447,7 @@ public final class StealthProbe {
                     + "{pr.onClick(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));fired=true;break;}}}"
                     + "cur=cur.parentElement;}"
                     + "var rr=e.getBoundingClientRect();"
-                    + "return {found:true,reactFire:fired,text:((e.innerText||'')+(e.textContent||'')).trim(),"
+                    + "return {found:true,reactFire:fired,matched:matched,"
                     + "cls:String(e.className||''),x:rr.left+rr.width/2,y:rr.top+rr.height/2,"
                     + "texts:texts,v:document.visibilityState,f:document.hasFocus(),"
                     + "pause:window.__sesamePauseCount||0};})()";
