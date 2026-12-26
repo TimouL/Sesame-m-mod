@@ -365,27 +365,15 @@ public final class StealthProbe {
     private static void runBrowseRpcCheck() {
         try {
             Thread.sleep(3000L);
-            Activity activity = SimplePageManager.getTopActivity();
-            if (activity == null || activity.isFinishing() || activity.getWindow() == null
-                    || markerUntil(activity) <= System.currentTimeMillis()) {
-                return;
-            }
-            activity.runOnUiThread(() -> {
-                View web = findWebView(activity.getWindow().getDecorView());
-                if (web != null) {
-                    injectBrowseClick(web);
-                }
-            });
-            Thread.sleep(18000L);
             String list = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.queryTaskList();
             if (list == null || list.isEmpty()) {
                 Log.record("离屏探针[" + processName + "] 窗口期RPC任务列表为空");
                 return;
             }
-            JSONObject task = null;
+            java.util.List<JSONObject> browse = new java.util.ArrayList<>();
             org.json.JSONArray groups = new JSONObject(list).optJSONArray("taskGroupList");
             if (groups != null) {
-                for (int g = 0; g < groups.length() && task == null; g++) {
+                for (int g = 0; g < groups.length(); g++) {
                     org.json.JSONArray tasks = groups.optJSONObject(g).optJSONArray("taskList");
                     if (tasks == null) {
                         continue;
@@ -394,16 +382,29 @@ public final class StealthProbe {
                         JSONObject t = tasks.optJSONObject(i);
                         if (t != null && "VIEW_TASK".equals(t.optString("taskType"))
                                 && "SIGNUP".equals(t.optString("taskAction"))) {
-                            task = t;
-                            break;
+                            browse.add(t);
                         }
                     }
                 }
             }
-            if (task == null) {
+            if (browse.isEmpty()) {
                 Log.record("离屏探针[" + processName + "] 窗口期RPC未找到 VIEW_TASK");
                 return;
             }
+            Activity activity = SimplePageManager.getTopActivity();
+            if (activity == null || activity.isFinishing() || activity.getWindow() == null
+                    || markerUntil(activity) <= System.currentTimeMillis()) {
+                return;
+            }
+            String clickName = browse.get(0).optString("taskName");
+            activity.runOnUiThread(() -> {
+                View web = findWebView(activity.getWindow().getDecorView());
+                if (web != null) {
+                    injectBrowseClick(web, clickName);
+                }
+            });
+            Thread.sleep(18000L);
+            JSONObject task = browse.size() > 1 ? browse.get(1) : browse.get(0);
             String code = task.optString("taskCode");
             String up = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.taskSignUp(task);
             Log.record("离屏探针[" + processName + "] 窗口期RPC报名 " + code + " resp="
@@ -419,14 +420,17 @@ public final class StealthProbe {
         }
     }
 
-    private static void injectBrowseClick(View web) {
+    private static void injectBrowseClick(View web, String taskName) {
         try {
+            String nameLit = taskName == null || taskName.isEmpty() ? "''" : JSONObject.quote(taskName);
             String script = "(function(){var n=document.querySelectorAll('*'),e=null,texts=[],seen={};"
                     + "for(var i=0;i<n.length;i++){var c=n[i],t=c.tagName;"
                     + "if(t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='META'||t==='TITLE'||c.children.length)continue;"
                     + "var r=c.getBoundingClientRect();if(r.width<=0||r.height<=0)continue;"
                     + "var s=((c.innerText||'')+(c.textContent||'')).trim();"
-                    + "if(s&&s.length<=16&&!seen[s]&&texts.length<40){seen[s]=1;texts.push(s);}"
+                    + "if(s&&s.length<=40&&!seen[s]&&texts.length<40){seen[s]=1;texts.push(s);}"
+                    + "var nm=" + nameLit + ";"
+                    + "if(!e&&nm&&s.indexOf(nm)>=0)e=c;"
                     + "if(!e&&(s.indexOf('去逛逛')>=0||s.indexOf('去完成')>=0))e=c;}"
                     + "if(!e)return {found:false,texts:texts,v:document.visibilityState,"
                     + "pause:window.__sesamePauseCount||0};"
