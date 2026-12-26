@@ -5,14 +5,21 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Handler;
+import android.os.PowerManager;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.TextView;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import org.json.JSONObject;
 
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.XHelpers;
@@ -27,6 +34,7 @@ public final class StealthProbe {
 
     private static final String MARKER = "sesame_stealth_until";
     private static volatile String processName = "?";
+    private static volatile PowerManager.WakeLock probeWakeLock;
 
     private StealthProbe() {
     }
@@ -73,6 +81,7 @@ public final class StealthProbe {
             File file = new File(context.getFilesDir(), MARKER);
             Files.write(file.toPath(),
                     (deadline + "|" + (alphaMode ? "B" : "A")).getBytes(StandardCharsets.UTF_8));
+            acquireWakeLock(context);
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(intent);
@@ -85,36 +94,187 @@ public final class StealthProbe {
         }
     }
 
-    /** 离屏窗口打开后裸调一次玩赚签到；被拒时启动拼图扫描，仅作诊断，不写 Status 标记。 */
+    /** 等页内签到按钮就绪并点击，让页内发带风控令牌的原版签到包；不主动 arm，交给页面级被动扫描。 */
     public static void triggerWanzhuanSignIn() {
         new Thread(() -> {
             try {
-                Thread.sleep(1500L);
-                String resp = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.doSign();
-                if (resp == null || resp.isEmpty()) {
-                    Log.record("离屏探针[" + processName + "] 玩赚签到无返回，arm 拼图扫描");
-                    PuzzleCaptchaSolver.arm("玩赚签到");
+                long deadline = System.currentTimeMillis() + 20_000L;
+                boolean clicked = false;
+                while (System.currentTimeMillis() < deadline) {
+                    Activity activity = SimplePageManager.getTopActivity();
+                    if (activity != null && !activity.isFinishing() && activity.getWindow() != null
+                            && markerUntil(activity) > System.currentTimeMillis()) {
+                        CountDownLatch latch = new CountDownLatch(1);
+                        final boolean[] result = {false};
+                        activity.runOnUiThread(() -> {
+                            try {
+                                View decor = activity.getWindow().getDecorView();
+                                View button = findSignInButton(decor);
+                                if (button != null) {
+                                    button.performClick();
+                                    result[0] = true;
+                                    Log.record("离屏探针[" + processName + "] 已点击原生签到按钮");
+                                    latch.countDown();
+                                } else {
+                                    View web = findWebView(decor);
+                                    if (web == null) {
+                                        latch.countDown();
+                                    } else {
+                                        injectSignInClick(web, result, latch);
+                                    }
+                                }
+                            } catch (Throwable t) {
+                                latch.countDown();
+                            }
+                        });
+                        latch.await(2L, TimeUnit.SECONDS);
+                        if (result[0]) {
+                            clicked = true;
+                            break;
+                        }
+                    }
+                    Thread.sleep(500L);
+                }
+                if (!clicked) {
+                    Log.record("离屏探针[" + processName + "] 未找到页内签到按钮，保持页面级被动扫描");
                     return;
                 }
-                org.json.JSONObject jo = new org.json.JSONObject(resp);
-                boolean ok = io.github.aw1y2z.sesame.model.task.magicbox.MagicBoxLog.success(jo);
-                String code = io.github.aw1y2z.sesame.model.task.magicbox.MagicBoxLog.codeOf(jo);
-                Log.record("离屏探针[" + processName + "] 玩赚签到返回 success=" + ok + " code=" + code);
-                if (!ok) {
-                    PuzzleCaptchaSolver.arm("玩赚签到");
-                    Log.record("离屏探针[" + processName + "] 玩赚签到被拒，已 arm 拼图扫描");
+                for (int i = 0; i < 10; i++) {
+                    Thread.sleep(2000L);
+                    Activity current = SimplePageManager.getTopActivity();
+                    if (current == null || markerUntil(current) <= System.currentTimeMillis()) {
+                        return;
+                    }
+                    String resp = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.signStatusQuery();
+                    if (resp == null || resp.isEmpty()) {
+                        continue;
+                    }
+                    JSONObject signInfo = new JSONObject(resp).optJSONObject("signInfo");
+                    if (signInfo == null) {
+                        continue;
+                    }
+                    boolean signed = signInfo.optBoolean("todaySignedFlag")
+                            || !"DO_SIGN".equals(signInfo.optString("buttonActionEnum", "DO_SIGN"));
+                    if (signed) {
+                        Log.record("离屏探针[" + processName + "] 签到回包确认已签，sawPuzzle="
+                                + PuzzleCaptchaSolver.sawPuzzle());
+                        return;
+                    }
                 }
+                Log.record("离屏探针[" + processName + "] 签到回包未确认已签，sawPuzzle="
+                        + PuzzleCaptchaSolver.sawPuzzle());
             } catch (Throwable t) {
-                Log.record("离屏探针[" + processName + "] 玩赚签到诊断异常 "
+                Log.record("离屏探针[" + processName + "] 签到流程诊断异常 "
                         + t.getClass().getSimpleName());
             }
         }, "Sesame-StealthSignProbe").start();
     }
 
+    private static View findWebView(View view) {
+        if (view == null) {
+            return null;
+        }
+        if (view.getClass().getName().contains("WebView")) {
+            return view;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findWebView(group.getChildAt(i));
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static void injectSignInClick(View web, boolean[] result, CountDownLatch latch) {
+        try {
+            String script = "(function(){var n=document.querySelectorAll('*');for(var i=0;i<n.length;i++)"
+                    + "{var e=n[i];if(!e.children.length&&((e.innerText||'')+(e.textContent||''))"
+                    + ".indexOf('立即签到')>=0){e.click();return true;}}return false;})()";
+            for (java.lang.reflect.Method m : web.getClass().getMethods()) {
+                if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
+                        && m.getParameterTypes()[0] == String.class
+                        && m.getParameterTypes()[1].isInterface()) {
+                    Object callback = java.lang.reflect.Proxy.newProxyInstance(
+                            m.getParameterTypes()[1].getClassLoader(),
+                            new Class<?>[]{m.getParameterTypes()[1]},
+                            (proxy, method, args) -> {
+                                try {
+                                    if ("onReceiveValue".equals(method.getName()) && args != null
+                                            && args.length > 0
+                                            && "true".equals(String.valueOf(args[0]).replace("\"", ""))) {
+                                        result[0] = true;
+                                        Log.record("离屏探针[" + processName + "] 已注入 H5 签到点击");
+                                    }
+                                } finally {
+                                    latch.countDown();
+                                }
+                                return null;
+                            });
+                    m.invoke(web, script, callback);
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        latch.countDown();
+    }
+
+    private static View findSignInButton(View view) {
+        if (view == null) {
+            return null;
+        }
+        if (view instanceof TextView) {
+            CharSequence text = ((TextView) view).getText();
+            if (text != null && text.toString().contains("立即签到")) {
+                return view;
+            }
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findSignInButton(group.getChildAt(i));
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
     public static void endStealth(Context context) {
         try {
             Files.deleteIfExists(new File(context.getFilesDir(), MARKER).toPath());
+            releaseWakeLock();
             Log.record("离屏探针[" + processName + "] 隐形标记已清除");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void acquireWakeLock(Context context) {
+        try {
+            PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+            if (pm == null) {
+                return;
+            }
+            if (probeWakeLock == null) {
+                probeWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SesameStealthProbe:stealth");
+            }
+            if (!probeWakeLock.isHeld()) {
+                probeWakeLock.acquire();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void releaseWakeLock() {
+        try {
+            if (probeWakeLock != null && probeWakeLock.isHeld()) {
+                probeWakeLock.release();
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -184,7 +344,8 @@ public final class StealthProbe {
                 lp.x = activity.getResources().getDisplayMetrics().widthPixels;
                 lp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
             }
-            lp.flags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            lp.flags |= WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                     | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
             window.setAttributes(lp);
@@ -210,6 +371,7 @@ public final class StealthProbe {
                     }
                     if (markerUntil(activity) <= System.currentTimeMillis()) {
                         Log.record("离屏探针[" + processName + "] 标记过期，关闭容器");
+                        releaseWakeLock();
                         activity.finish();
                         return;
                     }
