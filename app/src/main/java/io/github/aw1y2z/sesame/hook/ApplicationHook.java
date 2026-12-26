@@ -2288,7 +2288,7 @@ public class ApplicationHook extends XposedModule {
             case "debugStealthProbe": {
                 // 离屏 A/S/V 探针：data 为 "A|S|V|url|lifetimeMs[|sign]"、"B|url|lifetimeMs" 或 "end"；
                 // 只写隐形标记并打开链接，不接任务主链，标记过期由容器自行关闭；
-                // 末段 sign 时等页内签到按钮就绪并点击、读签到回包；不主动 arm，交给页面级被动扫描。
+                // 末段 sign 时等页内签到按钮就绪并点击、读签到回包，随后点一个浏览任务验证窗口期复用；不主动 arm，交给页面级被动扫描。
                 if (context == null) {
                     return "no context";
                 }

@@ -205,6 +205,7 @@ public final class StealthProbe {
                     if (signed) {
                         Log.record("离屏探针[" + processName + "] 签到回包确认已签，sawPuzzle="
                                 + PuzzleCaptchaSolver.sawPuzzle());
+                        browseAfterSignIn();
                         return;
                     }
                 }
@@ -349,6 +350,63 @@ public final class StealthProbe {
                             (proxy, method, args) -> {
                                 if ("onReceiveValue".equals(method.getName()) && args != null && args.length > 0) {
                                     Log.record("离屏探针[" + processName + "] H5风控诊断 " + args[0]);
+                                }
+                                return null;
+                            });
+                    m.invoke(web, script, callback);
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void browseAfterSignIn() {
+        try {
+            Thread.sleep(3000L);
+            Activity activity = SimplePageManager.getTopActivity();
+            if (activity == null || activity.isFinishing() || activity.getWindow() == null
+                    || markerUntil(activity) <= System.currentTimeMillis()) {
+                return;
+            }
+            activity.runOnUiThread(() -> {
+                View web = findWebView(activity.getWindow().getDecorView());
+                if (web != null) {
+                    injectBrowseClick(web);
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void injectBrowseClick(View web) {
+        try {
+            String script = "(function(){var n=document.querySelectorAll('*'),e=null;"
+                    + "for(var i=0;i<n.length;i++){var c=n[i],t=c.tagName;"
+                    + "if(t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='META'||t==='TITLE'||c.children.length)continue;"
+                    + "if(((c.innerText||'')+(c.textContent||'')).indexOf('去逛逛')>=0){var r=c.getBoundingClientRect();"
+                    + "if(r.width>0&&r.height>0){e=c;break;}}}"
+                    + "if(!e)return {found:false,v:document.visibilityState,pause:window.__sesamePauseCount||0};"
+                    + "var fired=false,cur=e;"
+                    + "for(var j=0;j<6&&cur&&!fired;j++){for(var k in cur)"
+                    + "{if(k.indexOf('__reactProps')===0||k.indexOf('__reactEventHandlers')===0)"
+                    + "{var pr=cur[k];if(pr&&typeof pr.onClick==='function')"
+                    + "{pr.onClick(new MouseEvent('click',{bubbles:true,cancelable:true,view:window}));fired=true;break;}}}"
+                    + "cur=cur.parentElement;}"
+                    + "var rr=e.getBoundingClientRect();"
+                    + "return {found:true,reactFire:fired,cls:String(e.className||''),"
+                    + "x:rr.left+rr.width/2,y:rr.top+rr.height/2,"
+                    + "v:document.visibilityState,f:document.hasFocus(),pause:window.__sesamePauseCount||0};})()";
+            for (java.lang.reflect.Method m : web.getClass().getMethods()) {
+                if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
+                        && m.getParameterTypes()[0] == String.class
+                        && m.getParameterTypes()[1].isInterface()) {
+                    Object callback = java.lang.reflect.Proxy.newProxyInstance(
+                            m.getParameterTypes()[1].getClassLoader(),
+                            new Class<?>[]{m.getParameterTypes()[1]},
+                            (proxy, method, args) -> {
+                                if ("onReceiveValue".equals(method.getName()) && args != null && args.length > 0) {
+                                    Log.record("离屏探针[" + processName + "] H5浏览任务诊断 " + args[0]);
                                 }
                                 return null;
                             });
