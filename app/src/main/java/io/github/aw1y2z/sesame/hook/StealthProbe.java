@@ -145,7 +145,47 @@ public final class StealthProbe {
     public static void triggerWanzhuanSignIn() {
         new Thread(() -> {
             try {
-                long deadline = System.currentTimeMillis() + 20_000L;
+                boolean needSign = true;
+                String signResp = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.signStatusQuery();
+                if (signResp != null && !signResp.isEmpty()) {
+                    JSONObject signInfo = new JSONObject(signResp).optJSONObject("signInfo");
+                    if (signInfo != null) {
+                        needSign = !signInfo.optBoolean("todaySignedFlag")
+                                && "DO_SIGN".equals(signInfo.optString("buttonActionEnum", "DO_SIGN"));
+                    }
+                }
+                String list = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.queryTaskList();
+                java.util.List<JSONObject> browse = new java.util.ArrayList<>();
+                org.json.JSONArray names = new org.json.JSONArray();
+                java.util.Set<String> seenNames = new java.util.HashSet<>();
+                if (list != null && !list.isEmpty()) {
+                    org.json.JSONArray groups = new JSONObject(list).optJSONArray("taskGroupList");
+                    if (groups != null) {
+                        for (int g = 0; g < groups.length(); g++) {
+                            org.json.JSONArray tasks = groups.optJSONObject(g).optJSONArray("taskList");
+                            if (tasks == null) {
+                                continue;
+                            }
+                            for (int i = 0; i < tasks.length(); i++) {
+                                JSONObject t = tasks.optJSONObject(i);
+                                if (t == null || !"VIEW_TASK".equals(t.optString("taskType"))
+                                        || !"SIGNUP".equals(t.optString("taskAction"))) {
+                                    continue;
+                                }
+                                browse.add(t);
+                                for (String key : new String[]{"taskName", "taskDesc", "flowDescText"}) {
+                                    String nm = t.optString(key);
+                                    if (!nm.isEmpty() && seenNames.add(nm)) {
+                                        names.put(nm);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Log.record("离屏探针[" + processName + "] 前置决策 needSign=" + needSign
+                        + " browse=" + browse.size() + " names=" + names.length());
+                long deadline = System.currentTimeMillis() + 25_000L;
                 boolean clicked = false;
                 while (System.currentTimeMillis() < deadline) {
                     Activity activity = SimplePageManager.getTopActivity();
@@ -156,19 +196,25 @@ public final class StealthProbe {
                         activity.runOnUiThread(() -> {
                             try {
                                 View decor = activity.getWindow().getDecorView();
-                                View button = findSignInButton(decor);
-                                if (button != null) {
-                                    button.performClick();
+                                View web = findWebView(decor);
+                                if (needSign) {
+                                    View button = findSignInButton(decor);
+                                    if (button != null) {
+                                        button.performClick();
+                                        result[0] = true;
+                                        Log.record("离屏探针[" + processName + "] 已点击原生签到按钮");
+                                        latch.countDown();
+                                    } else if (web != null) {
+                                        injectSignInClick(web, result, latch);
+                                    } else {
+                                        latch.countDown();
+                                    }
+                                } else if (web != null) {
                                     result[0] = true;
-                                    Log.record("离屏探针[" + processName + "] 已点击原生签到按钮");
+                                    injectBrowseClick(web, names, 3);
                                     latch.countDown();
                                 } else {
-                                    View web = findWebView(decor);
-                                    if (web == null) {
-                                        latch.countDown();
-                                    } else {
-                                        injectSignInClick(web, result, latch);
-                                    }
+                                    latch.countDown();
                                 }
                             } catch (Throwable t) {
                                 latch.countDown();
@@ -183,37 +229,37 @@ public final class StealthProbe {
                     Thread.sleep(500L);
                 }
                 if (!clicked) {
-                    Log.record("离屏探针[" + processName + "] 未找到页内签到按钮，保持页面级被动扫描");
-                    runBrowseRpcCheck();
+                    Log.record("离屏探针[" + processName + "] 签到入口未命中，回退浏览任务点击");
+                    Activity activity = SimplePageManager.getTopActivity();
+                    if (activity != null && activity.getWindow() != null) {
+                        activity.runOnUiThread(() -> {
+                            View web = findWebView(activity.getWindow().getDecorView());
+                            if (web != null) {
+                                injectBrowseClick(web, names, 3);
+                            }
+                        });
+                    }
+                }
+                Thread.sleep(18000L);
+                Log.record("离屏探针[" + processName + "] 前置任务后 sawPuzzle="
+                        + PuzzleCaptchaSolver.sawPuzzle());
+                if (browse.isEmpty()) {
+                    Log.record("离屏探针[" + processName + "] 窗口期RPC未找到 VIEW_TASK");
                     return;
                 }
-                for (int i = 0; i < 10; i++) {
-                    Thread.sleep(2000L);
-                    Activity current = SimplePageManager.getTopActivity();
-                    if (current == null || markerUntil(current) <= System.currentTimeMillis()) {
-                        return;
-                    }
-                    String resp = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.signStatusQuery();
-                    if (resp == null || resp.isEmpty()) {
-                        continue;
-                    }
-                    JSONObject signInfo = new JSONObject(resp).optJSONObject("signInfo");
-                    if (signInfo == null) {
-                        continue;
-                    }
-                    boolean signed = signInfo.optBoolean("todaySignedFlag")
-                            || !"DO_SIGN".equals(signInfo.optString("buttonActionEnum", "DO_SIGN"));
-                    if (signed) {
-                        Log.record("离屏探针[" + processName + "] 签到回包确认已签，sawPuzzle="
-                                + PuzzleCaptchaSolver.sawPuzzle());
-                        runBrowseRpcCheck();
-                        return;
-                    }
+                JSONObject task = browse.size() > 1 ? browse.get(1) : browse.get(0);
+                String code = task.optString("taskCode");
+                String up = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.taskSignUp(task);
+                Log.record("离屏探针[" + processName + "] 窗口期RPC报名 " + code + " resp="
+                        + (up == null ? "null" : up.length() + "B"));
+                if (up != null && new JSONObject(up).optBoolean("success")) {
+                    Thread.sleep(15000L);
+                    String done = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.taskComplete(task);
+                    Log.record("离屏探针[" + processName + "] 窗口期RPC完成 " + code + " resp="
+                            + (done == null ? "null" : done.length() + "B"));
                 }
-                Log.record("离屏探针[" + processName + "] 签到回包未确认已签，sawPuzzle="
-                        + PuzzleCaptchaSolver.sawPuzzle());
             } catch (Throwable t) {
-                Log.record("离屏探针[" + processName + "] 签到流程诊断异常 "
+                Log.record("离屏探针[" + processName + "] 混合窗口验证异常 "
                         + t.getClass().getSimpleName());
             }
         }, "Sesame-StealthSignProbe").start();
@@ -362,71 +408,7 @@ public final class StealthProbe {
         }
     }
 
-    private static void runBrowseRpcCheck() {
-        try {
-            Thread.sleep(3000L);
-            String list = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.queryTaskList();
-            if (list == null || list.isEmpty()) {
-                Log.record("离屏探针[" + processName + "] 窗口期RPC任务列表为空");
-                return;
-            }
-            java.util.List<JSONObject> browse = new java.util.ArrayList<>();
-            org.json.JSONArray groups = new JSONObject(list).optJSONArray("taskGroupList");
-            if (groups != null) {
-                for (int g = 0; g < groups.length(); g++) {
-                    org.json.JSONArray tasks = groups.optJSONObject(g).optJSONArray("taskList");
-                    if (tasks == null) {
-                        continue;
-                    }
-                    for (int i = 0; i < tasks.length(); i++) {
-                        JSONObject t = tasks.optJSONObject(i);
-                        if (t != null && "VIEW_TASK".equals(t.optString("taskType"))
-                                && "SIGNUP".equals(t.optString("taskAction"))) {
-                            browse.add(t);
-                        }
-                    }
-                }
-            }
-            if (browse.isEmpty()) {
-                Log.record("离屏探针[" + processName + "] 窗口期RPC未找到 VIEW_TASK");
-                return;
-            }
-            Activity activity = SimplePageManager.getTopActivity();
-            if (activity == null || activity.isFinishing() || activity.getWindow() == null
-                    || markerUntil(activity) <= System.currentTimeMillis()) {
-                return;
-            }
-            org.json.JSONArray names = new org.json.JSONArray();
-            for (JSONObject t : browse) {
-                String nm = t.optString("taskName");
-                if (!nm.isEmpty()) {
-                    names.put(nm);
-                }
-            }
-            activity.runOnUiThread(() -> {
-                View web = findWebView(activity.getWindow().getDecorView());
-                if (web != null) {
-                    injectBrowseClick(web, names);
-                }
-            });
-            Thread.sleep(18000L);
-            JSONObject task = browse.size() > 1 ? browse.get(1) : browse.get(0);
-            String code = task.optString("taskCode");
-            String up = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.taskSignUp(task);
-            Log.record("离屏探针[" + processName + "] 窗口期RPC报名 " + code + " resp="
-                    + (up == null ? "null" : up.length() + "B"));
-            if (up != null && new JSONObject(up).optBoolean("success")) {
-                Thread.sleep(15000L);
-                String done = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.taskComplete(task);
-                Log.record("离屏探针[" + processName + "] 窗口期RPC完成 " + code + " resp="
-                        + (done == null ? "null" : done.length() + "B"));
-            }
-        } catch (Throwable t) {
-            Log.record("离屏探针[" + processName + "] 窗口期RPC验证异常 " + t.getClass().getSimpleName());
-        }
-    }
-
-    private static void injectBrowseClick(View web, org.json.JSONArray names) {
+    private static void injectBrowseClick(View web, org.json.JSONArray names, int retry) {
         try {
             String namesLit = names == null ? "[]" : names.toString();
             String script = "(function(){var n=document.querySelectorAll('*'),e=null,matched='',texts=[],seen={};"
@@ -460,7 +442,11 @@ public final class StealthProbe {
                             new Class<?>[]{m.getParameterTypes()[1]},
                             (proxy, method, args) -> {
                                 if ("onReceiveValue".equals(method.getName()) && args != null && args.length > 0) {
-                                    Log.record("离屏探针[" + processName + "] H5浏览任务诊断 " + args[0]);
+                                    String raw = String.valueOf(args[0]);
+                                    Log.record("离屏探针[" + processName + "] H5浏览任务诊断 " + raw);
+                                    if (raw.contains("\"found\":false") && retry > 0) {
+                                        web.postDelayed(() -> injectBrowseClick(web, names, retry - 1), 2500L);
+                                    }
                                 }
                                 return null;
                             });
