@@ -241,7 +241,20 @@ public final class StealthProbe {
                         });
                     }
                 }
-                Thread.sleep(18000L);
+                for (int i = 0; i < 15; i++) {
+                    Thread.sleep(2000L);
+                    String sr = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.signStatusQuery();
+                    if (sr == null || sr.isEmpty()) {
+                        continue;
+                    }
+                    JSONObject si = new JSONObject(sr).optJSONObject("signInfo");
+                    if (si != null && (si.optBoolean("todaySignedFlag")
+                            || !"DO_SIGN".equals(si.optString("buttonActionEnum", "DO_SIGN")))) {
+                        Log.record("离屏探针[" + processName + "] 签到状态已翻转，等待窗口期稳定");
+                        Thread.sleep(10000L);
+                        break;
+                    }
+                }
                 Log.record("离屏探针[" + processName + "] 前置任务后 sawPuzzle="
                         + PuzzleCaptchaSolver.sawPuzzle());
                 if (browse.isEmpty()) {
