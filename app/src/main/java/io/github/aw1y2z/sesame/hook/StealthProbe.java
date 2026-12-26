@@ -202,16 +202,26 @@ public final class StealthProbe {
         try {
             String script = "(function(){if(!window.__sesamePauseHooked){window.__sesamePauseHooked=1;"
                     + "window.__sesamePauseCount=0;document.addEventListener('pause',function(){window.__sesamePauseCount++;});}"
-                    + "var n=document.querySelectorAll('*'),e=null;for(var i=0;i<n.length;i++)"
-                    + "{var c=n[i];if(!c.children.length&&((c.innerText||'')+(c.textContent||''))"
-                    + ".indexOf('立即签到')>=0){e=c;break;}}"
+                    + "var n=document.querySelectorAll('*'),e=null;"
+                    + "for(var i=0;i<n.length;i++){var c=n[i],t=c.tagName;"
+                    + "if(t==='SCRIPT'||t==='STYLE'||t==='NOSCRIPT'||t==='META'||t==='TITLE'||c.children.length)continue;"
+                    + "if(((c.innerText||'')+(c.textContent||'')).indexOf('立即签到')>=0){var r=c.getBoundingClientRect();"
+                    + "if(r.width>0&&r.height>0){e=c;break;}}}"
                     + "if(!e){return {found:false,v:document.visibilityState,"
                     + "f:document.hasFocus(),pause:window.__sesamePauseCount};}"
-                    + "var r=e.getBoundingClientRect();return {found:true,"
+                    + "var target=e,chain=[];"
+                    + "for(var k=0;k<6&&target;k++){var st=window.getComputedStyle(target);"
+                    + "var r=target.getBoundingClientRect();"
+                    + "chain.push(target.tagName+':'+(st.cursor||'')+':'+Math.round(r.width)+'x'+Math.round(r.height));"
+                    + "if((target.tagName==='BUTTON'||target.tagName==='A'||target.getAttribute('role')==='button'"
+                    + "||st.cursor==='pointer'||typeof target.onclick==='function')&&r.width>0&&r.height>0)break;"
+                    + "target=target.parentElement;}"
+                    + "if(!target||target.getBoundingClientRect().width<=0)target=e;"
+                    + "var rr=target.getBoundingClientRect();return {found:true,"
                     + "v:document.visibilityState,f:document.hasFocus(),h:document.hidden,"
-                    + "tag:e.tagName,cls:String(e.className||''),dis:!!e.disabled,"
-                    + "x:r.left+r.width/2,y:r.top+r.height/2,w:r.width,h:r.height,"
-                    + "pause:window.__sesamePauseCount};})()";
+                    + "tag:target.tagName,cls:String(target.className||''),dis:!!target.disabled,"
+                    + "x:rr.left+rr.width/2,y:rr.top+rr.height/2,w:rr.width,h:rr.height,"
+                    + "pause:window.__sesamePauseCount,chain:chain.join('|')};})()";
             for (java.lang.reflect.Method m : web.getClass().getMethods()) {
                 if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
                         && m.getParameterTypes()[0] == String.class
@@ -230,7 +240,7 @@ public final class StealthProbe {
                                         JSONObject info = new JSONObject(raw);
                                         Log.record("离屏探针[" + processName + "] H5诊断 "
                                                 + info.toString().substring(0,
-                                                        Math.min(300, info.toString().length())));
+                                                        Math.min(500, info.toString().length())));
                                         if (info.optBoolean("found")
                                                 && info.optDouble("w") > 0 && info.optDouble("h") > 0
                                                 && !info.optBoolean("dis")) {
