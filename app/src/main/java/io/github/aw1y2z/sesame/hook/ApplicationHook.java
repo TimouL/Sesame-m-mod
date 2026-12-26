@@ -2286,7 +2286,7 @@ public class ApplicationHook extends XposedModule {
                 }
                 return null;
             case "debugStealthProbe": {
-                // 离屏 A/B/S 探针：data 为 "A|S|url|lifetimeMs[|sign]"、"B|url|lifetimeMs" 或 "end"；
+                // 离屏 A/S/V 探针：data 为 "A|S|V|url|lifetimeMs[|sign]"、"B|url|lifetimeMs" 或 "end"；
                 // 只写隐形标记并打开链接，不接任务主链，标记过期由容器自行关闭；
                 // 末段 sign 时等页内签到按钮就绪并点击、读签到回包；不主动 arm，交给页面级被动扫描。
                 if (context == null) {
@@ -2298,9 +2298,10 @@ public class ApplicationHook extends XposedModule {
                 }
                 String[] parts = data == null ? null : data.split("\\|", 4);
                 if (parts == null || parts.length < 3 || parts.length > 4
-                        || (!"A".equals(parts[0]) && !"B".equals(parts[0]) && !"S".equals(parts[0]))
+                        || (!"A".equals(parts[0]) && !"B".equals(parts[0]) && !"S".equals(parts[0])
+                        && !"V".equals(parts[0]))
                         || (parts.length == 4 && !"sign".equals(parts[3].trim()))) {
-                    return "usage: A|S|url|lifetimeMs[|sign] or B|url|lifetimeMs or end";
+                    return "usage: A|S|V|url|lifetimeMs[|sign] or B|url|lifetimeMs or end";
                 }
                 String url = parts[1].trim();
                 if (!url.startsWith("alipays://") && !url.startsWith("https://")) {

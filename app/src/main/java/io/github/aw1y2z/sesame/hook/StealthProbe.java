@@ -67,11 +67,13 @@ public final class StealthProbe {
                                         + activity.getClass().getSimpleName()
                                         + " 档位=" + markerMode(activity)
                                         + " 标记到期=" + until);
-                                hide(activity);
-                                postHide(activity, 80L);
-                                postHide(activity, 260L);
-                                postHide(activity, 700L);
-                                postHide(activity, 1500L);
+                                if (!"V".equals(markerMode(activity))) {
+                                    hide(activity);
+                                    postHide(activity, 80L);
+                                    postHide(activity, 260L);
+                                    postHide(activity, 700L);
+                                    postHide(activity, 1500L);
+                                }
                                 watch(activity);
                             } catch (Throwable ignored) {
                             }
@@ -121,7 +123,7 @@ public final class StealthProbe {
     /** 开隐形并打开目标链接，lifetimeMs 后标记过期容器自关；mode 为 A/B/S。 */
     public static boolean openStealth(Context context, String url, long lifetimeMs, String mode) {
         try {
-            String chosen = "S".equals(mode) || "B".equals(mode) ? mode : "A";
+            String chosen = "S".equals(mode) || "B".equals(mode) || "V".equals(mode) ? mode : "A";
             long deadline = System.currentTimeMillis() + lifetimeMs;
             File file = new File(context.getFilesDir(), MARKER);
             Files.write(file.toPath(),
@@ -407,7 +409,7 @@ public final class StealthProbe {
         String[] parts = markerParts(activity);
         if (parts != null && parts.length > 1) {
             String mode = parts[1].trim();
-            if ("A".equals(mode) || "B".equals(mode) || "S".equals(mode)) {
+            if ("A".equals(mode) || "B".equals(mode) || "S".equals(mode) || "V".equals(mode)) {
                 return mode;
             }
         }
