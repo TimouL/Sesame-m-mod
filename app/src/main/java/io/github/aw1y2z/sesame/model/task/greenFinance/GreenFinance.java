@@ -225,13 +225,13 @@ public class GreenFinance extends ModelTask {
         // 金币是消耗类，开关与当日标记强制都不绕。首页收集/绿色签到/推广任务
         // 没开关字段，走 extraExecUnits 新 key 按 ✓ 列。无 ✗ 项：未开通只跳过
         // 不代开通（首页查询守卫，见 run）。
-        modelFields.addField(greenFinanceLsxd = new BooleanModelField("greenFinanceLsxd", "打卡 | 绿色行动", false).execBypass());
-        modelFields.addField(greenFinanceLscg = new BooleanModelField("greenFinanceLscg", "打卡 | 绿色采购", false).execBypass());
-        modelFields.addField(greenFinanceLsbg = new BooleanModelField("greenFinanceLsbg", "打卡 | 绿色办公", false).execBypass());
-        modelFields.addField(greenFinanceWdxd = new BooleanModelField("greenFinanceWdxd", "打卡 | 绿色销售", false).execBypass());
-        modelFields.addField(greenFinanceLswl = new BooleanModelField("greenFinanceLswl", "打卡 | 绿色物流", false).execBypass());
-        modelFields.addField(greenFinancePointFriend = new BooleanModelField("greenFinancePointFriend", "收取 | 好友金币", false).execBypass());
-        modelFields.addField(greenFinanceDonation = new BooleanModelField("greenFinanceDonation", "捐助 | 快过期金币", false).execRequireSwitch());
+        modelFields.addField(greenFinanceLsxd = new BooleanModelField("greenFinanceLsxd", "打卡 | 绿色行动", false).execBypass().setDescription("打卡绿色行动"));
+        modelFields.addField(greenFinanceLscg = new BooleanModelField("greenFinanceLscg", "打卡 | 绿色采购", false).execBypass().setDescription("打卡绿色采购"));
+        modelFields.addField(greenFinanceLsbg = new BooleanModelField("greenFinanceLsbg", "打卡 | 绿色办公", false).execBypass().setDescription("打卡绿色办公"));
+        modelFields.addField(greenFinanceWdxd = new BooleanModelField("greenFinanceWdxd", "打卡 | 绿色销售", false).execBypass().setDescription("打卡绿色销售"));
+        modelFields.addField(greenFinanceLswl = new BooleanModelField("greenFinanceLswl", "打卡 | 绿色物流", false).execBypass().setDescription("打卡绿色物流"));
+        modelFields.addField(greenFinancePointFriend = new BooleanModelField("greenFinancePointFriend", "收取 | 好友金币", false).execBypass().setDescription("收取好友金币"));
+        modelFields.addField(greenFinanceDonation = new BooleanModelField("greenFinanceDonation", "捐助 | 快过期金币", false).execRequireSwitch().setDescription("捐助快过期金币"));
         return modelFields;
     }
 

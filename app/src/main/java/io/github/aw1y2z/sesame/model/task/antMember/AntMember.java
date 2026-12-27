@@ -126,28 +126,28 @@ public class AntMember extends BaseAntMember {
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
-        modelFields.addField(AntMemberTask = new BooleanModelField("AntMemberTask", "会员任务", false).execBypass());
+        modelFields.addField(AntMemberTask = new BooleanModelField("AntMemberTask", "会员任务", false).execBypass().setDescription("会员任务"));
         modelFields.addField(AutoAntMemberTaskList = new BooleanModelField("AutoAntMemberTaskList", "会员任务 | 自动黑名单", true).setDependsOn("AntMemberTask"));
         modelFields.addField(AntMemberTaskList = new SelectModelField("AntMemberTaskList", "会员任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntMemberTaskList::getList).setDependsOn("AutoAntMemberTaskList"));
-        modelFields.addField(enableAdTask = new BooleanModelField("AntMemberAdTask", "会员广告任务", false).execBypass());
+        modelFields.addField(enableAdTask = new BooleanModelField("AntMemberAdTask", "会员广告任务", false).execBypass().setDescription("会员广告任务"));
         modelFields.addField(AutoAntMemberAdTaskList = new BooleanModelField("AutoAntMemberAdTaskList", "会员广告任务 | 自动黑名单", true).setDependsOn("AntMemberAdTask"));
         modelFields.addField(AntMemberAdTaskList = new SelectModelField("AntMemberAdTaskList", "会员广告任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntMemberAdTaskList::getList).setDependsOn("AutoAntMemberAdTaskList"));
-        modelFields.addField(memberSign = new BooleanModelField("memberSign", "会员签到", false).execBypass());
+        modelFields.addField(memberSign = new BooleanModelField("memberSign", "会员签到", false).execBypass().setDescription("会员签到"));
         modelFields.addField(stockMarketGuessStrategy = new ChoiceModelField("stockMarketGuessStrategy", "天天猜大盘涨跌 | 策略", 0,
                 new String[]{"关闭", "跟随多数", "反向", "随机"}).execNotListed()
                 .setDescription("每天用会员积分投注猜大盘涨跌，档位自动选能负担的最大档（XR 原样）；猜错积分不返还"));
         modelFields.addField(memberPointExchangeBenefit = new BooleanModelField("memberPointExchangeBenefit", "会员积分 | 兑换权益", false).execNotListed());
         modelFields.addField(memberPointExchangeBenefitList = new SelectModelField("memberPointExchangeBenefitList", "会员积分 | 权益列表", new LinkedHashSet<>(), MemberBenefit::getList).setDependsOn("memberPointExchangeBenefit"));
-        modelFields.addField(enableGameCenter = new BooleanModelField("enableGameCenter", "游戏中心 | 得乐园豆", false).execBypass());
+        modelFields.addField(enableGameCenter = new BooleanModelField("enableGameCenter", "游戏中心 | 得乐园豆", false).execBypass().setDescription("游戏中心得乐园豆"));
         //modelFields.addField(promise = new BooleanModelField("promise", "生活记录 | 坚持做", false));
         //modelFields.addField(promiseList = new SelectModelField("promiseList", "生活记录 | 坚持做列表", new LinkedHashSet<>(), PromiseSimpleTemplate::getList));
-        modelFields.addField(enableGoldTicketTask = new BooleanModelField("enableGoldTicketTask", "黄金票 | 开启", false).execBypass());
+        modelFields.addField(enableGoldTicketTask = new BooleanModelField("enableGoldTicketTask", "黄金票 | 开启", false).execBypass().setDescription("黄金票"));
         modelFields.addField(enableGoldTicketSign = new BooleanModelField("enableGoldTicketSign", "黄金票 | 签到", false).setDependsOn("enableGoldTicketTask"));
         modelFields.addField(enableGoldTicketConsume = new BooleanModelField("enableGoldTicketConsume", "黄金票 | 提取", false).execNotListed().setDependsOn("enableGoldTicketTask"));
         modelFields.addField(enableGoldTicketBrowse = new BooleanModelField("enableGoldTicketBrowse", "黄金票 | 任务", false).setDependsOn("enableGoldTicketTask"));
         modelFields.addField(AutoGoldTicketTaskList = new BooleanModelField("AutoGoldTicketTaskList", "黄金票任务 | 自动黑名单", true).setDependsOn("enableGoldTicketBrowse"));
         modelFields.addField(GoldTicketTaskList = new SelectModelField("GoldTicketTaskList", "黄金票任务 | 黑名单列表", new LinkedHashSet<>(), AlipayGoldTicketTaskList::getList).setDependsOn("AutoGoldTicketTaskList"));
-        modelFields.addField(welfareFund = new BooleanModelField("welfareFund", "福利金 | 开启", false).execBypass());
+        modelFields.addField(welfareFund = new BooleanModelField("welfareFund", "福利金 | 开启", false).execBypass().setDescription("福利金"));
         modelFields.addField(welfareFundSign = new BooleanModelField("welfareFundSign", "福利金 | 签到", true).setDependsOn("welfareFund"));
         modelFields.addField(welfareFundTask = new BooleanModelField("welfareFundTask", "福利金 | 任务", true).setDependsOn("welfareFund"));
         modelFields.addField(AutoWelfareFundTaskList = new BooleanModelField("AutoWelfareFundTaskList", "福利金任务 | 自动黑名单", true).setDependsOn("welfareFundTask"));
@@ -1170,6 +1170,7 @@ public class AntMember extends BaseAntMember {
         }
         syncGoldTicketCandidates(todo);
         int pending = 0;
+        boolean anyConclusion = false;
         for (int i = 0; i < todo.length(); i++) {
             JSONObject task = todo.optJSONObject(i);
             if (task == null) {
@@ -1184,10 +1185,10 @@ public class AntMember extends BaseAntMember {
             // 首页与福利中心同名任务同键，重叠列表不会数成两个
             String taskKey = "黄金票任务::" + title;
             if ("RECEIVE_SUCCESS".equalsIgnoreCase(status)) {
-                MemberLog.task(taskKey, "黄金票任务[" + title + "]",
-                        Log.Bucket.SKIPPED, "今日已完成");
+                // 已完成不逐个报跳过（日志规范 2026-12-23）
                 continue;
             }
+            anyConclusion = true;
             // 黑名单跳过：计数与最终行记跳过（与其它模块一致，不再静默无行）
             if (blackList != null && blackList.contains(title)) {
                 MemberLog.task(taskKey, "黄金票任务[" + title + "]",
@@ -1232,6 +1233,9 @@ public class AntMember extends BaseAntMember {
                         "来源=" + source);
                 pending++;
             }
+        }
+        if (!anyConclusion) {
+            MemberLog.task("黄金票" + source + "任务", Log.Bucket.SKIPPED, "无可做任务");
         }
         return pending;
     }
@@ -2146,15 +2150,19 @@ public class AntMember extends BaseAntMember {
 
     private void runWishCamp() {
         try {
-            if (Status.hasFlagToday("wishCamp::done")) return;
+            if (Status.hasFlagToday("wishCamp::done")) {
+                MemberLog.task("积分许愿", Log.Bucket.SKIPPED, "今日已完成");
+                return;
+            }
             String decideResp = AntMemberRpcCall.wishCampBatchDecide();
             if (decideResp == null || decideResp.isEmpty()) {
-                MemberLog.runtime("积分许愿：batchDecide 无响应，本轮跳过");
+                MemberLog.task("积分许愿", Log.Bucket.FAILED, "活动查询无响应，本轮跳过");
                 return;
             }
             JSONObject rd = new JSONObject(decideResp).optJSONObject("resultData");
             String playId = rd == null ? "" : rd.optString("playId", "");
             if (playId.isEmpty()) {
+                MemberLog.task("积分许愿", Log.Bucket.SKIPPED, "无活动");
                 Status.flagToday("wishCamp::done");
                 return;
             }
@@ -2172,6 +2180,21 @@ public class AntMember extends BaseAntMember {
                 JSONObject benefit = crd.optJSONObject("currentBenefitModel");
                 int costPoint = benefit == null ? 100 : benefit.optInt("wishPointCost", 100);
                 benefitName = benefit == null ? "" : benefit.optString("benefitName", "");
+                if (!benefitName.isEmpty()) {
+                    try {
+                        String uid = UserIdMap.getCurrentUid();
+                        java.io.File cache = new java.io.File(
+                                FileUtil.CONFIG_DIRECTORY_FILE,
+                                "wish-camp-cache-" + uid + ".txt");
+                        String today = new java.text.SimpleDateFormat(
+                                "yyyy-MM-dd", java.util.Locale.CHINA)
+                                .format(new java.util.Date());
+                        java.nio.file.Files.write(cache.toPath(),
+                                (benefitName + "\t" + remain + "\t" + today).getBytes(
+                                        java.nio.charset.StandardCharsets.UTF_8));
+                    } catch (Exception ignored) {
+                    }
+                }
                 String mainOrderId = crd.optString("mainOrderId", "");
                 if (remain <= 0) { finished = true; break; }
                 if (mainOrderId.isEmpty()) break;
@@ -2194,9 +2217,17 @@ public class AntMember extends BaseAntMember {
             if (doneCount > 0) {
                 MemberLog.task("积分许愿", Log.Bucket.SUCCESS,
                         "奖品" + benefitName + "，本轮许愿" + doneCount + "次，扣" + spent + "积分");
+            } else if (limit <= 0) {
+                MemberLog.task("积分许愿", Log.Bucket.SKIPPED, "每日上限为0");
+            } else if (finished) {
+                MemberLog.task("积分许愿", Log.Bucket.SKIPPED, "剩余次数为0");
+            } else {
+                MemberLog.task("积分许愿", Log.Bucket.FAILED, "未确认完成，下轮再试");
             }
             if (finished || doneCount >= limit) Status.flagToday("wishCamp::done");
         } catch (Throwable th) {
+            MemberLog.task("积分许愿", Log.Bucket.FAILED, "处理异常（"
+                    + th.getClass().getSimpleName() + "）");
             Log.err(TAG, "runWishCamp err:", th);
         }
     }

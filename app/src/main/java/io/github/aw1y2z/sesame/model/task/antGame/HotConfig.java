@@ -214,10 +214,8 @@ public class HotConfig {
             eff.version = root.optInt("version", 0);
             eff.note = root.optString("note", "");
             JSONObject g2 = root.optJSONObject("gamesapi2");
-            if (g2 == null) {
-                return eff;
-            }
-            JSONObject login = g2.optJSONObject("login");
+            // gamesapi2 缺失只跳过厂商段，顶层 testButtons 照常解析
+            JSONObject login = g2 == null ? null : g2.optJSONObject("login");
             if (login != null) {
                 if (login.has("gid")) {
                     String v = login.optString("gid", "");
@@ -247,7 +245,7 @@ public class HotConfig {
                     }
                 }
             }
-            JSONObject submit = g2.optJSONObject("submit");
+            JSONObject submit = g2 == null ? null : g2.optJSONObject("submit");
             if (submit != null) {
                 if (submit.has("gid")) {
                     String v = submit.optString("gid", "");
@@ -273,7 +271,7 @@ public class HotConfig {
                 }
             }
             // 0.1874：测试按钮的行为（只影响功能调试页，不影响生产）。
-            JSONObject test = g2.optJSONObject("test");
+            JSONObject test = g2 == null ? null : g2.optJSONObject("test");
             if (test != null) {
                 if (test.has("appId")) {
                     String v = test.optString("appId", "");

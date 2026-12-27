@@ -168,10 +168,10 @@ public class AntDodo extends ModelTask {
         // △使用道具/帮抽卡片消耗类，开关/Choice 动作与道具清单、时机、万能卡条件、
         // 帮抽名单等参数强制都不绕；✗赠送卡片整项不列、弹窗轮不顺带触发。
         // 其余清单/时机/条件字段不标注、不进列表。
-        modelFields.addField(dodoTaskList = new BooleanModelField("dodoTaskList", "物种任务", false).execBypass());
+        modelFields.addField(dodoTaskList = new BooleanModelField("dodoTaskList", "物种任务", false).execBypass().setDescription("物种任务"));
         modelFields.addField(AutoAntDodoTaskList = new BooleanModelField("AutoAntDodoTaskList", "物种任务 | 自动黑名单", true).setDependsOn("dodoTaskList"));
         modelFields.addField(AntDodoTaskList = new SelectModelField("AntDodoTaskList", "物种任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntDodoTaskList::getList).setDependsOn("AutoAntDodoTaskList"));
-        modelFields.addField(useProp = new BooleanModelField("useProp", "使用道具 | 开启", false).execRequireSwitch());
+        modelFields.addField(useProp = new BooleanModelField("useProp", "使用道具 | 开启", false).execRequireSwitch().setDescription("使用物种道具"));
         modelFields.addField(usePropList = new SelectModelField("usePropList", "使用道具 | 道具列表", new LinkedHashSet<>(), CustomOption::getAntDodoPropList).setDependsOn("useProp"));
         modelFields.addField(useCollectTimingType = new ChoiceModelField("useCollectTimingType", "抽卡道具 | 使用时机", TimingType.EVERY_DAY, TimingType.nickNames).setDependsOn("useProp"));
         modelFields.addField(useUniversalCardBookStatusType = new ChoiceModelField("useUniversalCardBookStatusType", "万能卡片 | 图鉴状态类型", BookStatusType.END, BookStatusType.nickNames).setDependsOn("useProp"));
@@ -179,8 +179,8 @@ public class AntDodo extends ModelTask {
         modelFields.addField(useUniversalCardBookCollectedhasCollected = new BooleanModelField("useUniversalCardBookCollectedhasCollected", "万能卡片 | 优先兑换未获得状态卡片", false).setDependsOn("useProp"));
         modelFields.addField(useUniversalCardMedalGenerationStatusType = new ChoiceModelField("useUniversalCardMedalGenerationStatusType", "万能卡片 | 勋章合成状态", MedalGenerationStatusType.ALL, MedalGenerationStatusType.nickNames).setDependsOn("useProp"));
         modelFields.addField(useUniversalCardFantasticLevelType = new ChoiceModelField("useUniversalCardFantasticLevelType", "万能卡片 | 最低等级", FantasticLevelType.MAGIC, FantasticLevelType.nickNames).setDependsOn("useProp"));
-        modelFields.addField(scratchCard = new BooleanModelField("scratchCard", "自动刮卡 | 开启", false).execBypass());
-        modelFields.addField(bookMedal = new BooleanModelField("bookMedal", "图鉴勋章 | 开启", false).execBypass());
+        modelFields.addField(scratchCard = new BooleanModelField("scratchCard", "自动刮卡 | 开启", false).execBypass().setDescription("自动刮卡"));
+        modelFields.addField(bookMedal = new BooleanModelField("bookMedal", "图鉴勋章 | 开启", false).execBypass().setDescription("图鉴勋章"));
         modelFields.addField(bookMedalOptions = new SelectModelField("bookMedalOptions", "图鉴勋章 | 选项", new LinkedHashSet<>(), CustomOption::getAntDodoBookMedalOptions).setDependsOn("bookMedal"));
         modelFields.addField(collectToFriendType = new ChoiceModelField("collectToFriendType", "帮抽卡片 | 动作", CollectToFriendType.NONE, CollectToFriendType.nickNames).execRequireSwitch());
         modelFields.addField(collectToFriendList = new SelectModelField("collectToFriendList", "帮抽卡片 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("collectToFriendType"));

@@ -2668,11 +2668,13 @@ public class AntSesameCredit extends ModelTask {
                 SesameCreditLog.task("芝麻粒任务", Log.Bucket.SKIPPED, "无待完成任务");
             }
             boolean passProgress = false;
+            boolean anyNonCompleted = false;
             for (int i = 0; i < toCompleteVOS.length(); i++) {
                 JSONObject toCompleteVO = toCompleteVOS.getJSONObject(i);
                 String taskTitle = toCompleteVO.has("title") ? toCompleteVO.getString("title") : "未知任务";
                 //黑名单任务跳过
                 if (MemberCreditSesameTaskList.getValue().contains(taskTitle)) {
+                    anyNonCompleted = true;
                     taskOnce("芝麻粒::" + taskTitle, "芝麻粒任务[" + taskTitle + "]",
                             Log.Bucket.SKIPPED, "在黑名单");
                     continue;
@@ -2681,15 +2683,11 @@ public class AntSesameCredit extends ModelTask {
                 boolean finishFlag = toCompleteVO.optBoolean("finishFlag", false);
                 String actionText = toCompleteVO.optString("actionText", "");
 
-                // 检查任务是否已完成（本轮刚上报过的会在回读里重新定论，这里不覆盖）
+                // 已完成不逐个报跳过（日志规范 2026-12-23）；本轮刚上报的回读定论不受影响
                 if (finishFlag || "已完成".equals(actionText)) {
-                    if (!reported.containsValue(taskTitle)
-                            && !finalLineOnce.contains("芝麻粒::" + taskTitle + "|" + Log.Bucket.SUCCESS)) {
-                        taskOnce("芝麻粒::" + taskTitle, "芝麻粒任务[" + taskTitle + "]",
-                                Log.Bucket.SKIPPED, "已完成");
-                    }
                     continue;
                 }
+                anyNonCompleted = true;
 
                 if (!toCompleteVO.has("templateId") || toCompleteVO.optString("templateId", "").isEmpty()) {
                     // P2-2（XR SesameSeeds.js O [14]）：无模板广告任务走 adtask finish，恒计进展
@@ -2770,6 +2768,9 @@ public class AntSesameCredit extends ModelTask {
                                 + sesameClaimFailDetail.get(taskTitle) + "（过程）");
                     }
                 }
+            }
+            if (!anyNonCompleted && toCompleteVOS.length() > 0 && reported.isEmpty()) {
+                SesameCreditLog.task("芝麻粒任务", Log.Bucket.SKIPPED, "无可做任务");
             }
             return passProgress;
         } catch (Throwable t) {
@@ -2991,10 +2992,12 @@ public class AntSesameCredit extends ModelTask {
             }
             int attempted = 0;
             int reported = 0;
+            boolean anyNonCompleted = false;
             for (int i = 0; i < toCompleteVOS.length(); i++) {
                 JSONObject toCompleteVO = toCompleteVOS.getJSONObject(i);
                 String taskTitle = toCompleteVO.has("title") ? toCompleteVO.getString("title") : "未知任务";
                 if (MemberCreditSesameTaskList.getValue().contains(taskTitle)) {
+                    anyNonCompleted = true;
                     taskOnce("炼金任务::" + taskTitle, "炼金任务[" + taskTitle + "]",
                             Log.Bucket.SKIPPED, "在黑名单");
                     continue;
@@ -3002,13 +3005,10 @@ public class AntSesameCredit extends ModelTask {
                 boolean finishFlag = toCompleteVO.optBoolean("finishFlag", false);
                 String actionText = toCompleteVO.optString("actionText", "");
                 if (finishFlag || "已完成".equals(actionText)) {
-                    if (!reportedTitles.contains(taskTitle)
-                            && !finalLineOnce.contains("炼金任务::" + taskTitle + "|" + Log.Bucket.SUCCESS)) {
-                        taskOnce("炼金任务::" + taskTitle, "炼金任务[" + taskTitle + "]",
-                                Log.Bucket.SKIPPED, "已完成");
-                    }
+                    // 已完成不逐个报跳过（日志规范 2026-12-23）
                     continue;
                 }
+                anyNonCompleted = true;
                 if (!toCompleteVO.has("templateId") || toCompleteVO.optString("templateId", "").isEmpty()) {
                     // P2-2（XR SesameSeeds.js O [14]）：无模板广告任务走 adtask finish，恒计进展
                     attempted++;
@@ -3041,6 +3041,9 @@ public class AntSesameCredit extends ModelTask {
                 reported++;
                 reportedTitles.add(taskTitle);
                 SesameCreditLog.runtime("炼金任务[" + taskTitle + "]已上报，待当轮核对（过程）");
+            }
+            if (!anyNonCompleted && toCompleteVOS.length() > 0 && reportedTitles.isEmpty()) {
+                SesameCreditLog.task("炼金页任务", Log.Bucket.SKIPPED, "无可做任务");
             }
             SesameCreditLog.runtime("炼金页本轮待完成" + toCompleteVOS.length()
                     + "、尝试" + attempted + "、上报" + reported + "（过程汇总）");

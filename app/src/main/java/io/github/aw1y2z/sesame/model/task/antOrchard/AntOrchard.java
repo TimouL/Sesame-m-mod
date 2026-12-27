@@ -431,21 +431,21 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(executeInterval = new IntegerModelField("executeInterval", "执行间隔(毫秒)", 500, 500, null));
         // 执行列表标注（计划表 2026-12-22 农场行）：✓强制绕开关与当日已完成标记，
         // △消耗类开关即长期授权+参数、强制不绕，✗自动合种整项不列、弹窗轮不顺带触发
-        modelFields.addField(orchardListTask = new BooleanModelField("orchardListTask", "农场任务", false).execBypass());
+        modelFields.addField(orchardListTask = new BooleanModelField("orchardListTask", "农场任务", false).execBypass().setDescription("农场任务"));
         modelFields.addField(AutoAntOrchardTaskList = new BooleanModelField("AutoAntOrchardTaskList", "农场任务 | 自动黑名单", true).setDependsOn("orchardListTask"));
         modelFields.addField(AntOrchardTaskList = new SelectModelField("AntOrchardTaskList", "农场任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntOrchardTaskList::getList).setDependsOn("AutoAntOrchardTaskList"));
         // 0.1976：施肥 5 行挪到农场任务行之后、种树行之前——分块按字段顺序归组，
         // 不在块表里的字段跟进当前分区；原来施肥行在种树行之后，落进了种树卡。
         // 挪后第一卡 = 农场任务行 + 施肥行（无标题），种树卡 = 种树行 + 合种设置。
-        modelFields.addField(orchardSpreadManure = new BooleanModelField("orchardSpreadManure", "农场施肥 | 开启", false).execRequireSwitch());
+        modelFields.addField(orchardSpreadManure = new BooleanModelField("orchardSpreadManure", "农场施肥 | 开启", false).execRequireSwitch().setDescription("农场施肥"));
         modelFields.addField(orchardSpreadManureSceneList = new SelectModelField("orchardSpreadManureSceneList", "农场施肥 | 场景列表", new LinkedHashSet<>(), AlipayPlantScene::getList)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("只对勾选且服务端已下发的场景施肥"));
         modelFields.addField(orchardSpreadManureCount = new IntegerModelField("orchardSpreadManureCount", "农场施肥 | 每日次数", 3, 0, 219)
                 .setDependsOn("orchardSpreadManure")
                 .setDescription("目标次数（上限 219）：设 200 时实际到 204（先单次采样、再 5 次批量，剩 1 次仍浇 5 次）；设大于 200 时剩最后 1 次且肥料够 20 次的量会走 20 倍道具施肥（XR Qa 兑换 watering_times_20，一次浇 20 次）到 219；背包无道具或兑换失败时自动改回普通批次（199+5=204）。批量全自动，与「一键施肥5次」开关无关。"));
-        modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "活动肥料", true).execBypass());
-        modelFields.addField(activityFertilizerExpand = new BooleanModelField("activityFertilizerExpand", "丰收扩展", true).execBypass());
+        modelFields.addField(activityFertilizer = new BooleanModelField("activityFertilizer", "活动肥料", true).execBypass().setDescription("活动肥料"));
+        modelFields.addField(activityFertilizerExpand = new BooleanModelField("activityFertilizerExpand", "丰收扩展", true).execBypass().setDescription("丰收扩展"));
         // 0.1909 单开关“自动种树”替代 orchardHarvest + orchardPlantNew（0.1908 删）。
         // 开时每轮按顺序：有树可收获 → 先收（sa）再种（Ya）；没树 → 直接种（Ya）；
         // 有树未熟 → 不种，走现有施肥流程。默认关。
@@ -497,14 +497,14 @@ public class AntOrchard extends ModelTask {
         modelFields.addField(giteeTeamPath = new AccountSwitchGiteePathModelField("giteeTeamPath", "合种 | Gitee JSON 路径", "").execNotListed()
                 .setDependsOn("orchardTeamMode")
                 .setDescription("文件路径默认 team.json。"));
-        modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "农场乐园 | 游戏宝箱", true).execBypass());
-        modelFields.addField(receiveOrchardGameStay = new BooleanModelField("receiveOrchardGameStay", "游戏时长任务 | 开启", false).execBypass());
+        modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "农场乐园 | 游戏宝箱", true).execBypass().setDescription("农场乐园游戏宝箱"));
+        modelFields.addField(receiveOrchardGameStay = new BooleanModelField("receiveOrchardGameStay", "游戏时长任务 | 开启", false).execBypass().setDescription("游戏时长任务"));
         //modelFields.addField(driveAnimalType = new ChoiceModelField("driveAnimalType", "驱赶小鸡 | 动作", DriveAnimalType.NONE, DriveAnimalType.nickNames));
         //modelFields.addField(driveAnimalList = new SelectModelField("driveAnimalList", "驱赶小鸡 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList));
         //modelFields.addField(batchHireAnimal = new BooleanModelField("batchHireAnimal", "捉鸡除草 | 开启", false));
         //modelFields.addField(doNotHireList = new SelectModelField("doNotHireList", "捉鸡除草 | 不捉鸡列表", new LinkedHashSet<>(), AlipayUser::getList));
         //modelFields.addField(doNotWeedingList = new SelectModelField("doNotWeedingList", "捉鸡除草 | 不除草列表", new LinkedHashSet<>(), AlipayUser::getList));
-        modelFields.addField(orchardChouChouLe = new BooleanModelField("orchardChouChouLe", "抽抽乐(阿肥寻宝记)", false).execBypass());
+        modelFields.addField(orchardChouChouLe = new BooleanModelField("orchardChouChouLe", "抽抽乐(阿肥寻宝记)", false).execBypass().setDescription("抽抽乐(阿肥寻宝记)"));
         modelFields.addField(AutoOrchardChouChouLeTaskList = new BooleanModelField("AutoOrchardChouChouLeTaskList", "抽抽乐任务 | 自动黑名单", true).setDependsOn("orchardChouChouLe"));
         modelFields.addField(OrchardChouChouLeTaskList = new SelectModelField("OrchardChouChouLeTaskList", "抽抽乐任务 | 黑名单列表", new LinkedHashSet<>(), AlipayOrchardChouChouLeTaskList::getList).setDependsOn("AutoOrchardChouChouLeTaskList"));
         // 0.1971：助农刮刮乐独立开关（Sesame-F 移植的最小集）。与抽抽乐开关解耦：
@@ -517,7 +517,7 @@ public class AntOrchard extends ModelTask {
                 .setDescription("农场限时挑战活动：子任务含施肥、游戏中心、浏览三类，做完领奖。施肥子任务受「农场施肥」开关门控，排在主施肥之后跑。"));
         modelFields.addField(orchardRabbitGain = new BooleanModelField("orchardRabbitGain", "兔子肥料 | 满50g 收取", false).execBypass()
                 .setDescription("兔子每秒产 0.5g，满 50g 封顶。满了才收、没满跳过，6 点前不动，每天最多收 8 次。"));
-        modelFields.addField(assistFriend = new BooleanModelField("assistFriend", "分享助力 | 开启", false).execBypass());
+        modelFields.addField(assistFriend = new BooleanModelField("assistFriend", "分享助力 | 开启", false).execBypass().setDescription("分享助力"));
         modelFields.addField(assistFriendList = new SelectModelField("assistFriendList", "分享助力 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("assistFriend"));
         return modelFields;
     }

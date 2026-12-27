@@ -1378,6 +1378,7 @@ public class ThreeHours {
             return new int[]{0, 0};
         }
         int seen = 0;
+        boolean anyConclusion = false;
         for (JSONObject task : toList(tasks)) {
             String code = task.optString("taskCode", "");
             if ("e_read".equals(code) || "e_write".equals(code)
@@ -1391,11 +1392,10 @@ public class ThreeHours {
             String title = task.optString("taskTitle", "");
             String display = title.isEmpty() ? "爱豆任务[" + code + "]" : title;
             if ("COMPLETED".equals(task.optString("taskStatus", ""))) {
-                if (!code.isEmpty()) {
-                    skipTask("爱豆::" + code, display, "今日已完成");
-                }
+                // 已完成不逐个报跳过（日志规范 2026-12-23）
                 continue;
             }
+            anyConclusion = true;
             switch (code) {
                 case "e_write":
                     writeNeed = Math.max(writeNeed, remaining(task));
@@ -1444,6 +1444,8 @@ public class ThreeHours {
         }
         if (seen == 0) {
             skipTask("爱豆任务", "爱豆任务", "本轮列表为空");
+        } else if (!anyConclusion) {
+            skipTask("爱豆任务", "爱豆任务", "无可做任务");
         }
         return new int[]{writeNeed, reviewNeed};
     }

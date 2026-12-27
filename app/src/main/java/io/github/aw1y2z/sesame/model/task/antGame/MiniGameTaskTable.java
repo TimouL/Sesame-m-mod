@@ -210,6 +210,7 @@ public final class MiniGameTaskTable {
             "2060170000401223|欢乐战三国||awsdk|hlzsg_game_zhanyi_every_1^1^战役|awAppId=hiis7zq603r8f60x;channelId=sdk3000092000;packageName=com.awsdk.hlzsg.zfb;gtGroup=awsdk;tableRev=gametask20261225u1",
             "2021006102645225|不良人破局||huanyou7|blrpj_game_zhaomu_every_10^10^招募|appId=23;channelId=23031;appKey=WVJoPlne1LFJDKVIIPC2YLoPWr;gtGroup=huanyou7;tableRev=gametask20261225u1",
             "2060170000410174|工匠小能手|0.1.0|vigame|gjxns_game_dingdan_every_1^1^订单,gjxns_game_hecheng_every_10^10^合成/合并|gameId=44693;gameVersion=0.1.0;appKey=xgh1nwmfq8mu8yglcb4bgj58x56ouzgu60pr7gedc90m7ci220;aesKey=guessthekey66666;gtGroup=vigame;alias=订单:gjxns_game_dingdan_every_1|合成:gjxns_game_hecheng_every_10|合并:gjxns_game_hecheng_every_10|:gjxns_game_dingdan_every_1;tableRev=gametask20261128u1;loginUrl=https://p.vigame.cn/ali/code/v1/one;submitUrl=https://x.vigame.cn/v2/postLittleGameData;loginMethod=POST_FORM;submitMethod=POST",
+            "2021006190692125|奇幻果园|0.1.14|zhangwan|qhgy_game_dingdan_every_1^1^居民订单/居民/订单/顾客|gtGroup=zhangwan;tableRev=gametask20261221u1;gameId=2767;sid=21;pf=fruitzhangwanzfb;serverKey=fruit80ri*G;loginChannel=lianyun_senlin_leyuan;loginUrl=https://zyouapi.wozhangwan.com/ali_mini_sdk/auth/login;submitUrl=https://fruitzfb.jinzewenhua.com/cmd/japi.php;loginMethod=POST;submitMethod=POST",
     };
 
     /** 单个动作。 */

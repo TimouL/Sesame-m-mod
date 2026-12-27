@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Forest
 import androidx.compose.material.icons.filled.MonetizationOn
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.Quiz
@@ -759,7 +760,7 @@ private fun groupIcon(group: ModelGroup): ImageVector = when (group) {
     ModelGroup.GREEN_FINANCE -> Icons.Filled.AccountBalance
     ModelGroup.ANSWER_AI -> Icons.Filled.Quiz
     ModelGroup.MAGIC_BOX -> Icons.Filled.CardGiftcard
-    ModelGroup.FRIEND -> Icons.Filled.MoreHoriz
+    ModelGroup.FRIEND -> Icons.Filled.People
     ModelGroup.OTHER -> Icons.Filled.MoreHoriz
 }
 

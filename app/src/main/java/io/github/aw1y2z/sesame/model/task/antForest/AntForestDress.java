@@ -52,7 +52,7 @@ public final class AntForestDress {
 
     /** 注册装扮相关配置项。必须在 getFields() 中被调用一次，否则字段为 null。 */
     public static void addFields(ModelFields modelFields) {
-        modelFields.addField(dressEnabled = new BooleanModelField("dress", "装扮保护 | 开启", false).execBypass());
+        modelFields.addField(dressEnabled = new BooleanModelField("dress", "装扮保护 | 开启", false).execBypass().setDescription("装扮保护"));
         modelFields.addField(dressDetailList = new TextModelField("dressDetailList", "装扮保护 | " + "装扮信息", "").setDependsOn("dress"));
         modelFields.addField(new EmptyModelField("dressDetailListClear", "装扮保护 | 装扮信息清除", () -> dressDetailList.reset()).setDependsOn("dress"));
     }

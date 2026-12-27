@@ -3,6 +3,9 @@ package io.github.aw1y2z.sesame.model.task.magicbox;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.RuntimeInfo;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
+import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
+import io.github.aw1y2z.sesame.util.idMap.UserIdMap;
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.Status;
@@ -51,30 +54,37 @@ public final class PromoprodRewards {
     private BooleanModelField coinGame;
     private BooleanModelField payAwardTasks;
     private BooleanModelField cookGame;
+    private IntegerModelField intervalHours;
+    private String runUid;
+    private long lastCallAt;
 
     public String getName() {
         return "实体红包任务";
     }
 
     public void addFields(ModelFields modelFields) {
-        BooleanModelField booleanModelField = new BooleanModelField("inspect", "查询任务状态", false);
+        BooleanModelField booleanModelField = new BooleanModelField("inspect", "查询任务状态", false).setDescription("查询实体红包任务状态");
         this.inspect = booleanModelField;
         modelFields.addField(booleanModelField);
-        BooleanModelField booleanModelField2 = new BooleanModelField("claimCompleted", "自动完成可直接发奖任务", false);
+        BooleanModelField booleanModelField2 = new BooleanModelField("claimCompleted", "自动完成可直接发奖任务", false).setDescription("自动完成可直接发奖的实体红包任务");
         this.claimCompleted = booleanModelField2;
         modelFields.addField(booleanModelField2);
-        BooleanModelField fieldLottery = new BooleanModelField("dailyLottery", "每日抽好礼", false);
+        BooleanModelField fieldLottery = new BooleanModelField("dailyLottery", "每日抽好礼", false).setDescription("每日抽好礼抽奖");
         this.dailyLottery = fieldLottery;
         modelFields.addField(fieldLottery);
-        BooleanModelField fieldCoin = new BooleanModelField("coinGame", "每日金币夺宝", false);
+        BooleanModelField fieldCoin = new BooleanModelField("coinGame", "每日金币夺宝", false).setDescription("每日金币夺宝下注抽奖，消耗金币");
         this.coinGame = fieldCoin;
         modelFields.addField(fieldCoin);
-        BooleanModelField fieldPayTasks = new BooleanModelField("payAwardTasks", "做任务得红包", false);
+        BooleanModelField fieldPayTasks = new BooleanModelField("payAwardTasks", "做任务得红包", false).setDescription("做支付有礼任务得红包");
         this.payAwardTasks = fieldPayTasks;
         modelFields.addField(fieldPayTasks);
-        BooleanModelField fieldCook = new BooleanModelField("cookGame", "合成美食得红包", false);
+        BooleanModelField fieldCook = new BooleanModelField("cookGame", "合成美食得红包", false).setDescription("合成美食得红包，消耗食材");
         this.cookGame = fieldCook;
         modelFields.addField(fieldCook);
+        intervalHours = new IntegerModelField("entityRedPacketIntervalHours",
+                "支付有礼 | 查询间隔(小时)", 6, 1, 24)
+                .setDescription("两次自动查询最少间隔，强制执行不受此限");
+        modelFields.addField(intervalHours);
     }
 
     public void run() {
@@ -82,9 +92,27 @@ public final class PromoprodRewards {
         boolean anyNew = this.dailyLottery.getValue().booleanValue() || this.coinGame.getValue().booleanValue()
                 || this.payAwardTasks.getValue().booleanValue() || this.cookGame.getValue().booleanValue();
         if (!anyOld && !anyNew) {
-            MagicBoxLog.runtime(getName() + "：所有开关均未开启");
+            MagicBoxLog.task("entityRedPacketPlay", "支付有礼", Log.Bucket.SKIPPED,
+                    "需先开内开关");
             return;
         }
+        long nowMin = System.currentTimeMillis() / 60000L;
+        long pauseUntil = Status.promoprodPauseUntilMinutes();
+        if (nowMin < pauseUntil) {
+            MagicBoxLog.task("entityRedPacketPlay", "支付有礼", Log.Bucket.SKIPPED,
+                    "访问被拒绝暂停中，约" + Math.max(1, (pauseUntil - nowMin + 59) / 60)
+                            + "小时后恢复");
+            return;
+        }
+        boolean forced = ExecContext.forceBypassesDone("entityRedPacketPlay");
+        if (!forced && nowMin < Status.promoprodNextMinutes()) {
+            MagicBoxLog.task("entityRedPacketPlay", "支付有礼", Log.Bucket.SKIPPED,
+                    "未到查询间隔");
+            return;
+        }
+        runUid = UserIdMap.getCurrentUid();
+        int hours = intervalHours == null ? 6 : intervalHours.getValue();
+        Status.markPromoprodNext(nowMin + Math.max(1, hours) * 60L);
         if (this.dailyLottery.getValue().booleanValue()) {
             safeRun("每日抽好礼", new Action() {
                 @Override
@@ -129,8 +157,12 @@ public final class PromoprodRewards {
     private void safeRun(String label, Action action) {
         try {
             action.run();
+            MagicBoxLog.task("entityRedPacketPlay::" + label, label,
+                    Log.Bucket.SUCCESS, "已处理");
         } catch (Throwable t) {
-            MagicBoxLog.runtime(getName() + "：" + label + "异常:" + t.getClass().getSimpleName());
+            MagicBoxLog.failRaw("entityRedPacketPlay::" + label, label, "执行",
+                    "promoprod", t.getClass().getSimpleName(),
+                    String.valueOf(t.getMessage()), "", "本项失败", false, "");
         }
     }
 
@@ -159,7 +191,6 @@ public final class PromoprodRewards {
             String status = task.optString("taskProcessStatus");
             if ("RECEIVE_SUCCESS".equals(status)) {
                 completed++;
-                MagicBoxLog.runtime("已完成[" + title + "]");
                 continue;
             }
             if (!this.claimCompleted.getValue().booleanValue()) {
@@ -202,7 +233,11 @@ public final class PromoprodRewards {
                 MagicBoxLog.runtime("任务未成功[" + title + "]");
             }
         }
-        String summary = getName() + "：任务=" + total + "，已完成=" + completed + "，本轮自动完成=" + done + "，事件任务=" + eventTasks + "，失败=" + failed;
+        if (done == 0 && failed == 0) {
+            MagicBoxLog.task("entityRedPacketPlay::实体红包", "实体红包",
+                    Log.Bucket.SKIPPED, "无可做任务");
+        }
+        String summary = getName() + "：本轮自动完成=" + done + "，事件任务=" + eventTasks + "，失败=" + failed;
         if (total > 0 && eventTasks == total - completed && done == 0) {
             summary += "（其余任务需在实体红包页面手动完成）";
         }
@@ -216,13 +251,11 @@ public final class PromoprodRewards {
             body.put("retryFlag", "true");
             body.put("stageCode", stageCode);
             body.put("taskCenInfo", TASK_CEN_INFO);
-            String raw = ApplicationHook.requestString(RPC_TRIGGER, "[" + body + "]", 1, -1);
-            if (raw == null || raw.isEmpty()) {
+            JSONObject resp = call(RPC_TRIGGER, "[" + body + "]");
+            if (resp == null) {
                 return false;
             }
-            JSONObject resp = new JSONObject(raw);
-            if (resp.optInt("error", 0) == 1009 || "访问被拒绝".equals(resp.optString("errorMessage"))) {
-                Status.flagToday("PromoprodRewards::postpone");
+            if (isRisk(resp)) {
                 MagicBoxLog.runtime(getName() + "：访问被拒绝，暂停24小时");
                 return false;
             }
@@ -283,12 +316,26 @@ public final class PromoprodRewards {
 
     private JSONObject call(String method, String requestData) {
         try {
+            if (runUid != null && !runUid.equals(UserIdMap.getCurrentUid())) {
+                MagicBoxLog.runtime("支付有礼账号已切换，本轮停止");
+                return null;
+            }
+            long wait = 1500L - (System.currentTimeMillis() - lastCallAt);
+            if (lastCallAt > 0 && wait > 0) {
+                TimeUtil.sleep(wait);
+            }
+            lastCallAt = System.currentTimeMillis();
             String raw = ApplicationHook.requestString(method, requestData, 1, -1);
             if (raw == null || raw.isEmpty()) {
                 MagicBoxLog.runtime(method + " 无响应");
                 return null;
             }
-            return new JSONObject(raw);
+            JSONObject resp = new JSONObject(raw);
+            if (isRisk(resp)) {
+                Status.markPromoprodPauseUntil(
+                        System.currentTimeMillis() / 60000L + 24L * 60L);
+            }
+            return resp;
         } catch (Throwable t) {
             MagicBoxLog.runtime(method + " 请求异常: " + t.getClass().getSimpleName());
             return null;

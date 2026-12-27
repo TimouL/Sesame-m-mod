@@ -237,7 +237,7 @@ public class AntSports extends ModelTask {
         // 且标 △ 会让 switchOn 永不绕、✓子项绕不了父开关；训练 △ 不绕父开关由
         // 分发处读 club.isRawOn() 保证。主题/名单/次数/时间等参数字段不标注。
         // 捐运动币/兑双击卡字段已注释停用（已死不列），相关方法无活调用方。
-        modelFields.addField(walk = new BooleanModelField("walk", "行走路线 | 开启", false).execBypass());
+        modelFields.addField(walk = new BooleanModelField("walk", "行走路线 | 开启", false).execBypass().setDescription("行走路线"));
         // modelFields.addField(PathThemeMapList = new SelectModelField("PathThemeMapList", "行走路线 | 路线主题", new LinkedHashSet<>(), WalkPathThemeMapList::getList, "请选择要行走的主题，选择多条则随机走其中一个主题下的路线"));
         // 确保 nickNames 和 values 已初始化
         WalkPathThemeMapList.getList();
@@ -247,10 +247,10 @@ public class AntSports extends ModelTask {
                 .setDependsOn("walk")
                 .setDescription("每上报 1 步等待的毫秒数：默认 50ms≈20 步/秒（22000 步约 18 分钟），调大更保守；不限速的步频会被风控 1009 拦截，1009 后连只读查询都不可用"));
         //modelFields.addField(walkCustomPathIdList = new SelectModelField("walkCustomPathIdList", "行走路线 | 自定义路线列表", new LinkedHashSet<>(), WalkPath::getThemeListFromRpc, "请选择要行走的路线，选择多条则随机走其中一条"));
-        modelFields.addField(sportsTasks = new BooleanModelField("sportsTasks", "运动任务", false).execBypass());
+        modelFields.addField(sportsTasks = new BooleanModelField("sportsTasks", "运动任务", false).execBypass().setDescription("运动任务"));
         modelFields.addField(AutoAntSportsTaskList = new BooleanModelField("AutoAntSportsTaskList", "运动任务 | 自动黑名单", true).setDependsOn("sportsTasks"));
         modelFields.addField(AntSportsTaskList = new SelectModelField("AntSportsTaskList", "运动任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntSportsTaskList::getList).setDependsOn("AutoAntSportsTaskList"));
-        modelFields.addField(receiveCoinAsset = new BooleanModelField("receiveCoinAsset", "收运动币", false).execBypass());
+        modelFields.addField(receiveCoinAsset = new BooleanModelField("receiveCoinAsset", "收运动币", false).execBypass().setDescription("收运动币"));
         //modelFields.addField(donateCharityCoinType = new ChoiceModelField("donateCharityCoinType", "捐运动币 | 方式", DonateCharityCoinType.ZERO, DonateCharityCoinType.nickNames));
         //modelFields.addField(donateCharityCoinAmount = new IntegerModelField("donateCharityCoinAmount", "捐运动币 | 数量" + "(每次)", 100));
         //modelFields.addField(coinExchangeDoubleCard = new BooleanModelField("coinExchangeDoubleCard", "运动币兑换限时能量双击卡", false));
@@ -258,20 +258,20 @@ public class AntSports extends ModelTask {
         modelFields.addField(clubTrainItemType = new ChoiceModelField("clubTrainItemType", "抢好友 | 训练动作", TrainItemType.NONE, TrainItemType.nickNames).execRequireSwitch().setDependsOn("club"));
         modelFields.addField(clubTradeMemberType = new ChoiceModelField("clubTradeMemberType", "抢好友 | 抢购动作", TradeMemberType.NONE, TradeMemberType.nickNames).execNotListed().setDependsOn("club"));
         modelFields.addField(clubTradeMemberList = new SelectModelField("clubTradeMemberList", "抢好友 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("club"));
-        modelFields.addField(tiyubiz = new BooleanModelField("tiyubiz", "文体中心", false).execBypass());
-        modelFields.addField(syncStepCount = new IntegerModelField("syncStepCount", "同步步数 | 自定义", 22000, 0, 78000).execRequireSwitch());
+        modelFields.addField(tiyubiz = new BooleanModelField("tiyubiz", "文体中心", false).execBypass().setDescription("文体中心"));
+        modelFields.addField(syncStepCount = new IntegerModelField("syncStepCount", "同步步数 | 自定义", 22000, 0, 78000).execRequireSwitch().setDescription("同步步数自定义"));
         modelFields.addField(earliestSyncStepTime = new IntegerModelField("earliestSyncStepTime", "同步步数 | 最早同步时间(24小时制)", 0, 0, 23));
         modelFields.addField(latestExchangeTime = new IntegerModelField("latestExchangeTime", "行走捐 | 最晚捐步时间(24小时制)", 22));
-        modelFields.addField(minExchangeCount = new IntegerModelField("minExchangeCount", "行走捐 | 最小捐步步数", 10).execRequireSwitch());
+        modelFields.addField(minExchangeCount = new IntegerModelField("minExchangeCount", "行走捐 | 最小捐步步数", 10).execRequireSwitch().setDescription("行走捐最小捐步步数"));
         modelFields.addField(neverLand = new BooleanModelField("neverLand", "健康岛 | 开启", false));
-        modelFields.addField(QUERY_SIGN = new BooleanModelField("QUERY_SIGN", "健康岛 | 每日签到", false).execBypass().setDependsOn("neverLand"));
-        modelFields.addField(QUERY_TASK_CENTER = new BooleanModelField("QUERY_TASK_CENTER", "健康岛 | 做任务 加能量", false).execBypass().setDependsOn("neverLand"));
-        modelFields.addField(QUERY_BUBBLE_TASK = new BooleanModelField("QUERY_BUBBLE_TASK", "健康岛 | 领取能量球奖励", false).execBypass().setDependsOn("neverLand"));
-        modelFields.addField(WALK_GRID = new BooleanModelField("WALK_GRID", "健康岛 | 能量泵", false).execRequireSwitch().setDependsOn("neverLand"));
+        modelFields.addField(QUERY_SIGN = new BooleanModelField("QUERY_SIGN", "健康岛 | 每日签到", false).execBypass().setDescription("健康岛每日签到").setDependsOn("neverLand"));
+        modelFields.addField(QUERY_TASK_CENTER = new BooleanModelField("QUERY_TASK_CENTER", "健康岛 | 做任务 加能量", false).execBypass().setDescription("健康岛做任务 加能量").setDependsOn("neverLand"));
+        modelFields.addField(QUERY_BUBBLE_TASK = new BooleanModelField("QUERY_BUBBLE_TASK", "健康岛 | 领取能量球奖励", false).execBypass().setDescription("健康岛领取能量球奖励").setDependsOn("neverLand"));
+        modelFields.addField(WALK_GRID = new BooleanModelField("WALK_GRID", "健康岛 | 能量泵", false).execRequireSwitch().setDescription("健康岛能量泵").setDependsOn("neverLand"));
         modelFields.addField(WALK_GRID_MAX = new IntegerModelField("WALK_GRID_MAX", "健康岛 | 单次执行能量泵最大次数(不限:0)", 5).setDependsOn("neverLand"));
         modelFields.addField(WALK_GRID_LIMIT = new IntegerModelField("WALK_GRID_LIMIT", "健康岛 | 使用能量泵剩余能量值(低于该值停止使用)", 10000).setDependsOn("neverLand"));
-        modelFields.addField(MapListSwitch = new BooleanModelField("MapListSwitch", "健康岛 | 自动切岛", false).execBypass().setDependsOn("neverLand"));
-        modelFields.addField(awardspecialActivityReceive = new BooleanModelField("awardspecialActivityReceive", "健康岛 | 领取活动岛奖励", false).execBypass().setDependsOn("neverLand"));
+        modelFields.addField(MapListSwitch = new BooleanModelField("MapListSwitch", "健康岛 | 自动切岛", false).execBypass().setDescription("健康岛自动切岛").setDependsOn("neverLand"));
+        modelFields.addField(awardspecialActivityReceive = new BooleanModelField("awardspecialActivityReceive", "健康岛 | 领取活动岛奖励", false).execBypass().setDescription("健康岛领取活动岛奖励").setDependsOn("neverLand"));
         modelFields.addField(neverlandExchangeEnable = new BooleanModelField("neverlandExchangeEnable", "健康岛 | 红包碎片兑换启用", false).execNotListed().setDependsOn("neverLand").setDescription("碎片兑换功能总开关；关着时不查询、不兑换。还需同时打开下面的「兑换即将到期的碎片」才会真正兑换"));
         modelFields.addField(neverlandExchangeIntervalHours = new IntegerModelField("neverlandExchangeIntervalHours", "健康岛 | 碎片兑换查询间隔(小时)", 6, 1, 24).setDependsOn("neverLand").setDescription("多久查一次到期碎片和可兑换礼品目录；查到可换且开关都开时才兑换，兑换每天最多一次"));
         modelFields.addField(neverlandExchangePieces = new BooleanModelField("neverlandExchangePieces", "健康岛 | 兑换即将到期的碎片", false).setDependsOn("neverLand").setDescription("只用即将过期的红包碎片兑换，不动未到期的碎片；没有到期碎片时不兑换"));

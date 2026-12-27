@@ -509,18 +509,4 @@ public class WhackMole {
         return 0;
     }
     
-    /**
-     * 关闭线程池（建议在应用退出时调用）
-     */
-    public static void shutdown() {
-        EXECUTOR.shutdown();
-        try {
-            if (!EXECUTOR.awaitTermination(5, TimeUnit.SECONDS)) {
-                EXECUTOR.shutdownNow();
-            }
-        } catch (InterruptedException e) {
-            EXECUTOR.shutdownNow();
-            Thread.currentThread().interrupt();
-        }
-    }
 }

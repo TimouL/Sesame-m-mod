@@ -1069,7 +1069,7 @@ public class Log {
             ORPHAN_SCOPE.set(orphan);
         }
         return cur == null ? orphan
-                : orphan.child(ScopeKind.CONFIG, "迟到：" + cur.path(), "late:" + cur.path());
+                : orphan.child(ScopeKind.CONFIG, "轮外：" + cur.path(), "late:" + cur.path());
     }
 
     /** 轮外汇总出账：wrap 收尾调。没攒下东西就不记行，正常轮次零噪声。 */

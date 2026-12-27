@@ -6,6 +6,7 @@ import org.json.JSONObject;
 import java.util.Calendar;
 
 import io.github.aw1y2z.sesame.data.ModelFields;
+import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.util.JsonUtil;
@@ -39,7 +40,7 @@ public class ZhuanGongFen {
     private boolean hitVerifyThisRound;
 
     public ZhuanGongFen() {
-        enabled = new BooleanModelField("zhuanGongFen", "赚工分", false).execBypass();
+        enabled = new BooleanModelField("zhuanGongFen", "赚工分", false).execBypass().setDescription("赚工分");
         signIn = new BooleanModelField("zhuanGongFenSignIn", "赚工分 | 每日签到", false);
         interval = new IntegerModelField("zhuanGongFenInterval", "赚工分 | 任务间隔(毫秒)", 1500, 1500, 3000);
     }
@@ -58,26 +59,28 @@ public class ZhuanGongFen {
     /** 赚工分：签到 + 做任务 */
     public void run() {
         // 签到：调 sign_in 组件，回包带 playSignInResultInfo 才是真的签上了
-        if (Boolean.TRUE.equals(signIn.getValue())
-                && !Status.hasFlagToday(FLAG_SIGN_IN)) {
+        if (ExecContext.switchOn(signIn, "zhuanGongFen")
+                && (!Status.hasFlagToday(FLAG_SIGN_IN)
+                        || ExecContext.forceBypassesDone("zhuanGongFen"))) {
             try {
                 String signResp = AntMemberRpcCall.jiaoFeiCardSignIn();
                 if (signResp == null || signResp.isEmpty()) {
-                    Log.record("赚工分: 签到失败：无响应");
+                    MemberLog.task("赚工分签到", Log.Bucket.FAILED, "签到无响应");
                 } else if (signResp.contains("playSignInResultInfo")
                         && signResp.contains("accumulativeSignInCount")) {
                     Status.flagToday(FLAG_SIGN_IN);
                     int total = extractSignCount(signResp, "accumulativeSignInCount");
                     int cont = extractSignCount(signResp, "continuousSignInCount");
-                    Log.other("去赚工分📅签到成功"
-                            + (total > 0 ? "#累计[" + total + "天]#连签[" + cont + "天]" : ""));
+                    MemberLog.task("赚工分签到", Log.Bucket.SUCCESS, "签到成功"
+                            + (total > 0 ? "，累计" + total + "天，连签" + cont + "天" : ""));
                 } else {
-                    // 把服务端原话带出来，否则失败时完全看不出原因
-                    String tip = signResp.length() > 200
-                            ? signResp.substring(0, 200) + "..." : signResp;
-                    Log.record("赚工分: 签到失败：" + tip);
+                    MemberLog.failRaw("赚工分签到", "赚工分签到", "赚工分 · 签到",
+                            "jiaoFeiCardSignIn", "SIGN_IN_NOT_CONFIRMED",
+                            "签到未确认", signResp, "本轮不重试，下轮再签", false, "");
                 }
             } catch (Throwable th) {
+                MemberLog.task("赚工分签到", Log.Bucket.FAILED, "签到异常（"
+                        + th.getClass().getSimpleName() + "）");
                 Log.error(TAG, "zhuanGongFenSignIn err:" + th);
             }
         }
@@ -92,26 +95,28 @@ public class ZhuanGongFen {
         int currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         if (Status.hasFlagToday(FLAG_ALL_DONE)
                 || Status.hasFlagToday(FLAG_HOUR_PREFIX + currentHour)) {
-            // 当天已全部做完，或本小时已处理过，不再请求
+            MemberLog.task("赚工分任务", Log.Bucket.SKIPPED, "无可做任务");
             return;
         }
         hitVerifyThisRound = false;
         try {
             String resp = AntMemberRpcCall.jiaoFeiCardQueryTask();
             if (resp == null || resp.isEmpty()) {
-                Log.record("赚工分: 查询无响应");
+                MemberLog.task("赚工分任务", Log.Bucket.FAILED, "任务查询无响应");
                 return;
             }
             JSONObject jo = new JSONObject(resp);
             if (!isProgramOk(jo)) {
-                Log.record("赚工分: 查询失败：" + jo.optString("errorMsg", "未知"));
+                MemberLog.fail("赚工分任务", "赚工分任务", "赚工分 · 查任务列表",
+                        "jiaoFeiCardQueryTask", jo, "本轮不做，下轮再查",
+                        MemberLog.expectedBusiness(jo), "");
                 return;
             }
             JSONArray taskList = (JSONArray) JsonUtil.getValueByPathObject(jo,
                     "components." + "independent_component_task_reward_01961455_independent_component_task_reward_query"
                             + ".content.playTaskOrderInfoList");
             if (taskList == null) {
-                Log.record("赚工分: 无任务列表");
+                MemberLog.task("赚工分任务", Log.Bucket.SKIPPED, "无可做任务");
                 markDoneForToday();
                 return;
             }
@@ -130,6 +135,9 @@ public class ZhuanGongFen {
                 pending++;
                 if (doTask(code)) {
                     done++;
+                } else if (!hitVerifyThisRound) {
+                    MemberLog.task("赚工分任务::" + code, "赚工分任务",
+                            Log.Bucket.FAILED, "未确认完成，下轮再试");
                 }
                 if (hitVerifyThisRound) {
                     // 本轮撞到验证：立刻停止，不再继续做后面的任务
@@ -138,20 +146,20 @@ public class ZhuanGongFen {
                 TimeUtil.sleep(sleepMs == null ? 1500 : sleepMs);
             }
             if (pending == 0) {
-                // 列表里没有任何待办 ⇒ 当天的活干完了，后续轮次不必再请求
-                Log.record("去赚工分✅全部完成#今日无待办任务");
+                MemberLog.task("赚工分任务", Log.Bucket.SKIPPED, "无可做任务");
                 markDoneForToday();
                 return;
             }
             if (hitVerifyThisRound) {
-                // 本轮撞到验证：不写小时标记，下一轮直接重试（用户可能已手动过验证）
-                Log.record("去赚工分⚠️本轮完成任务[" + done + "个]#待办[" + pending + "个]#因验证中断");
+                MemberLog.runtime("赚工分本轮完成" + done + "个，待办" + pending + "个，因验证中断");
                 return;
             }
-            Log.record("去赚工分🪙本轮完成任务[" + done + "个]#待办[" + pending + "个]");
+            MemberLog.runtime("赚工分本轮完成" + done + "个，待办" + pending + "个");
             // 记录本小时已处理，同一小时内不再重复
             Status.flagToday(FLAG_HOUR_PREFIX + currentHour);
         } catch (Throwable th) {
+            MemberLog.task("赚工分任务", Log.Bucket.FAILED, "任务处理异常（"
+                    + th.getClass().getSimpleName() + "）");
             Log.error(TAG, "runZhuanGongFenTasks err:" + th);
         }
     }
@@ -205,10 +213,12 @@ public class ZhuanGongFen {
             JSONObject displayInfo = (JSONObject) JsonUtil.getValueByPathObject(processJo,
                     "components." + "independent_component_task_reward_01961455_independent_component_task_reward_process"
                             + ".content.processedTask.displayInfo");
-            if (displayInfo != null) {
-                Log.other("去赚工分🧾完成[" + displayInfo.optString("activityName") + "]#获得["
-                        + displayInfo.optString("activityValue") + displayInfo.optString("activitySubTitle") + "]");
-            }
+            String name = displayInfo == null ? "" : displayInfo.optString("activityName");
+            String gain = displayInfo == null ? ""
+                    : displayInfo.optString("activityValue") + displayInfo.optString("activitySubTitle");
+            MemberLog.task("赚工分任务::" + (name.isEmpty() ? code : name),
+                    "赚工分任务" + (name.isEmpty() ? "" : "[" + name + "]"),
+                    Log.Bucket.SUCCESS, gain.isEmpty() ? "已完成" : "获得" + gain);
             return true;
         } catch (Throwable th) {
             Log.error(TAG, "doZhuanGongFenTask err:" + th);
@@ -229,7 +239,7 @@ public class ZhuanGongFen {
         String text = jo.toString();
         if (text.contains("请进行验证") || text.contains("操作安全")) {
             hitVerifyThisRound = true;
-            Log.record("赚工分: 触发风控验证，本轮中止，下轮再试");
+            MemberLog.task("赚工分任务", Log.Bucket.PENDING, "触发风控验证，本轮中止，下轮再试");
             return true;
         }
         return false;

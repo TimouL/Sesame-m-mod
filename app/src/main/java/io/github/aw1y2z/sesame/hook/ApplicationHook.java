@@ -151,7 +151,7 @@ public class ApplicationHook extends XposedModule {
      * method 由宿主侧按枚举校验，等价于固定动作。
      */
     private static final java.util.Set<String> CONTROL_OPS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "restart", "reloadConfig", "execute", "memberBenefitRefresh", "memberBenefitPreview", "memberBenefitBatch", "sportsAwardRefresh", "sportsInviteCode", "sportsAssistPreview", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "debugStealthProbe", "manualSwitch", "startRotation"));
+            "restart", "reloadConfig", "execute", "memberBenefitRefresh", "memberBenefitPreview", "memberBenefitBatch", "sportsAwardRefresh", "sportsInviteCode", "sportsAssistPreview", "status", "openProfile", "forestQuery", "walkPath", "resolveJumpLink", "debugQueryPackage", "debugHandleTask", "debugTestLogin", "debugRunScript", "debugTravelogueCityList", "debugStealthProbe", "manualSwitch", "startRotation", "friendSingleRefresh", "friendSingleDelete", "friendSingleStop"));
     /** 森林查询允许的 method，与扩展页按钮一一对应 */
     private static final java.util.Set<String> FOREST_QUERY_METHODS = new java.util.HashSet<>(java.util.Arrays.asList(
             "getWateredItems", "getWateringItems", "getTreeItems", "getNewTreeItems",
@@ -693,11 +693,12 @@ public class ApplicationHook extends XposedModule {
                                     // 本轮 check 的起点单独留一份：waitTime 只依赖它，不再依赖会被后续重写的 lastExecTime
                                     long checkStartTimestamp = System.currentTimeMillis();
                                     lastExecTime = checkStartTimestamp;
+                                    FutureTask<Boolean> checkTask = new FutureTask<>(AntMemberRpcCall::check);
                                     try {
-                                        FutureTask<Boolean> checkTask = new FutureTask<>(AntMemberRpcCall::check);
                                         Thread checkThread = new Thread(checkTask);
                                         checkThread.start();
                                         if (!checkTask.get(CHECK_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                                            checkTask.cancel(true);
                                             long waitTime = CHECK_TIMEOUT_MS - (System.currentTimeMillis() - checkStartTimestamp);
                                             if (waitTime > 0) {
                                                 Thread.sleep(waitTime);
@@ -708,6 +709,7 @@ public class ApplicationHook extends XposedModule {
                                         }
                                     } catch (InterruptedException | ExecutionException |
                                              TimeoutException e) {
+                                        checkTask.cancel(true);
                                         // 切号/重载会中断本线程（stopTask 里 old.interrupt()），
                                         // 这属于正常收尾，不能当成"检查失败"去拉起登录页：
                                         // 登录页会打断切号流程，表现为切号频繁失败。
@@ -1281,7 +1283,7 @@ public class ApplicationHook extends XposedModule {
                     // 每轮都对齐，不只在开关变时：切 Wi-Fi 换 IP、端口腾出来都靠这一轮跟上
                     syncHttpServer();
                     writeMainCaptureHeartbeat();
-                    Thread.sleep(15000);
+                    Thread.sleep(on || !captureHooksInstalled() ? 15000 : 60000);
                 } catch (Throwable ignored) {
                 }
             }
@@ -1331,10 +1333,12 @@ public class ApplicationHook extends XposedModule {
                         // 抓包生效心跳（小程序进程）：界面小字据此如实显示是否已生效
                         writeLiteCaptureHeartbeat(proc);
                         // 小程序进程热开启：轮询开关文件，开启后不用重启小程序进程（2026-12-15）
-                        new Thread(() -> {
+                        Thread poll = new Thread(() -> {
                             while (true) {
                                 try {
-                                    Thread.sleep(15000);
+                                    Thread.sleep(Boolean.TRUE.equals(
+                                            AppConfig.INSTANCE.getEnableDebugLog())
+                                            || !liteCaptureInstalled() ? 15000 : 60000);
                                     if (AppConfig.loadIfChanged()) {
                                         NativeCaptureHook.onCaptureSwitchChanged();
                                     }
@@ -1347,7 +1351,9 @@ public class ApplicationHook extends XposedModule {
                                     writeLiteCaptureHeartbeat(proc);
                                 } catch (Throwable ignored) { }
                             }
-                        }, "Sesame-CapturePoll").start();
+                        }, "Sesame-CapturePoll");
+                        poll.setDaemon(true);
+                        poll.start();
                     } catch (Throwable t) {
                         try {
                             Log.debug("【:lite 探针】安装失败: " + t);
@@ -2132,6 +2138,30 @@ public class ApplicationHook extends XposedModule {
                     hook.restartSelf(exec);
                 }
                 return null;
+            case "friendSingleRefresh":
+                if (!StringUtil.isEmpty(userId)
+                        && Objects.equals(UserIdMap.getCurrentUid(), userId)) {
+                    new Thread(() -> io.github.aw1y2z.sesame.model.task.friend
+                            .FriendSingleManual.refresh(userId),
+                            "Sesame-FriendSingleRefresh").start();
+                }
+                return null;
+            case "friendSingleDelete":
+                if (!StringUtil.isEmpty(userId)
+                        && Objects.equals(UserIdMap.getCurrentUid(), userId)
+                        && data != null && !data.isEmpty()) {
+                    java.util.List<String> ids = new java.util.ArrayList<>();
+                    for (String id : data.split(",")) {
+                        if (!id.trim().isEmpty()) ids.add(id.trim());
+                    }
+                    io.github.aw1y2z.sesame.model.task.friend.FriendSingleManual
+                            .startDelete(userId, io.github.aw1y2z.sesame.model.task.friend
+                                    .FriendSingleManual.targetsFromCache(userId, ids));
+                }
+                return null;
+            case "friendSingleStop":
+                io.github.aw1y2z.sesame.model.task.friend.FriendSingleManual.stop();
+                return null;
             case "reloadConfig":
                 reloadAppConfig();
                 return null;
@@ -2423,7 +2453,16 @@ public class ApplicationHook extends XposedModule {
                             return;
                         }
                         String scriptText = io.github.aw1y2z.sesame.model.task.antGame.HotConfig.readTextFile(scriptFile);
-                        String result = io.github.aw1y2z.sesame.model.task.antGame.JsScriptRunner.runScript(scriptText, scriptName);
+                        String[] resultBox = new String[1];
+                        Thread scriptThread = new Thread(() ->
+                                resultBox[0] = io.github.aw1y2z.sesame.model.task.antGame.JsScriptRunner.runScript(scriptText, scriptName),
+                                "Sesame-DebugRunScriptWorker");
+                        scriptThread.setDaemon(true);
+                        scriptThread.start();
+                        scriptThread.join(60000);
+                        String result = scriptThread.isAlive()
+                                ? "脚本超时（60秒未结束，线程已隔离，不再等它）"
+                                : resultBox[0];
                         Log.i("脚本测试 " + scriptName + " 结果：" + result);
                         io.github.aw1y2z.sesame.model.task.antGame.HotConfig.writeScriptResult(stamp + "\n" + result);
                     } catch (Throwable th) {
@@ -2691,7 +2730,14 @@ public class ApplicationHook extends XposedModule {
                 return;
             }
             switch (action) {
+                case io.github.aw1y2z.sesame.model.task.friend.FriendSingleManual.ACTION_STOP:
+                    io.github.aw1y2z.sesame.model.task.friend.FriendSingleManual.stop();
+                    return;
                 case ACTION_PAIR_REQUEST:
+                    // Android 14+ 能取发送方时只认模块 App，防别人占配对频控窗口
+                    if (!isTrustedBroadcastSender(context, this)) {
+                        return;
+                    }
                     handlePairRequest(context, intent);
                     return;
                 case ACTION_ALARM_EXECUTE:
@@ -2857,6 +2903,8 @@ public class ApplicationHook extends XposedModule {
             intentFilter.addAction(ACTION_ALARM_EXECUTE);
             intentFilter.addAction(ACTION_CONTROL);
             intentFilter.addAction(KeepAlive.ACTION_WAKE);
+            intentFilter.addAction(
+                    io.github.aw1y2z.sesame.model.task.friend.FriendSingleManual.ACTION_STOP);
 
             broadcastReceiver = new AlipayBroadcastReceiver();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
