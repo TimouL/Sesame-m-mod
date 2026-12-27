@@ -260,7 +260,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
             val action = intent.action
             if (action != null) {
                 when (action) {
-                    "io.github.aw1y2z.sesame.status" -> {
+                    "io.github.aw1y2z.sesame.mod.status" -> {
                         // 回包必须带本机已配对的令牌：缺失或对不上就是别人伪造的探活，忽略
                         val token = intent.getStringExtra("token")
                         if (token == null || token != HostBridge.getToken(context)) {
@@ -298,7 +298,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
         ViewAppInfo.checkRunType()
         updateSubTitle(ViewAppInfo.getRunType())
         val intentFilter = IntentFilter()
-        intentFilter.addAction("io.github.aw1y2z.sesame.status")
+        intentFilter.addAction("io.github.aw1y2z.sesame.mod.status")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(broadcastReceiver, intentFilter, Context.RECEIVER_EXPORTED)
         } else {
