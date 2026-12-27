@@ -1267,4 +1267,55 @@ public class AntMemberRpcCall {
             return null;
         }
     }
+
+    /* 积分许愿 wishCamp（照 F 3.9.2）：batchDecide→playId，consult→剩余/单次/主订单，wishMake 扣积分 */
+    public static String wishCampBatchDecide() {
+        try {
+            JSONObject sp = new JSONObject();
+            sp.put("innerSource", ""); sp.put("source", ""); sp.put("unid", "");
+            JSONObject body = new JSONObject();
+            body.put("sourcePassMap", sp);
+            return ApplicationHook.requestString(
+                    "com.alipay.amic.biz.rpc.activity.h5.WishCampFacade.batchDecide",
+                    new JSONArray().put(body).toString());
+        } catch (Throwable e) { return null; }
+    }
+
+    public static String wishCampConsult(String playId) {
+        try {
+            JSONObject sp = new JSONObject();
+            sp.put("innerSource", ""); sp.put("source", ""); sp.put("unid", "");
+            JSONObject body = new JSONObject();
+            body.put("operation", "wishCampConsult");
+            body.put("outBizNo", wishOutBizNo());
+            body.put("playId", playId);
+            body.put("sourcePassMap", sp);
+            return ApplicationHook.requestString(
+                    "com.alipay.amic.biz.rpc.activity.h5.PlayConsultFacade.consult",
+                    new JSONArray().put(body).toString());
+        } catch (Throwable e) { return null; }
+    }
+
+    public static String wishCampMake(String playId, String mainOrderId, int costPoint) {
+        try {
+            JSONObject params = new JSONObject();
+            params.put("costPoint", costPoint);
+            params.put("mainOrderId", mainOrderId);
+            JSONObject sp = new JSONObject();
+            sp.put("innerSource", ""); sp.put("source", ""); sp.put("unid", "");
+            JSONObject body = new JSONObject();
+            body.put("operation", "wishCampWishMake");
+            body.put("outBizNo", wishOutBizNo());
+            body.put("params", params);
+            body.put("playId", playId);
+            body.put("sourcePassMap", sp);
+            return ApplicationHook.requestString(
+                    "com.alipay.amic.biz.rpc.activity.h5.PlayTriggerFacade.trigger",
+                    new JSONArray().put(body).toString());
+        } catch (Throwable e) { return null; }
+    }
+
+    private static String wishOutBizNo() {
+        return RandomUtil.nextInt(10000000, 99999999) + "-" + System.currentTimeMillis() + "-outBizNo";
+    }
 }

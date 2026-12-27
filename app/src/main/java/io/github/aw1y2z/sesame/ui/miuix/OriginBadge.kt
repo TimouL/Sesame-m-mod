@@ -39,6 +39,7 @@ internal val F_ORIGIN_FIELD_CODES: Set<String> = setOf(
     // 体育乐游记：2026-12-19 重构后只剩前进拉条是 F 原版。总闸是我们加的本不该标，
     // 两个 Lovesky 项（自动做任务/任务上限）原先误标 F 绿，这次随开关删除一并清掉
     "sportsMaxForwardPerRun",
+    "wishCamp", "wishCampInterval",
     // 种花大作战
     "plantingFlowersPlay", "plantingFlowers", "plantingFlowersShareEnable",
     "plantingFlowersManualToken", "plantingFlowersManualSecret", "plantingFlowersAssistListUrl",

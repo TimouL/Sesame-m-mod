@@ -11,6 +11,7 @@ import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.ModelGroup;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.ChoiceModelField;
+import io.github.aw1y2z.sesame.data.modelFieldExt.IntegerModelField;
 import io.github.aw1y2z.sesame.data.modelFieldExt.SelectModelField;
 import io.github.aw1y2z.sesame.data.task.ExecContext;
 import io.github.aw1y2z.sesame.data.task.ExecUnitType;
@@ -116,6 +117,9 @@ public class AntMember extends BaseAntMember {
 
     /** 赚工分（职业权益中心，照 gr 2.1.5 移植） */
     private final ZhuanGongFen zhuanGongFen = new ZhuanGongFen();
+    private BooleanModelField wishCamp;
+    private IntegerModelField wishCampDailyLimit;
+    private IntegerModelField wishCampInterval;
 
 
 
@@ -149,6 +153,10 @@ public class AntMember extends BaseAntMember {
         modelFields.addField(AutoWelfareFundTaskList = new BooleanModelField("AutoWelfareFundTaskList", "福利金任务 | 自动黑名单", true).setDependsOn("welfareFundTask"));
         modelFields.addField(WelfareFundTaskList = new SelectModelField("WelfareFundTaskList", "福利金任务 | 黑名单列表", new LinkedHashSet<>(), AlipayWelfareFundTaskList::getList).setDependsOn("AutoWelfareFundTaskList"));
         zhuanGongFen.addFields(modelFields);
+        modelFields.addField(wishCamp = new BooleanModelField("wishCamp", "积分许愿", false).execNotListed()
+                .setDescription("积分许愿：每天7次每次30积分，不能强制执行"));
+        modelFields.addField(wishCampDailyLimit = new IntegerModelField("wishCampDailyLimit", "积分许愿 | 每日上限(次)", 7, 0, 7).setDependsOn("wishCamp"));
+        modelFields.addField(wishCampInterval = new IntegerModelField("wishCampInterval", "积分许愿 | 间隔(毫秒)", 3000, 2000, 8000).setDependsOn("wishCamp"));
         return modelFields;
     }
     
@@ -329,6 +337,9 @@ public class AntMember extends BaseAntMember {
             }
             if (gongFenEnabled) {
                 Log.configItem("赚工分", "zhuanGongFen", zhuanGongFen::run);
+            }
+            if (!popupRound() && wishCamp != null && Boolean.TRUE.equals(wishCamp.getValue())) {
+                Log.configItem("积分许愿", "wishCamp", this::runWishCamp);
             }
             if (welfareEnabled) {
                 // 福利金内部签到/任务开关随 ✓福利金强制选中一并绕（传 unit key 判定）
@@ -2131,5 +2142,62 @@ public class AntMember extends BaseAntMember {
             return String.valueOf((long) ratio);
         }
         return String.valueOf(ratio);
+    }
+
+    private void runWishCamp() {
+        try {
+            if (Status.hasFlagToday("wishCamp::done")) return;
+            String decideResp = AntMemberRpcCall.wishCampBatchDecide();
+            if (decideResp == null || decideResp.isEmpty()) {
+                MemberLog.runtime("积分许愿：batchDecide 无响应，本轮跳过");
+                return;
+            }
+            JSONObject rd = new JSONObject(decideResp).optJSONObject("resultData");
+            String playId = rd == null ? "" : rd.optString("playId", "");
+            if (playId.isEmpty()) {
+                Status.flagToday("wishCamp::done");
+                return;
+            }
+            int limit = wishCampDailyLimit == null ? 7 : wishCampDailyLimit.getValue();
+            int doneCount = 0;
+            int spent = 0;
+            String benefitName = "";
+            boolean finished = false;
+            for (int i = 0; i < 8 && doneCount < limit; i++) {
+                String consultResp = AntMemberRpcCall.wishCampConsult(playId);
+                if (consultResp == null || consultResp.isEmpty()) break;
+                JSONObject crd = new JSONObject(consultResp).optJSONObject("resultData");
+                if (crd == null) break;
+                int remain = crd.optInt("remainWishCount", 0);
+                JSONObject benefit = crd.optJSONObject("currentBenefitModel");
+                int costPoint = benefit == null ? 30 : benefit.optInt("wishPointCost", 30);
+                benefitName = benefit == null ? "" : benefit.optString("benefitName", "");
+                String mainOrderId = crd.optString("mainOrderId", "");
+                if (remain <= 0) { finished = true; break; }
+                if (mainOrderId.isEmpty()) break;
+                String makeResp = AntMemberRpcCall.wishCampMake(playId, mainOrderId, costPoint);
+                if (makeResp == null || makeResp.isEmpty()) break;
+                JSONObject makeJo = new JSONObject(makeResp);
+                if ("SUCCESS".equals(makeJo.optString("resultCode"))) {
+                    doneCount++;
+                    spent += costPoint;
+                    JSONObject mrd = makeJo.optJSONObject("resultData");
+                    if (mrd != null && mrd.optInt("remainWishCount", -1) == 0) finished = true;
+                } else {
+                    MemberLog.runtime("积分许愿失败：" + makeJo.optString("resultDesc", ""));
+                    break;
+                }
+                int interval = wishCampInterval == null ? 3000 : wishCampInterval.getValue();
+                if (interval < 2000) interval = 2000;
+                TimeUtil.sleep(RandomUtil.nextInt(interval, interval + 1500));
+            }
+            if (doneCount > 0) {
+                MemberLog.task("积分许愿", Log.Bucket.SUCCESS,
+                        "奖品" + benefitName + "，本轮许愿" + doneCount + "次，扣" + spent + "积分");
+            }
+            if (finished || doneCount >= limit) Status.flagToday("wishCamp::done");
+        } catch (Throwable th) {
+            Log.err(TAG, "runWishCamp err:", th);
+        }
     }
 }

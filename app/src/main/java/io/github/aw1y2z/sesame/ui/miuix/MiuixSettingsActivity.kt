@@ -957,7 +957,26 @@ private fun FieldItemBody(
             // 0–199 无极步进 1；200/219 两档位（轨道小圆点 + 磁吸）。
             // stock 的 magnetThreshold 按量程比例吸会拉走 196–199，故关掉（0f），
             // 吸附由 onValueChange 里的 209.5 中点二分换算做主，201–218 永不出现。
-            if (field.code == "orchardSpreadManureCount") {
+            if (field.code == "wishCampInterval") {
+                var sliderValue by remember(field.code, configVersion) {
+                    mutableFloatStateOf(current.coerceIn(2000, 8000).toFloat())
+                }
+                SliderPreference(
+                    title = field.name ?: "",
+                    summary = mergedSummary(field.description, extraSummary),
+                    value = sliderValue,
+                    valueRange = 2000f..8000f,
+                    valueText = sliderValue.roundToInt().toString() + "毫秒",
+                    steps = 11,
+                    enabled = !disabled,
+                    onValueChange = { sliderValue = it },
+                    onValueChangeFinished = {
+                        if (disabled) return@SliderPreference
+                        field.setConfigValue(sliderValue.roundToInt().toString())
+                        onFieldChanged?.invoke()
+                    }
+                )
+            } else             if (field.code == "orchardSpreadManureCount") {
                 var sliderValue by remember(field.code, configVersion) {
                     mutableFloatStateOf(current.coerceIn(0, 219).toFloat())
                 }
