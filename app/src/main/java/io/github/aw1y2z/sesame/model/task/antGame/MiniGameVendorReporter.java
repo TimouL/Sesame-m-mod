@@ -9690,8 +9690,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         if (ok) {
             Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + "（居民位" + slot + "） 结果=成功");
         } else {
-            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + "（居民位" + slot + "） 结果=失败，响应="
-                    + clipText(resp, 300));
+            vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + "（居民位" + slot + "） 结果=失败", resp);
         }
         Log.record("游戏任务🎮厂商上报[" + meta.name + "]#" + (ok ? "成功" : "失败"));
         return ok;
@@ -9734,7 +9733,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         String userToken = findString(resp, "user_token");
         String openId = findString(resp, "open_id");
         if (playerId.isEmpty() || userToken.isEmpty()) {
-            Log.i("游戏任务⏭️[" + meta.name + "]#掌玩登录失败，响应=" + clipText(resp, 300));
+            vendorFailure("游戏任务⏭️[" + meta.name + "]#掌玩登录失败", resp);
             return false;
         }
         JSONObject params = new JSONObject();
@@ -9773,7 +9772,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             }
         } catch (Throwable ignored) {
         }
-        Log.i("游戏任务⏭️[" + meta.name + "]#system_login 失败，响应=" + clipText(loginResp, 300));
+        vendorFailure("游戏任务⏭️[" + meta.name + "]#system_login 失败", loginResp);
         return false;
     }
 

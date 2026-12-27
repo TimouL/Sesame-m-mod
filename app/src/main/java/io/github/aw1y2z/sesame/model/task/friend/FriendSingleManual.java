@@ -39,6 +39,10 @@ public final class FriendSingleManual {
     private FriendSingleManual() {
     }
 
+    private static File markerFile(String uid) {
+        return new File(FileUtil.CONFIG_DIRECTORY_FILE, "friend-single-running-" + uid + ".txt");
+    }
+
     public static File cacheFile(String uid) {
         return new File(FileUtil.CONFIG_DIRECTORY_FILE, "friend-single-" + uid + ".txt");
     }
@@ -46,6 +50,10 @@ public final class FriendSingleManual {
     /** 刷新单向名单写缓存，返回人数；只检测不删除。 */
     public static int refresh(String uid) {
         try {
+            if (!RUNNING.get() && markerFile(uid).isFile()) {
+                Log.record("单向好友👋上轮删除中断（进程被杀或重启），不自动续删，请重新确认");
+                Files.deleteIfExists(markerFile(uid).toPath());
+            }
             UserIdMap.initUser(uid);
             StringBuilder sb = new StringBuilder();
             int count = 0;
@@ -83,6 +91,11 @@ public final class FriendSingleManual {
             return false;
         }
         stopRequested = false;
+        try {
+            Files.write(markerFile(uid).toPath(),
+                    String.valueOf(targets.size()).getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable ignored) {
+        }
         Thread thread = new Thread(() -> {
             int success = 0;
             int failed = 0;
@@ -90,7 +103,8 @@ public final class FriendSingleManual {
             String endReason = "完成";
             try {
                 notifyProgress(uid, success, failed, targets.size(), true, false);
-                for (String[] target : targets) {
+                for (int idx = 0; idx < targets.size(); idx++) {
+                    String[] target = targets.get(idx);
                     if (stopRequested) {
                         endReason = "已停止";
                         break;
@@ -136,14 +150,20 @@ public final class FriendSingleManual {
                         endReason = "连续失败3次已停止";
                         break;
                     }
-                    TimeUtil.sleep(5000L + (long) (Math.random() * 3000));
+                    if (idx < targets.size() - 1) {
+                        TimeUtil.sleep(5000L + (long) (Math.random() * 3000));
+                    }
                 }
             } finally {
                 RUNNING.set(false);
-                int remain = refresh(uid);
+                try {
+                    Files.deleteIfExists(markerFile(uid).toPath());
+                } catch (Throwable ignored) {
+                }
+                int remain = uid.equals(UserIdMap.getCurrentUid()) ? refresh(uid) : -1;
                 Log.other("单向好友👋手动删除" + endReason + "：成功" + success
                         + "，失败" + failed + "，剩余单向" + Math.max(remain, 0) + "人");
-                notifyProgress(uid, success, failed, targets.size(), false, true);
+                notifyProgress(uid, success, failed, targets.size(), false, true, endReason, remain);
             }
         }, "Sesame-FriendSingleDelete");
         thread.setDaemon(true);
@@ -153,6 +173,12 @@ public final class FriendSingleManual {
 
     private static void notifyProgress(String uid, int success, int failed, int total,
                                        boolean running, boolean alert) {
+        notifyProgress(uid, success, failed, total, running, alert, null, -1);
+    }
+
+    private static void notifyProgress(String uid, int success, int failed, int total,
+                                       boolean running, boolean alert,
+                                       String endReason, int remain) {
         try {
             Context ctx = ApplicationHook.getContext();
             if (ctx == null) {
@@ -173,8 +199,8 @@ public final class FriendSingleManual {
                     ? new Notification.Builder(ctx, channelId)
                     : new Notification.Builder(ctx);
             builder.setSmallIcon(android.R.drawable.ic_dialog_info)
-                    .setContentTitle("单向好友删除" + (running ? "进行中" : "已结束"))
-                    .setContentText("成功" + success + "，失败" + failed + "，共" + total + "人")
+                    .setContentTitle("单向好友删除" + (running ? "进行中" : "已结束") + " · " + accountLabel(uid))
+                    .setContentText((endReason == null ? "" : endReason + "；") + "成功" + success + "，失败" + failed + "，共" + total + "人" + (remain >= 0 ? "，剩余单向" + remain + "人" : ""))
                     .setOngoing(false)
                     .setOnlyAlertOnce(!alert);
             if (running) {
@@ -187,6 +213,17 @@ public final class FriendSingleManual {
             nm.notify(NOTIFY_ID, builder.build());
         } catch (Throwable ignored) {
         }
+    }
+
+    private static String accountLabel(String uid) {
+        try {
+            String name = UserIdMap.getShowName(uid);
+            if (name != null && !name.isEmpty()) {
+                return name;
+            }
+        } catch (Throwable ignored) {
+        }
+        return uid != null && uid.length() > 4 ? "账号…" + uid.substring(uid.length() - 4) : "账号";
     }
 
     /** 从缓存按勾选 id 组装目标名单。 */

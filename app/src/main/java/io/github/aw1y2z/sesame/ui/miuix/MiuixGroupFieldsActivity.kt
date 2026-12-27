@@ -347,54 +347,69 @@ private fun FriendSinglePanel(activity: MiuixGroupFieldsActivity, userId: String
     var entries by remember(userId) { mutableStateOf(readFriendSingleCache(userId)) }
     var selected by remember(userId) { mutableStateOf(setOf<String>()) }
     var confirm by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(userId) {
+        while (true) {
+            kotlinx.coroutines.delay(3000)
+            val fresh = readFriendSingleCache(userId)
+            if (fresh != entries) entries = fresh
+        }
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("单向好友", modifier = Modifier.weight(1f))
-            Text("刷新", modifier = Modifier.clickable {
+            Box(Modifier.weight(1f)) { SmallTitle("单向好友") }
+            TextButton(text = "刷新", onClick = {
                 HostBridge.send(activity, "friendSingleRefresh", userId, null, false)
-            }.padding(8.dp))
+            })
         }
-        Text("手动刷新后勾选删除；后台逐个删，间隔 5–8 秒，遇风控停，结束后自动刷新名单。")
+        Text("手动刷新后勾选删除；后台逐个删，间隔 5–8 秒，遇风控停，结束后自动刷新名单。",
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary, fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
         Row {
-            Text("全选", modifier = Modifier.clickable {
-                selected = entries.map { it.first }.toSet()
-            }.padding(8.dp))
-            Text("清空", modifier = Modifier.clickable { selected = emptySet() }.padding(8.dp))
-            Text("重新读取名单", modifier = Modifier.clickable {
-                entries = readFriendSingleCache(userId)
-            }.padding(8.dp))
+            TextButton(text = "全选", onClick = { selected = entries.map { it.first }.toSet() })
+            Spacer(Modifier.width(8.dp))
+            TextButton(text = "清空", onClick = { selected = emptySet() })
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            if (entries.isEmpty()) item { Text("暂无名单，点刷新检测") }
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MiuixTheme.colorScheme.surface)) {
+            if (entries.isEmpty()) item {
+                Text("暂无名单，点刷新检测", modifier = Modifier.padding(16.dp),
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            }
             items(entries) { (id, name) ->
                 Row(Modifier.fillMaxWidth().clickable {
                     selected = if (id in selected) selected - id else selected + id
-                }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (id in selected) "☑" else "☐")
-                    Spacer(Modifier.width(8.dp))
+                }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (id in selected) "☑" else "☐",
+                        color = if (id in selected) MiuixTheme.colorScheme.primary
+                                else MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                    Spacer(Modifier.width(12.dp))
                     Text(name.ifBlank { id })
                 }
+                HorizontalDivider()
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text("已选 ${selected.size} 人", modifier = Modifier.weight(1f))
-            Text("停止任务", modifier = Modifier.clickable {
+            TextButton(text = "停止任务", onClick = {
                 HostBridge.send(activity, "friendSingleStop", userId, null, false)
-            }.padding(8.dp))
-            Text("删除", modifier = Modifier.clickable {
-                if (selected.isNotEmpty()) confirm = true
-            }.padding(8.dp))
+            })
+            Spacer(Modifier.width(8.dp))
+            TextButton(text = "删除", onClick = { if (selected.isNotEmpty()) confirm = true })
         }
     }
     if (confirm) {
         ConfirmDialog(
             title = "确认删除",
-            text = "删除已选 ${selected.size} 人？后台逐个删，间隔 5–8 秒。",
+            text = "删除已选 ${selected.size} 人？后台逐个删，间隔 5–8 秒。\n" + entries.filter { it.first in selected }.joinToString("、") { it.second.ifBlank { it.first } },
             onConfirm = {
                 confirm = false
                 HostBridge.send(activity, "friendSingleDelete", userId, null,
                     selected.joinToString(","), false)
+                selected = emptySet()
             },
             onDismiss = { confirm = false }
         )
