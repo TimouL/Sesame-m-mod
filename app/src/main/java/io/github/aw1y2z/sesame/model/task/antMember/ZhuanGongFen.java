@@ -103,7 +103,8 @@ public class ZhuanGongFen {
                 return;
             }
             JSONObject jo = new JSONObject(resp);
-            if (!Boolean.TRUE.equals(MessageUtil.checkResultCode(TAG, jo))) {
+            if (!isProgramOk(jo)) {
+                Log.record("赚工分: 查询失败：" + jo.optString("errorMsg", "未知"));
                 return;
             }
             JSONArray taskList = (JSONArray) JsonUtil.getValueByPathObject(jo,
@@ -155,6 +156,16 @@ public class ZhuanGongFen {
         }
     }
 
+    /** imasp 回包判定：顶层无 success/resultCode，看 isSuccess/errorCode/components。 */
+    private static boolean isProgramOk(JSONObject jo) {
+        if (jo == null) return false;
+        if (jo.optBoolean("isSuccess")) return true;
+        String err = jo.optString("errorCode", "");
+        if (!err.isEmpty()) return false;
+        JSONObject comps = jo.optJSONObject("components");
+        return comps != null && comps.length() > 0;
+    }
+
     /** 标记当天已无待办任务，后续轮次直接跳过 */
     private static void markDoneForToday() {
         Status.flagToday(FLAG_ALL_DONE);
@@ -171,7 +182,7 @@ public class ZhuanGongFen {
             if (isNeedVerify(applyJo)) {
                 return false;
             }
-            if (!Boolean.TRUE.equals(MessageUtil.checkResultCode(TAG, applyJo))) {
+            if (!isProgramOk(applyJo)) {
                 return false;
             }
             String recordNo = JsonUtil.getValueByPath(applyJo,
@@ -188,7 +199,7 @@ public class ZhuanGongFen {
             if (isNeedVerify(processJo)) {
                 return false;
             }
-            if (!Boolean.TRUE.equals(MessageUtil.checkResultCode(TAG, processJo))) {
+            if (!isProgramOk(processJo)) {
                 return false;
             }
             JSONObject displayInfo = (JSONObject) JsonUtil.getValueByPathObject(processJo,
