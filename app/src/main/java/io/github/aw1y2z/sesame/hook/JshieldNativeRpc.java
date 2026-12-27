@@ -17,9 +17,11 @@ public final class JshieldNativeRpc {
     private JshieldNativeRpc() {
     }
 
-    public static void verifyOnce() {
+    public static void verifyOnce(ClassLoader cl) {
         try {
-            ClassLoader cl = ApplicationHook.class.getClassLoader();
+            if (cl == null) {
+                cl = Thread.currentThread().getContextClassLoader();
+            }
             Class<?> mgr = XHelpers.findClassIfExists(MANAGER, cl);
             if (mgr == null) {
                 Log.record("离屏探针 jshieldNativeRpc 未找到 " + MANAGER);
