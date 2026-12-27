@@ -154,7 +154,7 @@ public class AntMember extends BaseAntMember {
         modelFields.addField(WelfareFundTaskList = new SelectModelField("WelfareFundTaskList", "福利金任务 | 黑名单列表", new LinkedHashSet<>(), AlipayWelfareFundTaskList::getList).setDependsOn("AutoWelfareFundTaskList"));
         zhuanGongFen.addFields(modelFields);
         modelFields.addField(wishCamp = new BooleanModelField("wishCamp", "积分许愿", false).execNotListed()
-                .setDescription("积分许愿：每天7次每次30积分，不能强制执行"));
+                .setDescription("积分许愿：每天7次每次100积分，不能强制执行"));
         modelFields.addField(wishCampDailyLimit = new IntegerModelField("wishCampDailyLimit", "积分许愿 | 每日上限(次)", 7, 0, 7).setDependsOn("wishCamp"));
         modelFields.addField(wishCampInterval = new IntegerModelField("wishCampInterval", "积分许愿 | 间隔(毫秒)", 3000, 2000, 8000).setDependsOn("wishCamp"));
         return modelFields;
@@ -2170,7 +2170,7 @@ public class AntMember extends BaseAntMember {
                 if (crd == null) break;
                 int remain = crd.optInt("remainWishCount", 0);
                 JSONObject benefit = crd.optJSONObject("currentBenefitModel");
-                int costPoint = benefit == null ? 30 : benefit.optInt("wishPointCost", 30);
+                int costPoint = benefit == null ? 100 : benefit.optInt("wishPointCost", 100);
                 benefitName = benefit == null ? "" : benefit.optString("benefitName", "");
                 String mainOrderId = crd.optString("mainOrderId", "");
                 if (remain <= 0) { finished = true; break; }
