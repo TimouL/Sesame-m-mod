@@ -2338,7 +2338,9 @@ public class AntMemberExchange {
                     break;
                 }
                 long wait = (preheated ? at : at - 30000L) - now;
-                Thread.sleep(Math.max(50L, Math.min(wait, 5000L)));
+                // 距预热/开抢超 2 分钟睡 60 秒，2 分钟内睡 5 秒（混合方案 2026-12-27）
+                long cap = wait > 120000L ? 60000L : 5000L;
+                Thread.sleep(Math.max(50L, Math.min(wait, cap)));
             }
             if (!secKillGenerationAlive(generation)) return;
             // 到点再校验账号：校验通过前不发任何 RPC

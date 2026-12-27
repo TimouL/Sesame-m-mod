@@ -72,9 +72,9 @@ final class AntForestTask {
      */
     static void addFields(ModelFields modelFields) {
         modelFields.addField(forestTaskGroup = new BooleanModelField("forestTaskGroup", "森林任务", true));
-        modelFields.addField(forestSign = new BooleanModelField("forestSign", "森林签到", false).execBypass().setDependsOn("forestTaskGroup"));
-        modelFields.addField(forest7DaySign = new BooleanModelField("forest7DaySign", "森林7日签到", false).execBypass().setDependsOn("forestTaskGroup"));
-        modelFields.addField(receiveForestTaskAward = new BooleanModelField("receiveForestTaskAward", "活力值任务", false).execBypass().setDependsOn("forestTaskGroup"));
+        modelFields.addField(forestSign = new BooleanModelField("forestSign", "森林签到", false).execBypass().setDescription("森林签到").setDependsOn("forestTaskGroup"));
+        modelFields.addField(forest7DaySign = new BooleanModelField("forest7DaySign", "森林7日签到", false).execBypass().setDescription("森林7日签到").setDependsOn("forestTaskGroup"));
+        modelFields.addField(receiveForestTaskAward = new BooleanModelField("receiveForestTaskAward", "活力值任务", false).execBypass().setDescription("活力值任务").setDependsOn("forestTaskGroup"));
         modelFields.addField(AutoAntForestVitalityTaskList = new BooleanModelField("AutoAntForestVitalityTaskList", "活力值任务 | 自动黑名单", true).setDependsOn("receiveForestTaskAward"));
         modelFields.addField(AntForestVitalityTaskList = new SelectModelField("AntForestVitalityTaskList", "活力值任务 | 黑名单列表", new LinkedHashSet<>(), AlipayAntForestVitalityTaskList::getList).setDependsOn("AutoAntForestVitalityTaskList"));
     }

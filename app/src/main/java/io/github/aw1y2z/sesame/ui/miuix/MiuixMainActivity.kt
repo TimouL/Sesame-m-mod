@@ -264,11 +264,10 @@ class MiuixMainActivity : MiuixBaseActivity() {
                         // 回包必须带本机已配对的令牌：缺失或对不上就是别人伪造的探活，忽略
                         val token = intent.getStringExtra("token")
                         if (token == null || token != HostBridge.getToken(context)) {
-                            // 令牌对不上（装新版/清数据后宿主换了令牌）：清掉旧令牌重新配对，
-                            // 否则激活显示与强制执行一直被挡（2026-12-27 根因）
-                            Log.i("status reply token mismatch, re-pairing")
-                            HostBridge.clearToken(context)
-                            HostBridge.ensurePaired(context)
+                            // 对不上可能是伪造，也可能是宿主真换了令牌：不清旧令牌，
+                            // 发起一次 challenge 配对，真回包对上 challenge 才替换（审计第4点）
+                            Log.i("status reply token mismatch, challenge re-pair")
+                            HostBridge.requestPairThrottled(context)
                             return
                         }
                         // 模块已被 LSPosed 启用并注入支付宝，标记为已激活

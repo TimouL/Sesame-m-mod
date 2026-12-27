@@ -274,23 +274,23 @@ public class AntFarm extends ModelTask {
     @Override
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
-        modelFields.addField(receiveFarmTaskAward = new BooleanModelField("receiveFarmTaskAward", "饲料任务及奖励", false).execBypass());
+        modelFields.addField(receiveFarmTaskAward = new BooleanModelField("receiveFarmTaskAward", "饲料任务及奖励", false).execBypass().setDescription("饲料任务及奖励"));
         modelFields.addField(farmFoodFullCustomEnabled = new BooleanModelField("farmFoodFullCustomEnabled", "满饲料判定 | 自定义阈值", false).setDescription("开后按下面余量判满；关时余量固定90g"));
         modelFields.addField(farmFoodFullMargin = new IntegerModelField("farmFoodFullMargin", "满饲料判定 | 余量(g，0=不限制)", 90, 0, 1800).setDependsOn("farmFoodFullCustomEnabled").setDescription("库存离上限不足此余量即算满"));
         modelFields.addField(AutoAntFarmDoFarmTaskList = new BooleanModelField("AutoAntFarmDoFarmTaskList", "庄园饲料 | 自动黑名单", true).setDependsOn("receiveFarmTaskAward"));
         modelFields.addField(AntFarmDoFarmTaskList = new SelectModelField("AntFarmDoFarmTaskList", "庄园饲料 | 黑名单列表", new LinkedHashSet<>(), AlipayAntFarmDoFarmTaskList::getList).setDependsOn("AutoAntFarmDoFarmTaskList"));
-        modelFields.addField(useNewEggTool = new BooleanModelField("useNewEggTool", "新蛋卡 | 使用", false).execRequireSwitch());
-        modelFields.addField(useAccelerateTool = new BooleanModelField("useAccelerateTool", "加速卡 | 使用", false).execRequireSwitch());
+        modelFields.addField(useNewEggTool = new BooleanModelField("useNewEggTool", "新蛋卡 | 使用", false).execRequireSwitch().setDescription("使用新蛋卡"));
+        modelFields.addField(useAccelerateTool = new BooleanModelField("useAccelerateTool", "加速卡 | 使用", false).execRequireSwitch().setDescription("使用加速卡"));
         modelFields.addField(useAccelerateToolOptions = new SelectModelField("useAccelerateToolOptions", "加速卡 | 选项", new LinkedHashSet<>(), CustomOption::getUseAccelerateToolOptions).setDependsOn("useAccelerateTool"));
-        modelFields.addField(useBigEaterTool = new BooleanModelField("useBigEaterTool", "加饭卡 | 使用", false).execRequireSwitch());
-        modelFields.addField(useSpecialFood = new BooleanModelField("useSpecialFood", "特殊食品 | 使用", false).execRequireSwitch());
+        modelFields.addField(useBigEaterTool = new BooleanModelField("useBigEaterTool", "加饭卡 | 使用", false).execRequireSwitch().setDescription("使用加饭卡"));
+        modelFields.addField(useSpecialFood = new BooleanModelField("useSpecialFood", "特殊食品 | 使用", false).execRequireSwitch().setDescription("使用特殊食品"));
         modelFields.addField(useSpecialFoodCountLimit = new IntegerModelField("useSpecialFoodCountLimit", "特殊食品 | " + "使用上限(无限:0)", 0).setDependsOn("useSpecialFood"));
-        modelFields.addField(rewardFriend = new BooleanModelField("rewardFriend", "打赏好友", false).execRequireSwitch());
+        modelFields.addField(rewardFriend = new BooleanModelField("rewardFriend", "打赏好友", false).execRequireSwitch().setDescription("打赏好友"));
         modelFields.addField(recallAnimalType = new ChoiceModelField("recallAnimalType", "召回小鸡", RecallAnimalType.ALWAYS, RecallAnimalType.nickNames).execBypass());
-        modelFields.addField(feedAnimal = new BooleanModelField("feedAnimal", "投喂小鸡", false).execRequireSwitch());
-        modelFields.addField(feedFriendAnimal = new BooleanModelField("feedFriendAnimal", "帮喂小鸡 | 开启", true).execRequireSwitch());
+        modelFields.addField(feedAnimal = new BooleanModelField("feedAnimal", "投喂小鸡", false).execRequireSwitch().setDescription("投喂小鸡"));
+        modelFields.addField(feedFriendAnimal = new BooleanModelField("feedFriendAnimal", "帮喂小鸡 | 开启", true).execRequireSwitch().setDescription("帮好友喂小鸡"));
         modelFields.addField(feedFriendAnimalList = new SelectAndCountModelField("feedFriendAnimalList", "帮喂小鸡 | " + "好友列表", new LinkedHashMap<>(), AlipayUser::getList, "请填写帮喂次数(每日)", 1, 100).setDependsOn("feedFriendAnimal"));
-        modelFields.addField(hireAnimalEnable = new BooleanModelField("hireAnimal", "雇佣小鸡 | 开关", false).execRequireSwitch());
+        modelFields.addField(hireAnimalEnable = new BooleanModelField("hireAnimal", "雇佣小鸡 | 开关", false).execRequireSwitch().setDescription("雇佣小鸡"));
         modelFields.addField(hireAnimalType = new ChoiceModelField("hireAnimalType", "雇佣小鸡 | 动作", HireAnimalType.NONE, HireAnimalType.nickNames).setDependsOn("hireAnimal"));
         modelFields.addField(hireAnimalList = new SelectModelField("hireAnimalList", "雇佣小鸡 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("hireAnimalType"));
         modelFields.addField(hireNpcList = new SelectModelField("hireNpcList", "雇佣小鸡 | NPC选项", new LinkedHashSet<>(), CustomOption::getAntFarmHireNpcOptions).setDependsOn("hireAnimal"));
@@ -299,56 +299,56 @@ public class AntFarm extends ModelTask {
         modelFields.addField(sendBackAnimalList = new SelectModelField("sendFriendList", "遣返小鸡 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("sendBackAnimalType"));
         modelFields.addField(notifyFriendType = new ChoiceModelField("notifyFriendType", "通知赶鸡 | 动作", NotifyFriendType.NONE, NotifyFriendType.nickNames).execBypass());
         modelFields.addField(notifyFriendList = new SelectModelField("notifyFriendList", "通知赶鸡 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList).setDependsOn("notifyFriendType"));
-        modelFields.addField(ornamentsDressUp = new BooleanModelField("ornamentsDressUp", "装扮焕新 | 开启", false).execBypass());
+        modelFields.addField(ornamentsDressUp = new BooleanModelField("ornamentsDressUp", "装扮焕新 | 开启", false).execBypass().setDescription("装扮焕新"));
         modelFields.addField(ornamentsDressUpList = new SelectModelField("ornamentsDressUpList", "装扮焕新 | 套装列表", new LinkedHashSet<>(), FarmOrnaments::getList).setDependsOn("ornamentsDressUp"));
         modelFields.addField(ornamentsDressUpDays = new IntegerModelField("ornamentsDressUpDays", "装扮焕新 | 焕新频率(天)", 7, 1, 30).setDependsOn("ornamentsDressUp"));
-        modelFields.addField(drawMachine = new BooleanModelField("drawMachine", "装扮抽抽乐", false).execBypass());
+        modelFields.addField(drawMachine = new BooleanModelField("drawMachine", "装扮抽抽乐", false).execBypass().setDescription("装扮抽抽乐"));
         modelFields.addField(AutoAntFarmDrawMachineTaskList = new BooleanModelField("AutoAntFarmDrawMachineTaskList", "抽抽乐 | 自动黑名单", true).setDependsOn("drawMachine"));
         modelFields.addField(AntFarmDrawMachineTaskList = new SelectModelField("AntFarmDrawMachineTaskList", "抽抽乐 | 黑名单列表", new LinkedHashSet<>(), AlipayAntFarmDrawMachineTaskList::getList).setDependsOn("AutoAntFarmDrawMachineTaskList"));
         modelFields.addField(IPexchangeBenefit = new BooleanModelField("IPexchangeBenefit", "抽抽乐兑换 | 开启", false).execNotListed());
         modelFields.addField(donationType = new ChoiceModelField("donationType", "每日捐蛋 | 方式", DonationType.ZERO, DonationType.nickNames).execRequireSwitch());
         modelFields.addField(donationAmount = new IntegerModelField("donationAmount", "每日捐蛋 | 倍数(每项)", 1).setDependsOn("donationType"));
         modelFields.addField(competition = new BooleanModelField("competition", "爱心鸡结号 | 开启", false));
-        modelFields.addField(competitionReceiveTask = new BooleanModelField("competitionReceiveTask", "爱心鸡结号 | 领取奖励", false).execBypass().setDependsOn("competition"));
-        modelFields.addField(competitionDonate = new BooleanModelField("competitionDonate", "爱心鸡结号 | 自动捐蛋", false).execRequireSwitch().setDependsOn("competition"));
+        modelFields.addField(competitionReceiveTask = new BooleanModelField("competitionReceiveTask", "爱心鸡结号 | 领取奖励", false).execBypass().setDescription("爱心鸡结号领取奖励").setDependsOn("competition"));
+        modelFields.addField(competitionDonate = new BooleanModelField("competitionDonate", "爱心鸡结号 | 自动捐蛋", false).execRequireSwitch().setDescription("捐蛋参加爱心鸡结号").setDependsOn("competition"));
         modelFields.addField(competitionDonateAmount = new IntegerModelField("competitionDonateAmount", "爱心鸡结号 | 自动捐蛋数量", 5, 0, 1000).setDependsOn("competitionDonate"));
-        modelFields.addField(competitionStealRank = new BooleanModelField("competitionStealRank", "爱心鸡结号 | 偷榜", false).execRequireSwitch().setDependsOn("competition"));
+        modelFields.addField(competitionStealRank = new BooleanModelField("competitionStealRank", "爱心鸡结号 | 偷榜", false).execRequireSwitch().setDescription("爱心鸡结号偷榜").setDependsOn("competition"));
         modelFields.addField(competitionStealMinutes = new IntegerModelField("competitionStealMinutes", "爱心鸡结号 | 偷榜提前分钟数", 30, 0, 240).setDependsOn("competitionStealRank"));
         modelFields.addField(competitionStealLimit = new IntegerModelField("competitionStealLimit", "爱心鸡结号 | 偷榜捐献上限(0不限)", 0, 0, 1000).setDependsOn("competitionStealRank"));
-        modelFields.addField(family = new BooleanModelField("family", "亲密家庭 | 开启", false).execBypass());
+        modelFields.addField(family = new BooleanModelField("family", "亲密家庭 | 开启", false).execBypass().setDescription("亲密家庭"));
         modelFields.addField(familyOptions = new SelectModelField("familyOptions", "亲密家庭 | 选项", new LinkedHashSet<>(), CustomOption::getAntFarmFamilyOptions).setDependsOn("family"));
         modelFields.addField(notInviteList = new SelectModelField("notInviteList", "亲密家庭 | 不邀请列表", new LinkedHashSet<>(), AlipayUser::getList).execNotListed().setDependsOn("family"));
         // XR 原配置（action 220012，庄园>家庭）：独立开关，标题/小字/默认开照 XR 原样
         modelFields.addField(buyFurniture = new BooleanModelField("buyFurniture", "购买家具", true).execNotListed().setDependsOn("family").setDescription("自动购买装修家具，每周检查一次，直到没有装修金为止"));
-        modelFields.addField(enableSleep = new BooleanModelField("enableSleep", "小鸡睡觉 | 允许睡觉", false).execBypass());
+        modelFields.addField(enableSleep = new BooleanModelField("enableSleep", "小鸡睡觉 | 允许睡觉", false).execBypass().setDescription("小鸡睡觉允许睡觉"));
         modelFields.addField(sleepTime = new StringModelField("sleepTime", "小鸡睡觉 | 时间", "2001").setDependsOn("enableSleep"));
         modelFields.addField(sleepMinutes = new IntegerModelField("sleepMinutes", "小鸡睡觉 | 时长(分钟)", 10 * 59, 1, 10 * 60).setDependsOn("enableSleep"));
-        modelFields.addField(recordFarmGame = new BooleanModelField("recordFarmGame", "小鸡乐园 | 游戏改分(星星球、登山赛、飞行赛、揍小鸡)", false).execBypass());
+        modelFields.addField(recordFarmGame = new BooleanModelField("recordFarmGame", "小鸡乐园 | 游戏改分(星星球、登山赛、飞行赛、揍小鸡)", false).execBypass().setDescription("小鸡乐园游戏改分(星星球、登山赛、飞行赛、揍小鸡)"));
         modelFields.addField(enableLinkGameTask = new BooleanModelField("enableLinkGameTask", "小鸡乐园 | 三毛/跳转任务增强(GR)", true).setDescription("饲料任务里的游戏跳转任务走替代申报，默认开"));
         List<String> farmGameTimeList = new ArrayList<>();
         farmGameTimeList.add("2200-2400");
         modelFields.addField(farmGameTime = new ListModelField.ListJoinCommaToStringModelField("farmGameTime", "小鸡乐园 " + "| 游戏时间(范围)", farmGameTimeList).setDependsOn("recordFarmGame"));
-        modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "小鸡乐园 | 游戏宝箱", false).execBypass());
+        modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "小鸡乐园 | 游戏宝箱", false).execBypass().setDescription("小鸡乐园游戏宝箱"));
         modelFields.addField(gameCenterBuyMallItem = new BooleanModelField("gameCenterBuyMallItem", "小鸡乐园 | 乐园集市", false).execNotListed());
         // 兑奖次数下限设为 1：勾选即至少兑奖 1 次，避免默认 0 导致勾选不生效
         modelFields.addField(gameCenterBuyMallItemList = new SelectAndCountModelField("gameCenterBuyMallItemList", "小鸡乐园 | 兑奖", new LinkedHashMap<>(), GameCenterMallItem::getList, "请填写兑奖次数(每日)", 1, 100).execNotListed().setDependsOn("gameCenterBuyMallItem"));
-        modelFields.addField(kitchen = new BooleanModelField("kitchen", "小鸡厨房", false).execRequireSwitch());
+        modelFields.addField(kitchen = new BooleanModelField("kitchen", "小鸡厨房", false).execRequireSwitch().setDescription("小鸡厨房"));
         modelFields.addField(aiKitchen = new BooleanModelField("aiKitchen", "小鸡大厨", false));
-        modelFields.addField(aiKitchenCook = new BooleanModelField("aiKitchenCook", "小鸡大厨 | 自动做美食", false).execRequireSwitch()
+        modelFields.addField(aiKitchenCook = new BooleanModelField("aiKitchenCook", "小鸡大厨 | 自动做美食", false).execRequireSwitch().setDescription("小鸡大厨自动做美食")
                 .setDependsOn("aiKitchen"));
         modelFields.addField(makeSnackReserveFood = new IntegerModelField("makeSnackReserveFood", "做面包剩余饲料数(g)", 900, 0, 1800).setDependsOn("aiKitchenCook").setDescription("超出保留值的饲料做面包，≥1710关闭做面包"));
         modelFields.addField(earliestMakeSnackTime = new IntegerModelField("earliestMakeSnackTime", "做面包 | 最早制作时间(24小时制)", 7, 0, 23).setDependsOn("aiKitchenCook").setDescription("到点后才做面包"));
         // 只申报浏览/签到类任务，充值、游戏、社交类不会自动做
-        modelFields.addField(aiKitchenFinishTask = new BooleanModelField("aiKitchenFinishTask", "小鸡大厨 | 自动完成任务", true).execBypass()
+        modelFields.addField(aiKitchenFinishTask = new BooleanModelField("aiKitchenFinishTask", "小鸡大厨 | 自动完成任务", true).execBypass().setDescription("小鸡大厨自动完成任务")
                 .setDependsOn("aiKitchen"));
         modelFields.addField(AutoAntKitchenTaskList = new BooleanModelField("AutoAntKitchenTaskList", "小鸡大厨 | 自动黑名单", true).setDependsOn("aiKitchen"));
         modelFields.addField(AntKitchenTaskList = new SelectModelField("AntKitchenTaskList", "小鸡大厨 | 黑名单列表", new LinkedHashSet<>(), AlipayAntKitchenTaskList::getList).setDependsOn("AutoAntKitchenTaskList"));
-        modelFields.addField(chickenDiary = new BooleanModelField("chickenDiary", "小鸡日记", false).execBypass());
-        modelFields.addField(harvestProduce = new BooleanModelField("harvestProduce", "收取爱心鸡蛋", false).execBypass());
-        modelFields.addField(receiveFarmToolReward = new BooleanModelField("receiveFarmToolReward", "收取道具奖励", false).execBypass());
+        modelFields.addField(chickenDiary = new BooleanModelField("chickenDiary", "小鸡日记", false).execBypass().setDescription("小鸡日记"));
+        modelFields.addField(harvestProduce = new BooleanModelField("harvestProduce", "收取爱心鸡蛋", false).execBypass().setDescription("收取爱心鸡蛋"));
+        modelFields.addField(receiveFarmToolReward = new BooleanModelField("receiveFarmToolReward", "收取道具奖励", false).execBypass().setDescription("收取道具奖励"));
         //modelFields.addField(getFeedType = new ChoiceModelField("getFeedType", "一起拿饲料 | 动作", GetFeedType.NONE, GetFeedType.nickNames));
         //modelFields.addField(getFeedList = new SelectModelField("getFeedList", "一起拿饲料 | 好友列表", new LinkedHashSet<>(), AlipayUser::getList));
-        modelFields.addField(acceptGift = new BooleanModelField("acceptGift", "收麦子", false).execBypass());
+        modelFields.addField(acceptGift = new BooleanModelField("acceptGift", "收麦子", false).execBypass().setDescription("收麦子"));
         modelFields.addField(visitFriendList = new SelectAndCountModelField("visitFriendList", "送麦子 | 好友列表", new LinkedHashMap<>(), AlipayUser::getList, "请填写赠送次数(每日)", 1, 100).execRequireSwitch());
         return modelFields;
     }

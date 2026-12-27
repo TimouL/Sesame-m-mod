@@ -141,6 +141,7 @@ public class WelfareFund {
                 return;
             }
             syncCandidates(list);
+            boolean anyConclusion = false;
             for (int i = 0; i < list.length(); i++) {
                 JSONObject item = list.optJSONObject(i);
                 if (item == null) {
@@ -154,10 +155,10 @@ public class WelfareFund {
                     continue;
                 }
                 if ("RECEIVE_SUCCESS".equalsIgnoreCase(item.optString("taskProcessStatus"))) {
-                    MemberLog.task("福利金任务::" + title, "福利金任务[" + title + "]",
-                            Log.Bucket.SKIPPED, "今日已完成");
+                    // 已完成不逐个报跳过（日志规范 2026-12-23）
                     continue;
                 }
+                anyConclusion = true;
                 if (blackList != null && blackList.contains(title)) {
                     MemberLog.task("福利金任务::" + title, "福利金任务[" + title + "]",
                             Log.Bucket.SKIPPED, "在黑名单");
@@ -170,6 +171,9 @@ public class WelfareFund {
                 }
                 triggerTask(appletId, "send", title);
                 TimeUtil.sleep(500);
+            }
+            if (!anyConclusion) {
+                MemberLog.task("福利金任务", Log.Bucket.SKIPPED, "无可做任务");
             }
 
         } catch (Throwable t) {

@@ -146,27 +146,27 @@ public class MagicBox extends ModelTask {
     public ModelFields getFields() {
         ModelFields modelFields = new ModelFields();
         // 入口总开关（2026-12-11）：各二级入口行上的开关，只作该入口任务是否执行的逻辑开关；
-        // 默认开，不改变已有用户行为；二级页内各配置项的显示不与它挂钩
-        modelFields.addField(gameCenterP2EPlay = new BooleanModelField("gameCenterP2EPlay", "游戏中心赚现金", true).execBypass().setDescription("赚现金入口总开关：关掉后签到和任务都不跑"));
-        modelFields.addField(gameCenterP2ESignIn = new BooleanModelField("gameCenterP2ESignIn", "游戏中心 | 赚现金签到", false).execBypass());
-        modelFields.addField(gameCenterP2ETask = new BooleanModelField("gameCenterP2ETask", "游戏中心 | 赚现金任务", false).execBypass());
-        modelFields.addField(gameCenterP2EGameBrowse = new BooleanModelField("gameCenterP2EGameBrowse", "游戏中心 | 赚现金游戏时长任务", true).execBypass().setDependsOn("gameCenterP2ETask"));
-        modelFields.addField(gameCenterP2EMiniGame = new BooleanModelField("gameCenterP2EMiniGame", "游戏中心 | 赚现金小游戏过关", false).execBypass().setDependsOn("gameCenterP2ETask"));
+        // 默认关（2026-12-27 统一口径，只影响新配置）；二级页内各配置项的显示不与它挂钩
+        modelFields.addField(gameCenterP2EPlay = new BooleanModelField("gameCenterP2EPlay", "游戏中心赚现金", false).execBypass().setDescription("赚现金入口总开关：关掉后签到和任务都不跑"));
+        modelFields.addField(gameCenterP2ESignIn = new BooleanModelField("gameCenterP2ESignIn", "游戏中心 | 赚现金签到", false).execBypass().setDescription("游戏中心赚现金签到"));
+        modelFields.addField(gameCenterP2ETask = new BooleanModelField("gameCenterP2ETask", "游戏中心 | 赚现金任务", false).execBypass().setDescription("游戏中心赚现金任务"));
+        modelFields.addField(gameCenterP2EGameBrowse = new BooleanModelField("gameCenterP2EGameBrowse", "游戏中心 | 赚现金游戏时长任务", true).execBypass().setDescription("游戏中心赚现金游戏时长任务").setDependsOn("gameCenterP2ETask"));
+        modelFields.addField(gameCenterP2EMiniGame = new BooleanModelField("gameCenterP2EMiniGame", "游戏中心 | 赚现金小游戏过关", false).execBypass().setDescription("游戏中心赚现金小游戏过关").setDependsOn("gameCenterP2ETask"));
         // 0.1854⑦ 小游戏表快照自动更新：开关默认关；URL 为空时不拉取；每天最多拉一次，失败保留旧表
         modelFields.addField(miniGameTableAutoUpdate = new BooleanModelField("miniGameTableAutoUpdate", "小游戏表 | 自动更新快照", false).execNotListed().setDependsOn("gameCenterP2ETask"));
         modelFields.addField(miniGameTableUpdateUrl = new StringModelField("miniGameTableUpdateUrl", "小游戏表 | 快照更新地址（拉取失败保留旧表）", "").setDependsOn("miniGameTableAutoUpdate"));
-        modelFields.addField(gameCenterP2EMilestone = new BooleanModelField("gameCenterP2EMilestone", "游戏中心 | 赚现金累计任务奖励", true).execBypass().setDependsOn("gameCenterP2ETask"));
+        modelFields.addField(gameCenterP2EMilestone = new BooleanModelField("gameCenterP2EMilestone", "游戏中心 | 赚现金累计任务奖励", true).execBypass().setDescription("游戏中心赚现金累计任务奖励").setDependsOn("gameCenterP2ETask"));
         modelFields.addField(AutoMagicBoxP2eTaskList = new BooleanModelField("AutoMagicBoxP2eTaskList", "游戏中心 | 赚现金自动黑名单", true).execNotListed().setDependsOn("gameCenterP2ETask"));
         modelFields.addField(MagicBoxP2eTaskList = new SelectModelField("MagicBoxP2eTaskList", "游戏中心 | 赚现金黑名单列表", new LinkedHashSet<>(), AlipayMagicBoxP2eTaskList::getList).setDependsOn("AutoMagicBoxP2eTaskList"));
-        modelFields.addField(chongyaPlay = new BooleanModelField("chongyaPlay", "冲鸭攒话费", true).execBypass().setDescription("冲鸭入口总开关：关掉后签到和任务都不跑"));
-        modelFields.addField(chongyaSignIn = new BooleanModelField("chongyaSignIn", "冲鸭攒话费 | 签到", false).execBypass());
-        modelFields.addField(chongyaTask = new BooleanModelField("chongyaTask", "冲鸭攒话费 | 浏览任务", false).execBypass());
+        modelFields.addField(chongyaPlay = new BooleanModelField("chongyaPlay", "冲鸭攒话费", false).execBypass().setDescription("冲鸭入口总开关：关掉后签到和任务都不跑"));
+        modelFields.addField(chongyaSignIn = new BooleanModelField("chongyaSignIn", "冲鸭攒话费 | 签到", false).execBypass().setDescription("冲鸭攒话费签到"));
+        modelFields.addField(chongyaTask = new BooleanModelField("chongyaTask", "冲鸭攒话费 | 浏览任务", false).execBypass().setDescription("冲鸭攒话费浏览任务"));
         modelFields.addField(AutoChongyaTaskList = new BooleanModelField("AutoChongyaTaskList", "冲鸭攒话费 | 自动黑名单", true).execNotListed().setDependsOn("chongyaTask"));
         modelFields.addField(ChongyaTaskList = new SelectModelField("ChongyaTaskList", "冲鸭攒话费 | 黑名单列表", new LinkedHashSet<>(), AlipayChongyaTaskList::getList).setDependsOn("AutoChongyaTaskList"));
         // 魔盒各业务字段在一级页只留入口行，字段本体在各自二级页渲染（见 MiuixGroupFieldsActivity 的 MAGICBOX_SUBPAGES）
-        modelFields.addField(wanzhuanPlay = new BooleanModelField("wanzhuanPlay", "玩赚支付宝", true).execBypass().setDescription("玩赚入口总开关：关掉后签到和任务都不跑"));
-        modelFields.addField(wanzhuanSignIn = new BooleanModelField("wanzhuanSignIn", "玩赚 | 签到", false).execBypass());
-        modelFields.addField(wanzhuanTask = new BooleanModelField("wanzhuanTask", "玩赚 | 浏览任务", false).execBypass());
+        modelFields.addField(wanzhuanPlay = new BooleanModelField("wanzhuanPlay", "玩赚支付宝", false).execBypass().setDescription("玩赚入口总开关：关掉后签到和任务都不跑"));
+        modelFields.addField(wanzhuanSignIn = new BooleanModelField("wanzhuanSignIn", "玩赚 | 签到", false).execBypass().setDescription("玩赚签到"));
+        modelFields.addField(wanzhuanTask = new BooleanModelField("wanzhuanTask", "玩赚 | 浏览任务", false).execBypass().setDescription("玩赚浏览任务"));
         modelFields.addField(AutoWanzhuanTaskList = new BooleanModelField("AutoWanzhuanTaskList", "玩赚 | 自动黑名单", true).execNotListed().setDependsOn("wanzhuanTask"));
         modelFields.addField(WanzhuanTaskList = new SelectModelField("WanzhuanTaskList", "玩赚 | 黑名单列表", new LinkedHashSet<>(), AlipayWanzhuanTaskList::getList).setDependsOn("AutoWanzhuanTaskList"));
         // 体育游乐记（2026-12-10 移植自 F + Lovesky 1.5.38 任务自动完成）：字段本体在体育游乐记二级页渲染
@@ -224,7 +224,7 @@ public class MagicBox extends ModelTask {
         modelFields.addField(consumeGoldIntervalHours = new IntegerModelField("consumeGoldIntervalHours", "运行间隔(小时)", 6, 1, 24).setDescription("多久跑一轮消费金；F 原版固定 6 小时"));
         modelFields.addField(haojiaWuyouPlay = new BooleanModelField("haojiaWuyouPlay", "好家缴费金", false).execBypass().setDescription("好家缴费金入口总开关：关掉后签到和任务都不跑"));
         modelFields.addField(haojiaWuyou = new BooleanModelField("haojiaWuyou", "好家缴费金 | 签到与任务", false).execBypass().setDescription("好家缴费金：每日签到、做任务领缴费金"));
-        modelFields.addField(entityRedPacketPlay = new BooleanModelField("entityRedPacketPlay", "支付有礼", false).execBypass().setDescription("支付有礼入口总开关：关掉后四福利都不跑"));
+        modelFields.addField(entityRedPacketPlay = new BooleanModelField("entityRedPacketPlay", "支付有礼", false).execBypass().setDescription("支付有礼入口总开关：关掉后六项都不跑，强制只绕入口、内开关决定做哪项"));
         promoprodRewards.addFields(modelFields);
         return modelFields;
     }

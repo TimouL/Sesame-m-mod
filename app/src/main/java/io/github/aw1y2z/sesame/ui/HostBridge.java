@@ -81,6 +81,18 @@ public final class HostBridge {
         requestPair(context.getApplicationContext());
     }
 
+    private static volatile long lastPairRequestAt;
+
+    /** 限频配对：伪造回包刷屏时最多 60 秒发起一次，不清旧令牌。 */
+    public static void requestPairThrottled(Context context) {
+        long now = System.currentTimeMillis();
+        if (now - lastPairRequestAt < 60_000L) {
+            return;
+        }
+        lastPairRequestAt = now;
+        requestPair(context);
+    }
+
     /** 主动配对：发随机 challenge，校验宿主定向回包后才落盘，防止别的应用塞假令牌 */
     public static void requestPair(Context context) {
         if (context == null) {
@@ -91,21 +103,19 @@ public final class HostBridge {
         final BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent intent) {
-                try {
-                    if (!challenge.equals(intent.getStringExtra("challenge"))) {
-                        android.util.Log.w(TAG, "pair result challenge mismatch");
-                        return;
-                    }
-                    String token = intent.getStringExtra("token");
-                    if (token == null || token.length() != 64) {
-                        android.util.Log.w(TAG, "pair result token malformed");
-                        return;
-                    }
-                    prefs(app).edit().putString(KEY_TOKEN, token).apply();
-                    android.util.Log.i(TAG, "paired with host");
-                } finally {
-                    unregisterQuietly(app, this);
+                // challenge 对不上不注销：伪造回包不能把等真回包的 receiver 打掉
+                if (!challenge.equals(intent.getStringExtra("challenge"))) {
+                    android.util.Log.w(TAG, "pair result challenge mismatch");
+                    return;
                 }
+                String token = intent.getStringExtra("token");
+                if (token == null || token.length() != 64) {
+                    android.util.Log.w(TAG, "pair result token malformed");
+                    return;
+                }
+                prefs(app).edit().putString(KEY_TOKEN, token).apply();
+                android.util.Log.i(TAG, "paired with host");
+                unregisterQuietly(app, this);
             }
         };
         IntentFilter filter = new IntentFilter(ACTION_PAIR_RESULT);

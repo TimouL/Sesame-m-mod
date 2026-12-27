@@ -386,7 +386,9 @@ public final class AccountSwitchController {
             Log.accountSwitch("自动切号🔄️ 轮次上限等待期间账号已变更，取消上限等待");
         }
         publishHeartbeat(uid);
-        Log.accountSwitch("自动切号🔄️ 账号开始运行: " + label(uid));
+        if (AccountSwitchConfig.read().isAccountSwitchEnabled()) {
+            Log.accountSwitch("自动切号🔄️ 账号开始运行: " + label(uid));
+        }
     }
 
     /** 一轮任务已下发，允许开始判断任务是否全部结束 */
@@ -500,8 +502,10 @@ public final class AccountSwitchController {
                 return;
             }
             AccountSwitchConfig.mergeHostAccounts(accounts);
-            Log.accountSwitch("自动切号🔄️ 账号列表已同步，共 "
-                    + AccountSwitchConfig.getAccountSwitchAccounts().size() + " 个账号");
+            if (AccountSwitchConfig.read().isAccountSwitchEnabled()) {
+                Log.accountSwitch("自动切号🔄️ 账号列表已同步，共 "
+                        + AccountSwitchConfig.getAccountSwitchAccounts().size() + " 个账号");
+            }
         } catch (Throwable t) {
             Log.printStackTrace(TAG + "#同步登录账号失败", t);
         }

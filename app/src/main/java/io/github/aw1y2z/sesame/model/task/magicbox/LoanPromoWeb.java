@@ -286,16 +286,16 @@ public class LoanPromoWeb {
             if (task == null) {
                 continue;
             }
-            reported++;
             String appletId = task.optString("appletId", "");
             String taskName = task.optString("taskName", "");
             String display = taskName.isEmpty() ? "数币任务" : "数币任务[" + taskName + "]";
             // 键带序号防 appletId 空串/重复互覆，展示名说人话不带标识
             String key = "数币任务::" + appletId + "#" + (i + 1);
             if (task.optBoolean("haveDone")) {
-                MagicBoxLog.task(key, display, Log.Bucket.SKIPPED, "今日已完成");
+                // 已完成不逐个报跳过（日志规范 2026-12-23）
                 continue;
             }
+            reported++;
             Object prizeAmount = task.opt("taskPrizeAmount");
             String prefix = "\"appletId\":\"" + appletId
                     + "\",\"taskCenId\":\"AP10338218\",\"stageCode\":\"";
@@ -332,8 +332,7 @@ public class LoanPromoWeb {
             }
         }
         if (reported == 0) {
-            MagicBoxLog.task("数币任务（本轮列表为空）", "数币任务",
-                    Log.Bucket.SKIPPED, "本轮任务列表为空");
+            MagicBoxLog.task("数币任务", Log.Bucket.SKIPPED, "无可做任务");
         }
     }
 

@@ -244,12 +244,12 @@ public final class AntForestPvp {
             JSONObject home = pvpUnwrap(homeResp);
             JSONObject slot = home.optJSONObject("quizAdSlotInfo");
             if (slot == null) {
-                ForestLog.runtime("1V1竞猜入口未下发");
+                ForestLog.task("1V1::竞猜", "1V1竞猜", Log.Bucket.SKIPPED, "入口未下发");
                 return;
             }
             String adSlotId = slot.optString("adSlotId", "");
             if (adSlotId.isEmpty()) {
-                Log.record("森林比赛🆚竞猜入口不完整#adSlotId=" + adSlotId);
+                ForestLog.task("1V1::竞猜", "1V1竞猜", Log.Bucket.FAILED, "入口不完整");
                 return;
             }
             JSONArray adIdList = slot.optJSONArray("adIdList");
@@ -258,7 +258,7 @@ public final class AntForestPvp {
             if (wantRecycle) {
                 String recycleAdId = findPvpQuizAdId(adIdList, displayConfig, defaultAdId, false);
                 if (recycleAdId.isEmpty()) {
-                    ForestLog.runtime("1V1回收竞猜入口未下发");
+                    ForestLog.task("1V1::回收竞猜", "1V1回收竞猜", Log.Bucket.SKIPPED, "入口未下发");
                 } else {
                     runPvpQuiz(home, adSlotId, recycleAdId, "回收竞猜", "forest::pvpQuiz");
                 }
@@ -270,7 +270,7 @@ public final class AntForestPvp {
                     goldAdId = "BANNER#PVP_GOLD_GUESS";
                 }
                 if (goldAdId.isEmpty()) {
-                    ForestLog.runtime("1V1黄金竞猜入口未下发");
+                    ForestLog.task("1V1::黄金竞猜", "1V1黄金竞猜", Log.Bucket.SKIPPED, "入口未下发");
                 } else {
                     runPvpGoldQuiz(home, adSlotId, goldAdId);
                 }
@@ -320,19 +320,18 @@ public final class AntForestPvp {
             }
             JSONObject resp = pvpUnwrap(quizResp);
             String contentType = resp.optString("contentType", "");
-            ForestLog.runtime("1V1" + label + " contentType=" + contentType + "#adId=" + adId);
             if (!"PVP_RECYCLE_QUIZ".equals(contentType)) {
-                ForestLog.runtime("1V1" + label + "题目类型异常：" + contentType);
+                ForestLog.task("1V1::" + label, "1V1" + label, Log.Bucket.FAILED, "题目类型异常");
                 return;
             }
             JSONObject content = resp.optJSONObject("content");
             if (content == null) {
-                ForestLog.runtime("森林比赛🆚" + label + "题目缺失");
+                ForestLog.task("1V1::" + label, "1V1" + label, Log.Bucket.FAILED, "题目缺失");
                 return;
             }
             if (content.optBoolean("answered")) {
                 Status.flagToday(flagKey);
-                ForestLog.runtime("森林比赛🆚" + label + "今日已答过");
+                ForestLog.task("1V1::" + label, "1V1" + label, Log.Bucket.SKIPPED, "今日已答过");
                 return;
             }
             String question = content.optString("questionText", "");
@@ -340,7 +339,7 @@ public final class AntForestPvp {
             long waterEnergy = content.optLong("waterEnergy", -1L);
             JSONArray answerArr = content.optJSONArray("answers");
             if (question.isEmpty() || questionId.isEmpty() || waterEnergy < 0 || answerArr == null || answerArr.length() == 0) {
-                ForestLog.runtime("森林比赛🆚" + label + "题目不完整");
+                ForestLog.task("1V1::" + label, "1V1" + label, Log.Bucket.FAILED, "题目不完整");
                 return;
             }
             List<JSONObject> options = new ArrayList<>();
@@ -354,12 +353,12 @@ public final class AntForestPvp {
                 texts.add(option.optString("text"));
             }
             if (options.isEmpty()) {
-                ForestLog.runtime("森林比赛🆚" + label + "选项缺失");
+                ForestLog.task("1V1::" + label, "1V1" + label, Log.Bucket.FAILED, "选项缺失");
                 return;
             }
             long userEnergy = home.optLong("userEnergy", -1L);
             if (userEnergy >= 0 && userEnergy < waterEnergy) {
-                ForestLog.runtime("森林比赛🆚" + label + "需浇水" + waterEnergy + "g，当前" + userEnergy + "g 不足，跳过");
+                ForestLog.task("1V1::" + label, "1V1" + label, Log.Bucket.SKIPPED, "需浇水" + waterEnergy + "g，当前" + userEnergy + "g 不足");
                 return;
             }
             JSONObject selected = null;
@@ -392,14 +391,15 @@ public final class AntForestPvp {
             }
             JSONObject submitted = pvpUnwrap(submitResp);
             Status.flagToday(flagKey);
-            ForestLog.runtime("森林比赛🆚" + label + (submitted.optBoolean("correct") ? "答对" : "已提交")
-                    + "#浇水" + waterEnergy + "g");
             if (!submitted.optBoolean("triggered")) {
+                ForestLog.task("1V1::" + label, "1V1" + label, Log.Bucket.SUCCESS,
+                        (submitted.optBoolean("correct") ? "答对" : "已提交") + "，浇水" + waterEnergy + "g");
                 return;
             }
             String outBizNo = submitted.optString("outBizNo", "");
             if (outBizNo.isEmpty()) {
-                ForestLog.runtime("森林比赛🆚" + label + "已触发奖品但无业务号");
+                ForestLog.task("1V1::" + label, "1V1" + label, Log.Bucket.PENDING,
+                        "已提交，奖品未确认");
                 return;
             }
             TimeUtil.sleep(RandomUtil.nextInt(2000, 5000));
@@ -409,9 +409,11 @@ public final class AntForestPvp {
             }
             String prize = pvpQuizPrize(pvpUnwrap(rewardRaw), outBizNo);
             if (!prize.isEmpty()) {
-                ForestLog.runtime("森林比赛🆚" + label + "奖品[" + prize + "]");
+                ForestLog.task("1V1::" + label, "1V1" + label, Log.Bucket.SUCCESS,
+                        "已提交，浇水" + waterEnergy + "g，奖品" + prize);
             } else {
-                ForestLog.runtime("森林比赛🆚" + label + "奖品回查无结果#业务号" + outBizNo);
+                ForestLog.task("1V1::" + label, "1V1" + label, Log.Bucket.PENDING,
+                        "已提交，奖品回查无结果");
             }
         } catch (Throwable th) {
             Log.err(TAG, "runPvpQuiz(" + label + ") err:", th);
@@ -448,14 +450,13 @@ public final class AntForestPvp {
         }
         JSONObject resp = pvpUnwrap(quizResp);
         String contentType = resp.optString("contentType", "");
-        ForestLog.runtime("1V1黄金竞猜 contentType=" + contentType + "#adId=" + adId);
         if (!contentType.isEmpty() && !"PVP_GOLD_GUESS".equals(contentType)) {
-            ForestLog.runtime("1V1黄金竞猜类型异常：" + contentType);
+            ForestLog.task("1V1::黄金竞猜", "1V1黄金竞猜", Log.Bucket.FAILED, "题目类型异常");
             return null;
         }
         JSONObject content = resp.optJSONObject("content");
         if (content == null) {
-            Log.record("森林比赛🆚黄金竞猜题目缺失");
+            ForestLog.task("1V1::黄金竞猜", "1V1黄金竞猜", Log.Bucket.FAILED, "题目缺失");
             return null;
         }
         return content;
@@ -470,12 +471,12 @@ public final class AntForestPvp {
             long now = System.currentTimeMillis();
             long lastSubmit = RuntimeInfo.getInstance().getLong(GOLD_LAST_SUBMIT_KEY, 0L);
             if (lastSubmit > 0 && now - lastSubmit < GOLD_ACTION_GUARD_MS) {
-                ForestLog.runtime("1V1黄金竞猜刚提交过，等待服务端状态更新");
+                ForestLog.task("1V1::黄金竞猜", "1V1黄金竞猜", Log.Bucket.PENDING, "刚提交过，等待服务端状态更新");
                 return;
             }
             long userEnergy = home.optLong("userEnergy", -1L);
             if (userEnergy >= 0 && userEnergy < waterEnergy) {
-                Log.record("森林比赛🆚黄金竞猜需浇水" + waterEnergy + "g，当前" + userEnergy + "g 不足，跳过");
+                ForestLog.task("1V1::黄金竞猜", "1V1黄金竞猜", Log.Bucket.SKIPPED, "需浇水" + waterEnergy + "g，当前" + userEnergy + "g 不足");
                 return;
             }
             String direction = RandomUtil.nextInt(0, 2) == 0 ? "UP" : "DOWN";
@@ -488,12 +489,12 @@ public final class AntForestPvp {
             JSONObject submitted = pvpUnwrap(submitResp);
             if (!"SUCCESS".equals(submitted.optString("resultCode", ""))
                     && !submitted.optBoolean("success", false)) {
-                Log.record("森林比赛🆚黄金竞猜提交失败#" + submitted.optString("resultDesc", ""));
+                ForestLog.task("1V1::黄金竞猜", "1V1黄金竞猜", Log.Bucket.FAILED, "提交失败：" + submitted.optString("resultDesc", ""));
                 return;
             }
             RuntimeInfo.getInstance().put(GOLD_LAST_SUBMIT_KEY, now);
-            Log.other("森林比赛🆚黄金竞猜已提交#" + ("UP".equals(direction) ? "看涨" : "看跌")
-                    + "#浇水" + waterEnergy + "g");
+            ForestLog.task("1V1::黄金竞猜", "1V1黄金竞猜", Log.Bucket.SUCCESS,
+                    "已提交" + ("UP".equals(direction) ? "看涨" : "看跌") + "，浇水" + waterEnergy + "g");
             String prize = pvpGoldPrize(submitted);
             if (prize.isEmpty() && submitted.optBoolean("triggered")) {
                 String outBizNo = submitted.optString("outBizNo", "");
@@ -506,13 +507,13 @@ public final class AntForestPvp {
                 }
             }
             if (!prize.isEmpty()) {
-                Log.other("森林比赛🆚黄金竞猜奖品[" + prize + "]");
+                ForestLog.runtime("1V1黄金竞猜奖品" + prize);
             }
         } else if ("CLAIMABLE".equals(status)) {
             long now = System.currentTimeMillis();
             long lastClaim = RuntimeInfo.getInstance().getLong(GOLD_LAST_CLAIM_KEY, 0L);
             if (lastClaim > 0 && now - lastClaim < GOLD_ACTION_GUARD_MS) {
-                ForestLog.runtime("1V1黄金竞猜刚领过奖，等待服务端状态更新");
+                ForestLog.task("1V1::黄金竞猜", "1V1黄金竞猜", Log.Bucket.PENDING, "刚领过奖，等待服务端状态更新");
                 return;
             }
             TimeUtil.sleep(RandomUtil.nextInt(1500, 4000));
@@ -525,7 +526,7 @@ public final class AntForestPvp {
             if ("SUCCESS".equals(claimed.optString("resultCode", "")) || claimed.optBoolean("success", false)) {
                 RuntimeInfo.getInstance().put(GOLD_LAST_CLAIM_KEY, now);
                 String prize = pvpGoldPrize(claimed);
-                Log.other("森林比赛🆚黄金竞猜领奖成功" + (prize.isEmpty() ? "" : "[" + prize + "]"));
+                ForestLog.task("1V1::黄金竞猜", "1V1黄金竞猜", Log.Bucket.SUCCESS, "领奖成功" + (prize.isEmpty() ? "" : "，奖品" + prize));
                 if (allowFollowUpAfterClaim) {
                     // 领奖后同一天可能马上开启下一轮：再取一次题，GUESSABLE 则顺手参与
                     TimeUtil.sleep(RandomUtil.nextInt(1000, 2500));
@@ -535,23 +536,24 @@ public final class AntForestPvp {
                     }
                 }
             } else {
-                Log.record("森林比赛🆚黄金竞猜领奖未成功#" + claimed.optString("resultDesc",
-                        claimed.optString("errorMessage", "")));
+                ForestLog.task("1V1::黄金竞猜", "1V1黄金竞猜", Log.Bucket.FAILED,
+                        "领奖未成功：" + claimed.optString("resultDesc",
+                                claimed.optString("errorMessage", "")));
             }
         } else if ("PENDING".equals(status)) {
             if (!Status.hasFlagToday("forest::pvpGoldPendingLogged")) {
                 Status.flagToday("forest::pvpGoldPendingLogged");
                 String dirText = "UP".equals(predictDirection) ? "看涨"
                         : ("DOWN".equals(predictDirection) ? "看跌" : "待公布");
-                Log.other("森林比赛🆚黄金竞猜已参与#" + dirText + "，等待公布结果");
+                ForestLog.task("1V1::黄金竞猜", "1V1黄金竞猜", Log.Bucket.PENDING, "已参与" + dirText + "，等待公布结果");
             }
         } else if ("ROUND_ENDED".equals(status)) {
             if (!Status.hasFlagToday("forest::pvpGoldRoundEnded")) {
                 Status.flagToday("forest::pvpGoldRoundEnded");
-                Log.other("森林比赛🆚黄金竞猜本轮已截止，等待新一轮");
+                ForestLog.task("1V1::黄金竞猜", "1V1黄金竞猜", Log.Bucket.SKIPPED, "本轮已截止，等待新一轮");
             }
         } else {
-            ForestLog.runtime("1V1黄金竞猜状态未处理：" + status);
+            ForestLog.task("1V1::黄金竞猜", "1V1黄金竞猜", Log.Bucket.PENDING, "状态未处理");
         }
     }
 

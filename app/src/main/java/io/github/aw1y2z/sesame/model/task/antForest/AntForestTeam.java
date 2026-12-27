@@ -41,9 +41,9 @@ public final class AntForestTeam {
 
     /** 注册合种浇水相关配置项，调用顺序与原先在 getFields() 里一致。 */
     public static void addFields(ModelFields modelFields) {
-        modelFields.addField(partnerWaterEnabled = new BooleanModelField("partnerteamWater", "组队合种浇水", false).execRequireSwitch());
+        modelFields.addField(partnerWaterEnabled = new BooleanModelField("partnerteamWater", "组队合种浇水", false).execRequireSwitch().setDescription("组队合种浇水"));
         modelFields.addField(partnerWaterNum = new IntegerModelField("partnerteamWaterNum", "组队合种浇水" + "(g)", 10, 10, 5000).setDependsOn("partnerteamWater"));
-        modelFields.addField(loveWaterEnabled = new BooleanModelField("loveteamWater", "真爱合种浇水", false).execRequireSwitch());
+        modelFields.addField(loveWaterEnabled = new BooleanModelField("loveteamWater", "真爱合种浇水", false).execRequireSwitch().setDescription("真爱合种浇水"));
         modelFields.addField(loveWaterNum = new IntegerModelField("loveteamWaterNum", "真爱合种浇水" + "(g)", 20, 20, 10000).setDependsOn("loveteamWater"));
     }
 

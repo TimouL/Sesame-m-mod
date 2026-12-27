@@ -90,18 +90,18 @@ public final class AntForestPatrol {
      */
     public static void addFields(ModelFields modelFields) {
         modelFields.addField(protectionGroup = new BooleanModelField("protectionGroup", "保护地及动物伙伴", true));
-        modelFields.addField(userPatrol = new BooleanModelField("userPatrol", "旧版保护地 | 巡护", false).execBypass().setDependsOn("protectionGroup"));
+        modelFields.addField(userPatrol = new BooleanModelField("userPatrol", "旧版保护地 | 巡护", false).execBypass().setDescription("旧版保护地巡护").setDependsOn("protectionGroup"));
         modelFields.addField(monopolyGroup = new BooleanModelField("monopolyGroup", "新版保护地", true).setDependsOn("protectionGroup"));
-        modelFields.addField(monopolyPatrol = new BooleanModelField("monopolyPatrol", "新版保护地 | 自动前进", false).execBypass().setDependsOn("monopolyGroup"));
-        modelFields.addField(monopolyTasks = new BooleanModelField("monopolyTasks", "新版保护地 | 自动任务", false).execBypass().setDependsOn("monopolyGroup"));
+        modelFields.addField(monopolyPatrol = new BooleanModelField("monopolyPatrol", "新版保护地 | 自动前进", false).execBypass().setDescription("新版保护地自动前进").setDependsOn("monopolyGroup"));
+        modelFields.addField(monopolyTasks = new BooleanModelField("monopolyTasks", "新版保护地 | 自动任务", false).execBypass().setDescription("新版保护地自动任务").setDependsOn("monopolyGroup"));
         modelFields.addField(AutoMonopolyTaskList = new BooleanModelField("AutoMonopolyTaskList", "新版保护地 | 自动黑名单", true).setDependsOn("monopolyTasks"));
         modelFields.addField(MonopolyTaskList = new SelectModelField("MonopolyTaskList", "新版保护地 | 黑名单列表", new LinkedHashSet<>(), AlipayMonopolyTaskList::getList).setDependsOn("AutoMonopolyTaskList"));
         modelFields.addField(monopolyExchangeCert = new BooleanModelField("monopolyExchangeCert", "新版保护地 | 自动兑换证书", false).execNotListed()
                 .setDescription("每张图消耗 5000g 能量")
                 .setDependsOn("monopolyGroup"));
         modelFields.addField(animalGroup = new BooleanModelField("animalGroup", "动物伙伴", true).setDependsOn("protectionGroup"));
-        modelFields.addField(monopolyAnimalEnergy = new BooleanModelField("monopolyAnimalEnergy", "动物伙伴 | 领取能量", false).execBypass().setDependsOn("animalGroup"));
-        modelFields.addField(monopolyDispatchAnimal = new BooleanModelField("monopolyDispatchAnimal", "动物伙伴 | 自动派遣", false).execBypass().setDependsOn("animalGroup"));
+        modelFields.addField(monopolyAnimalEnergy = new BooleanModelField("monopolyAnimalEnergy", "动物伙伴 | 领取能量", false).execBypass().setDescription("动物伙伴领取能量").setDependsOn("animalGroup"));
+        modelFields.addField(monopolyDispatchAnimal = new BooleanModelField("monopolyDispatchAnimal", "动物伙伴 | 自动派遣", false).execBypass().setDescription("动物伙伴自动派遣").setDependsOn("animalGroup"));
         modelFields.addField(animalDispatchRule = new ChoiceModelField("animalDispatchRule", "动物伙伴 | 派遣规则", AnimalDispatchRule.SEQUENCE, AnimalDispatchRule.nickNames).setDependsOn("monopolyDispatchAnimal"));
     }
 

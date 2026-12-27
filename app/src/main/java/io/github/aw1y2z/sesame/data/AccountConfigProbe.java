@@ -38,7 +38,7 @@ public final class AccountConfigProbe {
     private static final String[] TASK_MODEL_CODES = {
             "AntForestV2", "AntFarm", "AntStall", "AntOrchard", "ProtectEcology",
             "AncientTree", "AntDodo", "AntOcean", "AntSports", "AntMember",
-            "AntSesameCredit", "GreenFinance", "goldenbeans", "MagicBox"
+            "AntSesameCredit", "GreenFinance", "goldenbeans", "MagicBox", "FriendModel"
     };
 
     public static final class Result {

@@ -119,6 +119,9 @@ public class Status {
      * 不保值，防串号。
      */
     private long consumeGoldLastRunEpochMinutes = 0L;
+    /** 支付有礼下次可查/暂停到 epoch 分钟（跨天保留，防串号同消费金） */
+    private long promoprodNextEpochMinutes = 0L;
+    private long promoprodPauseUntilEpochMinutes = 0L;
     
     public static synchronized Boolean hasFlagToday(String tag) {
         // 读也要先对齐归属，否则会拿「别的账号/空的状态」判断
@@ -195,6 +198,7 @@ public class Status {
 
     // 清除单个指定Flag
     public static synchronized void clearFlag(String tag) {
+        ensureLoadedForCurrentUid();
         if (INSTANCE.flagLogList.contains(tag)) {
             INSTANCE.flagLogList.remove(tag);
             save(); // 清除后需保存状态，避免下次加载时恢复
@@ -205,6 +209,7 @@ public class Status {
     // Ca 失败列表（TaskAlternative::xlightFailed::…）用；0.1957 起
     // markXlightFailed 无人调用，列表里只剩脏数据。
     public static synchronized void clearFlagsByPrefix(String prefix) {
+        ensureLoadedForCurrentUid();
         boolean changed = INSTANCE.flagLogList.removeIf(tag -> tag.startsWith(prefix));
         if (changed) {
             save();
@@ -213,6 +218,7 @@ public class Status {
     
     //根据助力场景记录助力次数
     public static synchronized void forestHuntHelpToday(String taskType, int count, String taskUid) {
+        ensureLoadedForCurrentUid();
         if (taskUid.equals(UserIdMap.getCurrentUid())) {
             INSTANCE.forestHuntHelpLogList.put(taskType, count);
             save();
@@ -220,6 +226,7 @@ public class Status {
     }
     
     public static synchronized Integer getforestHuntHelpToday(String taskType) {
+        ensureLoadedForCurrentUid();
         Integer count = INSTANCE.forestHuntHelpLogList.get(taskType);
         if (count == null) {
             return 0;
@@ -231,11 +238,13 @@ public class Status {
     
     //记录完成任务次数
     public static synchronized void rpcRequestListToday(String taskName, int count) {
+        ensureLoadedForCurrentUid();
         INSTANCE.forestHuntHelpLogList.put(taskName, count);
         save();
     }
     
     public static synchronized Integer getrpcRequestListToday(String taskName) {
+        ensureLoadedForCurrentUid();
         Integer count = INSTANCE.forestHuntHelpLogList.get(taskName);
         if (count == null) {
             return 0;
@@ -246,6 +255,7 @@ public class Status {
     }
     
     public static synchronized void wateredFriendToday(String id) {
+        ensureLoadedForCurrentUid();
         Integer count = INSTANCE.wateredFriendLogList.get(id);
         if (count == null) {
             count = 0; // 首次被浇水，次数初始化为0
@@ -254,6 +264,7 @@ public class Status {
         save();
     }
     public static synchronized void getWateredFriendToday() {
+        ensureLoadedForCurrentUid();
         // 1. 基础统计：浇水好友数量（Map的key数量）
         int friendCount = INSTANCE.wateredFriendLogList.size();
         // 2. 统计总浇水量（遍历Map累加所有value）
@@ -339,6 +350,7 @@ public class Status {
     }
 
     public static synchronized void fillWateredFriendList() {
+        ensureLoadedForCurrentUid();
         // 1. 获取当前被浇水的好友数据
         Map<String, Integer> currentData = INSTANCE.wateredFriendLogList;
         if (currentData == null || currentData.isEmpty()) {
@@ -421,6 +433,7 @@ public class Status {
     }
     
     public static synchronized void wateringFriendToday(String id) {
+        ensureLoadedForCurrentUid();
         Integer count = INSTANCE.wateringFriendLogList.get(id);
         if (count == null) {
             count = 0; // 首次被浇水，次数初始化为0
@@ -431,6 +444,7 @@ public class Status {
     }
     
     public static synchronized void getWateringFriendToday() {
+        ensureLoadedForCurrentUid();
         // 1. 基础统计：浇水好友数量（Map的key数量）
         int friendCount = INSTANCE.wateringFriendLogList.size();
         // 2. 统计总浇水量（遍历Map累加所有value）
@@ -503,6 +517,7 @@ public class Status {
     }
     
     public static synchronized Boolean canWaterFriendToday(String id, int newCount) {
+        ensureLoadedForCurrentUid();
         Integer count = INSTANCE.waterFriendLogList.get(id);
         if (count == null) {
             return true;
@@ -511,11 +526,13 @@ public class Status {
     }
     
     public static synchronized int getWaterFriendToday(String id) {
+        ensureLoadedForCurrentUid();
         Integer count = INSTANCE.waterFriendLogList.get(id);
         return count == null ? 0 : count;
     }
 
     public static synchronized void waterFriendToday(String id, int count, String taskUid) {
+        ensureLoadedForCurrentUid();
         if (taskUid.equals(UserIdMap.getCurrentUid())) {
             // 累加当日已浇次数：覆盖式记账会让「部分失败后再浇满」越过用户配置
             INSTANCE.waterFriendLogList.put(id, getWaterFriendToday(id) + count);
@@ -525,6 +542,7 @@ public class Status {
 
     /** 显式清零当日浇水次数：累加语义下不能用「加 0」代替重置 */
     public static synchronized void resetWaterFriendToday(String id, String taskUid) {
+        ensureLoadedForCurrentUid();
         if (taskUid.equals(UserIdMap.getCurrentUid())) {
             INSTANCE.waterFriendLogList.put(id, 0);
             save();
@@ -534,6 +552,7 @@ public class Status {
 
     
     public static synchronized int getVitalityExchangeBenefitCountToday(String skuId) {
+        ensureLoadedForCurrentUid();
         Integer exchangedCount = INSTANCE.vitality_ExchangeBenefitLogList.get(skuId);
         if (exchangedCount == null) {
             exchangedCount = 0;
@@ -542,16 +561,19 @@ public class Status {
     }
     
     public static synchronized Boolean canVitalityExchangeBenefitToday(String skuId, int count) {
+        ensureLoadedForCurrentUid();
         return !hasFlagToday("forest::exchangeLimit::" + skuId) && getVitalityExchangeBenefitCountToday(skuId) < count;
     }
     
     public static synchronized void vitalityExchangeBenefitToday(String skuId) {
+        ensureLoadedForCurrentUid();
         int count = getVitalityExchangeBenefitCountToday(skuId) + 1;
         INSTANCE.vitality_ExchangeBenefitLogList.put(skuId, count);
         save();
     }
     
     public static synchronized int getGameCenterBuyMallItemCountToday(String skuId) {
+        ensureLoadedForCurrentUid();
         Integer buyedCount = INSTANCE.gameCenterBuyMallItemList.get(skuId);
         if (buyedCount == null) {
             buyedCount = 0;
@@ -560,35 +582,42 @@ public class Status {
     }
     
     public static synchronized Boolean canGameCenterBuyMallItemToday(String skuId, int count) {
+        ensureLoadedForCurrentUid();
         return !hasFlagToday("farm::buyLimit::" + skuId) && getGameCenterBuyMallItemCountToday(skuId) < count;
     }
     
     public static synchronized void gameCenterBuyMallItemToday(String skuId) {
+        ensureLoadedForCurrentUid();
         int count = getGameCenterBuyMallItemCountToday(skuId) + 1;
         INSTANCE.gameCenterBuyMallItemList.put(skuId, count);
         save();
     }
     
     public static synchronized int getExchangeReserveCountToday(int id) {
+        ensureLoadedForCurrentUid();
         Integer count = INSTANCE.exchangeReserveLogList.get(id);
         return count == null ? 0 : count;
     }
     
     public static synchronized Boolean canExchangeReserveToday(int id, int count) {
+        ensureLoadedForCurrentUid();
         return getExchangeReserveCountToday(id) < count;
     }
     
     public static synchronized void exchangeReserveToday(int id) {
+        ensureLoadedForCurrentUid();
         int count = getExchangeReserveCountToday(id) + 1;
         INSTANCE.exchangeReserveLogList.put(id, count);
         save();
     }
     
     public static synchronized Boolean canMemberPointExchangeBenefitToday(String benefitId) {
+        ensureLoadedForCurrentUid();
         return !INSTANCE.memberPointExchangeBenefitLogList.contains(benefitId);
     }
     
     public static synchronized void memberPointExchangeBenefitToday(String benefitId) {
+        ensureLoadedForCurrentUid();
         if (canMemberPointExchangeBenefitToday(benefitId)) {
             INSTANCE.memberPointExchangeBenefitLogList.add(benefitId);
             save();
@@ -596,10 +625,12 @@ public class Status {
     }
     
     public static synchronized Boolean canAncientTreeToday(String cityCode) {
+        ensureLoadedForCurrentUid();
         return !INSTANCE.ancientTreeCityCodeList.contains(cityCode);
     }
     
     public static synchronized void ancientTreeToday(String cityCode) {
+        ensureLoadedForCurrentUid();
         Status stat = INSTANCE;
         if (!stat.ancientTreeCityCodeList.contains(cityCode)) {
             stat.ancientTreeCityCodeList.add(cityCode);
@@ -613,10 +644,12 @@ public class Status {
     }
     
     public static synchronized Boolean canFeedFriendToday(String id, int countLimit) {
+        ensureLoadedForCurrentUid();
         return !hasFlagToday(FLAG_FEED_FRIEND_ANIMAL_LIMIT) && getFeedFriendCountToday(id) < countLimit;
     }
     
     public static synchronized void feedFriendToday(String id) {
+        ensureLoadedForCurrentUid();
         int count = getFeedFriendCountToday(id) + 1;
         INSTANCE.feedFriendLogList.put(id, count);
         save();
@@ -628,23 +661,27 @@ public class Status {
     }
     
     public static synchronized Boolean canVisitFriendToday(String id, int countLimit) {
+        ensureLoadedForCurrentUid();
         countLimit = Math.max(countLimit, 0);
         countLimit = Math.min(countLimit, 3);
         return !hasFlagToday("farm::visitFriendLimit::" + id) && getVisitFriendCountToday(id) < countLimit;
     }
     
     public static synchronized void visitFriendToday(String id) {
+        ensureLoadedForCurrentUid();
         int count = getVisitFriendCountToday(id) + 1;
         INSTANCE.visitFriendLogList.put(id, count);
         save();
     }
     
     public static synchronized void visitFriendToday(String id, int count) {
+        ensureLoadedForCurrentUid();
         INSTANCE.visitFriendLogList.put(id, count);
         save();
     }
     
     public static synchronized boolean canStallHelpToday(String id) {
+        ensureLoadedForCurrentUid();
         Integer count = INSTANCE.stallHelpedCountLogList.get(id);
         if (count == null) {
             return true;
@@ -653,6 +690,7 @@ public class Status {
     }
     
     public static synchronized void stallHelpToday(String id, boolean limited) {
+        ensureLoadedForCurrentUid();
         Integer count = INSTANCE.stallHelpedCountLogList.get(id);
         if (count == null) {
             count = 0;
@@ -668,15 +706,18 @@ public class Status {
     }
     
     public static synchronized Boolean canUseAccelerateToolToday() {
+        ensureLoadedForCurrentUid();
         return !hasFlagToday("farm::useFarmToolLimit::" + "ACCELERATE" + "TOOL") && INSTANCE.useAccelerateToolCount < 8;
     }
     
     public static synchronized void useAccelerateToolToday() {
+        ensureLoadedForCurrentUid();
         INSTANCE.useAccelerateToolCount += 1;
         save();
     }
     
     public static synchronized Boolean canUseSpecialFoodToday() {
+        ensureLoadedForCurrentUid();
         AntFarm task = ModelTask.getModel(AntFarm.class);
         if (task == null) {
             return false;
@@ -689,15 +730,18 @@ public class Status {
     }
     
     public static synchronized void useSpecialFoodToday() {
+        ensureLoadedForCurrentUid();
         INSTANCE.useSpecialFoodCount += 1;
         save();
     }
     
     public static synchronized Boolean canOrchardShareP2PToday(String friendUserId) {
+        ensureLoadedForCurrentUid();
         return !hasFlagToday("orchard::shareP2PLimit") && !hasFlagToday("orchard::shareP2PLimit::" + friendUserId) && !INSTANCE.orchardShareP2PLogList.contains(friendUserId);
     }
     
     public static synchronized void orchardShareP2PToday(String friendUserId) {
+        ensureLoadedForCurrentUid();
         if (canOrchardShareP2PToday(friendUserId)) {
             INSTANCE.orchardShareP2PLogList.add(friendUserId);
             save();
@@ -705,10 +749,12 @@ public class Status {
     }
     
     public static synchronized Boolean canStallShareP2PToday(String friendUserId) {
+        ensureLoadedForCurrentUid();
         return !hasFlagToday("stall::shareP2PLimit") && !hasFlagToday("stall::shareP2PLimit::" + friendUserId) && !INSTANCE.stallShareP2PLogList.contains(friendUserId);
     }
     
     public static synchronized void stallShareP2PToday(String friendUserId) {
+        ensureLoadedForCurrentUid();
         if (canStallShareP2PToday(friendUserId)) {
             INSTANCE.stallShareP2PLogList.add(friendUserId);
             save();
@@ -716,6 +762,7 @@ public class Status {
     }
     
     public static synchronized boolean canDoubleToday() {
+        ensureLoadedForCurrentUid();
         AntForestV2 task = ModelTask.getModel(AntForestV2.class);
         if (task == null) {
             return false;
@@ -729,6 +776,7 @@ public class Status {
     }
     
     public static synchronized void DoubleToday() {
+        ensureLoadedForCurrentUid();
         INSTANCE.doubleTimes += 1;
         save();
     }
@@ -739,6 +787,7 @@ public class Status {
      * @return true是，false否
      */
     public static synchronized boolean canGreenFinancePointFriend() {
+        ensureLoadedForCurrentUid();
         return !INSTANCE.greenFinancePointFriend;
     }
     
@@ -746,6 +795,7 @@ public class Status {
      * 绿色经营-收好友金币完了
      */
     public static synchronized void greenFinancePointFriend() {
+        ensureLoadedForCurrentUid();
         Status stat = INSTANCE;
         if (!stat.greenFinancePointFriend) {
             stat.greenFinancePointFriend = true;
@@ -759,6 +809,7 @@ public class Status {
      * @return true是，false否
      */
     public static synchronized boolean canGreenFinancePrizesMap() {
+        ensureLoadedForCurrentUid();
         int week = TimeUtil.getWeekNumber(new Date());
         return !INSTANCE.greenFinancePrizesSet.contains(week);
     }
@@ -767,6 +818,7 @@ public class Status {
      * 绿色经营-评级任务完了
      */
     public static synchronized void greenFinancePrizesMap() {
+        ensureLoadedForCurrentUid();
         int week = TimeUtil.getWeekNumber(new Date());
         Status stat = INSTANCE;
         if (!stat.greenFinancePrizesSet.contains(week)) {
@@ -779,6 +831,7 @@ public class Status {
      * 金豆-是否已领取任务奖励
      */
     public static synchronized boolean canGoldenBeansTaskReceive(String taskId) {
+        ensureLoadedForCurrentUid();
         return !INSTANCE.goldenBeansTaskReceivedSet.contains(taskId);
     }
 
@@ -786,6 +839,7 @@ public class Status {
      * 金豆-任务奖励已领取
      */
     public static synchronized void goldenBeansTaskReceived(String taskId) {
+        ensureLoadedForCurrentUid();
         Status stat = INSTANCE;
         if (!stat.goldenBeansTaskReceivedSet.contains(taskId)) {
             stat.goldenBeansTaskReceivedSet.add(taskId);
@@ -906,6 +960,28 @@ public class Status {
         save();
     }
 
+    public static synchronized long promoprodNextMinutes() {
+        ensureLoadedForCurrentUid();
+        return INSTANCE.promoprodNextEpochMinutes;
+    }
+
+    public static synchronized void markPromoprodNext(long minutes) {
+        ensureLoadedForCurrentUid();
+        INSTANCE.promoprodNextEpochMinutes = minutes;
+        save();
+    }
+
+    public static synchronized long promoprodPauseUntilMinutes() {
+        ensureLoadedForCurrentUid();
+        return INSTANCE.promoprodPauseUntilEpochMinutes;
+    }
+
+    public static synchronized void markPromoprodPauseUntil(long minutes) {
+        ensureLoadedForCurrentUid();
+        INSTANCE.promoprodPauseUntilEpochMinutes = minutes;
+        save();
+    }
+
     private static String currentWeekKey() {
         Calendar calendar = Calendar.getInstance();
         return calendar.get(Calendar.YEAR) + "-" + TimeUtil.getWeekNumber(new Date());
@@ -1004,6 +1080,8 @@ public class Status {
             // 周标记跨天保留：每日重置只清当日状态（切号走 unload/load 不保值，防串号）
             String decorationWeek = INSTANCE.decorationWeek;
             long consumeGoldLastRun = INSTANCE.consumeGoldLastRunEpochMinutes;
+            long promoprodNext = INSTANCE.promoprodNextEpochMinutes;
+            long promoprodPause = INSTANCE.promoprodPauseUntilEpochMinutes;
             // 跨天重置仍是同一账号的状态：unload() 清归属是防销毁/重载后拿空
             // 状态冒充已加载，这里重置完把归属恢复回来。否则下一次读写会把
             // 昨天的旧文件重载进来，刚重置的当日状态和保留值全被顶掉。
@@ -1012,6 +1090,8 @@ public class Status {
             loadedUid = ownerUid;
             INSTANCE.decorationWeek = decorationWeek;
             INSTANCE.consumeGoldLastRunEpochMinutes = consumeGoldLastRun;
+            INSTANCE.promoprodNextEpochMinutes = promoprodNext;
+            INSTANCE.promoprodPauseUntilEpochMinutes = promoprodPause;
             // 跨天：解禁超期的"自动拉黑"任务，给它们一次重试机会
             MessageUtil.sweepExpiredBlackList();
             // 跨天：释放原先预置拉黑的技术性不可自动化项，交给自动拉黑机制判定

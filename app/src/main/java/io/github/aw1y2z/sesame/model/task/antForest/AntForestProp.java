@@ -593,9 +593,15 @@ final class AntForestProp {
 
     private void giveProp(String targetUserId) {
         int given = 0;
+        int loopCount = 0;
         int failed = 0;
         try {
             do {
+                if (++loopCount > 50) {
+                    ForestLog.task("赠送::上限", "赠送道具", Log.Bucket.PENDING,
+                            "已达本轮上限50次，停轮");
+                    break;
+                }
                 try {
                     JSONObject jo = new JSONObject(AntForestRpcCall.queryPropList(true));
                     if (!ForestLog.resultCodeOk(jo)) {

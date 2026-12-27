@@ -60,7 +60,6 @@ public class FriendModel extends ModelTask {
 
     private BooleanModelField addEnable;
     private BooleanModelField cleanupEnable;
-    private BooleanModelField manageEnable;
 
     private TextModelField contactsStats;
 
@@ -112,8 +111,6 @@ public class FriendModel extends ModelTask {
     private IntegerModelField retryIntervalMin;
     private IntegerModelField retryCount;
 
-    private BooleanModelField delSingleDeleted;
-
     /** 「强制执行」按钮：让好友清理跳过今日/本周已扫描标记 */
     private volatile boolean forceCleanupNextRun = false;
 
@@ -132,7 +129,7 @@ public class FriendModel extends ModelTask {
         ModelFields modelFields = new ModelFields();
 
         // ================= 自动加好友 =================
-        modelFields.addField(addEnable = new BooleanModelField("addEnable", "自动加好友 | 开关", false).execBypass());
+        modelFields.addField(addEnable = new BooleanModelField("addEnable", "自动加好友 | 开关", false).execBypass().setDescription("自动加好友"));
         // ---- 来源 ----
         modelFields.addField(sourceGroup = new BooleanModelField("sourceGroup", "来源 | 群好友（需先刷新群列表）", false));
         modelFields.addField(groupIds = new SelectModelField("groupList", "来源 | 选择允许加人的群",
@@ -191,7 +188,7 @@ public class FriendModel extends ModelTask {
         filterNotRealName.setDescription("群好友来自本地通讯录，无法判定实名与性别，不会做这两项过滤");
 
         // ================= 好友清理 =================
-        modelFields.addField(cleanupEnable = new BooleanModelField("cleanupEnable", "清理好友 | 开关", false).execRequireSwitch());
+        modelFields.addField(cleanupEnable = new BooleanModelField("cleanupEnable", "清理好友 | 开关", false).execRequireSwitch().setDescription("清理好友"));
         modelFields.addField(dryRun = new BooleanModelField("dryRun", "清理好友 | 只预演不删除", true));
         modelFields.addField(shieldEnable = new BooleanModelField("shieldEnable", "清理好友 | 保护罩剩余超时", false));
         modelFields.addField(shieldHours = new IntegerModelField("shieldHours", "清理好友 | 保护罩剩余超过（小时）", 72, 1, 720));
@@ -214,15 +211,7 @@ public class FriendModel extends ModelTask {
             Log.record("好友清理⚡已设置立即重新扫描，下次执行生效");
         }));
 
-        // ================= 单向好友管理 =================
-        modelFields.addField(manageEnable = new BooleanModelField("manageEnable", "单向好友 | 开关", false).execRequireSwitch());
-        modelFields.addField(new SelectModelField("singleDeletedList", "单向好友 | 待删除列表",
-                new LinkedHashSet<>(), () -> AlipayUser.getList(ue -> {
-            Integer fs = ue.getFriendStatus();
-            return fs == null || fs != 1;
-        })));
-        modelFields.addField(delSingleDeleted = new BooleanModelField("delSingleDeleted", "单向好友 | 删除选中好友", false));
-
+        // 单向好友改手动页（FriendSingleManual），无开关无字段
         // 展开/收起只保留两级：分组开关直接控制整组明细，二级与三级项目平铺在一起
         modelFields.bindParent("addEnable",
                 "sourceGroup", "groupList", "sourceFish", "sourcePvp", "sourcePk", "sourceOther",
@@ -239,7 +228,6 @@ public class FriendModel extends ModelTask {
                 "avgEnable", "avgEnergy", "totalEnable", "totalEnergy",
                 "whiteList", "maxPerDay", "keepMin", "retryIntervalMin", "retryCount",
                 "viewPendingList", "forceCleanup");
-        modelFields.bindParent("manageEnable", "singleDeletedList", "delSingleDeleted");
         return modelFields;
     }
 
@@ -270,14 +258,21 @@ public class FriendModel extends ModelTask {
             // 保证设置页上刚关掉的开关立即生效（只校正简单字段，不碰群列表等集合）
             syncSwitchesFromDisk(selfId);
 
-            // 先做单向好友检测（很快），再让清理在子任务线程里等森林结束，最后跑加好友
-            if (manageEnable.getValue() != null && manageEnable.getValue()) {
-                Log.configItem("单向好友", "manageEnable", () -> runManage(selfId));
+            if (FriendSingleManual.isRunning()) {
+                Log.record("好友👋单向手动删除进行中，本轮不跑加好友/清理");
+                return;
             }
-            if (cleanupEnable.getValue() != null && cleanupEnable.getValue()) {
-                addChildTask(new ChildModelTask("FriendCleanup", "好友清理", this::runCleanup));
+            // 单向好友不进轮次（手动页）；清理/加好友按执行选择隔离
+            if (unitSelected(cleanupEnable)) {
+                if (switchOn(cleanupEnable)) {
+                    addChildTask(new ChildModelTask("FriendCleanup", "好友清理",
+                            () -> Log.configItem("清理好友", "cleanupEnable",
+                                    this::runCleanup)));
+                } else if (popupRound()) {
+                    Log.configItemSkipped("清理好友", "cleanupEnable", "需先开开关");
+                }
             }
-            if (addEnable.getValue() != null && addEnable.getValue()) {
+            if (unitSelected(addEnable) && switchOn(addEnable)) {
                 Log.configItem("自动加好友", "addEnable", () -> runAdd(selfId));
             }
         }
@@ -432,110 +427,6 @@ public class FriendModel extends ModelTask {
         }
     }
 
-    // ================= 单向好友管理 =================
-
-    private void runManage(String selfId) {
-        try {
-            if (Status.hasFlagToday(MANAGE_DAILY_FLAG)) {
-                return;
-            }
-            Status.flagToday(MANAGE_DAILY_FLAG);
-
-            UserIdMap.initUser(selfId);
-            List<UserEntity> allFriends = new ArrayList<>(UserIdMap.getUserEntityCollection());
-            List<UserEntity> singleDeletedList = new ArrayList<>();
-            int validCount = 0;
-            for (UserEntity ue : allFriends) {
-                Integer fs = ue.getFriendStatus();
-                if (fs != null && fs == 1) {
-                    validCount++;
-                }
-                else {
-                    singleDeletedList.add(ue);
-                }
-            }
-
-            Log.record("单向好友👋单向好友检测: 本地" + allFriends.size()
-                    + "人，双向" + validCount + "人，单向" + singleDeletedList.size() + "人");
-            appendDeleteLog("🔎 单向好友检测: 本地" + allFriends.size()
-                    + "人#双向" + validCount + "#单向" + singleDeletedList.size());
-            for (UserEntity sd : singleDeletedList) {
-                appendDeleteLog("  ⚠️ 单向好友 | " + sd.getShowName() + " | userId=" + sd.getUserId()
-                        + " | friendStatus=" + sd.getFriendStatus());
-            }
-
-            boolean deleteOn = bool(delSingleDeleted);
-            appendDeleteLog(deleteOn ? "🟢 删除单删: 已开启" : "⚪️ 删除单删: 已关闭, 仅检测不删除");
-            if (!deleteOn) {
-                return;
-            }
-            if (singleDeletedList.isEmpty()) {
-                appendDeleteLog("✅ 无非双向好友, 无需删除");
-                return;
-            }
-
-            int todayCount = Status.getCountToday(MANAGE_DELETE_COUNT);
-            if (todayCount >= 2) {
-                appendDeleteLog("🛑 今日已执行" + todayCount + "次删除, 达到上限, 跳过");
-                Log.record("单向好友👋今日已执行" + todayCount + "次删除，达到上限，跳过");
-                return;
-            }
-
-            appendDeleteLog("📋 本轮删除: 待删" + singleDeletedList.size()
-                    + "人 (今日第" + (todayCount + 1) + "/2次)");
-            int successCount = 0;
-            int failCount = 0;
-            for (UserEntity ue : singleDeletedList) {
-                try {
-                    String account = ue.getAccount() == null ? "" : ue.getAccount();
-                    String res = FriendManageRpcCall.handleFriendship(ue.getUserId(), account);
-                    JSONObject jo = new JSONObject(res);
-                    boolean ok = Boolean.TRUE.equals(MessageUtil.checkResultCode(TAG, jo));
-                    if (!ok) {
-                        if (jo.optBoolean("success")) {
-                            ok = true;
-                        }
-                        Object rcObj = jo.opt("resultCode");
-                        if (!ok && rcObj instanceof Number && ((Number) rcObj).intValue() == 100) {
-                            ok = true;
-                        }
-                        Object errObj = jo.opt("error");
-                        if (!ok && errObj instanceof Number && ((Number) errObj).intValue() == 100) {
-                            ok = true;
-                        }
-                    }
-                    if (ok) {
-                        successCount++;
-                        appendDeleteLog("✅ 删除成功 | " + ue.getShowName() + " | userId=" + ue.getUserId()
-                                + " | account=" + account + " | 自动");
-                        Log.other("单向好友👋删除单向好友[" + ue.getShowName() + "]成功");
-                        UserIdMap.remove(ue.getUserId());
-                    }
-                    else {
-                        failCount++;
-                        String err = jo.optString("error", jo.optString("resultCode", "?"));
-                        String msg = jo.optString("errorMessage", jo.optString("resultDesc", ""));
-                        appendDeleteLog("❌ 删除失败 | " + ue.getShowName() + " | userId=" + ue.getUserId()
-                                + " | err=" + err + " | msg=" + msg + " | 自动");
-                        Log.record("单向好友👋删除失败[" + ue.getShowName() + "]#" + err + " " + msg);
-                    }
-                    TimeUtil.sleep(500L + (long) (Math.random() * 500));
-                }
-                catch (Throwable t) {
-                    failCount++;
-                    Log.printStackTrace(TAG, t);
-                }
-            }
-            Log.other("单向好友👋删除完成：成功" + successCount + "，失败" + failCount
-                    + "，总计" + singleDeletedList.size());
-            Status.setCountToday(MANAGE_DELETE_COUNT, todayCount + 1);
-        }
-        catch (Throwable t) {
-            Log.error(TAG, "runManage err");
-            Log.printStackTrace(TAG, t);
-        }
-    }
-
     private static void appendDeleteLog(String line) {
         try {
             String time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault()).format(new Date());
@@ -597,8 +488,6 @@ public class FriendModel extends ModelTask {
             changed += applyBool(model, "weekEnable", weekEnable);
             changed += applyBool(model, "avgEnable", avgEnable);
             changed += applyBool(model, "totalEnable", totalEnable);
-            changed += applyBool(model, "manageEnable", manageEnable);
-            changed += applyBool(model, "delSingleDeleted", delSingleDeleted);
             changed += applyInt(model, "startHour", startHour);
             changed += applyInt(model, "intervalMaxMin", intervalMaxMin);
             changed += applyInt(model, "dailyLimit", dailyLimit);

@@ -1131,6 +1131,7 @@ public class PlantingFlowers {
         String currentDisplay = "加速卡任务";
         try {
             int[][] configs = {{1, 5, 2}, {2, 10, 3}, {3, 15, 3}};
+            boolean anyConclusion = false;
             for (int[] cfg : configs) {
                 currentKey = "加速卡任务::" + cfg[0];
                 currentDisplay = "加速卡任务[类型" + cfg[0] + "]";
@@ -1139,6 +1140,7 @@ public class PlantingFlowers {
                         null, session.token, session.uid);
                 JSONObject obj = PlantingFlowersRpcCall.extractObj(res);
                 if (obj == null) {
+                    anyConclusion = true;
                     failMsg(currentKey, currentDisplay, currentDisplay + " · 查询",
                             "/plantingFlowers/api/receive/acceleratorCardTask", res,
                             res == null ? reasonOf(null) : "查询响应缺 obj 数据：" + reasonOf(res),
@@ -1146,6 +1148,7 @@ public class PlantingFlowers {
                     continue;
                 }
                 if (obj.optBoolean("state") && !obj.optBoolean("alreadyFinish")) {
+                    anyConclusion = true;
                     JSONObject finishRes = PlantingFlowersRpcCall.requestApi(
                             "/plantingFlowers/api/receive/acceleratorCardTask?isFinish=true&type=" + cfg[0], "GET",
                             null, session.token, session.uid);
@@ -1157,10 +1160,14 @@ public class PlantingFlowers {
                                 "/plantingFlowers/api/receive/acceleratorCardTask", finishRes,
                                 "本轮不确认，下轮再试", "type=" + cfg[0] + "；isFinish=true");
                     }
-                } else {
-                    MagicBoxLog.task(currentKey, currentDisplay, Log.Bucket.SKIPPED,
-                            obj.optBoolean("alreadyFinish") ? "今日已完成" : "条件未达成");
+                } else if (!obj.optBoolean("alreadyFinish")) {
+                    anyConclusion = true;
+                    MagicBoxLog.task(currentKey, currentDisplay, Log.Bucket.SKIPPED, "条件未达成");
                 }
+                // 已完成不逐个报跳过（日志规范 2026-12-23）
+            }
+            if (!anyConclusion) {
+                MagicBoxLog.task("加速卡任务", Log.Bucket.SKIPPED, "无可做任务");
             }
         } catch (Throwable t) {
             catchTask(currentKey, currentDisplay, t);

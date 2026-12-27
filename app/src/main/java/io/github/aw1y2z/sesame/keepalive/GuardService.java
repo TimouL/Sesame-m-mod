@@ -42,6 +42,8 @@ import io.github.aw1y2z.sesame.util.TimeUtil;
 public class GuardService extends Service {
 
     private static final String TAG = GuardService.class.getSimpleName();
+    private static final java.util.concurrent.atomic.AtomicBoolean A11Y_RESTORING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     /** 唤醒检查期间持锁的最长时长：只保住一次检查，不长期持有 */
     private static final long WAKE_LOCK_TIMEOUT_MILLIS = 60_000L;
@@ -79,8 +81,15 @@ public class GuardService extends Service {
             // 守护服务活跃打点：设置页的状态卡据此判断服务是否还活着
             KeepAliveStore.setLastGuardTick(this, System.currentTimeMillis());
             // 强停掉无障碍授权的 root 自愈（后台线程跑 su，不堵主线程）
-            new Thread(() -> PrivilegeLadder.restoreAccessibilityIfDropped(this),
-                    "Sesame-A11yRestore").start();
+            if (A11Y_RESTORING.compareAndSet(false, true)) {
+                new Thread(() -> {
+                    try {
+                        PrivilegeLadder.restoreAccessibilityIfDropped(this);
+                    } finally {
+                        A11Y_RESTORING.set(false);
+                    }
+                }, "Sesame-A11yRestore").start();
+            }
             scheduleHeartbeatAlarm(this);
             doWakeCheck();
             try {

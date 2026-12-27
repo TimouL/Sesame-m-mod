@@ -218,9 +218,14 @@ public class BaseModel extends Model {
     }
 
     public static void initData() {
+        String uidSnapshot = io.github.aw1y2z.sesame.util.idMap.UserIdMap.getCurrentUid();
         new Thread(() -> {
             try {
                 TimeUtil.sleep(5000);
+                if (uidSnapshot != null && !uidSnapshot.equals(
+                        io.github.aw1y2z.sesame.util.idMap.UserIdMap.getCurrentUid())) {
+                    return;
+                }
                 ProtectEcology.initForest();
                 ProtectEcology.initOcean();
             }

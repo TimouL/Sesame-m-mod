@@ -341,6 +341,103 @@ private fun orchardTeamModeSummary(): String? {
  * 0.1956：活动肥料当日得肥摘要（500/1000 合并为一个开关后，合计显示）。
  * 500 和 1000 的次数/克数加在一起；无收集时「今天暂无」。
  */
+/** 积分许愿行小字：当前奖品+剩余次数，读许愿查询时按账号存的缓存；无缓存不显示，剩余只认今天的。 */
+@Composable
+private fun FriendSinglePanel(activity: MiuixGroupFieldsActivity, userId: String?) {
+    var entries by remember(userId) { mutableStateOf(readFriendSingleCache(userId)) }
+    var selected by remember(userId) { mutableStateOf(setOf<String>()) }
+    var confirm by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("单向好友", modifier = Modifier.weight(1f))
+            Text("刷新", modifier = Modifier.clickable {
+                HostBridge.send(activity, "friendSingleRefresh", userId, null, false)
+            }.padding(8.dp))
+        }
+        Text("手动刷新后勾选删除；后台逐个删，间隔 5–8 秒，遇风控停，结束后自动刷新名单。")
+        Row {
+            Text("全选", modifier = Modifier.clickable {
+                selected = entries.map { it.first }.toSet()
+            }.padding(8.dp))
+            Text("清空", modifier = Modifier.clickable { selected = emptySet() }.padding(8.dp))
+            Text("重新读取名单", modifier = Modifier.clickable {
+                entries = readFriendSingleCache(userId)
+            }.padding(8.dp))
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            if (entries.isEmpty()) item { Text("暂无名单，点刷新检测") }
+            items(entries) { (id, name) ->
+                Row(Modifier.fillMaxWidth().clickable {
+                    selected = if (id in selected) selected - id else selected + id
+                }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (id in selected) "☑" else "☐")
+                    Spacer(Modifier.width(8.dp))
+                    Text(name.ifBlank { id })
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("已选 ${selected.size} 人", modifier = Modifier.weight(1f))
+            Text("停止任务", modifier = Modifier.clickable {
+                HostBridge.send(activity, "friendSingleStop", userId, null, false)
+            }.padding(8.dp))
+            Text("删除", modifier = Modifier.clickable {
+                if (selected.isNotEmpty()) confirm = true
+            }.padding(8.dp))
+        }
+    }
+    if (confirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text("确认删除") },
+            text = { Text("删除已选 ${selected.size} 人？后台逐个删，间隔 5–8 秒。") },
+            confirmButton = {
+                Text("确认", modifier = Modifier.clickable {
+                    confirm = false
+                    HostBridge.send(activity, "friendSingleDelete", userId, null,
+                        selected.joinToString(","), false)
+                }.padding(8.dp))
+            },
+            dismissButton = {
+                Text("取消", modifier = Modifier.clickable { confirm = false }.padding(8.dp))
+            }
+        )
+    }
+}
+
+private fun readFriendSingleCache(userId: String?): List<Pair<String, String>> = try {
+    if (userId.isNullOrBlank()) emptyList() else {
+        val f = java.io.File(
+            io.github.aw1y2z.sesame.util.FileUtil.CONFIG_DIRECTORY_FILE,
+            "friend-single-$userId.txt")
+        if (!f.isFile) emptyList() else f.readLines().mapNotNull { line ->
+            val parts = line.split("\t")
+            if (parts.isEmpty() || parts[0].isBlank()) null
+            else parts[0] to (parts.getOrNull(1) ?: "")
+        }
+    }
+} catch (_: Exception) { emptyList() }
+
+private fun wishCampPrizeSummary(userId: String?): String? = try {
+    if (userId.isNullOrBlank()) null else {
+        val f = java.io.File(
+            io.github.aw1y2z.sesame.util.FileUtil.CONFIG_DIRECTORY_FILE,
+            "wish-camp-cache-$userId.txt"
+        )
+        if (!f.isFile) null else {
+            val parts = f.readText().trim().split("\t")
+            val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.CHINA)
+                .format(java.util.Date())
+            if (parts.isEmpty() || parts[0].isBlank()) null
+            else "当前奖品：" + parts[0] +
+                (if (parts.getOrNull(2) == today)
+                    parts.getOrNull(1)?.toIntOrNull()?.let { " · 剩余 $it 次" } ?: ""
+                else "")
+        }
+    }
+} catch (_: Exception) { null }
+
 private fun fertilizerStatsSummary(userId: String?, fieldCode: String): String {
     val count500 = ActivityFertilizerDailyStats.getCountToday(userId, 500)
     val count1000 = ActivityFertilizerDailyStats.getCountToday(userId, 1000)
@@ -793,7 +890,7 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
         val friendTabCodes = listOf(
             setOf("addEnable","sourceGroup","groupList","sourceFish","sourcePvp","sourcePk","sourceOther","greetingTemplates","startHour","intervalMaxMin","dailyLimit","failPauseMin","maxFailPerDay","filterNoAvatar","filterNotRealName","filterProtected","filterNoGender","targetGender","minForestEnergy","sourcePhoneSearch","sourceContacts","contactsStats","contactsSearchOnly","contactsCommonOnly","contactPrefixEnabled","contactPrefix","contactsImport","contactsGenerate","contactsClear","clearAddInterval"),
             setOf("cleanupEnable","dryRun","shieldEnable","shieldHours","weekEnable","weekEnergy","avgEnable","avgEnergy","totalEnable","totalEnergy","maxPerDay","keepMin","retryIntervalMin","retryCount","forceCleanup","whiteList","viewPendingList"),
-            setOf("manageEnable","delSingleDeleted","singleDeletedList")
+            emptySet()
         )
         val sections = remember(rows, searchQuery, friendTab) {
                 val query = searchQuery.trim()
@@ -932,6 +1029,9 @@ fun GroupFieldsContent(activity: MiuixGroupFieldsActivity, userId: String?, grou
                         if (i < 2) Spacer(Modifier.width(8.dp))
                     }
                 }
+            }
+            if (group == ModelGroup.FRIEND && friendTab == 2) {
+                FriendSinglePanel(activity, userId)
             }
             LazyColumn(
                 modifier = Modifier
@@ -1310,7 +1410,8 @@ private fun GroupFieldRow(
                     onFieldChanged = onDependencyChanged,
                     onGlobalChanged = { activity.globalChanged = true },
                     jumpUrl = FIELD_JUMP_URLS[field.code],
-                    summaryOverride = statsSummary ?: treeSummary ?: fertilizerSummary,
+                    summaryOverride = statsSummary ?: treeSummary ?: fertilizerSummary
+                        ?: if (field.code == "wishCamp") wishCampPrizeSummary(userId) else null,
                     disabled = row.disabled,
                     disabledReason = row.disabledReason,
                     // 0.1945：宿主配置变更版本号（Boolean 开关缓存跟它走）

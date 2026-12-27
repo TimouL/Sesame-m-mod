@@ -93,7 +93,7 @@ public final class AntForestGame {
 
     /** 注册「森林乐园 | 游戏宝箱」，位置与原 getFields() 中一致。 */
     public static void addGameCenterFields(ModelFields modelFields) {
-        modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "森林乐园 | 游戏宝箱", true).execBypass());
+        modelFields.addField(drawGameCenterAward = new BooleanModelField("drawGameCenterAward", "森林乐园 | 游戏宝箱", true).execBypass().setDescription("森林乐园游戏宝箱"));
     }
 
     /** 注册「6秒拼手速」相关配置，位置与原 getFields() 中一致。 */
@@ -106,7 +106,7 @@ public final class AntForestGame {
 
     /** 注册能量雨相关配置，位置与原 getFields() 中一致。 */
     public static void addEnergyRainFields(ModelFields modelFields) {
-        modelFields.addField(energyRain = new BooleanModelField("energyRain", "收集能量雨", false).execBypass());
+        modelFields.addField(energyRain = new BooleanModelField("energyRain", "收集能量雨", false).execBypass().setDescription("收集能量雨"));
         modelFields.addField(giveEnergyRainList = new SelectModelField("giveEnergyRainList", "赠送能量雨好友列表", new LinkedHashSet<>(), AlipayUser::getList).execNotListed().setDependsOn("energyRain"));
         modelFields.addField(useEnergyRainLimit = new BooleanModelField("useEnergyRainLimit", "兑换使用限时能量雨卡", false).execNotListed());
     }
@@ -336,7 +336,13 @@ public final class AntForestGame {
             AntForestMall.ExchangeOutcome exchangeOutcome = exchangeCard.apply(ENERGY_RAIN_CARD_SKU);
             TimeUtil.sleep(2000);
             JSONObject jo;
+            int loopCount = 0;
             do {
+                if (++loopCount > 20) {
+                    ForestLog.task("能量雨卡::上限", "限时能量雨卡", Log.Bucket.PENDING,
+                            "已达本轮上限20次，停轮");
+                    return;
+                }
                 TimeUtil.sleep(1000);
                 // 背包查找 能量雨卡
                 jo = null;

@@ -239,7 +239,7 @@ public final class MiniGameVendorReporter {
         TRUEPLAY, IGAME58, SOULGAME, QXYGAME, BKGAME, TUYOO, YXMNYS, MIHUANGAME, SHRYOU, FLYSHEEP,
         XWZ, AIDALAN, BEAUTIFULGARDEN, CDWATERBEAR, JINGYOU, LANDINTHEAIR, MANYOUKEJI2024,
         MODYOO, MOXIGAME, MOYANGMOYANG, NHYHTAOBAO, ONEMOXIGAME, SERVER8HALIGAME, TGPAX,
-        ULTRALISK, YIGOMOB, YOQU, ZUIQIANGYINGYU, CYGAME666, HONGHUANGXIANYUN, MAOYUMENG,
+        ULTRALISK, YIGOMOB, YOQU, ZUIQIANGYINGYU, CYGAME666, HONGHUANGXIANYUN, MAOYUMENG, ZHANGWAN,
         SHEEP, VIP888888, YOUYANTECH, VIGAME, ASKB48, MG, CKPPX, EWAN, NEBULAMY, AWSDK, HUANYOU7
     }
 
@@ -412,6 +412,7 @@ public final class MiniGameVendorReporter {
         SDK_VENDORS.put("nebulamy", Vendor.NEBULAMY);
         SDK_VENDORS.put("awsdk", Vendor.AWSDK);
         SDK_VENDORS.put("huanyou7", Vendor.HUANYOU7);
+        SDK_VENDORS.put("zhangwan", Vendor.ZHANGWAN);
 
         XWZ_KEYS.put("1.0.7", "hh44aZm5vRC8gcbF78qcHxdQbzxSW/CFj0e");
     }
@@ -1026,6 +1027,8 @@ public final class MiniGameVendorReporter {
                     return loginAwSdk(meta, appId, action, headers);
                 case HUANYOU7:
                     return loginHuanyou7(meta, appId, action, headers);
+                case ZHANGWAN:
+                    return loginZhw(meta, appId, action, headers);
                 default:
                     return null;
             }
@@ -1160,6 +1163,9 @@ public final class MiniGameVendorReporter {
                     return submitAwSdk(session, meta, appId, action, headers);
                 case HUANYOU7:
                     return submitHuanyou7(session, meta, appId, action, headers);
+                case ZHANGWAN:
+                    return reportZhw(meta, appId, action,
+                            session == null ? "" : session.extra("authCode"), headers);
                 default:
                     return false;
             }
@@ -1323,6 +1329,13 @@ public final class MiniGameVendorReporter {
             // 登录失败直接返回 false（见下），走不到写盘。全失败或失败数达上限不写。
             if (done > 0 && submitFailed < 2 && !loginFailed) {
                 Status.flagToday(dedupKey);
+            }
+            // 上游：一批上报完补发一次上线（登录），触发厂商回传进度；不在每次上报后补发
+            if (done > 0 && meta.vendor == Vendor.GAMESAPI2) {
+                try {
+                    loginGamesapi2(meta, appId, action, headers);
+                } catch (Throwable ignored) {
+                }
             }
             // XR db [110]：循环中登录失败直接返回 false，已成功数也丢掉——原样照抄，
             // 错也是 XR 的错，不由移植走形背锅。
@@ -1821,11 +1834,6 @@ public final class MiniGameVendorReporter {
             }
             if (ok) {
                 AntGameLog.runtime("游戏任务 厂商上报[" + meta.name + "]成功");
-                // 上游 21043c3f：上报后补发一次上线（登录）请求，触发厂商回传进度
-                try {
-                    loginGamesapi2(meta, appId, action, headers);
-                } catch (Throwable ignored) {
-                }
                 return true;
             }
             vendorFailure("游戏任务 厂商上报[" + meta.name + "] gamesapi2 拒绝", resp);
@@ -9550,6 +9558,615 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         }
         return "";
     }
+
+
+    private static Session loginZhw(Meta meta, String appId, String action,
+                                    Map<String, String> headers) {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            return null;
+        }
+        Session session = new Session();
+        session.extra.put("authCode", authCode);
+        return session;
+    }
+
+    /** 奇幻果园（掌玩）会话与农场状态：地块、库存、居民订单都来自登录/命令响应的增量。 */
+    private static final Map<String, ZhwFarm> ZHANGWAN_FARMS = new HashMap<>();
+
+    /** completeResident 居民位轮换：真人按 1/2 两个位交替下单，这里同样交替。 */
+    private static int zhangwanResidentSlot = 1;
+
+    /** 每个居民位最近一次下单成功的时刻（毫秒）；同一位在冷却内再下单必然返回
+     * {@code Fun_4Model_complete_time_error}（实测 20s 内必失败、22s 后可用）。 */
+    private static final long[] ZHANGWAN_SLOT_DONE_AT = new long[3];
+
+    /** 居民订单冷却等待：同一居民位两单之间的最小间隔。 */
+    private static final long ZHANGWAN_RESIDENT_COOLDOWN_MS = 22000L;
+
+    /** 单次上报里农场循环的时间上限：超时如实失败，交给下一轮任务，避免长期占用线程。 */
+    private static final long ZHANGWAN_FARM_BUDGET_MS = 240000L;
+
+    /** 奇幻果园（掌玩）单账号状态。 */
+    private static final class ZhwFarm {
+        String uid;
+        String token;
+        /** 服务器时间 - 本地时间（秒）。 */
+        long offset;
+        /** landId -> {flowerId, water, gather, next, lv}；flowerId=0 表示空地。 */
+        final Map<Integer, int[]> plots = new LinkedHashMap<>();
+        /** iid -> 绝对数量。 */
+        final Map<Integer, Integer> items = new HashMap<>();
+        /** 居民位(1/2) -> 所需物品 {iid, num}。 */
+        final Map<Integer, List<int[]>> orders = new LinkedHashMap<>();
+        /** 已解锁的花（flower.info.flowerList 的 id）。 */
+        final List<Integer> flowers = new ArrayList<>();
+        boolean loaded;
+    }
+
+    /**
+     * 奇幻果园（appId 2021006190692125，掌玩渠道 fruitzhangwanzfb）：联调实测于 2026-12-21。
+     *
+     * <p>三级链路 + 农场循环，全部按真机抓包复现并逐段验证：
+     * <ol>
+     *     <li>掌玩 {@code ali_mini_sdk/auth/login}：{@code code}=authCode 换
+     *         {@code player_id}（= 游戏 opId）、{@code user_token}、{@code open_id}；</li>
+     *     <li>游戏 {@code cmd/japi.php} 的 {@code system_login}：把 {@code player_id/user_token/open_id}
+     *         换成游戏自己的会话 {@code uid + token}，响应里带
+     *         {@code flower.produce}（地块）、{@code flower.resident.orderList}（居民订单）、
+     *         {@code item.list}（库存）；</li>
+     *     <li>材料不够时先跑 {@code flower/sown}（空地播种）→ {@code flower/gather}（成熟收获）：
+     *         播种后立即可收（实测不浇水也能收），收完 52s 再收一次后地块变空，需要重新播种；</li>
+     *     <li>材料够了发 {@code flower/completeResident}：{@code {"id":1|2,"num":1}} 完成一单居民订单。</li>
+     * </ol>
+     *
+     * <p>签名：{@code sn = md5(base64Body + uid + token + time + serverKey)}，
+     * 登录前 {@code uid} 参数按 URL 里的字面量 {@code "0"} 参与拼接（实测只认这个写法）。
+     * {@code base64Body} 必须与真正发出去的 body 完全一致（明文 JSON 会返回 {@code PARAMS_ERROR sn}）。
+     * 注意 japi 的错误响应也可能带 {@code s:1} 且把原因放在 {@code a.window.system.err.msg}，
+     * 所以成功判定要同时看 {@code s} 和 {@code err}。
+     */
+    private static boolean reportZhw(Meta meta, String appId, String action, String authCode,
+                                     Map<String, String> headers) throws Exception {
+        String pf = MiniGameTaskTable.param(appId, "pf");
+        String serverKey = firstParam(appId, "serverKey", "appKey", "secret");
+        String sid = MiniGameTaskTable.param(appId, "sid");
+        if (pf.isEmpty() || serverKey.isEmpty() || sid.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#zhangwan 静态表缺少 pf/serverKey/sid");
+            return false;
+        }
+        ZhwFarm farm = ZHANGWAN_FARMS.get(appId);
+        if (farm == null || !farm.loaded) {
+            farm = new ZhwFarm();
+            if (!zhangwanLogin(meta, appId, farm, sid, pf, serverKey, authCode)) {
+                return false;
+            }
+            ZHANGWAN_FARMS.put(appId, farm);
+        }
+        long deadline = System.currentTimeMillis() + ZHANGWAN_FARM_BUDGET_MS;
+        int slot = zhangwanPickSlot(farm);
+        if (!zhangwanReady(farm, slot)) {
+            zhangwanFarm(meta, appId, farm, sid, pf, serverKey, slot, deadline);
+        }
+        boolean ok = false;
+        String resp = "";
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (!zhangwanReady(farm, slot) && zhangwanOrdersKnown(farm, slot)) {
+                Log.i("游戏任务⏭️[" + meta.name + "]#居民位" + slot + " 材料不足（"
+                        + zhangwanStockText(farm, slot) + "），本轮停止");
+                break;
+            }
+            zhangwanWaitCooldown(meta, slot);
+            JSONObject p = new JSONObject();
+            p.put("id", slot);
+            p.put("num", 1);
+            resp = zhangwanCall(farm, appId, sid, pf, serverKey, "flower", "completeResident", p);
+            String err = japiError(resp);
+            ok = japiSuccess(resp) && err.isEmpty();
+            if (ok) {
+                ZHANGWAN_SLOT_DONE_AT[slot] = System.currentTimeMillis();
+                break;
+            }
+            Log.i("游戏任务🎮[" + meta.name + "]#居民位" + slot + " 下单失败（第" + (attempt + 1)
+                    + "次）：" + clipText(err.isEmpty() ? resp : err, 120));
+            if (err.contains("time_error")) {
+                // 服务端冷却比本地记录晚结束：按当前时间重算，下一轮再等 22s
+                ZHANGWAN_SLOT_DONE_AT[slot] = System.currentTimeMillis();
+                continue;
+            }
+            if (err.contains("不足")) {
+                zhangwanFarm(meta, appId, farm, sid, pf, serverKey, slot, deadline);
+                continue;
+            }
+            if (zhangwanNeedRelogin(err)) {
+                if (!zhangwanRelogin(meta, appId, farm, sid, pf, serverKey)) {
+                    break;
+                }
+                continue;
+            }
+            break;
+        }
+        if (ok) {
+            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + "（居民位" + slot + "） 结果=成功");
+        } else {
+            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + "（居民位" + slot + "） 结果=失败，响应="
+                    + clipText(resp, 300));
+        }
+        Log.record("游戏任务🎮厂商上报[" + meta.name + "]#" + (ok ? "成功" : "失败"));
+        return ok;
+    }
+
+    /** 掌玩 auth/login + 游戏 system_login，拿游戏会话并灌入地块/订单/库存状态。 */
+    private static boolean zhangwanLogin(Meta meta, String appId, ZhwFarm farm, String sid,
+                                         String pf, String serverKey, String authCode) throws Exception {
+        String loginUrl = tableUrl(appId, "login", 0,
+                "https://zyouapi.wozhangwan.com/ali_mini_sdk/auth/login");
+        String gameId = MiniGameTaskTable.param(appId, "gameId");
+        String channel = MiniGameTaskTable.param(appId, "loginChannel");
+        if (channel.isEmpty()) {
+            channel = meta.channel;
+        }
+        JSONObject query = new JSONObject();
+        query.put("channel", channel);
+        JSONObject login = new JSONObject();
+        login.put("state", "");
+        login.put("query", query);
+        login.put("app_id", appId);
+        if (!gameId.isEmpty()) {
+            login.put("game_id", gameId);
+        }
+        login.put("os", "android");
+        login.put("device_number", Build.MODEL);
+        login.put("device_brand", Build.MODEL);
+        login.put("showLoading", false);
+        login.put("loadingParams", new JSONObject());
+        login.put("showToast", false);
+        login.put("toastParams", new JSONObject());
+        login.put("code", authCode);
+        Map<String, String> wzHeaders = new LinkedHashMap<>();
+        wzHeaders.put("content-type", "application/json");
+        wzHeaders.put("Sdk-Version", "1.0.0");
+        wzHeaders.put("User-Token", "");
+        wzHeaders.put("user-agent", dynamicUa());
+        String resp = post(loginUrl, login.toString(), wzHeaders);
+        String playerId = findString(resp, "player_id");
+        String userToken = findString(resp, "user_token");
+        String openId = findString(resp, "open_id");
+        if (playerId.isEmpty() || userToken.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#掌玩登录失败，响应=" + clipText(resp, 300));
+            return false;
+        }
+        JSONObject params = new JSONObject();
+        params.put("zfb_openid", openId);
+        JSONObject p = new JSONObject();
+        p.put("pf", pf);
+        p.put("opId", playerId);
+        p.put("token", userToken);
+        p.put("time", 0);
+        p.put("time2", "0");
+        p.put("sType", 0);
+        p.put("params", params);
+        String loginResp = zhangwanCommand(appId, sid, "0", "", "system", "login", p, pf, serverKey);
+        farm.plots.clear();
+        farm.items.clear();
+        farm.orders.clear();
+        farm.flowers.clear();
+        farm.loaded = false;
+        zhangwanApply(farm, loginResp);
+        try {
+            JSONObject root = new JSONObject(loginResp);
+            JSONObject a = root.optJSONObject("a");
+            JSONObject system = a == null ? null : a.optJSONObject("system");
+            JSONObject info = system == null ? null : system.optJSONObject("login");
+            if (info != null) {
+                String uid = info.optString("uid", "");
+                String token = info.optString("token", "");
+                if (!uid.isEmpty() && !token.isEmpty()) {
+                    farm.uid = uid;
+                    farm.token = token;
+                    farm.loaded = true;
+                    Log.i("游戏任务🎮[" + meta.name + "]#system_login 成功 uid=" + uid
+                            + "，地块" + farm.plots.size() + "块，居民订单" + farm.orders.size() + "个");
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        Log.i("游戏任务⏭️[" + meta.name + "]#system_login 失败，响应=" + clipText(loginResp, 300));
+        return false;
+    }
+
+    /** 换一张新的 authCode 重新登录：会话被游戏自己顶掉时用。 */
+    private static boolean zhangwanRelogin(Meta meta, String appId, ZhwFarm farm, String sid,
+                                           String pf, String serverKey) throws Exception {
+        String code = AuthCodeHelper.getAuthCode(appId);
+        if (code == null || code.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#重新登录取不到授权码");
+            return false;
+        }
+        return zhangwanLogin(meta, appId, farm, sid, pf, serverKey, code);
+    }
+
+    /** 发一条 japi.php 命令，并把响应里的地块/库存/订单增量并入状态。 */
+    private static String zhangwanCall(ZhwFarm farm, String appId, String sid, String pf,
+                                       String serverKey, String module, String command, JSONObject p)
+            throws Exception {
+        String resp = zhangwanCommand(appId, sid, farm.uid == null ? "0" : farm.uid,
+                farm.token == null ? "" : farm.token, module, command, p, pf, serverKey);
+        zhangwanApply(farm, resp);
+        return resp;
+    }
+
+    /** 居民位选择：优先选材料已够的位，否则按 1/2 交替。 */
+    private static int zhangwanPickSlot(ZhwFarm farm) {
+        int first = zhangwanResidentSlot;
+        int other = first == 1 ? 2 : 1;
+        int slot = zhangwanReady(farm, first) || !zhangwanReady(farm, other) ? first : other;
+        zhangwanResidentSlot = slot == 1 ? 2 : 1;
+        return slot;
+    }
+
+    /** 居民位当前订单所需的材料是否都已备齐；没有订单信息时按「未知」处理。 */
+    private static boolean zhangwanReady(ZhwFarm farm, int slot) {
+        List<int[]> need = farm.orders.get(slot);
+        if (need == null) {
+            return false;
+        }
+        for (int[] item : need) {
+            int stock = farm.items.containsKey(item[0]) ? farm.items.get(item[0]) : 0;
+            if (stock < item[1]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean zhangwanOrdersKnown(ZhwFarm farm, int slot) {
+        return farm.orders.containsKey(slot);
+    }
+
+    private static String zhangwanStockText(ZhwFarm farm, int slot) {
+        List<int[]> need = farm.orders.get(slot);
+        if (need == null) {
+            return "未知";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int[] item : need) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            int stock = farm.items.containsKey(item[0]) ? farm.items.get(item[0]) : 0;
+            sb.append(item[0]).append(':').append(stock).append('/').append(item[1]);
+        }
+        return sb.toString();
+    }
+
+    /** 按居民位冷却等待；同一居民位两单之间至少 22s。 */
+    private static void zhangwanWaitCooldown(Meta meta, int slot) throws InterruptedException {
+        long waitMs = ZHANGWAN_SLOT_DONE_AT[slot] + ZHANGWAN_RESIDENT_COOLDOWN_MS
+                - System.currentTimeMillis();
+        if (waitMs > 0) {
+            Log.i("游戏任务🎮[" + meta.name + "]#居民位" + slot + " 冷却中，等待 " + waitMs + "ms");
+            Thread.sleep(waitMs);
+        }
+    }
+
+    /**
+     * 补产物循环：空地播种、成熟收获，直到目标居民位的材料备齐、超时或没有可做的动作。
+     * 实测播种后立即可收（不浇水也行），收完约 52s 再收一次后地块变空，需要重新播种。
+     */
+    private static void zhangwanFarm(Meta meta, String appId, ZhwFarm farm, String sid, String pf,
+                                     String serverKey, int slot, long deadline) throws Exception {
+        if (farm.plots.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#没有地块状态，跳过补产物");
+            return;
+        }
+        if (farm.orders.isEmpty()) {
+            Log.i("游戏任务⏭️[" + meta.name + "]#没有居民订单信息，跳过补产物");
+            return;
+        }
+        for (int round = 0; round < 12; round++) {
+            if (zhangwanReady(farm, slot) || System.currentTimeMillis() > deadline) {
+                break;
+            }
+            Map<Integer, Integer> remaining = zhangwanDeficit(farm);
+            if (remaining.isEmpty()) {
+                break;
+            }
+            int missingTotal = 0;
+            for (Integer value : remaining.values()) {
+                missingTotal += value;
+            }
+            // 每株首收 2 个，多留 1 株冗余
+            int plantLimit = Math.max(1, (missingTotal + 1) / 2);
+            long now = zhangwanNow(farm);
+            List<Integer> gather = new ArrayList<>();
+            Map<Integer, Integer> sow = new LinkedHashMap<>();
+            for (Map.Entry<Integer, int[]> entry : farm.plots.entrySet()) {
+                int[] plot = entry.getValue();
+                if (plot[0] == 0) {
+                    if (sow.size() < plantLimit) {
+                        int flower = zhangwanPickFlower(farm, remaining);
+                        if (flower > 0) {
+                            sow.put(entry.getKey(), flower);
+                            remaining.put(flower,
+                                    (remaining.containsKey(flower) ? remaining.get(flower) : 0) - 2);
+                        }
+                    }
+                } else if (plot[3] <= now) {
+                    gather.add(entry.getKey());
+                }
+            }
+            boolean acted = false;
+            if (!gather.isEmpty()) {
+                StringBuilder str = new StringBuilder();
+                for (Integer land : gather) {
+                    if (str.length() > 0) {
+                        str.append('|');
+                    }
+                    str.append(land);
+                }
+                JSONObject p = new JSONObject();
+                p.put("str", str.toString());
+                String resp = zhangwanCall(farm, appId, sid, pf, serverKey, "flower", "gather", p);
+                acted = true;
+                Log.i("游戏任务🎮[" + meta.name + "]#收获" + str + " 结果="
+                        + (japiSuccess(resp) && japiError(resp).isEmpty()
+                        ? "成功" : "失败：" + clipText(japiError(resp), 80)));
+            }
+            if (!sow.isEmpty()) {
+                StringBuilder str = new StringBuilder();
+                for (Map.Entry<Integer, Integer> entry : sow.entrySet()) {
+                    if (str.length() > 0) {
+                        str.append('|');
+                    }
+                    str.append(entry.getKey()).append('=').append(entry.getValue());
+                }
+                JSONObject p = new JSONObject();
+                p.put("str", str.toString());
+                p.put("num", 1);
+                String resp = zhangwanCall(farm, appId, sid, pf, serverKey, "flower", "sown", p);
+                acted = true;
+                Log.i("游戏任务🎮[" + meta.name + "]#播种" + str + " 结果="
+                        + (japiSuccess(resp) && japiError(resp).isEmpty()
+                        ? "成功" : "失败：" + clipText(japiError(resp), 80)));
+            }
+            if (!acted) {
+                long wait = zhangwanNextWaitMs(farm, now);
+                if (wait <= 0) {
+                    break;
+                }
+                Thread.sleep(Math.min(wait + 2000, 60000));
+            }
+        }
+    }
+
+    /** 居民位 1/2 当前订单还缺什么：flowerId -> 缺少数量。 */
+    private static Map<Integer, Integer> zhangwanDeficit(ZhwFarm farm) {
+        Map<Integer, Integer> need = new LinkedHashMap<>();
+        for (int slot = 1; slot <= 2; slot++) {
+            List<int[]> list = farm.orders.get(slot);
+            if (list == null) {
+                continue;
+            }
+            for (int[] item : list) {
+                int stock = farm.items.containsKey(item[0]) ? farm.items.get(item[0]) : 0;
+                int missing = item[1] - stock;
+                if (missing > 0) {
+                    int old = need.containsKey(item[0]) ? need.get(item[0]) : 0;
+                    if (missing > old) {
+                        need.put(item[0], missing);
+                    }
+                }
+            }
+        }
+        return need;
+    }
+
+    /** 选还缺得最多的花来播；都不缺时退回第一个已解锁的花。 */
+    private static int zhangwanPickFlower(ZhwFarm farm, Map<Integer, Integer> remaining) {
+        int best = 0;
+        int bestMissing = 0;
+        for (Integer flower : farm.flowers) {
+            int missing = remaining.containsKey(flower) ? remaining.get(flower) : 0;
+            if (missing > bestMissing) {
+                bestMissing = missing;
+                best = flower;
+            }
+        }
+        if (best > 0) {
+            return best;
+        }
+        return farm.flowers.isEmpty() ? 50001 : farm.flowers.get(0);
+    }
+
+    private static long zhangwanNow(ZhwFarm farm) {
+        return System.currentTimeMillis() / 1000L + farm.offset;
+    }
+
+    /** 还有多久有地可收（毫秒）；没有在长的地块返回 0。 */
+    private static long zhangwanNextWaitMs(ZhwFarm farm, long now) {
+        long min = Long.MAX_VALUE;
+        for (int[] plot : farm.plots.values()) {
+            if (plot[0] != 0 && plot[3] > now) {
+                min = Math.min(min, plot[3]);
+            }
+        }
+        return min == Long.MAX_VALUE ? 0 : (min - now) * 1000L;
+    }
+
+    /** 把登录/命令响应里的地块、库存、居民订单、服务器时间并入状态。 */
+    private static void zhangwanApply(ZhwFarm farm, String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return;
+        }
+        JSONObject root;
+        try {
+            root = new JSONObject(resp.trim());
+        } catch (Throwable ignored) {
+            return;
+        }
+        JSONObject a = root.optJSONObject("a");
+        JSONObject u = root.optJSONObject("u");
+        JSONObject system = a == null ? null : a.optJSONObject("system");
+        if (system != null && system.has("t")) {
+            farm.offset = system.optLong("t", 0) - System.currentTimeMillis() / 1000L;
+        }
+        zhangwanApplyItems(farm, a == null ? null : a.optJSONObject("item"));
+        zhangwanApplyItems(farm, u == null ? null : u.optJSONObject("item"));
+        zhangwanApplyFlower(farm, a == null ? null : a.optJSONObject("flower"));
+        zhangwanApplyFlower(farm, u == null ? null : u.optJSONObject("flower"));
+    }
+
+    private static void zhangwanApplyItems(ZhwFarm farm, JSONObject item) {
+        JSONArray list = item == null ? null : item.optJSONArray("list");
+        if (list == null) {
+            return;
+        }
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject entry = list.optJSONObject(i);
+            if (entry == null) {
+                continue;
+            }
+            int iid = entry.optInt("iid", 0);
+            if (iid > 0) {
+                farm.items.put(iid, entry.optInt("num", 0));
+            }
+        }
+    }
+
+    private static void zhangwanApplyFlower(ZhwFarm farm, JSONObject flower) {
+        if (flower == null) {
+            return;
+        }
+        JSONObject info = flower.optJSONObject("info");
+        JSONArray flowers = info == null ? null : info.optJSONArray("flowerList");
+        if (flowers != null && farm.flowers.isEmpty()) {
+            for (int i = 0; i < flowers.length(); i++) {
+                JSONObject entry = flowers.optJSONObject(i);
+                int id = entry == null ? 0 : entry.optInt("id", 0);
+                if (id > 0 && !farm.flowers.contains(id)) {
+                    farm.flowers.add(id);
+                }
+            }
+        }
+        JSONArray produce = flower.optJSONArray("produce");
+        if (produce != null) {
+            for (int i = 0; i < produce.length(); i++) {
+                JSONObject plot = produce.optJSONObject(i);
+                if (plot == null) {
+                    continue;
+                }
+                int land = plot.optInt("id", 0);
+                if (land <= 0) {
+                    continue;
+                }
+                farm.plots.put(land, new int[]{plot.optInt("flowerId", 0), plot.optInt("water", 0),
+                        plot.optInt("gather", 0), plot.optInt("next", 0), plot.optInt("lv", 0)});
+            }
+        }
+        JSONObject resident = flower.optJSONObject("resident");
+        JSONArray orders = resident == null ? null : resident.optJSONArray("orderList");
+        if (orders != null) {
+            for (int i = 0; i < orders.length(); i++) {
+                JSONObject order = orders.optJSONObject(i);
+                if (order == null) {
+                    continue;
+                }
+                int slot = order.optInt("id", 0);
+                // 只关心 1/2 两个可完成的居民位；3~8 是固定展示位
+                if (slot < 1 || slot > 2) {
+                    continue;
+                }
+                List<int[]> need = new ArrayList<>();
+                try {
+                    JSONArray items = new JSONArray(order.optString("list", "[]"));
+                    for (int j = 0; j < items.length(); j++) {
+                        JSONObject entry = items.optJSONObject(j);
+                        if (entry == null) {
+                            continue;
+                        }
+                        need.add(new int[]{entry.optInt("id", 0), entry.optInt("num", 0)});
+                    }
+                } catch (Throwable ignored) {
+                }
+                farm.orders.put(slot, need);
+            }
+        }
+    }
+
+    /** 会话失效类错误：需要换新 authCode 重新登录。 */
+    private static boolean zhangwanNeedRelogin(String err) {
+        return err.contains("登录") || err.contains("token") || err.contains("TOKEN")
+                || err.contains("失效") || err.contains("session") || err.contains("SESSION");
+    }
+
+    /** 发一条 japi.php 命令：body=base64(JSON)，node 值同样取 base64 串签名。 */
+    private static String zhangwanCommand(String appId, String sid, String uid, String token,
+                                          String module, String command, JSONObject p, String pf,
+                                          String serverKey) throws Exception {
+        JSONObject body = new JSONObject();
+        body.put("m", module);
+        body.put("c", command);
+        body.put("p", p);
+        String b64 = Base64.encodeToString(body.toString().getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+        String time = String.valueOf(System.currentTimeMillis() / 1000);
+        String safeUid = uid == null ? "" : uid;
+        String safeToken = token == null ? "" : token;
+        String sn = md5(b64 + safeUid + safeToken + time + serverKey);
+        String base = tableUrl(appId, "submit", 0,
+                "https://fruitzfb.jinzewenhua.com/cmd/japi.php");
+        String url = base + "?sid=" + sid + "&uid=" + safeUid + "&token=" + safeToken
+                + "&pf=" + pf + "&lang=zh_cn&time=" + time + "&sn=" + sn;
+        Map<String, String> cmdHeaders = new LinkedHashMap<>();
+        cmdHeaders.put("content-type", "application/x-www-form-urlencoded");
+        cmdHeaders.put("user-agent", dynamicUa());
+        return post(url, b64, cmdHeaders);
+    }
+
+    /** japi.php 顶层 {@code s:1} 视为成功。 */
+    private static boolean japiSuccess(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return false;
+        }
+        try {
+            return new JSONObject(resp.trim()).optInt("s", 0) == 1;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 取 japi.php 的业务错误：成功响应不带 err，但「成熟时间还没到」这类失败
+     * 仍会返回 {@code s:1}，原因在 {@code a.window.system.err.msg}。
+     */
+    private static String japiError(String resp) {
+        if (resp == null || resp.isEmpty()) {
+            return "空响应";
+        }
+        try {
+            JSONObject root = new JSONObject(resp.trim());
+            JSONObject a = root.optJSONObject("a");
+            JSONObject window = a == null ? null : a.optJSONObject("window");
+            JSONObject system = window == null ? null : window.optJSONObject("system");
+            JSONObject err = system == null ? null : system.optJSONObject("err");
+            if (err != null) {
+                return err.optString("msg", "错误");
+            }
+            return root.optString("msg", "");
+        } catch (Throwable ignored) {
+            return "响应不是 JSON";
+        }
+    }
+
+    private static String clipText(String text, int max) {
+        if (text == null) {
+            return "";
+        }
+        return text.length() <= max ? text : text.substring(0, max) + "...";
+    }
+
+    /**
 
     private static String post(String url, String body, Map<String, String> headers) throws Exception {
         return request("POST", url, body, headers);

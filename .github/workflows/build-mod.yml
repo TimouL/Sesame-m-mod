@@ -43,6 +43,9 @@ jobs:
           echo "version=${VERSION}"
 
       # build.gradle 的 versionName 取 -P version 或 git tag，这里显式传 commit 数版本
+      - name: Unit tests
+        run: ./gradlew testNormalReleaseUnitTest
+
       - name: Build ${{ inputs.build_type }} APK
         run: |
           set -o pipefail
