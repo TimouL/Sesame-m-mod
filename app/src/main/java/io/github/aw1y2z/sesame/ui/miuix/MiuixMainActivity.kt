@@ -196,7 +196,8 @@ class MiuixMainActivity : MiuixBaseActivity() {
     }
 
     /** 是否已同意条款：界面与 onResume 共用同一份状态，避免两处判断不一致 */
-    private var agreed by mutableStateOf(Agreement.isAccepted())
+    // 2026-12-27 用户定：跳过协议门禁，Agreement 代码块保留不删
+    private var agreed by mutableStateOf(true)
 
     /** 统计分页：首项是「全部账号合计」，其后按账号；由 refreshStatistics() 重新读取 */
     var statisticsPages by mutableStateOf<List<StatisticsPage>>(emptyList())
@@ -325,7 +326,7 @@ class MiuixMainActivity : MiuixBaseActivity() {
     override fun onResume() {
         super.onResume()
         // 界面与副作用共用同一份判断：同意状态若在运行期被改变，界面随之退回门禁页
-        agreed = Agreement.isAccepted()
+        agreed = true // 跳过协议门禁（原 Agreement.isAccepted()，代码块保留）
         // 未同意协议前不产生任何副作用：不配对宿主、不探测激活状态、不刷统计
         if (!agreed) {
             handler.removeCallbacks(titleRunner)
