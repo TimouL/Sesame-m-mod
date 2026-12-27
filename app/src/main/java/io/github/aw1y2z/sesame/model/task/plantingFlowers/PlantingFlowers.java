@@ -512,8 +512,8 @@ public class PlantingFlowers {
 
     private void collectBeans(PlantingFlowersRpcCall.LoginSession session) {
         try {
-            JSONObject res = PlantingFlowersRpcCall.requestApi("/plantingFlowers/api/collect/goldenBeans", "POST",
-                    new JSONObject(), session.token, session.uid);
+            JSONObject res = PlantingFlowersRpcCall.requestApi("/plantingFlowers/api/collect/goldenBeans", "GET",
+                    null, session.token, session.uid);
             if (PlantingFlowersRpcCall.isOk(res)) {
                 beansOutcome = Log.Bucket.SUCCESS;
                 beansDetail = "花豆已收取";
@@ -641,10 +641,38 @@ public class PlantingFlowers {
 
     private void doWeeding(PlantingFlowersRpcCall.LoginSession session) {
         try {
-            JSONObject body = new JSONObject();
-            body.put("taskSource", 1);
-            JSONObject res = PlantingFlowersRpcCall.requestApi("/plantingFlowers/api/sendWeedingReward", "POST",
-                    body, session.token, session.uid);
+            // 除草是给小程序好友除：先查好友榜，取 isWeeding 的好友（官方账号 id=0 也算），
+            // 没可除的好友就跳过。接口 GET，friendId 必填（2026-12-27 抓包+脚本实测）。
+            JSONObject rankRes = PlantingFlowersRpcCall.requestApi(
+                    "/plantingFlowers/api/userFriend/queryFriendRank?pageIndex=1&size=10", "GET",
+                    null, session.token, session.uid);
+            JSONObject rankObj = PlantingFlowersRpcCall.extractObj(rankRes);
+            int friendId = -1;
+            if (rankObj != null) {
+                org.json.JSONArray friends = rankObj.optJSONArray("friendList");
+                if (friends != null) {
+                    for (int i = 0; i < friends.length(); i++) {
+                        JSONObject f = friends.optJSONObject(i);
+                        if (f != null && f.optBoolean("isWeeding", false)) {
+                            friendId = f.optInt("id", -1);
+                            break;
+                        }
+                    }
+                }
+                if (friendId < 0) {
+                    JSONObject official = rankObj.optJSONObject("official");
+                    if (official != null && official.optBoolean("isWeeding", false)) {
+                        friendId = official.optInt("id", 0);
+                    }
+                }
+            }
+            if (friendId < 0) {
+                MagicBoxLog.task("除草奖励", Log.Bucket.SKIPPED, "没有可除草的好友");
+                return;
+            }
+            JSONObject res = PlantingFlowersRpcCall.requestApi(
+                    "/plantingFlowers/api/sendWeedingReward?friendId=" + friendId + "&taskSource=1", "GET",
+                    null, session.token, session.uid);
             if (PlantingFlowersRpcCall.isOk(res)) {
                 MagicBoxLog.task("除草奖励", Log.Bucket.SUCCESS, "除草奖励已领取");
             } else if (res == null) {
