@@ -2300,8 +2300,9 @@ public class ApplicationHook extends XposedModule {
                 if (parts == null || parts.length < 3 || parts.length > 4
                         || (!"A".equals(parts[0]) && !"B".equals(parts[0]) && !"S".equals(parts[0])
                         && !"V".equals(parts[0]))
-                        || (parts.length == 4 && !"sign".equals(parts[3].trim()))) {
-                    return "usage: A|S|V|url|lifetimeMs[|sign] or B|url|lifetimeMs or end";
+                        || (parts.length == 4 && !"sign".equals(parts[3].trim())
+                        && !"jshieldDump".equals(parts[3].trim()))) {
+                    return "usage: A|S|V|url|lifetimeMs[|sign|jshieldDump] or B|url|lifetimeMs or end";
                 }
                 String url = parts[1].trim();
                 if (!url.startsWith("alipays://") && !url.startsWith("https://")) {
@@ -2320,6 +2321,9 @@ public class ApplicationHook extends XposedModule {
                     return "open stealth failed";
                 }
                 if (parts.length == 4) {
+                    if ("jshieldDump".equals(parts[3].trim())) {
+                        JshieldDumpHook.install(ApplicationHook.class.getClassLoader());
+                    }
                     StealthProbe.triggerWanzhuanSignIn();
                 }
                 return null;

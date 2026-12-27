@@ -377,6 +377,8 @@ public final class StealthProbe {
                                                         + "(" + (int) x + "," + (int) y + ")");
                                             }
                                             web.postDelayed(() -> readCaptchaDiag(web), 2500L);
+                                            web.postDelayed(() -> readJshieldDump(web), 6000L);
+                                            web.postDelayed(() -> readJshieldDump(web), 16000L);
                                         }
                                     }
                                 } finally {
@@ -391,6 +393,37 @@ public final class StealthProbe {
         } catch (Throwable ignored) {
         }
         latch.countDown();
+    }
+
+    private static void readJshieldDump(View web) {
+        try {
+            String script = "(function(){var a=window.__jshieldDump||[];window.__jshieldDump=[];return a.slice(0,40);})()";
+            for (java.lang.reflect.Method m : web.getClass().getMethods()) {
+                if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
+                        && m.getParameterTypes()[0] == String.class
+                        && m.getParameterTypes()[1].isInterface()) {
+                    Object callback = java.lang.reflect.Proxy.newProxyInstance(
+                            m.getParameterTypes()[1].getClassLoader(),
+                            new Class<?>[]{m.getParameterTypes()[1]},
+                            (proxy, method, args) -> {
+                                if ("onReceiveValue".equals(method.getName()) && args != null && args.length > 0) {
+                                    String raw = String.valueOf(args[0]).trim();
+                                    if (raw.startsWith("\"") && raw.endsWith("\"")) {
+                                        raw = new JSONObject("{\"v\":" + raw + "}").getString("v");
+                                    }
+                                    if (!"[]".equals(raw)) {
+                                        Log.record("离屏探针[" + processName + "] jshieldDump "
+                                                + raw.substring(0, Math.min(4000, raw.length())));
+                                    }
+                                }
+                                return null;
+                            });
+                    m.invoke(web, script, callback);
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void readCaptchaDiag(View web) {
@@ -424,6 +457,8 @@ public final class StealthProbe {
 
     private static void injectBrowseClick(View web, org.json.JSONArray names, int retry) {
         try {
+            web.postDelayed(() -> readJshieldDump(web), 6000L);
+            web.postDelayed(() -> readJshieldDump(web), 16000L);
             String namesLit = names == null ? "[]" : names.toString();
             String script = "(function(){var n=document.querySelectorAll('*'),e=null,matched='',texts=[],seen={};"
                     + "var nm=" + namesLit + ";"
