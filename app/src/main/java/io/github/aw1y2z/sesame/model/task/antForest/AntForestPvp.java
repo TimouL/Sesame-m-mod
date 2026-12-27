@@ -606,37 +606,4 @@ public final class AntForestPvp {
     }
 
 
-    private void dress() {
-        String dressDetail = dressDetailList.getValue();
-        if (dressDetail.isEmpty()) {
-            setDressDetail(getDressDetail().toString());
-        } else {
-            checkDressDetail(dressDetail);
-        }
-    }
-
-    private JSONObject getDressDetail() {
-        JSONObject dressDetail = new JSONObject();
-        try {
-            JSONObject jo = new JSONObject(AntForestRpcCall.queryHomePage());
-            JSONObject indexDressVO = jo.optJSONObject("indexDressVO");
-            JSONArray ja = indexDressVO == null ? null : indexDressVO.optJSONArray("dressDetailList");
-            if (ja != null) {
-                for (int i = 0; i < ja.length(); i++) {
-                    jo = ja.optJSONObject(i);
-                    if (jo == null) {
-                        continue;
-                    }
-                    String position = jo.optString("position", "");
-                    String batchType = jo.optString("batchType", "");
-                    if (!position.isEmpty()) {
-                        dressDetail.put(position, batchType);
-                    }
-                }
-            }
-        } catch (Throwable th) {
-            Log.err(TAG, "getDressDetail err:", th);
-        }
-        return dressDetail;
-
 }
