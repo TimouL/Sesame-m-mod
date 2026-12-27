@@ -492,6 +492,12 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf("haojiaWuyou"),
         setOf("haojiaWuyouPlay"),
         switchCode = "haojiaWuyouPlay"
+    ),
+    MagicBoxSubpage(
+        "entityred", "支付有礼", "支付有礼 · 抽好礼 · 金币夺宝",
+        setOf("inspect", "claimCompleted", "dailyLottery", "coinGame", "payAwardTasks", "cookGame"),
+        setOf("entityRedPacketPlay"),
+        switchCode = "entityRedPacketPlay"
     )
 )
 

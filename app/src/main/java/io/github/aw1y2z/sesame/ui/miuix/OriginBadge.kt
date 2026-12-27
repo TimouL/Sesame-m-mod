@@ -82,6 +82,7 @@ internal val LOVESKY_ORIGIN_FIELD_CODES: Set<String> = setOf(
     "dayDaySavePlay", "dayDaySaveIntervalHours", "dayDaySaveCheckIn",
     // 好家无忧卡（Lovesky）
     "haojiaWuyouPlay", "haojiaWuyou",
+    "entityRedPacketPlay", "inspect", "claimCompleted", "dailyLottery", "coinGame", "payAwardTasks", "cookGame",
     // 会员积分兑换完善（Lovesky，原兑换权益/权益列表为 mod 原有不标）
     "memberPointExchangeSecKill", "memberPointExchangeSecKillTimes", "memberPointExchangeCustom"
 )
