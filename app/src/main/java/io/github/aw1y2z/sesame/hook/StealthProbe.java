@@ -396,22 +396,27 @@ public final class StealthProbe {
     }
 
     public static void readJshieldDumpOnTop() {
+        Log.record("离屏探针[" + processName + "] jshield dump 开始读取");
         Toast.show("开始读取 jshield dump", true);
         try {
             Activity activity = SimplePageManager.getTopActivity();
             if (activity == null || activity.isFinishing() || activity.getWindow() == null) {
+                Log.record("离屏探针[" + processName + "] jshield dump 未找到页面");
                 Toast.show("jshield dump 未找到页面", true);
                 return;
             }
             activity.runOnUiThread(() -> {
                 View web = findWebView(activity.getWindow().getDecorView());
                 if (web == null) {
+                    Log.record("离屏探针[" + processName + "] jshield dump 未找到 WebView");
                     Toast.show("jshield dump 未找到 WebView", true);
                     return;
                 }
                 readJshieldDump(web, true);
             });
         } catch (Throwable t) {
+            Log.record("离屏探针[" + processName + "] jshield dump 读取异常 "
+                    + t.getClass().getSimpleName());
             Toast.show("jshield dump 读取异常", true);
         }
     }
@@ -432,7 +437,7 @@ public final class StealthProbe {
                                     if (raw.startsWith("\"") && raw.endsWith("\"")) {
                                         raw = new JSONObject("{\"v\":" + raw + "}").getString("v");
                                     }
-                                    if (!"[]".equals(raw)) {
+                                    if (!"[]".equals(raw) && !"null".equals(raw) && !raw.isEmpty()) {
                                         Log.record("离屏探针[" + processName + "] jshieldDump "
                                                 + raw.substring(0, Math.min(4000, raw.length())));
                                         if (notify) {
@@ -441,9 +446,12 @@ public final class StealthProbe {
                                                 count = new org.json.JSONArray(raw).length();
                                             } catch (Throwable ignored) {
                                             }
+                                            Log.record("离屏探针[" + processName + "] jshield dump 已取回 "
+                                                    + count + " 条");
                                             Toast.show("jshield dump 已取回 " + count + " 条", true);
                                         }
                                     } else if (notify) {
+                                        Log.record("离屏探针[" + processName + "] jshield dump 为空");
                                         Toast.show("jshield dump 为空", true);
                                     }
                                 }
@@ -454,10 +462,13 @@ public final class StealthProbe {
                 }
             }
             if (notify) {
+                Log.record("离屏探针[" + processName + "] jshield dump 无 evaluateJavascript 入口");
                 Toast.show("jshield dump 无 evaluateJavascript 入口", true);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
             if (notify) {
+                Log.record("离屏探针[" + processName + "] jshield dump 读取异常 "
+                        + t.getClass().getSimpleName());
                 Toast.show("jshield dump 读取异常", true);
             }
         }

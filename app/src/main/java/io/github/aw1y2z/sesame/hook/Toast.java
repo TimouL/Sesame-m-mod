@@ -2,6 +2,7 @@ package io.github.aw1y2z.sesame.hook;
 
 import android.content.Context;
 import android.os.Handler;
+import android.os.Looper;
 
 import io.github.aw1y2z.sesame.util.Log;
 
@@ -16,6 +17,9 @@ public class Toast {
         Context context = ApplicationHook.getContext();
         // mainHandler 只在 Service onCreate hook 内赋值：未就绪时安静跳过，不让 NPE 冒泡成 error 日志
         Handler handler = ApplicationHook.getMainHandler();
+        if (handler == null) {
+            handler = new Handler(Looper.getMainLooper());
+        }
         if (context != null && handler != null && (force || io.github.aw1y2z.sesame.data.AppConfig.INSTANCE.getShowToast())) {
             show(context, handler, withPrefix(cs));
         }
