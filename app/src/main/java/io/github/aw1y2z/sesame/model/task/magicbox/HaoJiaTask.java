@@ -19,12 +19,11 @@ public final class HaoJiaTask {
     }
 
     public static void run() {
-        Log.record("好家缴费金开始执行");
         try {
             runHaoJiaSignIn();
             runHaoJiaTasks();
         } catch (Throwable th) {
-            Log.i(TAG, "好家缴费金执行异常");
+            MagicBoxLog.runtime("好家缴费金执行异常");
             Log.printStackTrace(TAG, th);
         }
     }
@@ -34,19 +33,19 @@ public final class HaoJiaTask {
         try {
             String signRaw = HaoJiaRpcCall.querySignIn();
             if (signRaw == null || signRaw.isEmpty()) {
-                Log.record("好家缴费金：签到查询无响应");
+                MagicBoxLog.runtime("好家缴费金：签到查询无响应");
                 return;
             }
             JSONObject signResp = new JSONObject(signRaw);
             if (!ok(signResp)) {
-                Log.record("好家缴费金：签到查询未成功" + messageOf(signResp));
+                MagicBoxLog.runtime("好家缴费金：签到查询未成功" + messageOf(signResp));
                 return;
             }
             JSONObject signComponent = findComponent(signResp, "sign_in");
             JSONObject signContent = signComponent == null ? null : signComponent.optJSONObject("content");
             JSONArray signList = findSignList(signContent);
             if (signList == null || signList.length() == 0) {
-                Log.record("好家缴费金：当前无可签到项"
+                MagicBoxLog.runtime("好家缴费金：当前无可签到项"
                         + (signComponent == null ? "" : "（isDisplay=" + signComponent.opt("isDisplay") + "）"));
                 return;
             }
@@ -66,7 +65,7 @@ public final class HaoJiaTask {
                     signCode = signItem.optString("templateCode", "");
                 }
                 if (signCode.isEmpty()) {
-                    Log.record("好家缴费金：签到任务缺少 code，跳过");
+                    MagicBoxLog.runtime("好家缴费金：签到任务缺少 code，跳过");
                     continue;
                 }
                 if (hasSignedToday(signItem)) {
@@ -78,17 +77,17 @@ public final class HaoJiaTask {
                 boolean success = ok(signResult) && (resultComp == null || resultComp.optBoolean("isSuccess", true));
                 if (success) {
                     signed++;
-                    Log.record("好家缴费金签到完成");
+                    MagicBoxLog.task("好家签到", "签到", Log.Bucket.SUCCESS, "");
                 } else {
-                    Log.record("好家缴费金签到未成功" + messageOf(resultComp == null ? signResult : resultComp));
+                    MagicBoxLog.runtime("好家缴费金签到未成功" + messageOf(resultComp == null ? signResult : resultComp));
                 }
                 sleep(800 + (long) (Math.random() * 600));
             }
             if (signed == 0 && already > 0) {
-                Log.record("好家缴费金：今日已签到");
+                MagicBoxLog.runtime("今日已签到");
             }
         } catch (Throwable t) {
-            Log.record("好家缴费金签到执行异常: " + t.getClass().getSimpleName());
+            MagicBoxLog.runtime("好家缴费金签到执行异常: " + t.getClass().getSimpleName());
         }
     }
 
@@ -101,18 +100,18 @@ public final class HaoJiaTask {
         try {
             JSONObject taskResp = parseObject(HaoJiaRpcCall.queryTaskList());
             if (taskResp == null) {
-                Log.record("好家缴费金：任务列表查询无响应");
+                MagicBoxLog.runtime("好家缴费金：任务列表查询无响应");
                 return;
             }
             if (!ok(taskResp)) {
-                Log.record("好家缴费金：任务列表查询未成功" + messageOf(taskResp));
+                MagicBoxLog.runtime("好家缴费金：任务列表查询未成功" + messageOf(taskResp));
                 return;
             }
             JSONObject taskComponent = findComponent(taskResp, "task_reward");
             JSONObject taskContent = taskComponent == null ? null : taskComponent.optJSONObject("content");
             JSONArray tasks = taskContent == null ? null : taskContent.optJSONArray("playTaskOrderInfoList");
             if (tasks == null) {
-                Log.record("好家缴费金：未返回任务列表");
+                MagicBoxLog.runtime("好家缴费金：未返回任务列表");
                 return;
             }
             int total = 0;
@@ -167,15 +166,13 @@ public final class HaoJiaTask {
                             recordNo = applyContent.optString("recordNo", "");
                         }
                         if (!recordNo.isEmpty()) {
-                            Log.i(TAG, "好家缴费金任务已领取[" + name + "]#" + recordNo
-                                    + (isEventPush ? "（事件任务）" : ""));
+                            MagicBoxLog.runtime("任务已领取[" + name + "]");
                         } else {
                             String error = messageOf(applyContent == null ? (applyComp == null ? applyResp : applyComp) : applyContent);
                             if (error.isEmpty()) {
                                 error = messageOf(applyComp == null ? applyResp : applyComp);
                             }
-                            Log.i(TAG, "好家缴费金任务领取未成功[" + name + "]" + error
-                                    + (isEventPush ? "（事件任务）" : ""));
+                            MagicBoxLog.task("好家任务::" + code, name, Log.Bucket.FAILED, "领取未成功" + error);
                         }
                     }
                     if (!recordNo.isEmpty()) {
@@ -193,30 +190,24 @@ public final class HaoJiaTask {
                         if (processOk) {
                             success = true;
                             done++;
-                            Log.record("好家缴费金完成任务 " + name
-                                    + (isEventPush ? "（事件任务）" : "")
-                                    + ("success".equalsIgnoreCase(rewardStatus) ? "#奖励已发" : ""));
+                            MagicBoxLog.task("好家任务::" + code, name, Log.Bucket.SUCCESS, "奖励已发");
                         } else {
                             String error = messageOf(processContent == null ? (processComp == null ? processResp : processComp) : processContent);
                             if (error.isEmpty()) {
                                 error = messageOf(processComp == null ? processResp : processComp);
                             }
-                            Log.i(TAG, "好家缴费金任务提交未完成[" + name + "] status=" + afterStatus
-                                    + " reward=" + rewardStatus + error
-                                    + (isEventPush ? "（事件规则任务）" : ""));
+                            MagicBoxLog.task("好家任务::" + code, name, Log.Bucket.PENDING, "提交未完成" + error);
                         }
                     }
                 } catch (Throwable t) {
-                    Log.record("好家缴费金任务提交异常[" + name + "]: " + t.getClass().getSimpleName());
+                    MagicBoxLog.runtime("好家缴费金任务提交异常[" + name + "]: " + t.getClass().getSimpleName());
                 }
                 if (!success) {
                     escaped++;
                 }
             }
-            Log.record("好家缴费金：任务共" + total + "个，逛一逛/推送任务" + userPush + "个，事件任务" + eventPush
-                    + "个，非待完成" + finished + "个，本轮完成" + done + "个，未完成" + escaped + "个");
-        } catch (Throwable th) {
-            Log.i(TAG, "好家缴费金任务执行异常");
+                    } catch (Throwable th) {
+            MagicBoxLog.runtime("好家缴费金任务执行异常");
             Log.printStackTrace(TAG, th);
         }
     }
