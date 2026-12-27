@@ -388,20 +388,15 @@ private fun FriendSinglePanel(activity: MiuixGroupFieldsActivity, userId: String
         }
     }
     if (confirm) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text("确认删除") },
-            text = { Text("删除已选 ${selected.size} 人？后台逐个删，间隔 5–8 秒。") },
-            confirmButton = {
-                Text("确认", modifier = Modifier.clickable {
-                    confirm = false
-                    HostBridge.send(activity, "friendSingleDelete", userId, null,
-                        selected.joinToString(","), false)
-                }.padding(8.dp))
+        ConfirmDialog(
+            title = "确认删除",
+            text = "删除已选 ${selected.size} 人？后台逐个删，间隔 5–8 秒。",
+            onConfirm = {
+                confirm = false
+                HostBridge.send(activity, "friendSingleDelete", userId, null,
+                    selected.joinToString(","), false)
             },
-            dismissButton = {
-                Text("取消", modifier = Modifier.clickable { confirm = false }.padding(8.dp))
-            }
+            onDismiss = { confirm = false }
         )
     }
 }
