@@ -1293,14 +1293,21 @@ public class AntOrchard extends ModelTask {
                         TaskAlternative.markVerifiedToday(marker);
                         return new XlightAdResult(XlightAdState.EXHAUSTED, totalGrams, outcome.errCode);
                     }
-                    // 600/051/未知：停本条广告这一轮，不关门。诊断去重在 Log 里，
-                    // 同码同文案 10 分钟内只留一份完整材料
+                    // 照 XR lb 预算：finish 失败计连续失败，满 3 次关当天门，不分 errCode
+                    // （2026-12-27：001 逐码判定漏掉连试 25 次，整套对齐 lb）
+                    String failKey = "xlightFinishFail::" + spaceCode;
+                    Status.incrCountToday(failKey);
+                    int failCount = Status.getCountToday(failKey);
+                    boolean gate = failCount >= XLIGHT_FALLBACK_MAX_TRIES;
+                    if (gate) {
+                        TaskAlternative.markVerifiedToday(marker);
+                    }
                     Log.diagnosis("活动肥料 finish", XlightRpcCall.FINISH_OP, outcome.errCode,
                             "广告位 " + spaceCode + " finish 失败 errCode=" + outcome.errCode
                                     + (XlightRpcCall.finishErrMessage(outcome.rawResponse).isEmpty() ? ""
                                     : "：" + XlightRpcCall.finishErrMessage(outcome.rawResponse))
-                                    + "（facade retCode=" + lastRetCode + "）",
-                            outcome.rawResponse, "本轮停这个广告位，不关当天门，下轮再试", false,
+                                    + "（facade retCode=" + lastRetCode + "，今日失败 " + failCount + " 次）",
+                            outcome.rawResponse, gate ? "连续失败满 3 次，关当天门" : "本轮停这个广告位，下轮再试", false,
                             attempts, System.currentTimeMillis() - startedAt,
                             "spaceCode=" + spaceCode, "errCode=0 或 602（到头）",
                             "errCode=" + outcome.errCode);
