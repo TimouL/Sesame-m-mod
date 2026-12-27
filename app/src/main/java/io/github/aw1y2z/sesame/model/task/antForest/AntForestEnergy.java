@@ -364,7 +364,7 @@ final class AntForestEnergy {
             int robbedTotal = todayEnergySummary.optInt("robbedTotal", 0);
 
             //获取能量日榜top
-            jo = new JSONObject(AntForestRpcCall.queryTopEnergyRanking("energyRank", "day"));
+            jo = queryRankingWithRetry("energyRank", "day");
             if (!ForestLog.resultCodeOk(jo)) {
                 failQuery("森林榜单 · 日榜", "alipay.antmember.forest.h5.queryTopEnergyRanking",
                         jo, "本轮不打榜单总览", "榜单=energyRank/day");
@@ -378,7 +378,7 @@ final class AntForestEnergy {
             int dayrank = myself.optInt("rank", 0);
 
             //获取能量周榜top
-            jo = new JSONObject(AntForestRpcCall.queryTopEnergyRanking("energyRank", "week"));
+            jo = queryRankingWithRetry("energyRank", "week");
             if (!ForestLog.resultCodeOk(jo)) {
                 failQuery("森林榜单 · 周榜", "alipay.antmember.forest.h5.queryTopEnergyRanking",
                         jo, "本轮不打榜单总览", "榜单=energyRank/week");
@@ -392,7 +392,7 @@ final class AntForestEnergy {
             int weekrank = myself.optInt("rank", 0);
 
             //获取能量总榜top
-            jo = new JSONObject(AntForestRpcCall.queryTopEnergyRanking("energyRank", "total"));
+            jo = queryRankingWithRetry("energyRank", "total");
             if (!ForestLog.resultCodeOk(jo)) {
                 failQuery("森林榜单 · 总榜", "alipay.antmember.forest.h5.queryTopEnergyRanking",
                         jo, "本轮不打榜单总览", "榜单=energyRank/total");
@@ -410,7 +410,7 @@ final class AntForestEnergy {
             String dayenergySummationtop3 = "偷我日榜top3:";
             String userId;
             int energySummation;
-            jo = new JSONObject(AntForestRpcCall.queryTopEnergyRanking("robRank", "day"));
+            jo = queryRankingWithRetry("robRank", "day");
             if (!ForestLog.resultCodeOk(jo)) {
                 failQuery("森林榜单 · 偷我日榜", "alipay.antmember.forest.h5.queryTopEnergyRanking",
                         jo, "本轮不打榜单总览", "榜单=robRank/day");
@@ -1593,5 +1593,16 @@ final class AntForestEnergy {
 
     static String getBubbleTimerTid(String ui, long bi) {
         return "BT|" + ui + "|" + bi;
+    }
+
+    private JSONObject queryRankingWithRetry(String rankType, String period) throws Exception {
+        String raw = AntForestRpcCall.queryTopEnergyRanking(rankType, period);
+        JSONObject jo = raw == null || raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
+        if (!jo.has("myself")) {
+            TimeUtil.sleep(1000L);
+            raw = AntForestRpcCall.queryTopEnergyRanking(rankType, period);
+            jo = raw == null || raw.isEmpty() ? new JSONObject() : new JSONObject(raw);
+        }
+        return jo;
     }
 }
