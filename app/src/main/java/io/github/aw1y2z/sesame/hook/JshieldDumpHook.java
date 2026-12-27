@@ -66,8 +66,11 @@ public final class JshieldDumpHook {
             return;
         }
         for (Method method : clazz.getDeclaredMethods()) {
-            if (!"loadUrl".equals(method.getName()) || method.getParameterTypes().length != 1
-                    || method.getParameterTypes()[0] != String.class) {
+            String name = method.getName();
+            if (!"loadUrl".equals(name) && !"evaluateJavascript".equals(name)) {
+                continue;
+            }
+            if (method.getParameterTypes().length == 0 || method.getParameterTypes()[0] != String.class) {
                 continue;
             }
             try {
@@ -82,10 +85,39 @@ public final class JshieldDumpHook {
                             }
                         } catch (Throwable ignored) {
                         }
+                        instrumentJs(p, name);
                     }
                 });
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    private static void instrumentJs(XC_MethodHook.MethodHookParam p, String methodName) {
+        if (!enabled || p.args == null || p.args.length == 0 || !(p.args[0] instanceof String)) {
+            return;
+        }
+        String js = (String) p.args[0];
+        if (js.length() < 32 || js.length() > 2_000_000) {
+            return;
+        }
+        if (!(js.contains("J3(") || js.contains("wbType") || js.contains("alipay-prod-captcha")
+                || js.contains("antcaptcha.verify"))) {
+            return;
+        }
+        Log.record("离屏探针 jshieldDump JS入口 " + methodName + " len=" + js.length()
+                + " head=" + js.substring(0, Math.min(120, js.length())));
+        String key1 = "function J3(LF){return J4[_zb(0x238)](this,arguments);}";
+        String val1 = "function J3(LF){try{(window.__jshieldDump=window.__jshieldDump||[])"
+                + ".push({t:'J3_in',v:String(LF)});}catch(_e){}"
+                + "return J4[_zb(0x238)](this,arguments);}";
+        String key2 = "'cipher':C0(Array['from'](LJ))";
+        String val2 = "try{(window.__jshieldDump=window.__jshieldDump||[])"
+                + ".push({t:'J4_out',c:C0(Array['from'](LJ)),b:tb_v,n:Array['from'](LJ).length});}"
+                + "catch(_e){}" + key2;
+        if (js.contains(key1) && js.contains(key2)) {
+            p.args[0] = js.replace(key1, val1).replace(key2, val2);
+            Log.record("离屏探针 jshieldDump JS字符串插桩完成 " + methodName);
         }
     }
 
