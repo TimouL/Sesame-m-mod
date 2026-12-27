@@ -2296,6 +2296,10 @@ public class ApplicationHook extends XposedModule {
                     StealthProbe.endStealth(context);
                     return null;
                 }
+                if ("readJshieldDump".equals(data)) {
+                    StealthProbe.readJshieldDumpOnTop();
+                    return null;
+                }
                 String[] parts = data == null ? null : data.split("\\|", 4);
                 if (parts == null || parts.length < 3 || parts.length > 4
                         || (!"A".equals(parts[0]) && !"B".equals(parts[0]) && !"S".equals(parts[0])

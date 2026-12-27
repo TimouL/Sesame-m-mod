@@ -377,8 +377,8 @@ public final class StealthProbe {
                                                         + "(" + (int) x + "," + (int) y + ")");
                                             }
                                             web.postDelayed(() -> readCaptchaDiag(web), 2500L);
-                                            web.postDelayed(() -> readJshieldDump(web), 6000L);
-                                            web.postDelayed(() -> readJshieldDump(web), 16000L);
+                                            web.postDelayed(() -> readJshieldDump(web, false), 6000L);
+                                            web.postDelayed(() -> readJshieldDump(web, false), 16000L);
                                         }
                                     }
                                 } finally {
@@ -395,7 +395,28 @@ public final class StealthProbe {
         latch.countDown();
     }
 
-    private static void readJshieldDump(View web) {
+    public static void readJshieldDumpOnTop() {
+        Toast.show("开始读取 jshield dump", true);
+        try {
+            Activity activity = SimplePageManager.getTopActivity();
+            if (activity == null || activity.isFinishing() || activity.getWindow() == null) {
+                Toast.show("jshield dump 未找到页面", true);
+                return;
+            }
+            activity.runOnUiThread(() -> {
+                View web = findWebView(activity.getWindow().getDecorView());
+                if (web == null) {
+                    Toast.show("jshield dump 未找到 WebView", true);
+                    return;
+                }
+                readJshieldDump(web, true);
+            });
+        } catch (Throwable t) {
+            Toast.show("jshield dump 读取异常", true);
+        }
+    }
+
+    private static void readJshieldDump(View web, boolean notify) {
         try {
             String script = "(function(){var a=window.__jshieldDump||[];window.__jshieldDump=[];return a.slice(0,40);})()";
             for (java.lang.reflect.Method m : web.getClass().getMethods()) {
@@ -414,6 +435,16 @@ public final class StealthProbe {
                                     if (!"[]".equals(raw)) {
                                         Log.record("离屏探针[" + processName + "] jshieldDump "
                                                 + raw.substring(0, Math.min(4000, raw.length())));
+                                        if (notify) {
+                                            int count = 0;
+                                            try {
+                                                count = new org.json.JSONArray(raw).length();
+                                            } catch (Throwable ignored) {
+                                            }
+                                            Toast.show("jshield dump 已取回 " + count + " 条", true);
+                                        }
+                                    } else if (notify) {
+                                        Toast.show("jshield dump 为空", true);
                                     }
                                 }
                                 return null;
@@ -422,7 +453,13 @@ public final class StealthProbe {
                     return;
                 }
             }
+            if (notify) {
+                Toast.show("jshield dump 无 evaluateJavascript 入口", true);
+            }
         } catch (Throwable ignored) {
+            if (notify) {
+                Toast.show("jshield dump 读取异常", true);
+            }
         }
     }
 
@@ -457,8 +494,8 @@ public final class StealthProbe {
 
     private static void injectBrowseClick(View web, org.json.JSONArray names, int retry) {
         try {
-            web.postDelayed(() -> readJshieldDump(web), 6000L);
-            web.postDelayed(() -> readJshieldDump(web), 16000L);
+            web.postDelayed(() -> readJshieldDump(web, false), 6000L);
+            web.postDelayed(() -> readJshieldDump(web, false), 16000L);
             String namesLit = names == null ? "[]" : names.toString();
             String script = "(function(){var n=document.querySelectorAll('*'),e=null,matched='',texts=[],seen={};"
                     + "var nm=" + namesLit + ";"
