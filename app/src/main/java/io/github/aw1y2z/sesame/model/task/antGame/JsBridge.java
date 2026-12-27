@@ -299,6 +299,56 @@ public class JsBridge {
         }
     }
 
+    /** HTTP GET：argsJson = {url, headers}，返回响应体。 */
+    @JavascriptInterface
+    public String httpGet(String argsJson) {
+        try {
+            JSONObject args = new JSONObject(argsJson == null ? "{}" : argsJson);
+            String url = args.optString("url", "");
+            if (url.isEmpty()) {
+                return "错误：httpGet 缺 url";
+            }
+            JSONObject headers = args.optJSONObject("headers");
+            AntGameLog.runtime("[JS] httpGet GET " + AntGameLog.urlLabel(url));
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            if (headers != null) {
+                java.util.Iterator<String> keys = headers.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    String v = headers.optString(k, "");
+                    if (!v.isEmpty()) {
+                        conn.setRequestProperty(k, v);
+                    }
+                }
+            }
+            int code = conn.getResponseCode();
+            java.io.InputStream in;
+            try {
+                in = conn.getInputStream();
+            } catch (Throwable ignored) {
+                in = conn.getErrorStream();
+            }
+            if (in == null) {
+                return "错误：httpGet HTTP " + code + " 且无响应体";
+            }
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                out.write(buf, 0, n);
+            }
+            String resp = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            AntGameLog.runtime("[JS] httpGet HTTP " + code + "（响应体不记日志）");
+            return resp;
+        } catch (Throwable t) {
+            AntGameLog.runtime("[JS] httpGet 异常: " + t);
+            return "错误：" + t;
+        }
+    }
+
     /** 供脚本生成随机请求 id 等：返回一个随机 UUID 字符串。 */
     @JavascriptInterface
     public String uuid() {
