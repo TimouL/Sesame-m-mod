@@ -408,6 +408,18 @@ public final class StealthProbe {
             activity.runOnUiThread(() -> {
                 View web = findWebView(activity.getWindow().getDecorView());
                 if (web == null) {
+                    for (java.lang.ref.WeakReference<android.app.Dialog> ref
+                            : new java.util.ArrayList<>(SimplePageManager.getDialogs())) {
+                        android.app.Dialog dialog = ref.get();
+                        if (dialog != null && dialog.isShowing() && dialog.getWindow() != null) {
+                            web = findWebView(dialog.getWindow().getDecorView());
+                            if (web != null) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (web == null) {
                     Log.record("离屏探针[" + processName + "] jshield dump 未找到 WebView");
                     Toast.show("jshield dump 未找到 WebView", true);
                     return;
@@ -423,7 +435,9 @@ public final class StealthProbe {
 
     private static void readJshieldDump(View web, boolean notify) {
         try {
-            String script = "(function(){var a=window.__jshieldDump||[];window.__jshieldDump=[];return a.slice(0,40);})()";
+            String script = "(function(){var a=window.__jshieldDump||[];"
+                    + "if(a.length<=120){window.__jshieldDump=[];return a;}"
+                    + "return a.slice(0,120);})()";
             for (java.lang.reflect.Method m : web.getClass().getMethods()) {
                 if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
                         && m.getParameterTypes()[0] == String.class
@@ -439,7 +453,7 @@ public final class StealthProbe {
                                     }
                                     if (!"[]".equals(raw) && !"null".equals(raw) && !raw.isEmpty()) {
                                         Log.record("离屏探针[" + processName + "] jshieldDump "
-                                                + raw.substring(0, Math.min(4000, raw.length())));
+                                                + raw.substring(0, Math.min(20000, raw.length())));
                                         if (notify) {
                                             int count = 0;
                                             try {

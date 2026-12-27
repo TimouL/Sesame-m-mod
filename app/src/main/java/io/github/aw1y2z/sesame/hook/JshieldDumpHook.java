@@ -25,6 +25,7 @@ public final class JshieldDumpHook {
     private static final String NEBULA_CLIENT = "com.alipay.mobile.nebula.webview.APWebViewClient";
 
     private static final Set<String> hookedWebViews = Collections.synchronizedSet(new HashSet<>());
+    private static final Set<String> hookedLoadUrlClasses = Collections.synchronizedSet(new HashSet<>());
     private static final Set<String> hookedClients = Collections.synchronizedSet(new HashSet<>());
     private static volatile boolean enabled = false;
 
@@ -40,6 +41,7 @@ public final class JshieldDumpHook {
             try {
                 Class<?> clazz = XHelpers.findClassIfExists(name, classLoader);
                 if (clazz != null) {
+                    hookLoadUrl(clazz);
                     hookSetClient(clazz);
                 }
             } catch (Throwable ignored) {
@@ -57,6 +59,34 @@ public final class JshieldDumpHook {
         } catch (Throwable ignored) {
         }
         Log.record("离屏探针 jshield dump hook 已安装");
+    }
+
+    private static void hookLoadUrl(Class<?> clazz) {
+        if (!hookedLoadUrlClasses.add(clazz.getName())) {
+            return;
+        }
+        for (Method method : clazz.getDeclaredMethods()) {
+            if (!"loadUrl".equals(method.getName()) || method.getParameterTypes().length != 1
+                    || method.getParameterTypes()[0] != String.class) {
+                continue;
+            }
+            try {
+                method.setAccessible(true);
+                XHelpers.hookMember(method, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        try {
+                            Object client = XHelpers.callMethod(p.thisObject, "getWebViewClient");
+                            if (client != null) {
+                                hookClient(client.getClass());
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private static void hookSetClient(Class<?> clazz) {
@@ -96,7 +126,7 @@ public final class JshieldDumpHook {
                         XHelpers.hookMember(method, new XC_MethodHook() {
                             @Override
                             protected void afterHookedMethod(MethodHookParam p) {
-                                if (!enabled || p.getResult() != null || p.args == null || p.args.length < 2) {
+                                if (!enabled || p.args == null || p.args.length < 2) {
                                     return;
                                 }
                                 String url = null;
@@ -112,17 +142,24 @@ public final class JshieldDumpHook {
                                     } catch (Throwable ignored) {
                                     }
                                 }
-                                if (url == null || !url.contains("alipay-prod-captcha.js")) {
+                                if (url == null || !(url.contains("jshield")
+                                        || (url.contains("captcha") && url.contains(".js")))) {
                                     return;
                                 }
+                                Log.record("离屏探针 jshieldDump 命中资源 " + url
+                                        + " ret=" + returnType.getName()
+                                        + " cached=" + (p.getResult() != null));
                                 byte[] js = readDumpJs();
                                 if (js == null) {
+                                    Log.record("离屏探针 jshieldDump 插桩JS文件缺失 " + DUMP_FILE);
                                     return;
                                 }
                                 Object resp = buildResponse(returnType, js);
                                 if (resp != null) {
                                     p.setResult(resp);
                                     Log.record("离屏探针 jshield 插桩JS已注入 " + js.length + "B");
+                                } else {
+                                    Log.record("离屏探针 jshieldDump 响应构造失败 " + returnType.getName());
                                 }
                             }
                         });
@@ -151,7 +188,10 @@ public final class JshieldDumpHook {
                 {"application/javascript", "UTF-8", new ByteArrayInputStream(js)},
                 {"application/javascript", new ByteArrayInputStream(js)},
                 {"application/javascript", "UTF-8", js},
-                {"application/javascript", js}
+                {"application/javascript", js},
+                {"application/javascript", "UTF-8", 200, "OK", null, new ByteArrayInputStream(js)},
+                {"application/javascript", "UTF-8", 200, "OK", java.util.Collections.emptyMap(),
+                        new ByteArrayInputStream(js)}
         };
         for (Constructor<?> constructor : type.getDeclaredConstructors()) {
             Class<?>[] params = constructor.getParameterTypes();
