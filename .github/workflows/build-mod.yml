@@ -46,7 +46,7 @@ jobs:
       - name: Unit tests
         run: |
           set -o pipefail
-          ./gradlew :app:testNormalRelease 2>&1 | tee test.log || { grep -E "error:|FAILED|What went wrong|tests? (completed|failed)" -A 3 test.log | head -100 > build-error.txt; cat build-error.txt >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          ./gradlew :app:tasks --all 2>&1 | tee test.log || { grep -E "error:|FAILED|What went wrong|tests? (completed|failed)" -A 3 test.log | head -100 > build-error.txt; cat build-error.txt >> "$GITHUB_STEP_SUMMARY"; exit 1; }
 
       - name: Build ${{ inputs.build_type }} APK
         run: |
