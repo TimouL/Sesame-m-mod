@@ -1821,6 +1821,11 @@ public final class MiniGameVendorReporter {
             }
             if (ok) {
                 AntGameLog.runtime("游戏任务 厂商上报[" + meta.name + "]成功");
+                // 上游 21043c3f：上报后补发一次上线（登录）请求，触发厂商回传进度
+                try {
+                    loginGamesapi2(meta, appId, action, headers);
+                } catch (Throwable ignored) {
+                }
                 return true;
             }
             vendorFailure("游戏任务 厂商上报[" + meta.name + "] gamesapi2 拒绝", resp);
@@ -2035,6 +2040,15 @@ public final class MiniGameVendorReporter {
         String resp = post(submitUrl, haligameSubmitBody(action, meta.channel, session.openId, true), formHeaders);
         // 成功格式 {"code":"10000","msg":"Success"}（code 是字符串）
         boolean ok = resp.contains("\"code\":\"10000\"");
+        if (ok) {
+            // 上游 1a6b350a：动作只是记账，补调上线/回流接口触发厂商回传进度
+            try {
+                String uid = URLEncoder.encode(session.openId, "UTF-8");
+                request("GET", "https://server8.haligame.com:39110/get_user_data?uid=" + uid, null, headers);
+                request("GET", "https://zfbu2.haligame.com:39003/player_return?uid=" + uid, null, headers);
+            } catch (Throwable ignored) {
+            }
+        }
         if (!ok) {
             vendorFailure("游戏任务 厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
@@ -9279,7 +9293,8 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                     JSONObject rj = new JSONObject(result.decResp);
                     int res = rj.optInt("res", Integer.MIN_VALUE);
                     int code = rj.optInt("code", Integer.MIN_VALUE);
-                    ok = res == 1 || code == 200 || code == 0;
+                    int errCode = rj.optInt("errCode", Integer.MIN_VALUE);
+                    ok = res == 1 || code == 200 || code == 0 || errCode == 200 || errCode == 0;
                 } catch (Throwable ignored) {
                     ok = false;
                 }
