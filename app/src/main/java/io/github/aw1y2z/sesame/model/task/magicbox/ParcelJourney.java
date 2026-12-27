@@ -585,6 +585,19 @@ public class ParcelJourney {
             MagicBoxLog.task("攒芝麻粒任务", Log.Bucket.SKIPPED, "没有任务");
             return false;
         }
+        // 裹力橙领取提醒（2026-12-27 照 Lovesky 1.6.9）：未完成时先订阅我的快递消息
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject t = list.optJSONObject(i);
+            if (t == null) continue;
+            int cur = t.optInt("periodCurrentCompleteNum");
+            int tot = t.optInt("periodTotalCompleteNum");
+            if (tot > 0 && cur >= tot) continue;
+            JSONObject d = taskDetail(t);
+            if (d != null && "SUBSCRIBE_WELFARE_MSG_PUSH".equals(d.optString("taskCode", ""))) {
+                ensureWelfareSubscribed();
+                break;
+            }
+        }
         int scanned = 0;
         int attempted = 0;
         int done = 0;
@@ -630,6 +643,25 @@ public class ParcelJourney {
             // 其余（EVENT_TRIGGER / immediateClaim=false）要真实浏览或行为，send 会被服务端拒：
             // [10000005]参数错误, promoprod不允许完成事件规则任务
             if (!"USER_TRIGGER".equals(task.optString("sendCampTriggerType")) || !isImmediateClaim(task)) {
+                // 裹力橙领取提醒/鲸探祈福走 applet.trigger 补一次（照 Lovesky 1.6.9）
+                JSONObject detail = taskDetail(task);
+                String taskCode = detail == null ? "" : detail.optString("taskCode", "");
+                JSONObject tBase = task.optJSONObject("taskBaseInfo");
+                String taskAppletId = tBase == null ? "" : tBase.optString("appletId", "");
+                if (!taskAppletId.isEmpty()
+                        && ("SUBSCRIBE_WELFARE_MSG_PUSH".equals(taskCode)
+                        || "qujingtanqifuweiyuzanhaoyun".equals(taskCode))) {
+                    if (trigger(taskAppletId, "signup", true)) {
+                        TimeUtil.sleep(700L);
+                    }
+                    if (trigger(taskAppletId, "send", true)) {
+                        done++;
+                        infoBeans += rewardOf(task);
+                        MagicBoxLog.task(key, title, Log.Bucket.SUCCESS,
+                                "应用触发成功，预计" + rewardOf(task) + "裹力橙（待一键领取确认）");
+                        continue;
+                    }
+                }
                 MagicBoxLog.task(key, title, Log.Bucket.SKIPPED,
                         "需真实浏览/行为（事件规则任务）");
                 continue;
@@ -790,6 +822,114 @@ public class ParcelJourney {
             } catch (JSONException ignored) { /* 预期失败，不影响主流程 */ }
         }
         return object;
+    }
+
+
+    private static JSONObject taskDetail(JSONObject task) {
+        if (task == null) return null;
+        JSONObject ext = task.optJSONObject("taskExtProps");
+        String detail = ext == null ? "" : ext.optString("TASK_MORPHO_DETAIL", "");
+        if (!detail.isEmpty()) {
+            try { return new JSONObject(detail); } catch (JSONException ignored) { }
+        }
+        return task.optJSONObject("taskMaterial");
+    }
+
+    private static final String LIFEMSG_OWNER_ID = "2021001102660294";
+    private static final String[] WELFARE_ENTITY_IDS = new String[]{
+            "3f27deb7b8dc4fbb8542a39e619df9ff",
+            "656566863ad547d6b4d76f54ffb560dc",
+            "57bd4254b91344fbb10e40518bf509bb"
+    };
+
+    private boolean welfareRelationsPresent() {
+        try {
+            JSONArray ids = new JSONArray();
+            for (String id : WELFARE_ENTITY_IDS) ids.put(id);
+            JSONObject req = new JSONObject();
+            req.put("entityIds", ids);
+            req.put("ownerId", LIFEMSG_OWNER_ID);
+            JSONObject resp = rpc("alipay.lifemsgprod.message.querySubscribeRelation", req);
+            JSONArray relations = resp == null ? null : resp.optJSONArray("relationList");
+            return resp != null && resp.optBoolean("success", true)
+                    && relations != null && relations.length() > 0;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 裹力橙领取提醒：自动订阅我的快递消息（照 Lovesky 1.6.9，日志走 MagicBoxLog） */
+    private void ensureWelfareSubscribed() {
+        try {
+            if (welfareRelationsPresent()) {
+                MagicBoxLog.runtime("裹力橙领取提醒：消息订阅关系已存在");
+                return;
+            }
+            JSONArray ids = new JSONArray();
+            for (String id : WELFARE_ENTITY_IDS) ids.put(id);
+            boolean ok = false;
+            JSONObject p1 = new JSONObject();
+            p1.put("ownerId", LIFEMSG_OWNER_ID);
+            p1.put("entityIds", ids);
+            p1.put("subscribeState", "0");
+            p1.put("entitySubscribeType", "longterm");
+            p1.put("always", true);
+            p1.put("keepState", "0");
+            ok = tryWelfareSubscribe("modifySubscribeState", p1);
+            if (!ok) {
+                JSONArray relationList = new JSONArray();
+                for (String id : WELFARE_ENTITY_IDS) {
+                    JSONObject item = new JSONObject();
+                    item.put("entityId", id);
+                    item.put("ownerId", LIFEMSG_OWNER_ID);
+                    item.put("subscribeState", "0");
+                    item.put("entitySubscribeType", "longterm");
+                    item.put("always", true);
+                    item.put("keepState", "0");
+                    item.put("show", false);
+                    relationList.put(item);
+                }
+                JSONObject p2 = new JSONObject();
+                p2.put("ownerId", LIFEMSG_OWNER_ID);
+                p2.put("relationList", relationList);
+                ok = tryWelfareSubscribe("modifySubscribeState", p2);
+            }
+            if (!ok) {
+                JSONObject p3 = new JSONObject();
+                p3.put("ownerId", LIFEMSG_OWNER_ID);
+                p3.put("entityIds", ids);
+                p3.put("entitySubscribeType", "longterm");
+                p3.put("always", true);
+                ok = tryWelfareSubscribe("subscribe", p3);
+            }
+            if (!ok) {
+                for (String id : WELFARE_ENTITY_IDS) {
+                    JSONObject p4 = new JSONObject();
+                    p4.put("entityId", id);
+                    p4.put("ownerId", LIFEMSG_OWNER_ID);
+                    p4.put("subscribeState", "0");
+                    p4.put("entitySubscribeType", "longterm");
+                    p4.put("always", true);
+                    if (tryWelfareSubscribe("modifySubscribeState", p4)) {
+                        ok = true;
+                        break;
+                    }
+                }
+            }
+            MagicBoxLog.runtime("裹力橙领取提醒：" + (ok ? "消息订阅成功" : "自动订阅未成功，将直接尝试发奖"));
+        } catch (Throwable t) {
+            MagicBoxLog.runtime("裹力橙领取提醒：订阅异常 " + t.getClass().getSimpleName());
+        }
+    }
+
+    private boolean tryWelfareSubscribe(String action, JSONObject payload) {
+        try {
+            rpc("alipay.lifemsgprod.message." + action, payload);
+            TimeUtil.sleep(600L);
+            return welfareRelationsPresent();
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private JSONObject rpc(String method, JSONObject requestData) {
