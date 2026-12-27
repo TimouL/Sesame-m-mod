@@ -44,7 +44,9 @@ jobs:
 
       # build.gradle 的 versionName 取 -P version 或 git tag，这里显式传 commit 数版本
       - name: Unit tests
-        run: ./gradlew testNormalReleaseUnitTest
+        run: |
+          set -o pipefail
+          ./gradlew testNormalReleaseUnitTest 2>&1 | tee test.log || { grep -E "error:|FAILED|What went wrong|tests? (completed|failed)" -A 3 test.log | head -100 > build-error.txt; cat build-error.txt >> "$GITHUB_STEP_SUMMARY"; exit 1; }
 
       - name: Build ${{ inputs.build_type }} APK
         run: |
