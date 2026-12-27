@@ -523,6 +523,9 @@ internal val FIELD_JUMP_URLS: Map<String, String> = mapOf(
     // 点图标直达支付宝「我的快递」页（appId 20000754，多家公开 scheme 列表一致）；行上的开关只拨开关、不触发跳转。
     "KuaiDiFuLiJia" to "alipays://platformapi/startapp?appId=20000754",
     "parcelJourney" to "alipays://platformapi/startapp?appId=20000754",
+    // 好家缴费金（2026-12-27 从主支付宝当前页抓取的深链）
+    "haojiaWuyouPlay" to "alipays://platformapi/startapp?appId=2021001164644764&appClearTop=false&startMultApp=YES&page=%2Fpages%2Findex%2Findex&chInfo=ch_haojiajiaofeijin",
+    "haojiaWuyou" to "alipays://platformapi/startapp?appId=2021001164644764&appClearTop=false&startMultApp=YES&page=%2Fpages%2Findex%2Findex&chInfo=ch_haojiajiaofeijin",
 )
 
 /** 用 scheme 打开支付宝内的页面（模块 App 进程直接发 Intent，支付宝未装/被拦时提示） */

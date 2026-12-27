@@ -122,6 +122,9 @@ public class MagicBox extends ModelTask {
     private BooleanModelField dailyCashCheckIn;
     private BooleanModelField dailyCashReceiveCash;
     private BooleanModelField consumeGoldPlay;
+    // 好家缴费金（2026-12-27 恢复入口改名，Lovesky 1.6.9 新协议）：入口总开关 + 内开关
+    private BooleanModelField haojiaWuyouPlay;
+    private BooleanModelField haojiaWuyou;
     private IntegerModelField consumeGoldIntervalHours;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
@@ -217,6 +220,8 @@ public class MagicBox extends ModelTask {
         modelFields.addField(dailyCashReceiveCash = new BooleanModelField("dailyCashReceiveCash", "累计满5元领取(每日最多一次)", false).execRequireSwitch().setDescription("累计满5元自动领取到账"));
         modelFields.addField(consumeGoldPlay = new BooleanModelField("consumeGoldPlay", "消费金", false).execRequireSwitch().setDescription("消费金入口总开关：签到开箱、做任务领消费金、投币抽奖；接口风控严，被拒绝（1009）当天自动停"));
         modelFields.addField(consumeGoldIntervalHours = new IntegerModelField("consumeGoldIntervalHours", "运行间隔(小时)", 6, 1, 24).setDescription("多久跑一轮消费金；F 原版固定 6 小时"));
+        modelFields.addField(haojiaWuyouPlay = new BooleanModelField("haojiaWuyouPlay", "好家缴费金", false).execBypass().setDescription("好家缴费金入口总开关：关掉后签到和任务都不跑"));
+        modelFields.addField(haojiaWuyou = new BooleanModelField("haojiaWuyou", "好家缴费金 | 签到与任务", false).execBypass().setDescription("好家缴费金：每日签到、做任务领缴费金"));
         return modelFields;
     }
 
@@ -248,6 +253,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("threeHoursPlay", "3小时公益", "3小时公益：投票、捐步、益起读、写回复、派对爱能（需先开开关）", ExecUnitType.REQUIRE_SWITCH));
         units.add(new ExecUnit("wsyhPlay", "网商银行", "网商银行：福利日/福利金任务、数币签到任务、过期福利金抽奖（过期福利金抽奖需先开开关，强制不绕）"));
         units.add(new ExecUnit("dailyCashPlay", "天天赚现金", "天天赚现金：每日签到、累计满5元领取（满5元领取需先开开关，强制不绕）"));
+        units.add(new ExecUnit("haojiaWuyouPlay", "好家缴费金", "好家缴费金：签到、做任务领缴费金"));
         units.add(new ExecUnit("consumeGoldPlay", "消费金", "消费金：签到开箱、做任务、投币抽奖（需先开开关）", ExecUnitType.REQUIRE_SWITCH));
         return units;
     }
@@ -518,6 +524,14 @@ public class MagicBox extends ModelTask {
         entry("消费金", "consumeGoldPlay", consumeGold,
                 () -> item("签到任务与投币", "consumeGoldPlay",
                         () -> new ConsumeGold(consumeGoldIntervalHours.getValue()).run()));
+        // 好家缴费金：入口与内开关强制都绕（签到/领奖类）
+        boolean haojia = unitSelected("haojiaWuyouPlay")
+                && switchOn(haojiaWuyouPlay, "haojiaWuyouPlay")
+                && switchOn(haojiaWuyou, "haojiaWuyouPlay");
+        skipIfSelected("好家缴费金", "haojiaWuyouPlay", haojia,
+                "需先开开关：好家缴费金入口和签到与任务都要开");
+        entry("好家缴费金", "haojiaWuyouPlay", haojia,
+                () -> item("签到与任务", "haojiaWuyou", HaoJiaTask::run));
         // 我的快递：入口、福利加、裹粒橙都是良性开关、强制都绕
         boolean expressFuLiJia = switchOn(KuaiDiFuLiJia, "expressPlay");
         boolean expressParcel = switchOn(parcelJourney, "expressPlay");
