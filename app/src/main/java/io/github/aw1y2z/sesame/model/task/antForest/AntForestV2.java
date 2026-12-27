@@ -223,6 +223,7 @@ public class AntForestV2 extends ModelTask {
     private BooleanModelField ACTIVITYForestHuntHelp;
 
     private BooleanModelField energyPvp;
+    private ChoiceModelField pvpQuizMode;
 
     @Override
     public ModelFields getFields() {
@@ -239,6 +240,10 @@ public class AntForestV2 extends ModelTask {
                 .setDescription("开启后不再收自己的能量球，留待过期后由大号复活；复活球照常收。周一 07:00-08:00 不进森林、不执行森林任务。开启后「收单个能量球 | 方式」「收单个能量球阈值」将禁用（原值保留，关闭小号模式后恢复）"));
         modelFields.addField(pkEnergy = new BooleanModelField("pkEnergy", "Pk榜收取 | 开关", false).execBypass());
         modelFields.addField(energyPvp = new BooleanModelField("energyPvp", "1V1能量挑战 | 开关", false).execBypass());
+        modelFields.addField(pvpQuizMode = new ChoiceModelField("pvpQuizMode", "1V1能量补给站 | 竞猜", 0,
+                new String[]{"都启动", "仅回收竞猜", "仅黄金竞猜"})
+                .setDependsOn("energyPvp")
+                .setDescription("浇水答题换奖品，回收竞猜走AI答"));
         modelFields.addField(collectWateringBubble = new BooleanModelField("collectWateringBubble", "收取金球", false).execBypass());
         modelFields.addField(wateredFriendList = new SelectAndCountModelField("wateredFriendList", "统计 | 应被好友浇水", new LinkedHashMap<>(), AlipayUser::getList, "请填写被浇水次数(用于核对金球)", 1, 3));
         modelFields.addField(collectRobExpandEnergyEnable = new BooleanModelField("collectRobExpandEnergyEnable", "倍卡额外能量", true).execBypass());
@@ -632,7 +637,10 @@ public class AntForestV2 extends ModelTask {
 
                 //1V1能量挑战
                 if (unitSelected(energyPvp) && switchOn(energyPvp)) {
-                    Log.configItem("1V1能量挑战", "energyPvp", AntForestPvp::run);
+                    Log.configItem("1V1能量挑战", "energyPvp", () -> {
+                        AntForestPvp.run();
+                        AntForestPvp.pvpQuiz(pvpQuizMode == null || pvpQuizMode.getValue() == null ? 0 : pvpQuizMode.getValue());
+                    });
                 }
                 if (!popupRound() || unitSelected(collectEnergy)) {
                     energy.forestEnergyInfo();

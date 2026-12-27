@@ -75,6 +75,7 @@ internal val XR_ORIGIN_FIELD_CODES: Set<String> = setOf(
 
 internal val LOVESKY_ORIGIN_FIELD_CODES: Set<String> = setOf(
     // 翻倍卡路线 / 庄园编排（Lovesky）
+    "pvpQuizMode",
     "smartUseRobExpandCard", "robExpandCardPlanMode", "robExpandCardMaxRouteDays", "robExpandCardLimits",
     "farmFoodFullCustomEnabled", "farmFoodFullMargin", "makeSnackReserveFood", "earliestMakeSnackTime",
     "enableLinkGameTask", "maxGameTaskSubmitPerDay", "miniGameTaskBlackList",

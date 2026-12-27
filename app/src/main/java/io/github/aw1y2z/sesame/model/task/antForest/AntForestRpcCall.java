@@ -840,4 +840,62 @@ public class AntForestRpcCall {
     public static String queryDessertBattleRankInfo() {
         return ApplicationHook.requestString("alipay.antforest.forest.h5.queryDessertBattleRankInfo", "[{\"source\":\"chInfo_ch_appcenter__chsub_9patch\"}]");
     }
+
+    /* 1V1竞猜（照 Lovesky）：查题/回收提交/黄金提交/黄金领奖/查奖 */
+    public static String queryPvpQuizContent(String adId, String adSlotId) {
+        try {
+            JSONObject jo = new JSONObject();
+            jo.put("adId", adId); jo.put("adSlotId", adSlotId);
+            jo.put("fromAct", "pvp_home_energy_supply_station"); jo.put("source", "pvpHome");
+            return ApplicationHook.requestString("alipay.antforest.forest.h5.ad.queryAdContent", "[" + jo + "]");
+        } catch (Throwable t) { return ""; }
+    }
+
+    public static String submitPvpQuizAnswer(String adId, String questionId, String answerId) {
+        try {
+            JSONObject jo = new JSONObject();
+            jo.put("adId", adId); jo.put("questionId", questionId); jo.put("userAnswer", answerId);
+            jo.put("fromAct", "pvp_home_energy_supply_station"); jo.put("source", "pvpHome");
+            return ApplicationHook.requestString("alipay.antforest.forest.h5.ad.submitQuizAnswer", "[" + jo + "]");
+        } catch (Throwable t) { return ""; }
+    }
+
+    public static String submitPvpGoldQuizAnswer(String adId, String adSlotId, String direction) {
+        try {
+            JSONObject jo = new JSONObject();
+            jo.put("adId", adId); jo.put("adSlotId", adSlotId);
+            jo.put("fromAct", "pvp_home_energy_supply_station"); jo.put("source", "pvpHome");
+            jo.put("userAnswer", direction);
+            return ApplicationHook.requestString("alipay.antforest.forest.h5.ad.submitQuizAnswer", "[" + jo + "]");
+        } catch (Throwable t) { return ""; }
+    }
+
+    public static String claimPvpGoldQuizReward(String adId, String adSlotId, String predictDirection) {
+        try {
+            JSONObject jo = new JSONObject();
+            jo.put("adId", adId); jo.put("adSlotId", adSlotId);
+            jo.put("fromAct", "pvp_home_energy_supply_station"); jo.put("source", "pvpHome");
+            if (predictDirection != null && !predictDirection.isEmpty()) {
+                jo.put("userAnswer", predictDirection);
+                jo.put("predictDirection", predictDirection);
+            }
+            return ApplicationHook.requestString("alipay.antforest.forest.h5.ad.claimQuizReward", "[" + jo + "]");
+        } catch (Throwable t) { return ""; }
+    }
+
+    public static String queryPvpQuizReward(String outBizNo) {
+        try {
+            JSONObject extInfo = new JSONObject();
+            JSONArray bizIds = new JSONArray();
+            bizIds.put(outBizNo);
+            extInfo.put("welfareLotteryBizIdList", bizIds);
+            extInfo.put("welfareLotterySceneCode", "ANTFOREST_1v1BATTLE_DRAW");
+            JSONObject jo = new JSONObject();
+            jo.put("queryBizType", "queryWelfareLotteryResult");
+            jo.put("extInfo", extInfo.toString());
+            jo.put("source", "chInfo_ch_appcenter__chsub_9patch");
+            jo.put("version", "20270201");
+            return ApplicationHook.requestString("alipay.antforest.forest.h5.queryMiscInfo", "[" + jo + "]");
+        } catch (Throwable t) { return ""; }
+    }
 }
