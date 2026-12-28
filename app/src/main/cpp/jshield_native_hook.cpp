@@ -37,6 +37,25 @@ static void dump_mem(const char *tag, uint64_t addr) {
     LOGI("%s@%llx %s", tag, (unsigned long long)addr, hex);
 }
 
+
+static unsigned long g_lib_base = 0;
+static volatile int g_dumped = 0;
+static void dump_region(const char *path, uint64_t addr, size_t len) {
+    if (addr < 0x10000) return;
+    FILE *fp = fopen(path, "wb");
+    if (!fp) return;
+    unsigned char buf[4096];
+    for (size_t off = 0; off < len; off += sizeof(buf)) {
+        size_t n = len - off; if (n > sizeof(buf)) n = sizeof(buf);
+        struct iovec li = {buf, n}, ri = {(void *)(uintptr_t)(addr + off), n};
+        ssize_t r = syscall(SYS_process_vm_readv, getpid(), &li, 1, &ri, 1, 0);
+        if (r <= 0) break;
+        fwrite(buf, 1, (size_t)r, fp);
+    }
+    fclose(fp);
+    LOGI("DUMP %s addr=0x%llx len=%zu", path, (unsigned long long)addr, len);
+}
+
 static unsigned long g_tab_lo = 0, g_tab_hi = 0;
 static unsigned long g_pending_page = 0;
 static int g_pending_seen = 0;
@@ -141,6 +160,12 @@ Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
         void *st = shadowhook_hook_func_addr((void *)(base + offs[i]), (void *)proxies[i], &g_orig_chain[i]);
         LOGI("CHAIN[%d] 0x%lx stub=%p errno=%d", i, (unsigned long)offs[i], st, shadowhook_get_errno());
     }
+    {
+        void *st = shadowhook_hook_func_addr((void *)(base + 0x329dc0),
+                                             (void *)chain_proxy_0, &g_orig_chain[0]);
+        LOGI("AES_HOOK 0x329dc0 stub=%p errno=%d", st, shadowhook_get_errno());
+    }
+    g_lib_base = base;
     installed = true;
     env->ReleaseStringUTFChars(libName, name);
     return pr == 0 ? 0 : -6;
