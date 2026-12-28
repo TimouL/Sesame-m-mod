@@ -37,7 +37,9 @@ static void dump_mem(const char *tag, uint64_t addr) {
     LOGI("%s@%llx %s", tag, (unsigned long long)addr, hex);
 }
 
-static unsigned long g_tab_page = 0;
+static unsigned long g_tab_lo = 0, g_tab_hi = 0;
+static unsigned long g_pending_page = 0;
+static int g_pending_seen = 0;
 static uintptr_t g_pcs[64];
 static volatile int g_npc = 0;
 static struct sigaction g_old_sa;
@@ -46,14 +48,25 @@ static void segv_handler(int sig, siginfo_t *info, void *uc) {
     ucontext_t *ctx = (ucontext_t *)uc;
     uintptr_t pc = (uintptr_t)ctx->uc_mcontext.pc;
     uintptr_t fault = (uintptr_t)(info ? info->si_addr : 0);
-    if (g_tab_page && (fault & ~0xffful) == g_tab_page) {
-        int seen = 0, n = g_npc;
+    uintptr_t page = fault & ~0xffful;
+    if (g_tab_lo && page >= g_tab_lo && page < g_tab_hi) {
+        int n = g_npc;
+        if (g_pending_page == page && g_pending_seen) {
+            g_pending_seen = 0;
+            g_pending_page = 0;
+            mprotect((void *)page, 0x1000, PROT_READ | PROT_EXEC);
+            return;
+        }
+        int seen = 0;
         for (int i = 0; i < n && i < 64; i++) if (g_pcs[i] == pc) { seen = 1; break; }
         if (!seen && n < 64) { g_pcs[n] = pc; g_npc = n + 1; }
-        LOGI("TAB_FAULT#%d new=%d pc=0x%lx fault=0x%lx lr=0x%lx",
-             n, seen ? 0 : 1, (unsigned long)pc, (unsigned long)fault,
-             (unsigned long)ctx->uc_mcontext.regs[30]);
-        mprotect((void *)g_tab_page, 0x1000, PROT_READ | PROT_EXEC);
+        LOGI("TAB_FAULT#%d page=0x%lx new=%d pc=0x%lx fault=0x%lx lr=0x%lx",
+             n, (unsigned long)page, seen ? 0 : 1, (unsigned long)pc,
+             (unsigned long)fault, (unsigned long)ctx->uc_mcontext.regs[30]);
+        g_pending_page = page;
+        g_pending_seen = 1;
+        mprotect((void *)page, 0x1000, PROT_READ | PROT_EXEC);
+        mprotect((void *)page, 0x1000, PROT_NONE);
         return;
     }
     if (g_old_sa.sa_flags & SA_SIGINFO) {
@@ -111,14 +124,16 @@ Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
         fclose(fp);
     }
     if (base == 0) { LOGI("WBHOOK base not found %s", name); env->ReleaseStringUTFChars(libName, name); return -4; }
-    g_tab_page = base + 0x81000;
+    g_tab_lo = base + 0x81000;
+    g_tab_hi = base + 0x8d000;
     struct sigaction sa{};
     sa.sa_sigaction = segv_handler;
     sa.sa_flags = SA_SIGINFO;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGSEGV, &sa, &g_old_sa);
-    int pr = mprotect((void *)g_tab_page, 0x1000, PROT_NONE);
-    LOGI("WBHOOK base=%lx tab_page=%lx mprotect=%d", base, g_tab_page, pr);
+    int pr = 0;
+    for (unsigned long p = g_tab_lo; p < g_tab_hi; p += 0x1000) pr |= mprotect((void *)p, 0x1000, PROT_NONE);
+    LOGI("WBHOOK base=%lx tab=[%lx,%lx) mprotect=%d", base, g_tab_lo, g_tab_hi, pr);
     static const uintptr_t offs[3] = {0x3126c0, 0x30e8c0, 0x30f254};
     typedef uint64_t (*pfn)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
     static const pfn proxies[3] = {chain_proxy_0, chain_proxy_1, chain_proxy_2};
