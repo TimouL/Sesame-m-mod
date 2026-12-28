@@ -2353,6 +2353,10 @@ public class ApplicationHook extends XposedModule {
                     JshieldNativeRpc.installNativeDump(classLoader);
                     return null;
                 }
+                if ("jshieldInlineDump".equals(data)) {
+                    JshieldNativeRpc.installInlineDump();
+                    return null;
+                }
                 String[] parts = data == null ? null : data.split("\\|", 4);
                 if (parts == null || parts.length < 3 || parts.length > 4
                         || (!"A".equals(parts[0]) && !"B".equals(parts[0]) && !"S".equals(parts[0])

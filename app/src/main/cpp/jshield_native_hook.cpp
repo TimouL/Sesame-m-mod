@@ -1,0 +1,82 @@
+#include <jni.h>
+#include <android/log.h>
+#include <dlfcn.h>
+#include <shadowhook.h>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+#define LOG_TAG "SesameNative"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+
+static void *g_orig = nullptr;
+static void *g_stub = nullptr;
+static volatile int g_count = 0;
+
+extern "C" uint64_t jshield_proxy(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                  uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    int n = g_count;
+    if (n < 120) {
+        g_count = n + 1;
+        LOGI("WBHOOK in#%d a0=%llx a1=%llx a2=%llx a3=%llx a4=%llx a5=%llx a6=%llx a7=%llx",
+             n, (unsigned long long)a0, (unsigned long long)a1, (unsigned long long)a2,
+             (unsigned long long)a3, (unsigned long long)a4, (unsigned long long)a5,
+             (unsigned long long)a6, (unsigned long long)a7);
+    }
+    uint64_t r = shadowhook_call_origin(g_orig, a0, a1, a2, a3, a4, a5, a6, a7);
+    if (n < 120) {
+        LOGI("WBHOOK out#%d ret=%llx", n, (unsigned long long)r);
+    }
+    return r;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
+        JNIEnv *env, jclass, jstring libName, jlong offset) {
+    if (g_stub != nullptr) {
+        LOGI("WBHOOK already installed");
+        return JNI_TRUE;
+    }
+    int rc = shadowhook_init(SHADOWHOOK_SHARED_NAME, false);
+    if (rc != 0) {
+        LOGI("WBHOOK init failed: %d - %s", rc, shadowhook_to_errmsg(rc));
+        return JNI_FALSE;
+    }
+    const char *name = env->GetStringUTFChars(libName, nullptr);
+    void *handle = dlopen(name, RTLD_NOLOAD | RTLD_LAZY);
+    if (handle == nullptr) {
+        LOGI("WBHOOK dlopen failed: %s", name);
+        env->ReleaseStringUTFChars(libName, name);
+        return JNI_FALSE;
+    }
+    // 通过 /proc/self/maps 取目标 SO 基址
+    unsigned long base = 0;
+    FILE *fp = fopen("/proc/self/maps", "r");
+    if (fp != nullptr) {
+        char line[512];
+        while (fgets(line, sizeof(line), fp) != nullptr) {
+            if (strstr(line, name) != nullptr && strstr(line, "r-xp") != nullptr) {
+                unsigned long start = 0;
+                if (sscanf(line, "%lx-", &start) == 1) {
+                    base = start;
+                    break;
+                }
+            }
+        }
+        fclose(fp);
+    }
+    if (base == 0) {
+        LOGI("WBHOOK base not found: %s", name);
+        dlclose(handle);
+        env->ReleaseStringUTFChars(libName, name);
+        return JNI_FALSE;
+    }
+    void *target = reinterpret_cast<void *>(base + static_cast<unsigned long>(offset));
+    g_stub = shadowhook_hook_func_addr(target, reinterpret_cast<void *>(&jshield_proxy), &g_orig);
+    LOGI("WBHOOK base=%lx target=%p stub=%p orig=%p errno=%d msg=%s",
+         base, target, g_stub, g_orig, shadowhook_get_errno(),
+         shadowhook_to_errmsg(shadowhook_get_errno()));
+    dlclose(handle);
+    env->ReleaseStringUTFChars(libName, name);
+    return g_stub != nullptr ? JNI_TRUE : JNI_FALSE;
+}

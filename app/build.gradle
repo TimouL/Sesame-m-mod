@@ -63,6 +63,12 @@ android {
     buildFeatures {
         buildConfig = true // 显式启用 BuildConfig
         compose = true
+        prefab = true
+    }
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+        }
     }
     ext {
         applicationName = "Sesame-M"
@@ -99,6 +105,9 @@ android {
         resources {
             merges += "META-INF/xposed/**"
         }
+        jniLibs {
+            pickFirsts += ['**/libshadowhook.so', '**/libshadowhook_nothing.so']
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -130,6 +139,7 @@ dependencies {
     implementation 'com.elvishew:xlog:1.11.1'
     implementation 'dev.rikka.shizuku:api:13.1.5'
     implementation 'dev.rikka.shizuku:provider:13.1.5'
+    implementation 'com.bytedance.android:shadowhook:2.0.1'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 
     // 0.1876：QuickJS 引擎（学 XR：脚本下发执行）。taoweiji quickjs-android，

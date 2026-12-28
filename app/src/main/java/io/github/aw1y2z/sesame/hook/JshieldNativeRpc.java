@@ -108,6 +108,21 @@ public final class JshieldNativeRpc {
     private static final String PAY_CIPHER =
             "osbIn7g2tODzkQwsAk2kS2Jm/9UAcimNKjqbJgm5SV9h=tE9bX33uxKCN87TItltoM086+183Va7Mb83thIi6JCxK7MMni+v/IyhtpphAlyNylS9SoAZGq3UjothDxuVYGrG5Q5Ju/1R8U0Hwnu5X5y2/ngkSgyPRAFAKZHQs7sVz5lbHZIklsQ=2CB92c8RUWigtGrFnqAjnogNQzI=AHYxYtZ7hWGDomMw8LLAh28AyQuZMjLkc7xvc92zxZZLK/hvPFPgR/XI+21AesSn1sHaLcc0XP0WpO0EUxhh1Xt047b4lFDMj84tXQwzMjsfvvZltfkKQWW4cpc+KFMq1ZeXl3B1/At54ON0aqjF5NZMnNXruJLeB=AB2ADHXPKrpiG6BHChosDPb4vI0gB9NW=jyo2NcRrtlR5aqM9cLkyAoPmbPXAmt+rUDC6HfFvOM7ZWfhav+Uiomn=p6HeTwBvv45mOSZjPPyCEpSgnF=l9E/OwT0e=EXKe0Oc29aQwfgUzm7nH8eZZuXVFL2ev2na0u2iOllk2Uh/U0YAFSJEm7AV9cS+mTNjqNChP1knoukHfOKp2ULavUzySWM92rQNuffptmeXJMylE3qPmt1ZpQnxJkPWFuc2CZnWZmwtcgJmMzUe5GwvnTuBBPRrBZc4lStjqLa6ArenxGzku1zPakho6vZqt8iwvSFwOoVrBG2Q1nD=T9+rHPHINXCLEzKFw7gCgOoLjz5rA1KKgXOuE2wZUfCGIuccbJ3CRW+RRemGvc6mAPYfZBkzRtGQQ+0zUiP4N7BrvY2USKRGEuKW/qNSjSIvF5LUKn/D+IXLumPO/7YDKA=HnCKONFa7lGxeVWrDsFnuOq0u4wJbax5SVualPDj6qxXmhkJHRUgm9k33h/4m302kQHN6P7606wYJARDU1xseVva+=QfKIRkok9jgzfwylxk4xVT+oxWkmR2HvP9vBaNYECfaZF=8bft7yv2=OfoqNTersMxivq3BGGa0V3fg0scF4+G073g9IrY1ew1mtGVMP88Q=E8=DMvGwNswyFeh3Sm26NwjYNP88oAkUZ3YgE5y6+TDewP67aj4pDchc3Fxg9x962EonKscIwRTx1vxA2aKcJ253+eH7Oa7+bv/AEw3PZUj8lM4iN1U3uPSsVbLIZDUvHivIEpMQJaxlUOUUmpMlZAT2RkuPeuGAcGQb1Sk6PexP5y72Jv+9INKSZbGq5kyTyRUNapzaCYSjXBCgo=xBGLFtxro+e1PS1NIhoFVgYeLBTUHl6Zujf0Mzw+/wsa/KzHUcT9vgNoo1T1L4wzBSIe9oXq==qFxCfJBNLiy/YRshKhQJyDeiGzviYJ1Jb67cvcOK5Eurip48oQgUfHp7JR2=g04RlVAMCz4ALW=kHE7Z8XGAnWVw5N7EyA5703PpAkZK7UCBENKtlzZaxgxUHjG5TVWXDEh/Q5fA50aooeAiwOGK";
 
+    static {
+        try { System.loadLibrary("jshield-native-hook"); } catch (Throwable ignored) {}
+    }
+
+    private static native boolean installInlineDump(String libName, long offset);
+
+    public static void installInlineDump() {
+        try {
+            boolean ok = installInlineDump("libAPSE_1.9.41.so", 0x232240L);
+            Log.record("离屏探针 inlineDump install=" + ok);
+        } catch (Throwable t) {
+            Log.record("离屏探针 inlineDump 异常 " + t.getClass().getSimpleName());
+        }
+    }
+
     private static volatile boolean nativeDumpInstalled = false;
     private static volatile int nativeDumpCount = 0;
 
