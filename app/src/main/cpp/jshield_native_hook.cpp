@@ -54,12 +54,6 @@ Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
         return -2;
     }
     const char *name = env->GetStringUTFChars(libName, nullptr);
-    void *handle = dlopen(name, RTLD_NOLOAD | RTLD_LAZY);
-    if (handle == nullptr) {
-        LOGI("WBHOOK dlopen failed: %s", name);
-        env->ReleaseStringUTFChars(libName, name);
-        return -3;
-    }
     // 通过 /proc/self/maps 取目标 SO 基址
     unsigned long base = 0;
     FILE *fp = fopen("/proc/self/maps", "r");
@@ -78,7 +72,6 @@ Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
     }
     if (base == 0) {
         LOGI("WBHOOK base not found: %s", name);
-        dlclose(handle);
         env->ReleaseStringUTFChars(libName, name);
         return -4;
     }
@@ -87,7 +80,6 @@ Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
     LOGI("WBHOOK base=%lx target=%p stub=%p orig=%p errno=%d msg=%s",
          base, target, g_stub, g_orig, shadowhook_get_errno(),
          shadowhook_to_errmsg(shadowhook_get_errno()));
-    dlclose(handle);
     env->ReleaseStringUTFChars(libName, name);
     return g_stub != nullptr ? 0 : -5;
 }
