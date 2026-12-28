@@ -5,6 +5,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <unistd.h>
+#include <sys/syscall.h>
+#include <sys/uio.h>
 #include <cstdarg>
 
 #define LOG_TAG "SesameNative"
@@ -17,6 +20,18 @@ static void wlog(const char *fmt, ...) {
     fputc('\n', fp);
     va_end(ap);
     fclose(fp);
+}
+
+
+static void dump_mem(const char *tag, uint64_t addr) {
+    if (addr < 0x10000) return;
+    unsigned char buf[48];
+    struct iovec li = {buf, sizeof(buf)}, ri = {(void *)(uintptr_t)addr, sizeof(buf)};
+    ssize_t n = syscall(SYS_process_vm_readv, getpid(), &li, 1, &ri, 1, 0);
+    if (n <= 0) return;
+    char hex[128]; int p = 0;
+    for (ssize_t i = 0; i < n && p < 120; i++) p += snprintf(hex + p, sizeof(hex) - p, "%02x", buf[i]);
+    LOGI("%s@%llx %s", tag, (unsigned long long)addr, hex);
 }
 
 static void *g_orig = nullptr;
@@ -33,10 +48,13 @@ extern "C" uint64_t jshield_proxy(uint64_t a0, uint64_t a1, uint64_t a2, uint64_
              n, (unsigned long long)a0, (unsigned long long)a1, (unsigned long long)a2,
              (unsigned long long)a3, (unsigned long long)a4, (unsigned long long)a5,
              (unsigned long long)a6, (unsigned long long)a7);
+        dump_mem("in_a0", a0); dump_mem("in_a1", a1); dump_mem("in_a2", a2);
+        dump_mem("in_a3", a3); dump_mem("in_a4", a4); dump_mem("in_a5", a5);
     }
     uint64_t r = SHADOWHOOK_CALL_PREV(jshield_proxy, a0, a1, a2, a3, a4, a5, a6, a7);
     if (n < 120) {
         LOGI("WBHOOK out#%d ret=%llx", n, (unsigned long long)r);
+        dump_mem("out_a0", a0); dump_mem("out_a4", a4);
     }
     return r;
 }
