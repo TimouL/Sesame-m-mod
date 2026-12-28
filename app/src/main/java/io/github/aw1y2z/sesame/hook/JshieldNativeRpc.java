@@ -112,12 +112,12 @@ public final class JshieldNativeRpc {
         try { System.loadLibrary("jshield-native-hook"); } catch (Throwable ignored) {}
     }
 
-    private static native boolean installInlineDump(String libName, long offset);
+    private static native int installInlineDump(String libName, long offset);
 
     public static void installInlineDump() {
         try {
-            boolean ok = installInlineDump("libAPSE_1.9.41.so", 0x232240L);
-            Log.record("离屏探针 inlineDump install=" + ok);
+            int rc = installInlineDump("libAPSE_1.9.41.so", 0x232240L);
+            Log.record("离屏探针 inlineDump rc=" + rc);
         } catch (Throwable t) {
             Log.record("离屏探针 inlineDump 异常 " + t.getClass().getSimpleName());
         }

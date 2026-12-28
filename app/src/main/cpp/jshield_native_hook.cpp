@@ -10,7 +10,7 @@
 #define LOG_TAG "SesameNative"
 #define LOGI(...) wlog(__VA_ARGS__)
 static void wlog(const char *fmt, ...) {
-    FILE *fp = fopen("/data/local/tmp/wbhook.log", "a");
+    FILE *fp = fopen("/data/user/999/com.eg.android.AlipayGphone/files/wbhook.log", "a");
     if (fp == nullptr) return;
     va_list ap; va_start(ap, fmt);
     vfprintf(fp, fmt, ap);
@@ -41,24 +41,24 @@ extern "C" uint64_t jshield_proxy(uint64_t a0, uint64_t a1, uint64_t a2, uint64_
     return r;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
+extern "C" JNIEXPORT jint JNICALL
 Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
         JNIEnv *env, jclass, jstring libName, jlong offset) {
     if (g_stub != nullptr) {
         LOGI("WBHOOK already installed");
-        return JNI_TRUE;
+        return 0;
     }
     int rc = shadowhook_init(SHADOWHOOK_MODE_SHARED, false);
     if (rc != 0) {
         LOGI("WBHOOK init failed: %d - %s", rc, shadowhook_to_errmsg(rc));
-        return JNI_FALSE;
+        return -2;
     }
     const char *name = env->GetStringUTFChars(libName, nullptr);
     void *handle = dlopen(name, RTLD_NOLOAD | RTLD_LAZY);
     if (handle == nullptr) {
         LOGI("WBHOOK dlopen failed: %s", name);
         env->ReleaseStringUTFChars(libName, name);
-        return JNI_FALSE;
+        return -3;
     }
     // 通过 /proc/self/maps 取目标 SO 基址
     unsigned long base = 0;
@@ -80,7 +80,7 @@ Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
         LOGI("WBHOOK base not found: %s", name);
         dlclose(handle);
         env->ReleaseStringUTFChars(libName, name);
-        return JNI_FALSE;
+        return -4;
     }
     void *target = reinterpret_cast<void *>(base + static_cast<unsigned long>(offset));
     g_stub = shadowhook_hook_func_addr(target, reinterpret_cast<void *>(&jshield_proxy), &g_orig);
@@ -89,5 +89,5 @@ Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
          shadowhook_to_errmsg(shadowhook_get_errno()));
     dlclose(handle);
     env->ReleaseStringUTFChars(libName, name);
-    return g_stub != nullptr ? JNI_TRUE : JNI_FALSE;
+    return g_stub != nullptr ? 0 : -5;
 }
