@@ -1,6 +1,6 @@
 package io.github.aw1y2z.sesame.hook;
 
-import de.robv.android.xposed.XC_MethodHook;
+import io.github.aw1y2z.sesame.util.compat.XC_MethodHook;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.XHelpers;
 
