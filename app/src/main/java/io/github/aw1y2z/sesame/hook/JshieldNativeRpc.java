@@ -117,26 +117,43 @@ public final class JshieldNativeRpc {
             return;
         }
         try {
-            Class<?> c = cl.loadClass("com.alipay.edge.impl.EdgeNativeBridge");
-            for (final Method m : c.getDeclaredMethods()) {
-                if ((m.getModifiers() & Modifier.NATIVE) == 0) continue;
-                XHelpers.hookMember(m, new XC_MethodHook() {
-                    private void log(String s) {
-                        if (nativeDumpCount < 400) {
-                            nativeDumpCount++;
-                            Log.record("离屏探针 nativeDump " + s);
+            String[] classes = {
+                    "com.alipay.edge.impl.EdgeNativeBridge",
+                    "com.alipay.apmobilesecuritysdk.secencrypt.bridge.SecEncryptNativeBridge",
+                    "com.alipay.mobile.security.senative.APSE",
+                    "com.alipay.apmobilesecuritysdk.apdidgen.ApdidNativeBridge",
+                    "com.alipay.edge.impl.DeviceColorNativeBridge",
+                    "com.alipay.apmobilesecuritysdk.secstore.bridge.SecStoreNativeBridge",
+                    "com.alipay.apmobilesecuritysdk.edge.EdgeNativeUtil",
+                    "com.alipay.apmobilesecuritysdk.tool.crypto.AesCrypto"
+            };
+            int hooked = 0;
+            for (String cn : classes) {
+                Class<?> c;
+                try { c = cl.loadClass(cn); } catch (Throwable ignored) { continue; }
+                final String tag = cn.substring(cn.lastIndexOf('.') + 1);
+                for (final Method m : c.getDeclaredMethods()) {
+                    if ((m.getModifiers() & Modifier.NATIVE) == 0) continue;
+                    XHelpers.hookMember(m, new XC_MethodHook() {
+                        private void log(String s) {
+                            if (nativeDumpCount < 1200) {
+                                nativeDumpCount++;
+                                Log.record("离屏探针 nativeDump " + tag + "." + s);
+                            }
                         }
-                    }
-                    @Override protected void beforeHookedMethod(MethodHookParam p) {
-                        StringBuilder s = new StringBuilder(m.getName()).append(" in(");
-                        for (Object a : p.args) s.append(desc(a)).append(',');
-                        log(s.append(')').toString());
-                    }
-                    @Override protected void afterHookedMethod(MethodHookParam p) {
-                        log(m.getName() + " out=" + desc(p.getResult()));
-                    }
-                });
+                        @Override protected void beforeHookedMethod(MethodHookParam p) {
+                            StringBuilder s = new StringBuilder(m.getName()).append(" in(");
+                            for (Object a : p.args) s.append(desc(a)).append(',');
+                            log(s.append(')').toString());
+                        }
+                        @Override protected void afterHookedMethod(MethodHookParam p) {
+                            log(m.getName() + " out=" + desc(p.getResult()));
+                        }
+                    });
+                    hooked++;
+                }
             }
+            Log.record("离屏探针 nativeDump 方法数=" + hooked);
             nativeDumpInstalled = true;
             Log.record("离屏探针 nativeDump 安装完成");
         } catch (Throwable t) {
