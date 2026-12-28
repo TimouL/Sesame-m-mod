@@ -25,19 +25,33 @@ static void wlog(const char *fmt, ...) {
     fclose(fp);
 }
 
+
+static void dump_mem(const char *tag, uint64_t addr) {
+    if (addr < 0x10000) return;
+    unsigned char buf[48];
+    struct iovec li = {buf, sizeof(buf)}, ri = {(void *)(uintptr_t)addr, sizeof(buf)};
+    ssize_t n = syscall(SYS_process_vm_readv, getpid(), &li, 1, &ri, 1, 0);
+    if (n <= 0) return;
+    char hex[128]; int p = 0;
+    for (ssize_t i = 0; i < n && p < 120; i++) p += snprintf(hex + p, sizeof(hex) - p, "%02x", buf[i]);
+    LOGI("%s@%llx %s", tag, (unsigned long long)addr, hex);
+}
+
 static unsigned long g_tab_page = 0;
-static volatile int g_trapped = 0;
+static uintptr_t g_pcs[64];
+static volatile int g_npc = 0;
 static struct sigaction g_old_sa;
 
 static void segv_handler(int sig, siginfo_t *info, void *uc) {
     ucontext_t *ctx = (ucontext_t *)uc;
     uintptr_t pc = (uintptr_t)ctx->uc_mcontext.pc;
     uintptr_t fault = (uintptr_t)(info ? info->si_addr : 0);
-    if (g_tab_page && (fault & ~0xffful) == g_tab_page && !g_trapped) {
-        g_trapped = 1;
-        LOGI("TAB_FAULT pc=0x%lx fault=0x%lx off=0x%lx lr=0x%lx",
-             (unsigned long)pc, (unsigned long)fault,
-             (unsigned long)(fault - (g_tab_page + 0x1000 /* base unknown */)),
+    if (g_tab_page && (fault & ~0xffful) == g_tab_page) {
+        int seen = 0, n = g_npc;
+        for (int i = 0; i < n && i < 64; i++) if (g_pcs[i] == pc) { seen = 1; break; }
+        if (!seen && n < 64) { g_pcs[n] = pc; g_npc = n + 1; }
+        LOGI("TAB_FAULT#%d new=%d pc=0x%lx fault=0x%lx lr=0x%lx",
+             n, seen ? 0 : 1, (unsigned long)pc, (unsigned long)fault,
              (unsigned long)ctx->uc_mcontext.regs[30]);
         mprotect((void *)g_tab_page, 0x1000, PROT_READ | PROT_EXEC);
         return;
@@ -48,6 +62,33 @@ static void segv_handler(int sig, siginfo_t *info, void *uc) {
         g_old_sa.sa_handler(sig);
     }
 }
+
+
+static void *g_orig_chain[3] = {};
+static volatile int g_cnt_chain0 = 0, g_cnt_chain1 = 0, g_cnt_chain2 = 0;
+#define CHAIN_PROXY(ID, NAME) \
+extern "C" uint64_t chain_proxy_##ID(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, \
+                                     uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) { \
+    SHADOWHOOK_STACK_SCOPE(); \
+    int n = g_cnt_chain##ID; \
+    if (n < 40) { \
+        g_cnt_chain##ID = n + 1; \
+        LOGI("%s#%d a0=%llx a1=%llx a2=%llx a3=%llx a4=%llx a5=%llx", NAME, n, \
+             (unsigned long long)a0, (unsigned long long)a1, (unsigned long long)a2, \
+             (unsigned long long)a3, (unsigned long long)a4, (unsigned long long)a5); \
+        dump_mem(NAME "_a0", a0); dump_mem(NAME "_a1", a1); \
+        dump_mem(NAME "_a2", a2); dump_mem(NAME "_x4", a4); \
+    } \
+    uint64_t r = SHADOWHOOK_CALL_PREV(chain_proxy_##ID, a0, a1, a2, a3, a4, a5, a6, a7); \
+    if (n < 40) { \
+        LOGI("%s#%d ret=%llx", NAME, n, (unsigned long long)r); \
+        dump_mem(NAME "_out_a0", a0); dump_mem(NAME "_out_a1", a1); \
+    } \
+    return r; \
+}
+CHAIN_PROXY(0, "C315c00")
+CHAIN_PROXY(1, "C315e34")
+CHAIN_PROXY(2, "C315d90")
 
 extern "C" JNIEXPORT jint JNICALL
 Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
@@ -78,6 +119,13 @@ Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
     sigaction(SIGSEGV, &sa, &g_old_sa);
     int pr = mprotect((void *)g_tab_page, 0x1000, PROT_NONE);
     LOGI("WBHOOK base=%lx tab_page=%lx mprotect=%d", base, g_tab_page, pr);
+    static const uintptr_t offs[3] = {0x315c00, 0x315e34, 0x315d90};
+    typedef uint64_t (*pfn)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
+    static const pfn proxies[3] = {chain_proxy_0, chain_proxy_1, chain_proxy_2};
+    for (int i = 0; i < 3; i++) {
+        void *st = shadowhook_hook_func_addr((void *)(base + offs[i]), (void *)proxies[i], &g_orig_chain[i]);
+        LOGI("CHAIN[%d] 0x%lx stub=%p errno=%d", i, (unsigned long)offs[i], st, shadowhook_get_errno());
+    }
     installed = true;
     env->ReleaseStringUTFChars(libName, name);
     return pr == 0 ? 0 : -6;
