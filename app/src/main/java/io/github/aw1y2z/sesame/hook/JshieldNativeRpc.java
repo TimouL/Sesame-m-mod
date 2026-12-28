@@ -60,36 +60,13 @@ public final class JshieldNativeRpc {
                 Log.record("离屏探针 jshieldSignUp 未找到 WebView");
                 return;
             }
-            final String[] tokens = {token, new org.json.JSONObject()
-                    .put("d", DID).put("t", token)
-                    .put("ts", String.valueOf(System.currentTimeMillis())).toString()};
             activity.runOnUiThread(() -> {
                 try {
-                    for (int i = 0; i < tokens.length; i++) {
-                        final int mode = i;
-                        org.json.JSONObject args = new org.json.JSONObject(tpl);
-                        args.put("bizNo", bizNo);
-                        args.put("token", tokens[i]);
-                        String script = "(function(){window.__jshieldSignUpRes='';"
-                                + "window.AlipayJSBridge.call('rpc',{operationType:"
-                                + "'alipay.membertangram.biz.rpc.newtaskcenter.taskSignUp',"
-                                + "requestData:[JSON.parse(" + org.json.JSONObject.quote(args.toString()) + ")]},"
-                                + "function(r){window.__jshieldSignUpRes=JSON.stringify(r||{});});"
-                                + "return 'sent';})()";
-                        for (java.lang.reflect.Method m : web.getClass().getMethods()) {
-                            if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
-                                    && m.getParameterTypes()[1].isInterface()) {
-                                Object cb = java.lang.reflect.Proxy.newProxyInstance(
-                                        m.getParameterTypes()[1].getClassLoader(),
-                                        new Class<?>[]{m.getParameterTypes()[1]},
-                                        (p, mm, a) -> null);
-                                m.invoke(web, script, cb);
-                                break;
-                            }
-                        }
-                        web.postDelayed(() -> readSignUpResult(web, args.optString("taskCode"), mode), 8000L);
-                        if (i == 0) break;
-                    }
+                    org.json.JSONObject args = new org.json.JSONObject(tpl);
+                    args.put("bizNo", bizNo);
+                    args.put("token", token);
+                    callBridgeRpc(web, "alipay.membertangram.biz.rpc.newtaskcenter.taskSignUp",
+                            args, "__jshieldSignUpRes", "signUp");
                 } catch (Throwable t) {
                     Log.record("离屏探针 jshieldSignUp 异常 " + t.getClass().getSimpleName());
                 }
@@ -161,28 +138,8 @@ public final class JshieldNativeRpc {
                         req.put("payload", new org.json.JSONObject().put("cipher", PAY_CIPHER));
                         tpl = req.toString();
                     }
-                    String script = "(function(){var d="
-                            + org.json.JSONObject.quote(tpl) + ";"
-                            + "window.AlipayJSBridge.call('rpc',{operationType:'alipay.security.antcaptcha.verify',"
-                            + "requestData:[JSON.parse(d)]},"
-                            + "function(r){window.__jshieldBridgeRes=JSON.stringify(r||{});});"
-                            + "return 'sent';})()";
-                    for (java.lang.reflect.Method m : web.getClass().getMethods()) {
-                        if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
-                                && m.getParameterTypes()[1].isInterface()) {
-                            Object cb = java.lang.reflect.Proxy.newProxyInstance(
-                                    m.getParameterTypes()[1].getClassLoader(),
-                                    new Class<?>[]{m.getParameterTypes()[1]},
-                                    (p, mm, args) -> {
-                                        Log.record("离屏探针 jshieldBridge eval=" + String.valueOf(args[0]));
-                                        return null;
-                                    });
-                            m.invoke(web, script, cb);
-                            web.postDelayed(() -> readBridgeResult(web), 4000L);
-                            return;
-                        }
-                    }
-                    Log.record("离屏探针 jshieldBridge 无 evaluateJavascript");
+                    callBridgeRpc(web, "alipay.security.antcaptcha.verify",
+                            new org.json.JSONObject(tpl), "__jshieldBridgeRes", "verify");
                 } catch (Throwable t) {
                     Log.record("离屏探针 jshieldBridge 异常 " + t.getClass().getSimpleName());
                 }
@@ -192,9 +149,41 @@ public final class JshieldNativeRpc {
         }
     }
 
-    private static void readBridgeResult(android.view.View web) {
+    /** 所有 JSBridge RPC 的唯一发送入口：requestData 固定对象数组，避免逐 op 格式分叉。 */
+    private static void callBridgeRpc(android.view.View web, String op,
+            org.json.JSONObject params, String resKey, String tag) {
         try {
-            String script = "(function(){var r=window.__jshieldBridgeRes||'';window.__jshieldBridgeRes='';return r;})()";
+            String script = "(function(){var d=" + org.json.JSONObject.quote(params.toString()) + ";"
+                    + "window." + resKey + "='';"
+                    + "window.AlipayJSBridge.call('rpc',{operationType:'" + op + "',"
+                    + "requestData:[JSON.parse(d)]},"
+                    + "function(r){window." + resKey + "=JSON.stringify(r||{});});"
+                    + "return 'sent';})()";
+            for (java.lang.reflect.Method m : web.getClass().getMethods()) {
+                if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
+                        && m.getParameterTypes()[1].isInterface()) {
+                    Object cb = java.lang.reflect.Proxy.newProxyInstance(
+                            m.getParameterTypes()[1].getClassLoader(),
+                            new Class<?>[]{m.getParameterTypes()[1]},
+                            (p, mm, a) -> {
+                                Log.record("离屏探针 jshieldRpc " + tag + " eval=" + String.valueOf(a[0]));
+                                return null;
+                            });
+                    m.invoke(web, script, cb);
+                    web.postDelayed(() -> readBridgeResult(web, resKey, tag), 8000L);
+                    return;
+                }
+            }
+            Log.record("离屏探针 jshieldRpc " + tag + " 无 evaluateJavascript");
+        } catch (Throwable t) {
+            Log.record("离屏探针 jshieldRpc " + tag + " 异常 " + t.getClass().getSimpleName());
+        }
+    }
+
+    private static void readBridgeResult(android.view.View web, String resKey, String tag) {
+        try {
+            String script = "(function(){var r=window." + resKey + "||'';"
+                    + "window." + resKey + "='';return r;})()";
             for (java.lang.reflect.Method m : web.getClass().getMethods()) {
                 if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
                         && m.getParameterTypes()[1].isInterface()) {
@@ -206,27 +195,32 @@ public final class JshieldNativeRpc {
                                 if (raw.startsWith("\"") && raw.endsWith("\"")) {
                                     raw = new org.json.JSONObject("{\"v\":" + raw + "}").getString("v");
                                 }
-                                if (raw != null && !raw.isEmpty() && !"null".equals(raw)) {
-                                    try {
-                                        org.json.JSONObject r = new org.json.JSONObject(raw);
-                                        org.json.JSONObject d = r.optJSONObject("data");
-                                        String bizNo = d == null ? "" : d.optString("bizNo", "");
-                                        String token = d == null ? "" : d.optString("token", "");
-                                        String result = d == null ? "null" : d.optString("result");
-                                        if ("pass".equals(result) && token.length() > 0) {
-                                            lastBizNo = bizNo;
-                                            lastToken = token;
-                                        }
-                                        Log.record("离屏探针 jshieldBridge 回包 result=" + result
-                                                + " errorCode=" + r.optString("errorCode")
-                                                + " bizNo=" + bizNo.length() + "B"
-                                                + " token=" + token.length() + "B:" + md5(token)
-                                                + " hasConfig=" + (d != null && d.has("captchaConfig")));
-                                    } catch (Throwable ignored) {
-                                        Log.record("离屏探针 jshieldBridge 原始长度=" + raw.length());
+                                if (raw == null || raw.isEmpty() || "null".equals(raw)) {
+                                    Log.record("离屏探针 jshieldRpc " + tag + " 回包为空");
+                                    return null;
+                                }
+                                try {
+                                    org.json.JSONObject r = new org.json.JSONObject(raw);
+                                    org.json.JSONObject d = r.optJSONObject("data");
+                                    String bizNo = d == null ? "" : d.optString("bizNo", "");
+                                    String token = d == null ? "" : d.optString("token", "");
+                                    String result = d == null ? "" : d.optString("result", "");
+                                    if ("pass".equals(result) && token.length() > 0) {
+                                        lastBizNo = bizNo;
+                                        lastToken = token;
                                     }
-                                } else {
-                                    Log.record("离屏探针 jshieldBridge 回包为空");
+                                    Log.record("离屏探针 jshieldRpc " + tag
+                                            + " result=" + result
+                                            + " success=" + r.optBoolean("success")
+                                            + " resultCode=" + r.optString("resultCode", "")
+                                            + " errorCode=" + r.optString("errorCode", "")
+                                            + " error=" + r.optString("error", "")
+                                            + " bizNo=" + bizNo.length() + "B"
+                                            + " token=" + token.length() + "B:" + md5(token)
+                                            + " hasConfig=" + (d != null && d.has("captchaConfig"))
+                                            + " taskCode=" + r.optString("taskCode", ""));
+                                } catch (Throwable ignored) {
+                                    Log.record("离屏探针 jshieldRpc " + tag + " 原始长度=" + raw.length());
                                 }
                                 return null;
                             });
@@ -235,46 +229,7 @@ public final class JshieldNativeRpc {
                 }
             }
         } catch (Throwable t) {
-            Log.record("离屏探针 jshieldBridge 读取异常 " + t.getClass().getSimpleName());
-        }
-    }
-
-    private static void readSignUpResult(android.view.View web, String taskCode, int mode) {
-        try {
-            String script = "(function(){var r=window.__jshieldSignUpRes||'';"
-                    + "window.__jshieldSignUpRes='';return r;})()";
-            for (java.lang.reflect.Method m : web.getClass().getMethods()) {
-                if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
-                        && m.getParameterTypes()[1].isInterface()) {
-                    Object cb = java.lang.reflect.Proxy.newProxyInstance(
-                            m.getParameterTypes()[1].getClassLoader(),
-                            new Class<?>[]{m.getParameterTypes()[1]},
-                            (p, mm, a) -> {
-                                String raw = String.valueOf(a[0]).trim();
-                                if (raw.startsWith("\"") && raw.endsWith("\"")) {
-                                    raw = new org.json.JSONObject("{\"v\":" + raw + "}").getString("v");
-                                }
-                                if (raw != null && !raw.isEmpty() && !"null".equals(raw)) {
-                                    try {
-                                        org.json.JSONObject r = new org.json.JSONObject(raw);
-                                        Log.record("离屏探针 jshieldSignUp mode=" + mode
-                                                + " task=" + taskCode
-                                                + " success=" + r.optBoolean("success")
-                                                + " resultCode=" + r.optString("resultCode", "?"));
-                                    } catch (Throwable ignored) {
-                                        Log.record("离屏探针 jshieldSignUp 原始长度=" + raw.length());
-                                    }
-                                } else {
-                                    Log.record("离屏探针 jshieldSignUp 回包为空 mode=" + mode);
-                                }
-                                return null;
-                            });
-                    m.invoke(web, script, cb);
-                    return;
-                }
-            }
-        } catch (Throwable t) {
-            Log.record("离屏探针 jshieldSignUp 读取异常 " + t.getClass().getSimpleName());
+            Log.record("离屏探针 jshieldRpc " + tag + " 读取异常 " + t.getClass().getSimpleName());
         }
     }
 
