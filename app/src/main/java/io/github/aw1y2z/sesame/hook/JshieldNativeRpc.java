@@ -73,7 +73,7 @@ public final class JshieldNativeRpc {
                         String script = "(function(){window.__jshieldSignUpRes='';"
                                 + "window.AlipayJSBridge.call('rpc',{operationType:"
                                 + "'alipay.membertangram.biz.rpc.newtaskcenter.taskSignUp',"
-                                + "requestData:[" + org.json.JSONObject.quote(args.toString()) + "]},"
+                                + "requestData:[JSON.parse(" + org.json.JSONObject.quote(args.toString()) + ")]},"
                                 + "function(r){window.__jshieldSignUpRes=JSON.stringify(r||{});});"
                                 + "return 'sent';})()";
                         for (java.lang.reflect.Method m : web.getClass().getMethods()) {
@@ -87,7 +87,7 @@ public final class JshieldNativeRpc {
                                 break;
                             }
                         }
-                        web.postDelayed(() -> readSignUpResult(web, args.optString("taskCode"), mode), 4000L);
+                        web.postDelayed(() -> readSignUpResult(web, args.optString("taskCode"), mode), 8000L);
                         if (i == 0) break;
                     }
                 } catch (Throwable t) {
