@@ -2331,7 +2331,7 @@ public class ApplicationHook extends XposedModule {
                     return null;
                 }
                 if ("jshieldVerify".equals(data)) {
-                    JshieldNativeRpc.verifyOnce(classLoader);
+                    JshieldNativeRpc.verifyByRpc();
                     return null;
                 }
                 String[] parts = data == null ? null : data.split("\\|", 4);

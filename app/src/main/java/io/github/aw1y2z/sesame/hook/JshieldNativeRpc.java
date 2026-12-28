@@ -13,8 +13,53 @@ public final class JshieldNativeRpc {
     private static final String MANAGER =
             "com.alipay.apmobilesecuritysdk.captcha.CaptchaNativeVerifyRpcManager";
     private static final String CAPTCHA_ID = "3b8eb406278861fea320fa1b825ca4d3";
+    private static final String DID = "1o1pYbTKHHPFpo8OfDSbHUUNjMgnW8BS";
+    private static final String BUILD_ID = "533f8b95b2fac83098be4e4e560888c4";
+    private static final String EXT_CIPHER =
+            "f1nUe2ItpM8LpTojsrGJx41FlDTpvG9wSDNRMWepYTaUE02srXV8fs9IDbWFiiU9IfXW4TPy0Ohaw/AeeLh6E7JA//J0xwvVvgSAg0vYKRUQCTv9xv4FZ6yJh1+P6AWpNRs4jSC6K49eVPV==+C8BUs0GaiIMcDhIhlWQ+=KE+ZqqzbvtyL18ymK0=xQjJrzfyEM8tRV9Vu10As7jYDaH5g02/XciqVEv7Ky3aH0rKIgrJsCvJgm0P8IbCYxb7R65wlC+lw6wZUfwmhoWchbJaKskNqQ2VBTI0gD3LGx4kNbCKiBq18rC=P4zhEn+AR9";
+    private static final String PAY_CIPHER =
+            "osbIn7g2tODzkQwsAk2kS2Jm/9UAcimNKjqbJgm5SV9h=tE9bX33uxKCN87TItltoM086+183Va7Mb83thIi6JCxK7MMni+v/IyhtpphAlyNylS9SoAZGq3UjothDxuVYGrG5Q5Ju/1R8U0Hwnu5X5y2/ngkSgyPRAFAKZHQs7sVz5lbHZIklsQ=2CB92c8RUWigtGrFnqAjnogNQzI=AHYxYtZ7hWGDomMw8LLAh28AyQuZMjLkc7xvc92zxZZLK/hvPFPgR/XI+21AesSn1sHaLcc0XP0WpO0EUxhh1Xt047b4lFDMj84tXQwzMjsfvvZltfkKQWW4cpc+KFMq1ZeXl3B1/At54ON0aqjF5NZMnNXruJLeB=AB2ADHXPKrpiG6BHChosDPb4vI0gB9NW=jyo2NcRrtlR5aqM9cLkyAoPmbPXAmt+rUDC6HfFvOM7ZWfhav+Uiomn=p6HeTwBvv45mOSZjPPyCEpSgnF=l9E/OwT0e=EXKe0Oc29aQwfgUzm7nH8eZZuXVFL2ev2na0u2iOllk2Uh/U0YAFSJEm7AV9cS+mTNjqNChP1knoukHfOKp2ULavUzySWM92rQNuffptmeXJMylE3qPmt1ZpQnxJkPWFuc2CZnWZmwtcgJmMzUe5GwvnTuBBPRrBZc4lStjqLa6ArenxGzku1zPakho6vZqt8iwvSFwOoVrBG2Q1nD=T9+rHPHINXCLEzKFw7gCgOoLjz5rA1KKgXOuE2wZUfCGIuccbJ3CRW+RRemGvc6mAPYfZBkzRtGQQ+0zUiP4N7BrvY2USKRGEuKW/qNSjSIvF5LUKn/D+IXLumPO/7YDKA=HnCKONFa7lGxeVWrDsFnuOq0u4wJbax5SVualPDj6qxXmhkJHRUgm9k33h/4m302kQHN6P7606wYJARDU1xseVva+=QfKIRkok9jgzfwylxk4xVT+oxWkmR2HvP9vBaNYECfaZF=8bft7yv2=OfoqNTersMxivq3BGGa0V3fg0scF4+G073g9IrY1ew1mtGVMP88Q=E8=DMvGwNswyFeh3Sm26NwjYNP88oAkUZ3YgE5y6+TDewP67aj4pDchc3Fxg9x962EonKscIwRTx1vxA2aKcJ253+eH7Oa7+bv/AEw3PZUj8lM4iN1U3uPSsVbLIZDUvHivIEpMQJaxlUOUUmpMlZAT2RkuPeuGAcGQb1Sk6PexP5y72Jv+9INKSZbGq5kyTyRUNapzaCYSjXBCgo=xBGLFtxro+e1PS1NIhoFVgYeLBTUHl6Zujf0Mzw+/wsa/KzHUcT9vgNoo1T1L4wzBSIe9oXq==qFxCfJBNLiy/YRshKhQJyDeiGzviYJ1Jb67cvcOK5Eurip48oQgUfHp7JR2=g04RlVAMCz4ALW=kHE7Z8XGAnWVw5N7EyA5703PpAkZK7UCBENKtlzZaxgxUHjG5TVWXDEh/Q5fA50aooeAiwOGK";
 
     private JshieldNativeRpc() {
+    }
+
+    public static void verifyByRpc() {
+        try {
+            org.json.JSONObject req = new org.json.JSONObject();
+            req.put("apiVersion", "2.0");
+            req.put("bizNo", "");
+            req.put("buildId", BUILD_ID);
+            req.put("captchaId", CAPTCHA_ID);
+            req.put("clientType", "web");
+            req.put("did", DID);
+            req.put("encryptedExt", new org.json.JSONObject().put("cipher", EXT_CIPHER).put("wbType", 2));
+            req.put("interaction", "");
+            req.put("lang", "zh-CN");
+            req.put("payload", new org.json.JSONObject().put("cipher", PAY_CIPHER));
+            String raw = ApplicationHook.requestString(
+                    "alipay.security.antcaptcha.verify",
+                    new org.json.JSONArray().put(req).toString());
+            if (raw == null || raw.isEmpty()) {
+                Log.record("离屏探针 jshieldRpc 响应为空");
+                return;
+            }
+            org.json.JSONObject res = new org.json.JSONObject(raw);
+            String out = "errorCode=" + res.optString("errorCode")
+                    + " msg=" + res.optString("msg");
+            org.json.JSONObject data = res.optJSONObject("data");
+            if (data != null) {
+                String bizNo = data.optString("bizNo", "");
+                String token = data.optString("token", "");
+                out += " result=" + data.optString("result")
+                        + " bizNo=" + bizNo.length() + "B:" + (bizNo.length() > 8 ? bizNo.substring(0, 8) : bizNo)
+                        + " token=" + token.length() + "B:" + md5(token)
+                        + " hasConfig=" + (data.has("captchaConfig"));
+            }
+            Log.record("离屏探针 jshieldRpc " + out);
+        } catch (Throwable t) {
+            Log.record("离屏探针 jshieldRpc 异常 " + t.getClass().getSimpleName()
+                    + " " + String.valueOf(t.getMessage()));
+        }
     }
 
     public static void verifyOnce(ClassLoader cl) {
