@@ -15,6 +15,7 @@ static volatile int g_count = 0;
 
 extern "C" uint64_t jshield_proxy(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
                                   uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    SHADOWHOOK_STACK_SCOPE();
     int n = g_count;
     if (n < 120) {
         g_count = n + 1;
@@ -23,7 +24,7 @@ extern "C" uint64_t jshield_proxy(uint64_t a0, uint64_t a1, uint64_t a2, uint64_
              (unsigned long long)a3, (unsigned long long)a4, (unsigned long long)a5,
              (unsigned long long)a6, (unsigned long long)a7);
     }
-    uint64_t r = shadowhook_call_origin(g_orig, a0, a1, a2, a3, a4, a5, a6, a7);
+    uint64_t r = SHADOWHOOK_CALL_PREV(jshield_proxy, a0, a1, a2, a3, a4, a5, a6, a7);
     if (n < 120) {
         LOGI("WBHOOK out#%d ret=%llx", n, (unsigned long long)r);
     }
@@ -37,7 +38,7 @@ Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
         LOGI("WBHOOK already installed");
         return JNI_TRUE;
     }
-    int rc = shadowhook_init(SHADOWHOOK_SHARED_NAME, false);
+    int rc = shadowhook_init(SHADOWHOOK_MODE_SHARED, false);
     if (rc != 0) {
         LOGI("WBHOOK init failed: %d - %s", rc, shadowhook_to_errmsg(rc));
         return JNI_FALSE;
