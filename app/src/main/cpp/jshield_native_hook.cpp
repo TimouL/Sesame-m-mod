@@ -136,6 +136,27 @@ CHAIN_PROXY(0, "C315c00")
 CHAIN_PROXY(1, "C315e34")
 CHAIN_PROXY(2, "C315d90")
 
+
+static volatile int g_aes_cnt = 0;
+extern "C" uint64_t aes_proxy(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                              uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    SHADOWHOOK_STACK_SCOPE();
+    int n = g_aes_cnt;
+    if (n < 120) {
+        g_aes_cnt = n + 1;
+        LOGI("AES_ENTRY#%d a0=%llx a1=%llx a2=%llx a3=%llx a4=%llx a5=%llx",
+             n, (unsigned long long)a0, (unsigned long long)a1, (unsigned long long)a2,
+             (unsigned long long)a3, (unsigned long long)a4, (unsigned long long)a5);
+        dump_mem("AES_a0", a0); dump_mem("AES_a1", a1); dump_mem("AES_a2", a2);
+    }
+    uint64_t r = SHADOWHOOK_CALL_PREV(aes_proxy, a0, a1, a2, a3, a4, a5, a6, a7);
+    if (n < 120) {
+        LOGI("AES_ENTRY#%d ret=%llx", n, (unsigned long long)r);
+        dump_mem("AES_out_a0", a0); dump_mem("AES_out_a1", a1);
+    }
+    return r;
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
         JNIEnv *env, jclass, jstring libName, jlong) {
@@ -167,7 +188,8 @@ Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
     int pr = 0;
     for (unsigned long p = g_tab_lo; p < g_tab_hi; p += 0x1000) pr |= mprotect((void *)p, 0x1000, PROT_NONE);
     LOGI("WBHOOK base=%lx tab=[%lx,%lx) mprotect=%d", base, g_tab_lo, g_tab_hi, pr);
-    static const uintptr_t offs[3] = {0x3126c0, 0x30e8c0, 0x30f254};
+    
+static const uintptr_t offs[3] = {0x3126c0, 0x30e8c0, 0x30f254};
     typedef uint64_t (*pfn)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
     static const pfn proxies[3] = {chain_proxy_0, chain_proxy_1, chain_proxy_2};
     for (int i = 0; i < 3; i++) {
@@ -176,7 +198,7 @@ Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
     }
     {
         void *st = shadowhook_hook_func_addr((void *)(base + 0x329dc0),
-                                             (void *)chain_proxy_0, &g_orig_chain[0]);
+                                             (void *)aes_proxy, &g_orig_chain[0]);
         LOGI("AES_HOOK 0x329dc0 stub=%p errno=%d", st, shadowhook_get_errno());
     }
     g_lib_base = base;
