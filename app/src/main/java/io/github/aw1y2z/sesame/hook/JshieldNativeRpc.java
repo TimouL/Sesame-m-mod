@@ -34,6 +34,14 @@ public final class JshieldNativeRpc {
                 instance = b.invoke(null);
             } catch (Throwable ignored) {
             }
+            if (instance == null) {
+                try {
+                    instance = mgr.newInstance();
+                } catch (Throwable ignored) {
+                }
+            }
+            Log.record("离屏探针 jshieldNativeRpc instance="
+                    + (instance == null ? "null" : instance.getClass().getName()));
             Method c = mgr.getDeclaredMethod("c", String.class);
             c.setAccessible(true);
             Object req = c.invoke(instance, CAPTCHA_ID);
@@ -41,13 +49,28 @@ public final class JshieldNativeRpc {
                 Log.record("离屏探针 jshieldNativeRpc 构造请求为空");
                 return;
             }
+            String ext = readObject(req, "encryptedExt");
+            Log.record("离屏探针 jshieldNativeRpc req did=" + readObject(req, "did")
+                    + " captchaId=" + readObject(req, "captchaId")
+                    + " encryptedExt=" + (ext == null ? "null" : ext.length() + "B"));
             Method a = mgr.getDeclaredMethod("a", req.getClass());
             a.setAccessible(true);
-            Object res = a.invoke(instance, req);
+            Object res;
+            try {
+                res = a.invoke(instance, req);
+            } catch (java.lang.reflect.InvocationTargetException ite) {
+                Throwable cause = ite.getCause();
+                Log.record("离屏探针 jshieldNativeRpc a() 异常 "
+                        + (cause == null ? "null" : cause.getClass().getSimpleName()
+                        + " " + String.valueOf(cause.getMessage())));
+                return;
+            }
             Log.record("离屏探针 jshieldNativeRpc " + summarize(res));
         } catch (Throwable t) {
-            Log.record("离屏探针 jshieldNativeRpc 异常 " + t.getClass().getSimpleName()
-                    + " " + String.valueOf(t.getMessage()));
+            Throwable c = t instanceof java.lang.reflect.InvocationTargetException && t.getCause() != null
+                    ? t.getCause() : t;
+            Log.record("离屏探针 jshieldNativeRpc 异常 " + c.getClass().getSimpleName()
+                    + " " + String.valueOf(c.getMessage()));
         }
     }
 
