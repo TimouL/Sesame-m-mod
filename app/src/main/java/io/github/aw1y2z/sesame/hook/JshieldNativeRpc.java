@@ -27,16 +27,23 @@ public final class JshieldNativeRpc {
                 Log.record("离屏探针 jshieldNativeRpc 未找到 " + MANAGER);
                 return;
             }
+            Object instance = null;
+            try {
+                Method b = mgr.getDeclaredMethod("b");
+                b.setAccessible(true);
+                instance = b.invoke(null);
+            } catch (Throwable ignored) {
+            }
             Method c = mgr.getDeclaredMethod("c", String.class);
             c.setAccessible(true);
-            Object req = c.invoke(null, CAPTCHA_ID);
+            Object req = c.invoke(instance, CAPTCHA_ID);
             if (req == null) {
                 Log.record("离屏探针 jshieldNativeRpc 构造请求为空");
                 return;
             }
             Method a = mgr.getDeclaredMethod("a", req.getClass());
             a.setAccessible(true);
-            Object res = a.invoke(null, req);
+            Object res = a.invoke(instance, req);
             Log.record("离屏探针 jshieldNativeRpc " + summarize(res));
         } catch (Throwable t) {
             Log.record("离屏探针 jshieldNativeRpc 异常 " + t.getClass().getSimpleName()
