@@ -5,9 +5,19 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cstdarg>
 
 #define LOG_TAG "SesameNative"
-#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+#define LOGI(...) wlog(__VA_ARGS__)
+static void wlog(const char *fmt, ...) {
+    FILE *fp = fopen("/data/local/tmp/wbhook.log", "a");
+    if (fp == nullptr) return;
+    va_list ap; va_start(ap, fmt);
+    vfprintf(fp, fmt, ap);
+    fputc('\n', fp);
+    va_end(ap);
+    fclose(fp);
+}
 
 static void *g_orig = nullptr;
 static void *g_stub = nullptr;
