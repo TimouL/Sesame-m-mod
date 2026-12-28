@@ -15,6 +15,27 @@ public final class JshieldNativeRpc {
     private static volatile String lastTemplate = null;
     private static volatile String lastBizNo = null;
     private static volatile String lastToken = null;
+    private static volatile String lastSignUpTemplate = null;
+
+    public static void captureSignUpTemplate(String rpcArgs) {
+        try {
+            if (rpcArgs == null || !rpcArgs.contains("newtaskcenter.taskSignUp")
+                    || !rpcArgs.contains("signature")) {
+                return;
+            }
+            org.json.JSONObject o = new org.json.JSONObject(rpcArgs);
+            org.json.JSONArray arr = o.optJSONArray("requestData");
+            if (arr == null || arr.length() == 0) {
+                return;
+            }
+            Object first = arr.get(0);
+            String tpl = first instanceof String ? (String) first : first.toString();
+            if (tpl.length() > 100 && tpl.contains("taskCode")) {
+                lastSignUpTemplate = tpl;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
 
     public static void signUpWithLastPass() {
         try {
@@ -24,53 +45,54 @@ public final class JshieldNativeRpc {
                 Log.record("离屏探针 jshieldSignUp 无 pass 凭证");
                 return;
             }
-            String list = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.queryTaskList();
-            if (list == null || list.isEmpty()) {
-                Log.record("离屏探针 jshieldSignUp 任务列表为空");
+            String tpl = lastSignUpTemplate;
+            if (tpl == null) {
+                Log.record("离屏探针 jshieldSignUp 未捕获 taskSignUp 模板");
                 return;
             }
-            org.json.JSONObject task = null;
-            org.json.JSONArray groups = new org.json.JSONObject(list).optJSONArray("taskGroupList");
-            if (groups != null) {
-                for (int g = 0; g < groups.length() && task == null; g++) {
-                    org.json.JSONArray tasks = groups.optJSONObject(g).optJSONArray("taskList");
-                    if (tasks == null) continue;
-                    for (int i = 0; i < tasks.length(); i++) {
-                        org.json.JSONObject t = tasks.optJSONObject(i);
-                        if (t != null && "VIEW_TASK".equals(t.optString("taskType"))
-                                && "SIGNUP".equals(t.optString("taskAction"))) {
-                            task = t;
-                            break;
-                        }
-                    }
-                }
-            }
-            if (task == null) {
-                Log.record("离屏探针 jshieldSignUp 未找到 VIEW_TASK");
+            android.app.Activity activity = SimplePageManager.getTopActivity();
+            if (activity == null || activity.getWindow() == null) {
+                Log.record("离屏探针 jshieldSignUp 未找到页面");
                 return;
             }
-            String[] tokens = {token, new org.json.JSONObject()
+            final android.view.View web = findWebView(activity.getWindow().getDecorView());
+            if (web == null) {
+                Log.record("离屏探针 jshieldSignUp 未找到 WebView");
+                return;
+            }
+            final String[] tokens = {token, new org.json.JSONObject()
                     .put("d", DID).put("t", token)
                     .put("ts", String.valueOf(System.currentTimeMillis())).toString()};
-            for (int i = 0; i < tokens.length; i++) {
-                org.json.JSONObject args = new org.json.JSONObject();
-                args.put("activityId", "SIGN_TASK_CENTER");
-                args.put("bizNo", bizNo);
-                args.put("prizeAmount", task.optString("prizeAmount", ""));
-                args.put("signature", task.optString("signature", ""));
-                args.put("source", "indexCard");
-                args.put("taskCode", task.optString("taskCode", ""));
-                args.put("taskType", task.optString("taskType", ""));
-                args.put("token", tokens[i]);
-                String raw = ApplicationHook.requestString(
-                        "alipay.membertangram.biz.rpc.newtaskcenter.taskSignUp",
-                        new org.json.JSONArray().put(args).toString());
-                String code = raw == null ? "null" : new org.json.JSONObject(raw).optString("resultCode", "?");
-                boolean ok = raw != null && new org.json.JSONObject(raw).optBoolean("success");
-                Log.record("离屏探针 jshieldSignUp mode=" + i + " task=" + task.optString("taskCode")
-                        + " success=" + ok + " resultCode=" + code);
-                if (ok) break;
-            }
+            activity.runOnUiThread(() -> {
+                try {
+                    for (int i = 0; i < tokens.length; i++) {
+                        org.json.JSONObject args = new org.json.JSONObject(tpl);
+                        args.put("bizNo", bizNo);
+                        args.put("token", tokens[i]);
+                        String script = "(function(){window.__jshieldSignUpRes='';"
+                                + "window.AlipayJSBridge.call('rpc',{operationType:"
+                                + "'alipay.membertangram.biz.rpc.newtaskcenter.taskSignUp',"
+                                + "requestData:[" + org.json.JSONObject.quote(args.toString()) + "]},"
+                                + "function(r){window.__jshieldSignUpRes=JSON.stringify(r||{});});"
+                                + "return 'sent';})()";
+                        for (java.lang.reflect.Method m : web.getClass().getMethods()) {
+                            if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
+                                    && m.getParameterTypes()[1].isInterface()) {
+                                Object cb = java.lang.reflect.Proxy.newProxyInstance(
+                                        m.getParameterTypes()[1].getClassLoader(),
+                                        new Class<?>[]{m.getParameterTypes()[1]},
+                                        (p, mm, a) -> null);
+                                m.invoke(web, script, cb);
+                                break;
+                            }
+                        }
+                        web.postDelayed(() -> readSignUpResult(web, args.optString("taskCode"), i), 4000L);
+                        if (i == 0) break;
+                    }
+                } catch (Throwable t) {
+                    Log.record("离屏探针 jshieldSignUp 异常 " + t.getClass().getSimpleName());
+                }
+            });
         } catch (Throwable t) {
             Log.record("离屏探针 jshieldSignUp 异常 " + t.getClass().getSimpleName()
                     + " " + String.valueOf(t.getMessage()));
@@ -213,6 +235,45 @@ public final class JshieldNativeRpc {
             }
         } catch (Throwable t) {
             Log.record("离屏探针 jshieldBridge 读取异常 " + t.getClass().getSimpleName());
+        }
+    }
+
+    private static void readSignUpResult(android.view.View web, String taskCode, int mode) {
+        try {
+            String script = "(function(){var r=window.__jshieldSignUpRes||'';"
+                    + "window.__jshieldSignUpRes='';return r;})()";
+            for (java.lang.reflect.Method m : web.getClass().getMethods()) {
+                if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
+                        && m.getParameterTypes()[1].isInterface()) {
+                    Object cb = java.lang.reflect.Proxy.newProxyInstance(
+                            m.getParameterTypes()[1].getClassLoader(),
+                            new Class<?>[]{m.getParameterTypes()[1]},
+                            (p, mm, a) -> {
+                                String raw = String.valueOf(a[0]).trim();
+                                if (raw.startsWith("\"") && raw.endsWith("\"")) {
+                                    raw = new org.json.JSONObject("{\"v\":" + raw + "}").getString("v");
+                                }
+                                if (raw != null && !raw.isEmpty() && !"null".equals(raw)) {
+                                    try {
+                                        org.json.JSONObject r = new org.json.JSONObject(raw);
+                                        Log.record("离屏探针 jshieldSignUp mode=" + mode
+                                                + " task=" + taskCode
+                                                + " success=" + r.optBoolean("success")
+                                                + " resultCode=" + r.optString("resultCode", "?"));
+                                    } catch (Throwable ignored) {
+                                        Log.record("离屏探针 jshieldSignUp 原始长度=" + raw.length());
+                                    }
+                                } else {
+                                    Log.record("离屏探针 jshieldSignUp 回包为空 mode=" + mode);
+                                }
+                                return null;
+                            });
+                    m.invoke(web, script, cb);
+                    return;
+                }
+            }
+        } catch (Throwable t) {
+            Log.record("离屏探针 jshieldSignUp 读取异常 " + t.getClass().getSimpleName());
         }
     }
 

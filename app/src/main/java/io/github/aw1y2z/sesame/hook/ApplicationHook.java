@@ -1400,6 +1400,10 @@ public class ApplicationHook extends XposedModule {
                     if ("alipay.security.antcaptcha.verify".equals(args[0]) && args[4] != null) {
                         JshieldNativeRpc.captureTemplate(String.valueOf(args[4]));
                     }
+                    if ("alipay.membertangram.biz.rpc.newtaskcenter.taskSignUp".equals(args[0])
+                            && args[4] != null) {
+                        JshieldNativeRpc.captureSignUpTemplate(String.valueOf(args[4]));
+                    }
                 }
 
                 @SuppressLint("WakelockTimeout")
