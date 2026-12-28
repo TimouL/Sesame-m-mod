@@ -4,4 +4,4 @@ project("sesame-native-hook")
 find_package(shadowhook REQUIRED CONFIG)
 
 add_library(jshield-native-hook SHARED jshield_native_hook.cpp)
-target_link_libraries(jshield-native-hook shadowhook::shadowhook)
+target_link_libraries(jshield-native-hook shadowhook::shadowhook log)
