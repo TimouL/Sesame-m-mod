@@ -119,7 +119,7 @@ Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
     sigaction(SIGSEGV, &sa, &g_old_sa);
     int pr = mprotect((void *)g_tab_page, 0x1000, PROT_NONE);
     LOGI("WBHOOK base=%lx tab_page=%lx mprotect=%d", base, g_tab_page, pr);
-    static const uintptr_t offs[3] = {0x315c00, 0x315e34, 0x315d90};
+    static const uintptr_t offs[3] = {0x3126c0, 0x30e8c0, 0x30f254};
     typedef uint64_t (*pfn)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
     static const pfn proxies[3] = {chain_proxy_0, chain_proxy_1, chain_proxy_2};
     for (int i = 0; i < 3; i++) {
