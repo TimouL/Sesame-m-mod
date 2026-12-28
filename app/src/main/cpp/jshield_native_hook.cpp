@@ -197,9 +197,9 @@ static const uintptr_t offs[3] = {0x3126c0, 0x30e8c0, 0x30f254};
         LOGI("CHAIN[%d] 0x%lx stub=%p errno=%d", i, (unsigned long)offs[i], st, shadowhook_get_errno());
     }
     {
-        void *st = shadowhook_hook_func_addr((void *)(base + 0x329dc0),
+        void *st = shadowhook_hook_func_addr((void *)(base + 0x329db4),
                                              (void *)aes_proxy, &g_orig_chain[0]);
-        LOGI("AES_HOOK 0x329dc0 stub=%p errno=%d", st, shadowhook_get_errno());
+        LOGI("AES_HOOK 0x329db4 stub=%p errno=%d", st, shadowhook_get_errno());
     }
     g_lib_base = base;
     installed = true;
