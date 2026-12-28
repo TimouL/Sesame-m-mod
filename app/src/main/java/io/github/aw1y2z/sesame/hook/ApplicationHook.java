@@ -1397,6 +1397,9 @@ public class ApplicationHook extends XposedModule {
                     recordArray[1] = args[0];
                     recordArray[2] = args[4];
                     rpcHookMap.put(object, recordArray);
+                    if ("alipay.security.antcaptcha.verify".equals(args[0]) && args[4] != null) {
+                        JshieldNativeRpc.captureTemplate(String.valueOf(args[4]));
+                    }
                 }
 
                 @SuppressLint("WakelockTimeout")

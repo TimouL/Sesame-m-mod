@@ -12,6 +12,29 @@ public final class JshieldNativeRpc {
 
     private static final String MANAGER =
             "com.alipay.apmobilesecuritysdk.captcha.CaptchaNativeVerifyRpcManager";
+    private static volatile String lastTemplate = null;
+
+    public static void captureTemplate(String rpcArgs) {
+        try {
+            if (rpcArgs == null || !rpcArgs.contains("alipay.security.antcaptcha.verify")
+                    || !rpcArgs.contains("\"bizNo\":\"\"") || !rpcArgs.contains("encryptedExt")) {
+                return;
+            }
+            org.json.JSONObject o = new org.json.JSONObject(rpcArgs);
+            org.json.JSONArray arr = o.optJSONArray("requestData");
+            if (arr == null || arr.length() == 0) {
+                return;
+            }
+            Object first = arr.get(0);
+            String tpl = first instanceof String ? (String) first : first.toString();
+            if (tpl.length() > 200 && tpl.contains("encryptedExt")) {
+                lastTemplate = tpl;
+                Log.record("离屏探针 jshieldBridge 已捕获当前会话模板 " + tpl.length() + "B");
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static final String CAPTCHA_ID = "3b8eb406278861fea320fa1b825ca4d3";
     private static final String DID = "1o1pYbTKHHPFpo8OfDSbHUUNjMgnW8BS";
     private static final String BUILD_ID = "533f8b95b2fac83098be4e4e560888c4";
@@ -37,19 +60,23 @@ public final class JshieldNativeRpc {
             }
             activity.runOnUiThread(() -> {
                 try {
-                    org.json.JSONObject req = new org.json.JSONObject();
-                    req.put("apiVersion", "2.0");
-                    req.put("bizNo", "");
-                    req.put("buildId", BUILD_ID);
-                    req.put("captchaId", CAPTCHA_ID);
-                    req.put("clientType", "web");
-                    req.put("did", DID);
-                    req.put("encryptedExt", new org.json.JSONObject().put("cipher", EXT_CIPHER).put("wbType", 2));
-                    req.put("interaction", "");
-                    req.put("lang", "zh-CN");
-                    req.put("payload", new org.json.JSONObject().put("cipher", PAY_CIPHER));
+                    String tpl = lastTemplate;
+                    if (tpl == null) {
+                        org.json.JSONObject req = new org.json.JSONObject();
+                        req.put("apiVersion", "2.0");
+                        req.put("bizNo", "");
+                        req.put("buildId", BUILD_ID);
+                        req.put("captchaId", CAPTCHA_ID);
+                        req.put("clientType", "web");
+                        req.put("did", DID);
+                        req.put("encryptedExt", new org.json.JSONObject().put("cipher", EXT_CIPHER).put("wbType", 2));
+                        req.put("interaction", "");
+                        req.put("lang", "zh-CN");
+                        req.put("payload", new org.json.JSONObject().put("cipher", PAY_CIPHER));
+                        tpl = req.toString();
+                    }
                     String script = "(function(){var d="
-                            + org.json.JSONObject.quote(req.toString()) + ";"
+                            + org.json.JSONObject.quote(tpl) + ";"
                             + "window.AlipayJSBridge.call('rpc',{operationType:'alipay.security.antcaptcha.verify',"
                             + "requestData:[d]},"
                             + "function(r){window.__jshieldBridgeRes=JSON.stringify(r||{});});"
