@@ -66,6 +66,7 @@ public final class JshieldNativeRpc {
             activity.runOnUiThread(() -> {
                 try {
                     for (int i = 0; i < tokens.length; i++) {
+                        final int mode = i;
                         org.json.JSONObject args = new org.json.JSONObject(tpl);
                         args.put("bizNo", bizNo);
                         args.put("token", tokens[i]);
@@ -86,7 +87,7 @@ public final class JshieldNativeRpc {
                                 break;
                             }
                         }
-                        web.postDelayed(() -> readSignUpResult(web, args.optString("taskCode"), i), 4000L);
+                        web.postDelayed(() -> readSignUpResult(web, args.optString("taskCode"), mode), 4000L);
                         if (i == 0) break;
                     }
                 } catch (Throwable t) {
