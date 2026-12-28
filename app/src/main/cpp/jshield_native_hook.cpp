@@ -102,6 +102,20 @@ static volatile int g_cnt_chain0 = 0, g_cnt_chain1 = 0, g_cnt_chain2 = 0;
 extern "C" uint64_t chain_proxy_##ID(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, \
                                      uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) { \
     SHADOWHOOK_STACK_SCOPE(); \
+    if (!g_dumped && g_lib_base) { \
+        g_dumped = 1; \
+        uint64_t p_idx = 0, p_t1 = 0, p_t2 = 0; \
+        struct iovec li = {&p_idx, 8}, ri = {(void *)(uintptr_t)(g_lib_base + 0x3bb128), 8}; \
+        syscall(SYS_process_vm_readv, getpid(), &li, 1, &ri, 1, 0); \
+        li.iov_base = &p_t1; ri.iov_base = (void *)(uintptr_t)(g_lib_base + 0x43e100); \
+        syscall(SYS_process_vm_readv, getpid(), &li, 1, &ri, 1, 0); \
+        li.iov_base = &p_t2; ri.iov_base = (void *)(uintptr_t)(g_lib_base + 0x43e000); \
+        syscall(SYS_process_vm_readv, getpid(), &li, 1, &ri, 1, 0); \
+        LOGI("PTR p_idx=0x%llx p_t1=0x%llx p_t2=0x%llx", \
+             (unsigned long long)p_idx, (unsigned long long)p_t1, (unsigned long long)p_t2); \
+        dump_region("/data/user/999/com.eg.android.AlipayGphone/files/wbidx.bin", p_idx, 45056); \
+        dump_region("/data/user/999/com.eg.android.AlipayGphone/files/wbtable.bin", p_t1 ? p_t1 : p_t2, 45056); \
+    } \
     int n = g_cnt_chain##ID; \
     if (n < 40) { \
         g_cnt_chain##ID = n + 1; \
