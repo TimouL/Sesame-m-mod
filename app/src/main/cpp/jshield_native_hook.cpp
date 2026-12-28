@@ -148,6 +148,17 @@ extern "C" uint64_t aes_proxy(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
              n, (unsigned long long)a0, (unsigned long long)a1, (unsigned long long)a2,
              (unsigned long long)a3, (unsigned long long)a4, (unsigned long long)a5);
         dump_mem("AES_a0", a0); dump_mem("AES_a1", a1); dump_mem("AES_a2", a2);
+        uint64_t lr = (uint64_t)SHADOWHOOK_RETURN_ADDRESS();
+        LOGI("AES_CALLER lr=0x%llx off=0x%llx", (unsigned long long)lr,
+             (unsigned long long)(lr - g_lib_base));
+        for (int k = 0; k < 4; k++) {
+            uint64_t ptr = 0;
+            struct iovec li = {&ptr, 8}, ri = {(void *)(uintptr_t)(a0 + 0x10 + k * 8), 8};
+            if (syscall(SYS_process_vm_readv, getpid(), &li, 1, &ri, 1, 0) == 8) {
+                char tag[32]; snprintf(tag, sizeof(tag), "AES_s0_%d", k);
+                dump_mem(tag, ptr);
+            }
+        }
     }
     uint64_t r = SHADOWHOOK_CALL_PREV(aes_proxy, a0, a1, a2, a3, a4, a5, a6, a7);
     if (n < 120) {
