@@ -114,7 +114,7 @@ extern "C" uint64_t chain_proxy_##ID(uint64_t a0, uint64_t a1, uint64_t a2, uint
         LOGI("PTR p_idx=0x%llx p_t1=0x%llx p_t2=0x%llx", \
              (unsigned long long)p_idx, (unsigned long long)p_t1, (unsigned long long)p_t2); \
         dump_region("/data/user/999/com.eg.android.AlipayGphone/files/wbidx.bin", p_idx, 45056); \
-        dump_region("/data/user/999/com.eg.android.AlipayGphone/files/wbtable.bin", p_t1 ? p_t1 : p_t2, 45056); \
+        dump_region("/data/user/999/com.eg.android.AlipayGphone/files/wbtable.bin", g_lib_base + 0x43e128, 45056); \
     } \
     int n = g_cnt_chain##ID; \
     if (n < 40) { \
