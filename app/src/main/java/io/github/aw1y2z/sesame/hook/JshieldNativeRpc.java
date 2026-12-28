@@ -13,6 +13,69 @@ public final class JshieldNativeRpc {
     private static final String MANAGER =
             "com.alipay.apmobilesecuritysdk.captcha.CaptchaNativeVerifyRpcManager";
     private static volatile String lastTemplate = null;
+    private static volatile String lastBizNo = null;
+    private static volatile String lastToken = null;
+
+    public static void signUpWithLastPass() {
+        try {
+            String bizNo = lastBizNo;
+            String token = lastToken;
+            if (bizNo == null || token == null) {
+                Log.record("离屏探针 jshieldSignUp 无 pass 凭证");
+                return;
+            }
+            String list = io.github.aw1y2z.sesame.model.task.magicbox.WanZhuanRpcCall.queryTaskList();
+            if (list == null || list.isEmpty()) {
+                Log.record("离屏探针 jshieldSignUp 任务列表为空");
+                return;
+            }
+            org.json.JSONObject task = null;
+            org.json.JSONArray groups = new org.json.JSONObject(list).optJSONArray("taskGroupList");
+            if (groups != null) {
+                for (int g = 0; g < groups.length() && task == null; g++) {
+                    org.json.JSONArray tasks = groups.optJSONObject(g).optJSONArray("taskList");
+                    if (tasks == null) continue;
+                    for (int i = 0; i < tasks.length(); i++) {
+                        org.json.JSONObject t = tasks.optJSONObject(i);
+                        if (t != null && "VIEW_TASK".equals(t.optString("taskType"))
+                                && "SIGNUP".equals(t.optString("taskAction"))) {
+                            task = t;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (task == null) {
+                Log.record("离屏探针 jshieldSignUp 未找到 VIEW_TASK");
+                return;
+            }
+            String[] tokens = {token, new org.json.JSONObject()
+                    .put("d", DID).put("t", token)
+                    .put("ts", String.valueOf(System.currentTimeMillis())).toString()};
+            for (int i = 0; i < tokens.length; i++) {
+                org.json.JSONObject args = new org.json.JSONObject();
+                args.put("activityId", "SIGN_TASK_CENTER");
+                args.put("bizNo", bizNo);
+                args.put("prizeAmount", task.optString("prizeAmount", ""));
+                args.put("signature", task.optString("signature", ""));
+                args.put("source", "indexCard");
+                args.put("taskCode", task.optString("taskCode", ""));
+                args.put("taskType", task.optString("taskType", ""));
+                args.put("token", tokens[i]);
+                String raw = ApplicationHook.requestString(
+                        "alipay.membertangram.biz.rpc.newtaskcenter.taskSignUp",
+                        new org.json.JSONArray().put(args).toString());
+                String code = raw == null ? "null" : new org.json.JSONObject(raw).optString("resultCode", "?");
+                boolean ok = raw != null && new org.json.JSONObject(raw).optBoolean("success");
+                Log.record("离屏探针 jshieldSignUp mode=" + i + " task=" + task.optString("taskCode")
+                        + " success=" + ok + " resultCode=" + code);
+                if (ok) break;
+            }
+        } catch (Throwable t) {
+            Log.record("离屏探针 jshieldSignUp 异常 " + t.getClass().getSimpleName()
+                    + " " + String.valueOf(t.getMessage()));
+        }
+    }
 
     public static void captureTemplate(String rpcArgs) {
         try {
@@ -126,8 +189,12 @@ public final class JshieldNativeRpc {
                                         org.json.JSONObject d = r.optJSONObject("data");
                                         String bizNo = d == null ? "" : d.optString("bizNo", "");
                                         String token = d == null ? "" : d.optString("token", "");
-                                        Log.record("离屏探针 jshieldBridge 回包 result="
-                                                + (d == null ? "null" : d.optString("result"))
+                                        String result = d == null ? "null" : d.optString("result");
+                                        if ("pass".equals(result) && token.length() > 0) {
+                                            lastBizNo = bizNo;
+                                            lastToken = token;
+                                        }
+                                        Log.record("离屏探针 jshieldBridge 回包 result=" + result
                                                 + " errorCode=" + r.optString("errorCode")
                                                 + " bizNo=" + bizNo.length() + "B"
                                                 + " token=" + token.length() + "B:" + md5(token)
