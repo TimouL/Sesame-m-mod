@@ -1,10 +1,12 @@
 package io.github.aw1y2z.sesame.hook;
 
+import de.robv.android.xposed.XC_MethodHook;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.XHelpers;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.security.MessageDigest;
 
 /** 流程侧诊断：直接调用支付宝原生 native verify 管理器，不经过 H5 页面。 */
@@ -105,6 +107,55 @@ public final class JshieldNativeRpc {
             "f1nUe2ItpM8LpTojsrGJx55IIjBPW5iqfuQ308nchLMtJOp/WS367R3hltltqVnl=zKO0S+RTefrSEac=CsVh77mK0bgqs5JlMMCQglMmJ9vqDOGrBrMk26G9Rq81jF8q+ecI/8QQ2ozzsGB653l/JEo7HCnrwHiyxcNqnWkqNPt0WbIrU/LSSvTNpP+NqInhw/9vBtq35iKNFHbjYzUHCkbHNvekYmifFS7PlE5/kfQhlPTp98DDZz4EIotjv7SYf6mrcsOFUBWjZj0Dym0jyQO6ak+wSIjIS1LQLL89wf8hcxLzYi5X7RS8apk1wyJ";
     private static final String PAY_CIPHER =
             "osbIn7g2tODzkQwsAk2kS2Jm/9UAcimNKjqbJgm5SV9h=tE9bX33uxKCN87TItltoM086+183Va7Mb83thIi6JCxK7MMni+v/IyhtpphAlyNylS9SoAZGq3UjothDxuVYGrG5Q5Ju/1R8U0Hwnu5X5y2/ngkSgyPRAFAKZHQs7sVz5lbHZIklsQ=2CB92c8RUWigtGrFnqAjnogNQzI=AHYxYtZ7hWGDomMw8LLAh28AyQuZMjLkc7xvc92zxZZLK/hvPFPgR/XI+21AesSn1sHaLcc0XP0WpO0EUxhh1Xt047b4lFDMj84tXQwzMjsfvvZltfkKQWW4cpc+KFMq1ZeXl3B1/At54ON0aqjF5NZMnNXruJLeB=AB2ADHXPKrpiG6BHChosDPb4vI0gB9NW=jyo2NcRrtlR5aqM9cLkyAoPmbPXAmt+rUDC6HfFvOM7ZWfhav+Uiomn=p6HeTwBvv45mOSZjPPyCEpSgnF=l9E/OwT0e=EXKe0Oc29aQwfgUzm7nH8eZZuXVFL2ev2na0u2iOllk2Uh/U0YAFSJEm7AV9cS+mTNjqNChP1knoukHfOKp2ULavUzySWM92rQNuffptmeXJMylE3qPmt1ZpQnxJkPWFuc2CZnWZmwtcgJmMzUe5GwvnTuBBPRrBZc4lStjqLa6ArenxGzku1zPakho6vZqt8iwvSFwOoVrBG2Q1nD=T9+rHPHINXCLEzKFw7gCgOoLjz5rA1KKgXOuE2wZUfCGIuccbJ3CRW+RRemGvc6mAPYfZBkzRtGQQ+0zUiP4N7BrvY2USKRGEuKW/qNSjSIvF5LUKn/D+IXLumPO/7YDKA=HnCKONFa7lGxeVWrDsFnuOq0u4wJbax5SVualPDj6qxXmhkJHRUgm9k33h/4m302kQHN6P7606wYJARDU1xseVva+=QfKIRkok9jgzfwylxk4xVT+oxWkmR2HvP9vBaNYECfaZF=8bft7yv2=OfoqNTersMxivq3BGGa0V3fg0scF4+G073g9IrY1ew1mtGVMP88Q=E8=DMvGwNswyFeh3Sm26NwjYNP88oAkUZ3YgE5y6+TDewP67aj4pDchc3Fxg9x962EonKscIwRTx1vxA2aKcJ253+eH7Oa7+bv/AEw3PZUj8lM4iN1U3uPSsVbLIZDUvHivIEpMQJaxlUOUUmpMlZAT2RkuPeuGAcGQb1Sk6PexP5y72Jv+9INKSZbGq5kyTyRUNapzaCYSjXBCgo=xBGLFtxro+e1PS1NIhoFVgYeLBTUHl6Zujf0Mzw+/wsa/KzHUcT9vgNoo1T1L4wzBSIe9oXq==qFxCfJBNLiy/YRshKhQJyDeiGzviYJ1Jb67cvcOK5Eurip48oQgUfHp7JR2=g04RlVAMCz4ALW=kHE7Z8XGAnWVw5N7EyA5703PpAkZK7UCBENKtlzZaxgxUHjG5TVWXDEh/Q5fA50aooeAiwOGK";
+
+    private static volatile boolean nativeDumpInstalled = false;
+    private static volatile int nativeDumpCount = 0;
+
+    public static void installNativeDump(ClassLoader cl) {
+        if (nativeDumpInstalled) {
+            Log.record("离屏探针 nativeDump 已安装");
+            return;
+        }
+        try {
+            Class<?> c = cl.loadClass("com.alipay.edge.impl.EdgeNativeBridge");
+            for (final Method m : c.getDeclaredMethods()) {
+                if ((m.getModifiers() & Modifier.NATIVE) == 0) continue;
+                XHelpers.hookMember(m, new XC_MethodHook() {
+                    private void log(String s) {
+                        if (nativeDumpCount < 400) {
+                            nativeDumpCount++;
+                            Log.record("离屏探针 nativeDump " + s);
+                        }
+                    }
+                    @Override protected void beforeHookedMethod(MethodHookParam p) {
+                        StringBuilder s = new StringBuilder(m.getName()).append(" in(");
+                        for (Object a : p.args) s.append(desc(a)).append(',');
+                        log(s.append(')').toString());
+                    }
+                    @Override protected void afterHookedMethod(MethodHookParam p) {
+                        log(m.getName() + " out=" + desc(p.getResult()));
+                    }
+                });
+            }
+            nativeDumpInstalled = true;
+            Log.record("离屏探针 nativeDump 安装完成");
+        } catch (Throwable t) {
+            Log.record("离屏探针 nativeDump 安装失败 " + t.getClass().getSimpleName()
+                    + " " + String.valueOf(t.getMessage()));
+        }
+    }
+
+    private static String desc(Object o) {
+        if (o == null) return "null";
+        if (o instanceof byte[]) {
+            byte[] b = (byte[]) o;
+            StringBuilder s = new StringBuilder();
+            for (int i = 0; i < Math.min(16, b.length); i++) s.append((char) ('a' + (b[i] & 15)));
+            return "byte[" + b.length + "]:" + md5(s.toString());
+        }
+        if (o instanceof String) return "str[" + ((String) o).length() + "]:" + md5((String) o);
+        return o.getClass().getSimpleName() + "[" + String.valueOf(o).length() + "]";
+    }
 
     private JshieldNativeRpc() {
     }
