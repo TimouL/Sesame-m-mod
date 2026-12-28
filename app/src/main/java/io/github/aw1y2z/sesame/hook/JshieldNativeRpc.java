@@ -23,6 +23,123 @@ public final class JshieldNativeRpc {
     private JshieldNativeRpc() {
     }
 
+    public static void verifyByBridge() {
+        try {
+            android.app.Activity activity = SimplePageManager.getTopActivity();
+            if (activity == null || activity.getWindow() == null) {
+                Log.record("离屏探针 jshieldBridge 未找到页面");
+                return;
+            }
+            final android.view.View web = findWebView(activity.getWindow().getDecorView());
+            if (web == null) {
+                Log.record("离屏探针 jshieldBridge 未找到 WebView");
+                return;
+            }
+            activity.runOnUiThread(() -> {
+                try {
+                    org.json.JSONObject req = new org.json.JSONObject();
+                    req.put("apiVersion", "2.0");
+                    req.put("bizNo", "");
+                    req.put("buildId", BUILD_ID);
+                    req.put("captchaId", CAPTCHA_ID);
+                    req.put("clientType", "web");
+                    req.put("did", DID);
+                    req.put("encryptedExt", new org.json.JSONObject().put("cipher", EXT_CIPHER).put("wbType", 2));
+                    req.put("interaction", "");
+                    req.put("lang", "zh-CN");
+                    req.put("payload", new org.json.JSONObject().put("cipher", PAY_CIPHER));
+                    String script = "(function(){var d="
+                            + org.json.JSONObject.quote(req.toString()) + ";"
+                            + "window.AlipayJSBridge.call('rpc',{operationType:'alipay.security.antcaptcha.verify',"
+                            + "requestData:[d]},function(r){window.__jshieldBridgeRes=JSON.stringify(r||{});});"
+                            + "return 'sent';})()";
+                    for (java.lang.reflect.Method m : web.getClass().getMethods()) {
+                        if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
+                                && m.getParameterTypes()[1].isInterface()) {
+                            Object cb = java.lang.reflect.Proxy.newProxyInstance(
+                                    m.getParameterTypes()[1].getClassLoader(),
+                                    new Class<?>[]{m.getParameterTypes()[1]},
+                                    (p, mm, args) -> {
+                                        Log.record("离屏探针 jshieldBridge eval=" + String.valueOf(args[0]));
+                                        return null;
+                                    });
+                            m.invoke(web, script, cb);
+                            web.postDelayed(() -> readBridgeResult(web), 4000L);
+                            return;
+                        }
+                    }
+                    Log.record("离屏探针 jshieldBridge 无 evaluateJavascript");
+                } catch (Throwable t) {
+                    Log.record("离屏探针 jshieldBridge 异常 " + t.getClass().getSimpleName());
+                }
+            });
+        } catch (Throwable t) {
+            Log.record("离屏探针 jshieldBridge 异常 " + t.getClass().getSimpleName());
+        }
+    }
+
+    private static void readBridgeResult(android.view.View web) {
+        try {
+            String script = "(function(){var r=window.__jshieldBridgeRes||'';window.__jshieldBridgeRes='';return r;})()";
+            for (java.lang.reflect.Method m : web.getClass().getMethods()) {
+                if ("evaluateJavascript".equals(m.getName()) && m.getParameterTypes().length == 2
+                        && m.getParameterTypes()[1].isInterface()) {
+                    Object cb = java.lang.reflect.Proxy.newProxyInstance(
+                            m.getParameterTypes()[1].getClassLoader(),
+                            new Class<?>[]{m.getParameterTypes()[1]},
+                            (p, mm, args) -> {
+                                String raw = String.valueOf(args[0]).trim();
+                                if (raw.startsWith("\"") && raw.endsWith("\"")) {
+                                    raw = new org.json.JSONObject("{\"v\":" + raw + "}").getString("v");
+                                }
+                                if (raw != null && !raw.isEmpty() && !"null".equals(raw)) {
+                                    try {
+                                        org.json.JSONObject r = new org.json.JSONObject(raw);
+                                        org.json.JSONObject d = r.optJSONObject("data");
+                                        String bizNo = d == null ? "" : d.optString("bizNo", "");
+                                        String token = d == null ? "" : d.optString("token", "");
+                                        Log.record("离屏探针 jshieldBridge 回包 result="
+                                                + (d == null ? "null" : d.optString("result"))
+                                                + " errorCode=" + r.optString("errorCode")
+                                                + " bizNo=" + bizNo.length() + "B"
+                                                + " token=" + token.length() + "B:" + md5(token)
+                                                + " hasConfig=" + (d != null && d.has("captchaConfig")));
+                                    } catch (Throwable ignored) {
+                                        Log.record("离屏探针 jshieldBridge 原始长度=" + raw.length());
+                                    }
+                                } else {
+                                    Log.record("离屏探针 jshieldBridge 回包为空");
+                                }
+                                return null;
+                            });
+                    m.invoke(web, script, cb);
+                    return;
+                }
+            }
+        } catch (Throwable t) {
+            Log.record("离屏探针 jshieldBridge 读取异常 " + t.getClass().getSimpleName());
+        }
+    }
+
+    private static android.view.View findWebView(android.view.View v) {
+        if (v == null) {
+            return null;
+        }
+        if (v.getClass().getName().contains("WebView")) {
+            return v;
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                android.view.View f = findWebView(g.getChildAt(i));
+                if (f != null) {
+                    return f;
+                }
+            }
+        }
+        return null;
+    }
+
     public static void verifyByRpc() {
         try {
             org.json.JSONObject req = new org.json.JSONObject();
