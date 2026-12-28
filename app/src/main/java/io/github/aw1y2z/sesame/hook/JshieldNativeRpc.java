@@ -51,7 +51,7 @@ public final class JshieldNativeRpc {
                     String script = "(function(){var d="
                             + org.json.JSONObject.quote(req.toString()) + ";"
                             + "window.AlipayJSBridge.call('rpc',{operationType:'alipay.security.antcaptcha.verify',"
-                            + "requestData:[JSON.stringify(d)]},"
+                            + "requestData:[d]},"
                             + "function(r){window.__jshieldBridgeRes=JSON.stringify(r||{});});"
                             + "return 'sent';})()";
                     for (java.lang.reflect.Method m : web.getClass().getMethods()) {
