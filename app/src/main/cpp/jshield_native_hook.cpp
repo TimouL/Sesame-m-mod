@@ -174,7 +174,7 @@ extern "C" uint64_t plain_proxy(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t 
                                 uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     SHADOWHOOK_STACK_SCOPE();
     int n = g_plain_cnt;
-    if (n < 400) {
+    if (n < 5000) {
         g_plain_cnt = n + 1;
         unsigned char buf[16];
         struct iovec li = {buf, 16}, ri = {(void *)(uintptr_t)a1, 16};
@@ -240,6 +240,11 @@ static const uintptr_t offs[3] = {0x3126c0, 0x30e8c0, 0x30f254};
         void *st = shadowhook_hook_func_addr((void *)(base + 0x32a764),
                                              (void *)plain_proxy, nullptr);
         LOGI("PLAIN_HOOK 0x32a764 stub=%p errno=%d", st, shadowhook_get_errno());
+    }
+    {
+        g_plain_cnt = 0;
+        FILE *fp = fopen("/data/user/999/com.eg.android.AlipayGphone/files/plain_blocks.log", "w");
+        if (fp) fclose(fp);
     }
     installed = true;
     env->ReleaseStringUTFChars(libName, name);
