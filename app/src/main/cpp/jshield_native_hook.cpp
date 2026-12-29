@@ -168,6 +168,29 @@ extern "C" uint64_t aes_proxy(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3
     return r;
 }
 
+
+static volatile int g_plain_cnt = 0;
+extern "C" uint64_t plain_proxy(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
+                                uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+    SHADOWHOOK_STACK_SCOPE();
+    int n = g_plain_cnt;
+    if (n < 400) {
+        g_plain_cnt = n + 1;
+        unsigned char buf[16];
+        struct iovec li = {buf, 16}, ri = {(void *)(uintptr_t)a1, 16};
+        if (syscall(SYS_process_vm_readv, getpid(), &li, 1, &ri, 1, 0) == 16) {
+            FILE *fp = fopen("/data/user/999/com.eg.android.AlipayGphone/files/plain_blocks.log", "a");
+            if (fp) {
+                fprintf(fp, "%04d ", n);
+                for (int i = 0; i < 16; i++) fprintf(fp, "%02x", buf[i]);
+                fputc('\n', fp);
+                fclose(fp);
+            }
+        }
+    }
+    return SHADOWHOOK_CALL_PREV(plain_proxy, a0, a1, a2, a3, a4, a5, a6, a7);
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_io_github_aw1y2z_sesame_hook_JshieldNativeRpc_installInlineDump(
         JNIEnv *env, jclass, jstring libName, jlong) {
@@ -213,6 +236,11 @@ static const uintptr_t offs[3] = {0x3126c0, 0x30e8c0, 0x30f254};
         LOGI("AES_HOOK 0x329db4 stub=%p errno=%d", st, shadowhook_get_errno());
     }
     g_lib_base = base;
+    {
+        void *st = shadowhook_hook_func_addr((void *)(base + 0x32a764),
+                                             (void *)plain_proxy, nullptr);
+        LOGI("PLAIN_HOOK 0x32a764 stub=%p errno=%d", st, shadowhook_get_errno());
+    }
     installed = true;
     env->ReleaseStringUTFChars(libName, name);
     return pr == 0 ? 0 : -6;
