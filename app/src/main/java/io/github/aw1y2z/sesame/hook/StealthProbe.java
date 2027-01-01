@@ -147,11 +147,16 @@ public final class StealthProbe {
         } catch (Throwable ignored) {
             return Display.DEFAULT_DISPLAY;
         }
+        // TRUSTED / ALWAYS_UNLOCKED 需要 ADD_TRUSTED_DISPLAY / ADD_ALWAYS_UNLOCKED_DISPLAY 系统权限，
+        // 支付宝进程内会被 SecurityException 拒绝（实测），只能用 OWN_CONTENT_ONLY|PUBLIC。
         int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
-                | DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
-                | DisplayManager.VIRTUAL_DISPLAY_FLAG_TRUSTED
-                | DisplayManager.VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED;
-        stealthDisplay = dm.createVirtualDisplay("sesame_stealth", w, h, dpi, stealthSurface, flags);
+                | DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC;
+        try {
+            stealthDisplay = dm.createVirtualDisplay("sesame_stealth", w, h, dpi, stealthSurface, flags);
+        } catch (Throwable t) {
+            Log.record("离屏探针 虚拟屏创建失败 " + t.getClass().getSimpleName() + " " + String.valueOf(t.getMessage()));
+            return Display.DEFAULT_DISPLAY;
+        }
         Display d = stealthDisplay.getDisplay();
         Log.record("离屏探针 虚拟屏已创建 id=" + (d == null ? -1 : d.getDisplayId()) + " " + w + "x" + h);
         return d == null ? Display.DEFAULT_DISPLAY : d.getDisplayId();
