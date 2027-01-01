@@ -588,6 +588,8 @@ public class AntOrchard extends ModelTask {
             resetRoundCounters();
             // 2026-12-22：缺参误拉黑五项一次性解禁（按账号，只清一次）
             MessageUtil.sweepMisblacklistedOrchardOnce();
+            // 2026-12-30：奇幻果园材料不足误拉黑解禁（按账号，只清一次）
+            MessageUtil.sweepQhgyMisblacklistedOnce();
 
             // 0.1905 P0-5：XR ra [14]——uploadAssistCode 在轮首（wa 之后、xa 之前）；
             // mod 近似位置：checkOrchardOpen 之后、extraInfoGet 之前。XR 无开关，
@@ -1579,7 +1581,9 @@ public class AntOrchard extends ModelTask {
             }
             OrchardLog.runtime("农场抽抽乐开始处理[" + name + "]（过程）");
             if ("ORCHARD_GOODS_DRAW".equals(groupSceneCode)) {
-                orchardSupportAgriStages();
+                if (SUPPORT_AGRI_ENABLED) {
+                    orchardSupportAgriStages();
+                }
             } else {
                 // 0.1903 P0-3：XR qa [108]——非 GOODS_DRAW 的 group 先跑第二清单 zb
                 //（sceneCode + "_TASK"，默认递归 3），再抽奖。
@@ -1616,7 +1620,15 @@ public class AntOrchard extends ModelTask {
      *（XR qa [108]/Ab 验证过的 RPC 体 + drawSync 取次数），不搬 Sesame-F 的
      * NORMAL 体 enter/draw/batch 与单抽逻辑。
      */
+    /** 助农刮刮乐活动已下线（2026-12-28 Lovesky、12-29 上游均隐藏，mod 实轮服务端
+     *  不再下发）：代码保留，恒跳过不执行；活动恢复下发时改回 true。 */
+    private static final boolean SUPPORT_AGRI_ENABLED = false;
+
     private void orchardSupportAgriDraw() {
+        if (!SUPPORT_AGRI_ENABLED) {
+            Log.taskSkipped("助农刮刮乐", "活动已下线，跳过");
+            return;
+        }
         try {
             String res = AntOrchardRpcCall.querySupportAgriActivity();
             if (res == null || res.isEmpty()) {
@@ -5866,8 +5878,9 @@ public class AntOrchard extends ModelTask {
                 // 0.1944 B 类：上报失败首次记，重复分发只记轮末汇总。
                 logSkipOncePerRound("gamereport:" + taskId,
                         "[" + title + "]厂商上报未完成（" + gr.reason + "），走原有流程（过程）");
-                // unsupported=游戏无通道（没发上报），不拉黑；真上报了没进展才算被拒
-                if (!gr.unsupported) {
+                // unsupported=游戏无通道（没发上报）、skipped=材料不足等预期状态，均不拉黑；
+                // 真上报了没进展才算被拒
+                if (!gr.unsupported && !gr.skipped) {
                     blacklistEligible = true;
                 }
             }

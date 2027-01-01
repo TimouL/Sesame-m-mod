@@ -80,8 +80,15 @@ public class MiniGameReporter {
         public final int need;
         /** true=无上报通道/动作码无法确定（调用方应记 UNABLE，当日不再试）；false=可重试的失败。 */
         public final boolean unsupported;
+        /** true=预期状态跳过（材料不足等）：不算失败、不进自动拉黑。 */
+        public final boolean skipped;
 
         private Result(boolean ok, String reason, String game, String action, int done, int need, boolean unsupported) {
+            this(ok, reason, game, action, done, need, unsupported, false);
+        }
+
+        private Result(boolean ok, String reason, String game, String action, int done, int need,
+                       boolean unsupported, boolean skipped) {
             this.ok = ok;
             this.reason = reason;
             this.game = game;
@@ -89,6 +96,7 @@ public class MiniGameReporter {
             this.done = done;
             this.need = need;
             this.unsupported = unsupported;
+            this.skipped = skipped;
         }
 
         public static Result ok(String game, String action, int done, int need) {
@@ -97,6 +105,10 @@ public class MiniGameReporter {
 
         public static Result fail(String reason, String game, String action, int done, int need, boolean unsupported) {
             return new Result(false, reason, game, action, done, need, unsupported);
+        }
+
+        public static Result skipped(String reason, String game, String action, int done, int need) {
+            return new Result(false, reason, game, action, done, need, false, true);
         }
     }
 
@@ -223,6 +235,10 @@ public class MiniGameReporter {
                 return Result.ok(MiniGameTaskTable.name(appId), action, done, need);
             }
             if (done == 0) {
+                String skip = MiniGameVendorReporter.consumeSkipReason();
+                if (!skip.isEmpty()) {
+                    return Result.skipped(skip, MiniGameTaskTable.name(appId), action, 0, need);
+                }
                 return Result.fail("厂商上报失败(通用表)", MiniGameTaskTable.name(appId), action, 0, need, false);
             }
             AntGameLog.runtime("游戏中心🎮[" + name + "]#厂商进度部分上报 " + done + "/" + need);

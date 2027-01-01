@@ -241,7 +241,7 @@ public final class MiniGameVendorReporter {
         XWZ, AIDALAN, BEAUTIFULGARDEN, CDWATERBEAR, JINGYOU, LANDINTHEAIR, MANYOUKEJI2024,
         MODYOO, MOXIGAME, MOYANGMOYANG, NHYHTAOBAO, ONEMOXIGAME, SERVER8HALIGAME, TGPAX,
         ULTRALISK, YIGOMOB, YOQU, ZUIQIANGYINGYU, CYGAME666, HONGHUANGXIANYUN, MAOYUMENG, ZHANGWAN,
-        SHEEP, VIP888888, YOUYANTECH, VIGAME, ASKB48, MG, CKPPX, EWAN, NEBULAMY, AWSDK, HUANYOU7
+        SHEEP, VIP888888, YOUYANTECH, VIGAME, ASKB48, MG, CKPPX, EWAN, NEBULAMY, AWSDK, HUANYOU7, TANWAN
     }
 
     /** d3games 仅在同时具备 appKey 与 gameId 的游戏上启用。 */
@@ -331,6 +331,8 @@ public final class MiniGameVendorReporter {
         SDK_VENDORS.put("qmhd87", Vendor.QMHD87);
         // mmhygame（这关我很行等）：login 换 openid → api/reqZfbGameEvent
         SDK_VENDORS.put("mmhygame", Vendor.MMHYGAME);
+        // tanwan（龙迹之城，2027-01-01 自 gr v2.1.6.2）：ali/authorized 登录 → 行为日志上报
+        SDK_VENDORS.put("tanwan", Vendor.TANWAN);
         // trueplay（无尽探险队）：biu-ccb → mGame/login → userAction
         SDK_VENDORS.put("trueplay", Vendor.TRUEPLAY);
         // igame58（货柜消消消等 7 款）：getOpenId → ali/action/submit
@@ -952,6 +954,8 @@ public final class MiniGameVendorReporter {
                     return loginLumosfun(meta, appId, action, headers);
                 case MMHYGAME:
                     return loginMmhygame(meta, appId, action, headers);
+                case TANWAN:
+                    return loginTanwan(meta, appId, action, headers);
                 case TRUEPLAY:
                     return loginTrueplay(meta, appId, action, headers);
                 case IGAME58:
@@ -1088,6 +1092,8 @@ public final class MiniGameVendorReporter {
                     return submitLumosfun(session, meta, appId, action, headers);
                 case MMHYGAME:
                     return submitMmhygame(session, meta, appId, action, headers);
+                case TANWAN:
+                    return submitTanwan(session, meta, appId, action, headers);
                 case TRUEPLAY:
                     return submitTrueplay(session, meta, appId, action, headers);
                 case IGAME58:
@@ -1249,6 +1255,7 @@ public final class MiniGameVendorReporter {
             AntGameLog.runtime("游戏任务 厂商上报[" + meta.name + "]当日已上报，跳过：key=" + dedupKey);
             return 0;
         }
+        lastSkipReason = "";
         AntGameLog.runtime("游戏任务 厂商上报[" + meta.name + "]#vendor=" + meta.vendor
                 + "，channel=" + meta.channel + "，action=" + action + "，times=" + times
                 + "（登录与上报的完整链接/请求体/响应见下方 厂商请求/厂商响应）");
@@ -1303,6 +1310,11 @@ public final class MiniGameVendorReporter {
                     }
                 }
                 boolean once = submit(session, meta.vendor, meta, appId, action, headers);
+                if (!once && !lastSkipReason.isEmpty()) {
+                    // 预期状态（材料不足等）：记跳过停轮，不计提交失败、不重试同体
+                    AntGameLog.runtime("游戏任务🎮厂商上报[" + meta.name + "]跳过：" + lastSkipReason);
+                    break;
+                }
                 if (once) {
                     done++;
                 } else {
@@ -5152,16 +5164,27 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         }
         AntGameLog.runtime("游戏任务🎮厂商上报[" + meta.name + "]#oid=" + meta.oid + " gcid=" + meta.gcid
                 + " channel=" + meta.channel);
-        // XR [341]：上报体只有 5 个字段（user_id、action_code、action_finish_channel、oid、gcid），
-        // 无 sign、无 time、无时间戳。mod 曾自加 sign=md5(串+"undefined") 与 time 字段，已删。
+        // XR [341] 反汇编只有 5 字段无 sign，但服务端现回 400 field "sign" is not set
+        // （2026-12-28 实轮，oid/gcid/channel 均真发）。恢复 11-12 实测成功过的自加
+        // sign/time（历史提交 a402c4c6 删除前原样）：sign=md5(参数串+"undefined")。
         // 服务端只按表单字段解析：发 JSON 会 400 field "user_id" is not set
         // （见 11-12 19:37 实测，JSON 提交两条全部失败，form 表单全部成功）
+        long time = System.currentTimeMillis();
+        String signSrc = "action_code=" + action
+                + "&action_finish_channel=" + meta.channel
+                + "&gcid=" + meta.gcid
+                + "&oid=" + meta.oid
+                + "&user_id=" + userId
+                + "&time=" + time
+                + "undefined";
         Map<String, String> fields = new LinkedHashMap<>();
         fields.put("user_id", userId);
         fields.put("action_code", action);
         fields.put("action_finish_channel", meta.channel);
         fields.put("oid", meta.oid);
         fields.put("gcid", meta.gcid);
+        fields.put("sign", md5(signSrc));
+        fields.put("time", String.valueOf(time));
         // 同族换域名（yxzygame 与 yyxxgame 同模板），差异走表 param，不硬编码
         String host = MiniGameTaskTable.param(appId, "reportHost");
         if (host.isEmpty()) {
@@ -5416,7 +5439,17 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         }
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
-        String loginResp = post(loginUrl, mmhygameLoginBody(authCode, meta.version, 2), jsonHeaders);
+        // 2027-01-01 自 gr v2.1.6.2：packageType 按表行（马甲壳靠它区分），登录/上报带 mmhyLink 签名
+        int pkgType = 2;
+        try {
+            String pkgParam = MiniGameTaskTable.param(appId, "packageType");
+            if (!pkgParam.isEmpty()) {
+                pkgType = Integer.parseInt(pkgParam);
+            }
+        } catch (Throwable ignored) {
+        }
+        String loginBody = mmhygameLoginBody(authCode, "1.0.0", pkgType);
+        String loginResp = post(mmhyLink(loginUrl, loginBody, jsonHeaders), loginBody, jsonHeaders);
         String token = findString(loginResp, "token");
         if (token.isEmpty() || !isCodeZero(loginResp)) {
             vendorFailure("游戏任务⏭️[" + meta.name + "]#mmhygame 未取到 token", loginResp);
@@ -5439,8 +5472,134 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         Map<String, String> jsonHeaders = new LinkedHashMap<>(headers);
         jsonHeaders.put("content-type", "application/json; charset=utf-8");
         jsonHeaders.put("Authorization", "Bearer " + session.token);
-        String resp = post(submitUrl, mmhygameSubmitBody(action, meta.channel), jsonHeaders);
-        boolean ok = resp.contains("\"code\":0") || resp.contains("\"success\":true");
+        String payload = mmhygameSubmitBody(action, meta.channel);
+        String resp = post(mmhyLink(submitUrl, payload, jsonHeaders), payload, jsonHeaders);
+        boolean ok = isMmhySuccess(resp);
+        if (!ok) {
+            vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
+            return false;
+        }
+        // gr：成功后补发启动会话三连触发服务端落账
+        String baseUrl = submitUrl.endsWith("/api/reqZfbGameEvent")
+                ? submitUrl.substring(0, submitUrl.length() - "/api/reqZfbGameEvent".length()) : "";
+        if (!baseUrl.isEmpty()) {
+            String[] enterPaths = {"/api/reqUpdateData", "/api/reqActivity2Info",
+                    "/api/reqZfbGamingCommunityAward"};
+            for (String path : enterPaths) {
+                try {
+                    Map<String, String> enterHeaders = new LinkedHashMap<>(headers);
+                    enterHeaders.put("content-type", "application/json; charset=utf-8");
+                    enterHeaders.put("Authorization", "Bearer " + session.token);
+                    post(mmhyLink(baseUrl + path, "{}", enterHeaders), "{}", enterHeaders);
+                    Thread.sleep(300);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return true;
+    }
+
+    /** mmhygame 请求签名（gr）：?nonce=<8位base36>&timestamp=<ms> + x-signature=Base64(MD5(...))。 */
+    private static String mmhyLink(String base, String body, Map<String, String> headers) {
+        try {
+            String nonce = Long.toString(Math.abs(RANDOM.nextLong()), 36);
+            if (nonce.length() > 8) {
+                nonce = nonce.substring(0, 8);
+            }
+            String ts = String.valueOf(System.currentTimeMillis());
+            String plain = "nonce=" + nonce + "&timestamp=" + ts + body + "35301dd88a274e269";
+            byte[] digest = MessageDigest.getInstance("MD5").digest(plain.getBytes(StandardCharsets.UTF_8));
+            headers.put("x-signature", Base64.encodeToString(digest, Base64.NO_WRAP));
+            return base + "?nonce=" + nonce + "&timestamp=" + ts;
+        } catch (Throwable t) {
+            return base;
+        }
+    }
+
+    private static boolean isMmhySuccess(String resp) {
+        if (resp == null) {
+            return false;
+        }
+        String text = resp.trim();
+        if (text.isEmpty() || text.startsWith("HTTP_ERROR")) {
+            return false;
+        }
+        if (text.startsWith("{")) {
+            try {
+                JSONObject jo = new JSONObject(text);
+                if (jo.length() == 0) {
+                    return true;
+                }
+                if (jo.has("code")) {
+                    int code = jo.optInt("code", -1);
+                    return code == 0 || code == 200;
+                }
+                if (jo.has("errno")) {
+                    return jo.optInt("errno", -1) == 0;
+                }
+                return jo.optBoolean("success", false);
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /** tanwan（龙迹之城，gr）：ali/authorized 登录换 token/uid，sign = md5("Basic_" + APPID + AUTH_KEY + time秒)。 */
+    private static Session loginTanwan(Meta meta, String appId, String action,
+                                       Map<String, String> headers) throws Exception {
+        String authCode = AuthCodeHelper.getAuthCode(appId);
+        if (authCode == null || authCode.isEmpty()) {
+            AntGameLog.runtime("游戏任务⏭️[" + meta.name + "]#取不到授权码，跳过厂商上报");
+            return null;
+        }
+        String tanwanAppId = "18426";
+        long time = System.currentTimeMillis() / 1000L;
+        String sign = md5("Basic_" + tanwanAppId + "87cff45a979e4bece3d8cf55961cf696" + time);
+        String form = "agent_id=605386&appid=" + tanwanAppId + "&site_id=40852549"
+                + "&time=" + time + "&sign=" + sign
+                + "&mini_type=ali&mtype=52302&sdk_version_code=3"
+                + "&trace_id=" + java.util.UUID.randomUUID().toString().replace("-", "")
+                + "&request_id=" + java.util.UUID.randomUUID().toString().replace("-", "")
+                + "&query_data=" + URLEncoder.encode("{}", "UTF-8")
+                + "&code=" + URLEncoder.encode(authCode, "UTF-8");
+        Map<String, String> formHeaders = new LinkedHashMap<>(headers);
+        formHeaders.put("content-type", "application/x-www-form-urlencoded");
+        String resp = post("https://xyxapi.tanwan.com/ali/authorized", form, formHeaders);
+        JSONObject jo = new JSONObject(resp);
+        JSONObject data = jo.optJSONObject("data");
+        JSONObject authInfo = data == null ? null : data.optJSONObject("authInfo");
+        String token = authInfo == null ? "" : authInfo.optString("access_token");
+        if (token.isEmpty()) {
+            vendorFailure("游戏任务⏭️[" + meta.name + "]#tanwan 登录未取到 token", resp);
+            return null;
+        }
+        Session session = new Session();
+        session.token = token;
+        session.userId = authInfo.optString("uid", data == null ? "" : data.optString("uid"));
+        return session;
+    }
+
+    private static boolean submitTanwan(Session session, Meta meta, String appId, String action,
+                                        Map<String, String> headers) throws Exception {
+        // 行为日志（v2022/user_game_log）：服务端不校验签名，只认参数（gr 原样）
+        long now = System.currentTimeMillis() / 1000L;
+        String uid = session.userId == null ? "" : session.userId;
+        String logBody = "additional_parameters=&agent_id=605386&app_version=12.12.66.8000"
+                + "&app_version_code=0&appid=18426"
+                + "&data_type=1&event_type=&is_internal=0&mtype=52302&os=android"
+                + "&placeid=40852549&role_id=0&role_level=0&sdk_version=2.0.0"
+                + "&sdk_version_code=0&server_id=0&site_id=40852549&system_version=17"
+                + "&time=" + now + "&user_id=" + URLEncoder.encode(uid, "UTF-8")
+                + "&user_name=" + URLEncoder.encode(uid, "UTF-8") + "&vip_level=0";
+        Map<String, String> formHeaders = new LinkedHashMap<>(headers);
+        formHeaders.put("content-type", "application/x-www-form-urlencoded");
+        String resp = post("https://sdklogapi.tanwan.com/v2022/user_game_log", logBody, formHeaders);
+        boolean ok = false;
+        try {
+            ok = new JSONObject(resp).optInt("error_code", -1) == 0;
+        } catch (Throwable ignored) {
+        }
         if (!ok) {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + " 结果=失败", resp);
         }
@@ -9573,6 +9732,18 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
     }
 
     /** 奇幻果园（掌玩）会话与农场状态：地块、库存、居民订单都来自登录/命令响应的增量。 */
+    /** 预期状态跳过原因（材料不足等）：report() 读后停轮、不计失败，调用方据此不拉黑。 */
+    private static volatile String lastSkipReason = "";
+
+    public static String consumeSkipReason() {
+        String r = lastSkipReason;
+        lastSkipReason = "";
+        return r;
+    }
+
+    /** zhangwan 材料不足当日熔断：appId -> 日期，同日不再重复登录种地重试。 */
+    private static final Map<String, String> ZHANGWAN_SHORTAGE_DAY = new HashMap<>();
+
     private static final Map<String, ZhwFarm> ZHANGWAN_FARMS = new HashMap<>();
 
     /** completeResident 居民位轮换：真人按 1/2 两个位交替下单，这里同样交替。 */
@@ -9636,6 +9807,13 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             Log.i("游戏任务⏭️[" + meta.name + "]#zhangwan 静态表缺少 pf/serverKey/sid");
             return false;
         }
+        String today = new java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.ROOT)
+                .format(new java.util.Date());
+        if (today.equals(ZHANGWAN_SHORTAGE_DAY.get(appId))) {
+            lastSkipReason = "材料不足（今日已确认，本轮跳过）";
+            Log.i("游戏任务⏭️[" + meta.name + "]#材料不足今日已确认，跳过");
+            return false;
+        }
         ZhwFarm farm = ZHANGWAN_FARMS.get(appId);
         if (farm == null || !farm.loaded) {
             farm = new ZhwFarm();
@@ -9650,9 +9828,11 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             zhangwanFarm(meta, appId, farm, sid, pf, serverKey, slot, deadline);
         }
         boolean ok = false;
+        boolean materialShortage = false;
         String resp = "";
         for (int attempt = 0; attempt < 3; attempt++) {
             if (!zhangwanReady(farm, slot) && zhangwanOrdersKnown(farm, slot)) {
+                materialShortage = true;
                 Log.i("游戏任务⏭️[" + meta.name + "]#居民位" + slot + " 材料不足（"
                         + zhangwanStockText(farm, slot) + "），本轮停止");
                 break;
@@ -9689,10 +9869,16 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         }
         if (ok) {
             Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + "（居民位" + slot + "） 结果=成功");
+        } else if (materialShortage) {
+            // 材料不足是预期状态，不是上报失败：记跳过、不进异常、不拉黑，当日熔断
+            ZHANGWAN_SHORTAGE_DAY.put(appId, today);
+            lastSkipReason = "材料不足（" + zhangwanStockText(farm, slot) + "）";
+            Log.i("游戏任务🎮厂商上报[" + meta.name + "]#" + action + "（居民位" + slot + "） 结果=跳过：材料不足");
         } else {
             vendorFailure("游戏任务🎮厂商上报[" + meta.name + "]#" + action + "（居民位" + slot + "） 结果=失败", resp);
         }
-        Log.record("游戏任务🎮厂商上报[" + meta.name + "]#" + (ok ? "成功" : "失败"));
+        Log.record("游戏任务🎮厂商上报[" + meta.name + "]#"
+                + (ok ? "成功" : materialShortage ? "跳过" : "失败"));
         return ok;
     }
 

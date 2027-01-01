@@ -15,9 +15,13 @@ public interface RpcBridge {
      * 没声明的接口判定一字不变。新接口要进名单，先拿实包证实它确实不用 success。
      */
     java.util.Set<String> NO_SUCCESS_FIELD_METHODS = java.util.Collections.unmodifiableSet(
-            new java.util.HashSet<>(java.util.Collections.singletonList(
+            new java.util.HashSet<>(java.util.Arrays.asList(
                     // XlightRpcCall.FACADE_OP（农场广告位 + 市集精选好物共用同一接口）
-                    "com.alipay.adexchange.ad.facade.xlightPlugin")));
+                    "com.alipay.adexchange.ad.facade.xlightPlugin",
+                    // 助农刮刮乐查活动：没下发时回包只有 traceId、无 success
+                    // （2026-12-27~29 实轮每轮如此），调用方已按 activity 缺失记跳过；
+                    // 桥层判失败会让配置项每轮记失败+进异常（2026-12-30 用户定改跳过）
+                    "com.alipay.antorchard.querySupportAgriActivity")));
 
     /** 该接口是否已声明「响应无 success 字段，桥层免判、调用方自判」。 */
     static boolean isNoSuccessFieldMethod(String method) {

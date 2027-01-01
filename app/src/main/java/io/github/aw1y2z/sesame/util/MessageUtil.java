@@ -1254,6 +1254,42 @@ public class MessageUtil {
             "镇邪人招募1次镇邪人", "向末日开炮涨2万历史最高战力", "向末日开炮升级建筑3次",
             "无尽火线升级建筑3次", "烈焰觉醒击败100次小怪", "去支付大促抽10亿红包"};
 
+    /** 2026-12-30：奇幻果园材料不足误拉黑解禁（分类已修，单独标记不重跑整表）。 */
+    public static void sweepQhgyMisblacklistedOnce() {
+        try {
+            String uid = UserIdMap.getCurrentUid();
+            if (uid == null || uid.isEmpty()) {
+                return;
+            }
+            String marker = "misblacklist-unban-qhgy-20261230|" + uid + "|done";
+            synchronized (AutoBlackListMap.class) {
+                AutoBlackListMap.load();
+                if (AutoBlackListMap.get(marker) != null) {
+                    return;
+                }
+                SelectModelField field = findTaskListField("AntOrchard", "AntOrchardTaskList");
+                if (field == null) {
+                    return;
+                }
+                String title = "奇幻果园完成4个居民订单";
+                boolean removed = field.getValue() != null && field.getValue().contains(title);
+                if (removed) {
+                    field.remove(title);
+                }
+                AutoBlackListMap.remove(autoBlackKey("AntOrchard", "AntOrchardTaskList", title));
+                AutoBlackListMap.put(marker, "0;0;" + AutoBlackRecord.PERMANENT + ";0");
+                AutoBlackListMap.save();
+                if (removed) {
+                    ConfigV2.save(uid, false);
+                    Log.record("误拉黑解禁🕊️[" + title + "]#材料不足误伤解禁，自动记录已清");
+                    ApplicationHook.notifyConfigChanged(uid, "AntOrchardTaskList", false, title);
+                }
+            }
+        } catch (Throwable t) {
+            Log.err(TAG, "sweepQhgyMisblacklistedOnce err:", t);
+        }
+    }
+
     public static void sweepMisblacklistedOrchardOnce() {
         try {
             String uid = UserIdMap.getCurrentUid();
