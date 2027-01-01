@@ -59,6 +59,8 @@ public class MagicBox extends ModelTask {
     private BooleanModelField miniGameTableAutoUpdate;
     private StringModelField miniGameTableUpdateUrl;
     private BooleanModelField gameCenterP2EMilestone;
+    private BooleanModelField gameCenterP2EExchange;
+    private IntegerModelField gameCenterP2EExchangeInterval;
     private BooleanModelField AutoMagicBoxP2eTaskList;
     private SelectModelField MagicBoxP2eTaskList;
     private BooleanModelField chongyaPlay;
@@ -157,6 +159,11 @@ public class MagicBox extends ModelTask {
         modelFields.addField(miniGameTableAutoUpdate = new BooleanModelField("miniGameTableAutoUpdate", "小游戏表 | 自动更新快照", false).execNotListed().setDependsOn("gameCenterP2ETask"));
         modelFields.addField(miniGameTableUpdateUrl = new StringModelField("miniGameTableUpdateUrl", "小游戏表 | 快照更新地址（拉取失败保留旧表）", "").setDependsOn("miniGameTableAutoUpdate"));
         modelFields.addField(gameCenterP2EMilestone = new BooleanModelField("gameCenterP2EMilestone", "游戏中心 | 赚现金累计任务奖励", true).execBypass().setDescription("游戏中心赚现金累计任务奖励").setDependsOn("gameCenterP2ETask"));
+        modelFields.addField(gameCenterP2EExchange = new BooleanModelField("gameCenterP2EExchange", "游戏中心 | 自动兑换红包", false).execNotListed().setDescription("只抢10元档，0点蹲点抢额度，金币不够不抢，真钱默认关，不能强制执行"));
+        modelFields.addField(gameCenterP2EExchangeInterval = new IntegerModelField("gameCenterP2EExchangeInterval", "游戏中心 | 兑换提交间隔(毫秒)", 500, 100, 5000).setDescription("每次提交间隔，实际在设定值正负100毫秒内随机"));
+        P2eExchangeSniper.ensureRunning(
+                () -> gameCenterP2EExchange.getValue(),
+                () -> gameCenterP2EExchangeInterval.getValue());
         modelFields.addField(AutoMagicBoxP2eTaskList = new BooleanModelField("AutoMagicBoxP2eTaskList", "游戏中心 | 赚现金自动黑名单", true).execNotListed().setDependsOn("gameCenterP2ETask"));
         modelFields.addField(MagicBoxP2eTaskList = new SelectModelField("MagicBoxP2eTaskList", "游戏中心 | 赚现金黑名单列表", new LinkedHashSet<>(), AlipayMagicBoxP2eTaskList::getList).setDependsOn("AutoMagicBoxP2eTaskList"));
         modelFields.addField(chongyaPlay = new BooleanModelField("chongyaPlay", "冲鸭攒话费", false).execBypass().setDescription("冲鸭入口总开关：关掉后签到和任务都不跑"));

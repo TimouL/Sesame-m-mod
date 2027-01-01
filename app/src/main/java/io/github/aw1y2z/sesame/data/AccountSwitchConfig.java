@@ -449,6 +449,8 @@ public final class AccountSwitchConfig {
             snapshot.setAccountSwitchDryRun(json.optBoolean("accountSwitchDryRun", false));
             snapshot.setAccountSwitchIntervalMinutes(
                     clampMinutes(json.optInt("accountSwitchIntervalMinutes", 0)));
+            snapshot.setAccountSwitchOvertimeLimitMinutes(
+                    clampMinutes(json.optInt("accountSwitchOvertimeLimitMinutes", 5)));
             snapshot.setAccountSwitchRoundIntervalMinutes(
                     clampRoundIntervalMinutes(json.optInt("accountSwitchRoundIntervalMinutes",
                             DEFAULT_ROUND_INTERVAL_MINUTES)));
@@ -511,6 +513,8 @@ public final class AccountSwitchConfig {
             json.put("accountSwitchDryRun", snapshot.isAccountSwitchDryRun());
             json.put("accountSwitchIntervalMinutes",
                     clampMinutes(snapshot.getAccountSwitchIntervalMinutes()));
+            json.put("accountSwitchOvertimeLimitMinutes",
+                    clampMinutes(snapshot.getAccountSwitchOvertimeLimitMinutes()));
             json.put("accountSwitchRoundIntervalMinutes",
                     clampRoundIntervalMinutes(snapshot.getAccountSwitchRoundIntervalMinutes()));
             json.put("accountSwitchDailyRoundLimit",
@@ -752,6 +756,8 @@ public final class AccountSwitchConfig {
         /** 演练模式：只记录计划切换，不真正切换账号，默认关闭 */
         private boolean accountSwitchDryRun;
         private int accountSwitchIntervalMinutes;
+        /** 到点延迟上限(分钟，默认5，gr切号防卡)：间隔不为0时任务超过上限未结束强制切号 */
+        private int accountSwitchOvertimeLimitMinutes = 5;
         private int accountSwitchRoundIntervalMinutes;
         /** 全天切号轮次上限（轮/天，0 = 不限） */
         private int accountSwitchDailyRoundLimit;
@@ -891,6 +897,14 @@ public final class AccountSwitchConfig {
             this.accountSwitchIntervalMinutes = clampMinutes(accountSwitchIntervalMinutes);
         }
 
+        public int getAccountSwitchOvertimeLimitMinutes() {
+            return accountSwitchOvertimeLimitMinutes;
+        }
+
+        public void setAccountSwitchOvertimeLimitMinutes(int minutes) {
+            this.accountSwitchOvertimeLimitMinutes = clampMinutes(minutes);
+        }
+
         public int getAccountSwitchRoundIntervalMinutes() {
             return accountSwitchRoundIntervalMinutes;
         }
@@ -939,6 +953,7 @@ public final class AccountSwitchConfig {
             copy.accountSwitchEnabled = accountSwitchEnabled;
             copy.accountSwitchDryRun = accountSwitchDryRun;
             copy.accountSwitchIntervalMinutes = accountSwitchIntervalMinutes;
+            copy.accountSwitchOvertimeLimitMinutes = accountSwitchOvertimeLimitMinutes;
             copy.accountSwitchRoundIntervalMinutes = accountSwitchRoundIntervalMinutes;
             copy.accountSwitchDailyRoundLimit = accountSwitchDailyRoundLimit;
             copy.accountSwitchFinalAccountUid = accountSwitchFinalAccountUid;

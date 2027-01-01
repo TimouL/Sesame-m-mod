@@ -637,7 +637,23 @@ public final class AccountSwitchController {
                 // 跑任务是正常的，跑新一轮不该把计时打回零（2026-12-20 修的那个 bug）
                 if (unfinishedSince <= 0) {
                     unfinishedSince = now;
-                } else if (now - unfinishedSince >= STUCK_DIAGNOSE_MILLIS) {
+                }
+                // gr切号防卡：间隔不为0且任务未结束超过到点延迟上限，强制切号，
+                // 避免单个任务卡死永不切号。间隔为0必须等任务跑完，不套用。
+                long intervalMs = config.getAccountSwitchIntervalMinutes() * 60_000L;
+                if (intervalMs > 0 && runStartTime > 0
+                        && now - runStartTime >= intervalMs
+                                + config.getAccountSwitchOvertimeLimitMinutes() * 60_000L
+                        && nextAttemptAt <= now
+                        && countRotationMembers(config) >= 2) {
+                    Log.accountSwitch("自动切号🔄️ 任务超过延迟上限 "
+                            + config.getAccountSwitchOvertimeLimitMinutes()
+                            + " 分钟仍未结束，终止任务并强制切号");
+                    unfinishedSince = 0;
+                    submitRotate(false);
+                    return;
+                }
+                if (now - unfinishedSince >= STUCK_DIAGNOSE_MILLIS) {
                     // 长时间等不到任务结束时把卡点打出来，同一种卡点只打一次
                     String reason = ModelTask.diagnoseUnfinished();
                     if (!StringUtil.isEmpty(reason) && !reason.equals(lastDiagnosedReason)) {

@@ -508,7 +508,7 @@ internal data class MagicBoxSubpage(
 internal val MAGICBOX_SUBPAGES = listOf(
     MagicBoxSubpage(
         "p2e", "游戏中心赚现金", "签到 · 浏览任务 · 游戏时长 · 里程碑",
-        setOf("gameCenterP2ESignIn", "gameCenterP2ETask", "gameCenterP2EGameBrowse", "gameCenterP2EMiniGame", "miniGameTableAutoUpdate", "miniGameTableUpdateUrl", "gameCenterP2EMilestone", "AutoMagicBoxP2eTaskList", "MagicBoxP2eTaskList"),
+        setOf("gameCenterP2ESignIn", "gameCenterP2ETask", "gameCenterP2EGameBrowse", "gameCenterP2EMiniGame", "miniGameTableAutoUpdate", "miniGameTableUpdateUrl", "gameCenterP2EMilestone", "gameCenterP2EExchange", "gameCenterP2EExchangeInterval", "AutoMagicBoxP2eTaskList", "MagicBoxP2eTaskList"),
         setOf("gameCenterP2ESignIn", "gameCenterP2ETask"),
         switchCode = "gameCenterP2EPlay"
     ),
@@ -602,7 +602,7 @@ internal val MAGICBOX_SUBPAGES = listOf(
     ),
     MagicBoxSubpage(
         "entityred", "支付有礼", "支付有礼 · 抽好礼 · 金币夺宝",
-        setOf("inspect", "claimCompleted", "dailyLottery", "coinGame", "payAwardTasks", "cookGame"),
+        setOf("inspect", "claimCompleted", "dailyLottery", "coinGame", "payAwardTasks", "cookGame", "entityRedPacketIntervalHours"),
         setOf("entityRedPacketPlay"),
         switchCode = "entityRedPacketPlay"
     ),
