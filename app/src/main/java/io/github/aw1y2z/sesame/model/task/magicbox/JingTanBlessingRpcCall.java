@@ -28,6 +28,7 @@ import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.hook.AuthCodeHelper;
 import io.github.aw1y2z.sesame.util.Log;
 import io.github.aw1y2z.sesame.util.NotificationUtil;
+import io.github.aw1y2z.sesame.util.Status;
 
 /**
  * 鲸探祈福调用清单与统一请求入口。
@@ -364,7 +365,6 @@ public final class JingTanBlessingRpcCall {
             // 抓包（12-27 新号）显示 auth_base 登录返回 10350 未授权，改走 auth_user 后才返回 userInfo.userId。
             String[] scopes = new String[]{"auth_base", "auth_user"};
             String resp = null;
-            boolean[] notOpened = {false};
             for (String scope : scopes) {
                 String authCode = null;
                 try {
@@ -380,9 +380,6 @@ public final class JingTanBlessingRpcCall {
                     continue;
                 }
                 resp = requestOauthLogin(authCode, false);
-                if (resp != null && resp.contains("10301")) {
-                    notOpened[0] = true;
-                }
                 updateCachedUidFromResp(resp);
                 if (!cachedJTUid.isEmpty()) {
                     break;
@@ -398,9 +395,6 @@ public final class JingTanBlessingRpcCall {
                 String authCode = AuthCodeHelper.getAuthCode(JT_ALIPAY_APPID, "auth_base");
                 if (authCode != null && !authCode.isEmpty()) {
                     resp = requestOauthLogin(authCode, true);
-                    if (resp != null && resp.contains("10301")) {
-                        notOpened[0] = true;
-                    }
                     updateCachedUidFromResp(resp);
                 }
                 if (!cachedJTUid.isEmpty()) {
@@ -426,8 +420,10 @@ public final class JingTanBlessingRpcCall {
                         + clip(resp));
                 Log.record("鲸探祈福🎏自动授权登录失败：未拿到鲸探uid，本轮跳过");
                 // 2027-01-01 用户定：活动排他、同手机号只有一个账号能登录，未开通必须手动开通，
-                // 自动化不代开通；非常驻通知提醒，点击跳祈福页（鲸探 appId）。
-                if (notOpened[0]) {
+                // 自动化不代开通；非常驻通知提醒，点击跳祈福页。判定按结果不按错误码：
+                // 分身实测未开通回 10350（10301 偶发），全部登录尝试失败即提醒，每天一次防刷屏。
+                if (!Status.hasFlagToday("jingTanNotOpenedNotify")) {
+                    Status.flagToday("jingTanNotOpenedNotify");
                     NotificationUtil.notifyReward(
                             "鲸探祈福未开通：同手机号只有一个账号能登录，请手动开通。点击打开祈福页",
                             JT_ALIPAY_APPID);
@@ -675,8 +671,6 @@ public final class JingTanBlessingRpcCall {
                         + " sessionIdLen=" + cachedSessionId.length()
                         + (gotSessionId ? "(new)" : "")
                         + " setCookie=[" + setCookieNames + "]"
-                        + " utdid=" + utdid
-                        + " ua=" + clip(ua)
                         + " body=" + clip(body)
                         + " respHd=[" + clip(respHd) + "]"
                         + " resp=" + clip(resp));

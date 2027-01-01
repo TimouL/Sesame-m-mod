@@ -550,8 +550,19 @@ public class MagicBox extends ModelTask {
                 && switchOn(jingTanBlessing.getEnabledField(), "jingTanBlessingPlay");
         skipIfSelected("鲸探祈福", "jingTanBlessingPlay", jingTan,
                 "需先开开关：鲸探祈福入口");
-        entry("鲸探祈福", "jingTanBlessingPlay", jingTan,
-                () -> item("鲸探祈福", "jingTanBlessingPlay", jingTanBlessing::run));
+        entry("鲸探祈福", "jingTanBlessingPlay", jingTan, () -> {
+            jingTanBlessing.resetRound();
+            String[][] sections = {
+                    {"祈福任务", "jingTanBlessingTask"}, {"放生池", "jingTanBlessingPond"},
+                    {"去拜访好友", "jingTanBlessingVisitFriend"}, {"静心室", "jingTanBlessingMeditation"},
+                    {"藏宝阁", "jingTanBlessingTreasure"}, {"中堂", "jingTanBlessingIncense"}};
+            for (String[] sec : sections) {
+                if (switchOn(jingTanBlessing.getSectionField(sec[1]), "jingTanBlessingPlay")) {
+                    item(sec[0], sec[1], () -> Log.reportTask(sec[1],
+                            jingTanBlessing.runSection(sec[1])));
+                }
+            }
+        });
         // 我的快递：入口、福利加、裹粒橙都是良性开关、强制都绕
         boolean expressFuLiJia = switchOn(KuaiDiFuLiJia, "expressPlay");
         boolean expressParcel = switchOn(parcelJourney, "expressPlay");

@@ -199,11 +199,33 @@ public class JingTanBlessing {
         return enabled;
     }
 
+    public BooleanModelField getSectionField(String section) {
+        switch (section) {
+            case "jingTanBlessingTask": return doBlessTask;
+            case "jingTanBlessingPond": return doPond;
+            case "jingTanBlessingVisitFriend": return doVisitFriend;
+            case "jingTanBlessingMeditation": return doMeditation;
+            case "jingTanBlessingTreasure": return doTreasure;
+            case "jingTanBlessingIncense": return doIncense;
+            default: return enabled;
+        }
+    }
+
     /** 鲸探祈福入口，由会员模块在「鲸探祈福」开关开启时调用。 */
     public void run() {
         try {
             if (Boolean.TRUE.equals(enabled.getValue())) {
-                runBlessingActivities();
+                resetRound();
+                String[] sections = {"jingTanBlessingTask", "jingTanBlessingPond",
+                        "jingTanBlessingVisitFriend", "jingTanBlessingMeditation",
+                        "jingTanBlessingTreasure", "jingTanBlessingIncense"};
+                BooleanModelField[] fields = {doBlessTask, doPond, doVisitFriend,
+                        doMeditation, doTreasure, doIncense};
+                for (int i = 0; i < sections.length; i++) {
+                    if (Boolean.TRUE.equals(fields[i].getValue())) {
+                        runSection(sections[i]);
+                    }
+                }
             }
         } catch (Throwable t) {
             Log.error(TAG, "run blessing err:");
@@ -213,23 +235,57 @@ public class JingTanBlessing {
 
     // ==================== 鲸探祈福活动本体编排 ====================
 
-    private void runBlessingActivities() {
-        // 先查主页：验证调用通道 + 拿 uid/状态。失败则通道未就绪，整体跳过。
+    private boolean prepared;
+    private boolean prepareFailed;
+
+    /** 分段入口（2027-01-01 接 mod 计数）：准备只做一次，失败各段记跳过。 */
+    public Log.Bucket runSection(String section) {
+        try {
+            if (!prepared && !prepareFailed) {
+                prepared = prepare();
+                prepareFailed = !prepared;
+            }
+            if (!prepared) {
+                return Log.Bucket.SKIPPED;
+            }
+            switch (section) {
+                case "jingTanBlessingTask": doBlessTask(); break;
+                case "jingTanBlessingPond": doPond(); break;
+                case "jingTanBlessingVisitFriend": doVisitFriend(); break;
+                case "jingTanBlessingMeditation": doMeditation(); break;
+                case "jingTanBlessingTreasure": doTreasureRoom(); break;
+                case "jingTanBlessingIncense": doIncenseActivity(); break;
+                default: return Log.Bucket.SKIPPED;
+            }
+            return Log.Bucket.SUCCESS;
+        } catch (Throwable t) {
+            Log.error(TAG, "runSection " + section + " err:");
+            Log.printStackTrace(TAG, t);
+            return Log.Bucket.FAILED;
+        }
+    }
+
+    public void resetRound() {
+        prepared = false;
+        prepareFailed = false;
+    }
+
+    private boolean prepare() {
         String mainResp = JingTanBlessingRpcCall.queryBlessMainPage();
         if (mainResp == null || mainResp.isEmpty()) {
-            Log.record("鲸探祈福🎏主页查询无响应（antfans 调用通道未就绪或网络异常），活动本体本轮跳过");
-            return;
+            Log.record("鲸探祈福🎏主页查询无响应，未开通或通道未就绪，本轮跳过");
+            return false;
         }
         JSONObject main;
         try {
             main = new JSONObject(mainResp);
         } catch (Throwable t) {
             Log.record("鲸探祈福🎏主页响应解析失败");
-            return;
+            return false;
         }
         if (!isBizSuccess(main)) {
             Log.record("鲸探祈福🎏主页查询失败: " + main.optString("bizStatusMessage", mainResp));
-            return;
+            return false;
         }
         // 未登录时主页接口同样返回 bizStatusCode=10000，但 hasLogin=false、totalGoodwill=0，必须校验 hasLogin。
         if (!main.optBoolean("hasLogin", false)) {
@@ -244,8 +300,8 @@ public class JingTanBlessing {
                 }
             }
             if (!main.optBoolean("hasLogin", false)) {
-                Log.record("鲸探祈福🎏未登录（hasLogin=false），登录授权未成功，本轮跳过");
-                return;
+                Log.record("鲸探祈福🎏未登录（hasLogin=false），未开通需手动开通，本轮跳过");
+                return false;
             }
         }
         mainTotalGoodwill = main.optInt("totalGoodwill", -1);
@@ -262,55 +318,7 @@ public class JingTanBlessing {
         // 否则好友榜/去拜访拿不到完整支付宝好友。
         ensureAlipayFriendAuth();
 
-        // 不用 Status 当天标记限流：祈福任务每轮查任务列表/签到状态，有任务就完成，没有就跳过。
-        if (Boolean.TRUE.equals(doBlessTask.getValue())) {
-            try {
-                doBlessTask();
-            } catch (Throwable t) {
-                Log.error(TAG, "doBlessTask err:");
-                Log.printStackTrace(TAG, t);
-            }
-        }
-        if (Boolean.TRUE.equals(doPond.getValue())) {
-            try {
-                doPond();
-            } catch (Throwable t) {
-                Log.error(TAG, "doPond err:");
-                Log.printStackTrace(TAG, t);
-            }
-        }
-        if (Boolean.TRUE.equals(doVisitFriend.getValue())) {
-            try {
-                doVisitFriend();
-            } catch (Throwable t) {
-                Log.error(TAG, "doVisitFriend err:");
-                Log.printStackTrace(TAG, t);
-            }
-        }
-        if (Boolean.TRUE.equals(doMeditation.getValue())) {
-            try {
-                doMeditation();
-            } catch (Throwable t) {
-                Log.error(TAG, "doMeditation err:");
-                Log.printStackTrace(TAG, t);
-            }
-        }
-        if (Boolean.TRUE.equals(doTreasure.getValue())) {
-            try {
-                doTreasureRoom();
-            } catch (Throwable t) {
-                Log.error(TAG, "doTreasureRoom err:");
-                Log.printStackTrace(TAG, t);
-            }
-        }
-        if (Boolean.TRUE.equals(doIncense.getValue())) {
-            try {
-                doIncenseActivity();
-            } catch (Throwable t) {
-                Log.error(TAG, "doIncenseActivity err:");
-                Log.printStackTrace(TAG, t);
-            }
-        }
+        return true;
     }
 
     private static boolean isBizSuccess(JSONObject jo) {
