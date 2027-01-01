@@ -10,6 +10,7 @@ import java.util.function.IntSupplier;
 
 import io.github.aw1y2z.sesame.hook.ApplicationHook;
 import io.github.aw1y2z.sesame.util.Log;
+import io.github.aw1y2z.sesame.util.NotificationUtil;
 
 /**
  * 游戏中心赚现金自动兑换红包（2027-01-01 用户定方案）：
@@ -124,17 +125,20 @@ public final class P2eExchangeSniper {
                 if (tries >= FAST_TRIES
                         && !"CAN_EXG".equalsIgnoreCase(prize.optString("prizeStatus"))) {
                     Log.record("游戏中心🎮[自动兑换]10元档无库存，停止等明天");
+                    NotificationUtil.notifyReward("赚现金自动兑换失败：10元档无库存，明天再抢", null);
                     return;
                 }
             }
             tries++;
             if (exchange(prize)) {
                 Log.record("游戏中心🎮[自动兑换]10元兑换成功，第" + tries + "次提交");
+                NotificationUtil.notifyReward("赚现金自动兑换成功：10元红包已兑换", null);
                 return;
             }
             sleepInterval();
         }
         Log.record("游戏中心🎮[自动兑换]00:05仍未抢到，停止等明天，共提交" + tries + "次");
+        NotificationUtil.notifyReward("赚现金自动兑换失败：00:05仍未抢到，明天再抢", null);
     }
 
     private static void sleepInterval() {
