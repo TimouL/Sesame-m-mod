@@ -13,7 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-import de.robv.android.xposed.XposedHelpers;
+import io.github.aw1y2z.sesame.util.XHelpers;
 import io.github.aw1y2z.sesame.data.ModelFields;
 import io.github.aw1y2z.sesame.data.modelFieldExt.BooleanModelField;
 import io.github.aw1y2z.sesame.entity.UserEntity;
@@ -1437,20 +1437,20 @@ public class JingTanBlessing {
                 ClassLoader cl = ApplicationHook.getClassLoader();
                 Object rpcService = ApplicationHook.getServiceObject(
                         "com.alipay.mobile.framework.service.common.RpcService");
-                Class<?> socialClass = XposedHelpers.findClassIfExists(
+                Class<?> socialClass = XHelpers.findClassIfExists(
                         "com.alipay.mobilerelation.rpc.ScocialInfoQueryRpc", cl);
                 if (rpcService != null && socialClass != null) {
-                    Object social = XposedHelpers.callMethod(rpcService, "getRpcProxy", socialClass);
-                    Class<?> reqClass = XposedHelpers.findClass(
+                    Object social = XHelpers.callMethod(rpcService, "getRpcProxy", socialClass);
+                    Class<?> reqClass = XHelpers.findClass(
                             "com.alipay.mobilerelation.rpc.protobuf.profilemessage.Request", cl);
-                    Object req = XposedHelpers.newInstance(reqClass);
-                    XposedHelpers.setObjectField(req, "targetUserId", selfUid);
+                    Object req = XHelpers.newInstance(reqClass);
+                    XHelpers.setObjectField(req, "targetUserId", selfUid);
                     String loginId = readStringField(getSelfAuthUserInfo(), "getLogonId");
                     if (!loginId.isEmpty()) {
-                        XposedHelpers.setObjectField(req, "alipayAccount", loginId);
+                        XHelpers.setObjectField(req, "alipayAccount", loginId);
                     }
-                    Object result = XposedHelpers.callMethod(social, "getProfileV2", req);
-                    Object baseInfo = result == null ? null : XposedHelpers.getObjectField(result, "baseInfo");
+                    Object result = XHelpers.callMethod(social, "getProfileV2", req);
+                    Object baseInfo = result == null ? null : XHelpers.getObjectField(result, "baseInfo");
                     if (baseInfo != null) {
                         String g = readGenderFromObject(baseInfo);
                         if (!g.isEmpty()) {
@@ -1468,7 +1468,7 @@ public class JingTanBlessing {
         try {
             Object auth = ApplicationHook.getServiceObject(
                     "com.alipay.mobile.framework.service.ext.security.AuthService");
-            return auth == null ? null : XposedHelpers.callMethod(auth, "getUserInfo");
+            return auth == null ? null : XHelpers.callMethod(auth, "getUserInfo");
         } catch (Throwable ignored) {
             return null;
         }
@@ -1480,7 +1480,7 @@ public class JingTanBlessing {
         }
         // MyAccountInfoModel.gender 为 public 字段（反编译确认），优先直接读取
         try {
-            Object v = XposedHelpers.getObjectField(obj, "gender");
+            Object v = XHelpers.getObjectField(obj, "gender");
             String g = normalizeGender(v == null ? null : String.valueOf(v));
             if (!g.isEmpty()) {
                 return g;
@@ -1516,7 +1516,7 @@ public class JingTanBlessing {
             return "";
         }
         try {
-            Object v = XposedHelpers.callMethod(obj, method);
+            Object v = XHelpers.callMethod(obj, method);
             return v == null ? "" : String.valueOf(v);
         } catch (Throwable ignored) {
             return "";
