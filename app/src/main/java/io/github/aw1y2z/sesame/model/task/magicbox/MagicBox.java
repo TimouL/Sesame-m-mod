@@ -127,6 +127,7 @@ public class MagicBox extends ModelTask {
     private BooleanModelField haojiaWuyou;
     private BooleanModelField entityRedPacketPlay;
     private final PromoprodRewards promoprodRewards = new PromoprodRewards();
+    private final JingTanBlessing jingTanBlessing = new JingTanBlessing();
     private IntegerModelField consumeGoldIntervalHours;
 
     /** 玩赚任务在 TaskAttemptPolicy 里的 key 前缀 */
@@ -226,6 +227,7 @@ public class MagicBox extends ModelTask {
         modelFields.addField(haojiaWuyou = new BooleanModelField("haojiaWuyou", "好家缴费金 | 签到与任务", false).execBypass().setDescription("好家缴费金：每日签到、做任务领缴费金"));
         modelFields.addField(entityRedPacketPlay = new BooleanModelField("entityRedPacketPlay", "支付有礼", false).execBypass().setDescription("支付有礼入口总开关：关掉后六项都不跑，强制只绕入口、内开关决定做哪项"));
         promoprodRewards.addFields(modelFields);
+        jingTanBlessing.addFields(modelFields);
         return modelFields;
     }
 
@@ -259,6 +261,7 @@ public class MagicBox extends ModelTask {
         units.add(new ExecUnit("dailyCashPlay", "天天赚现金", "天天赚现金：每日签到、累计满5元领取（满5元领取需先开开关，强制不绕）"));
         units.add(new ExecUnit("haojiaWuyouPlay", "好家缴费金", "好家缴费金：签到、做任务领缴费金"));
         units.add(new ExecUnit("entityRedPacketPlay", "支付有礼", "支付有礼：四福利+直发奖任务"));
+        units.add(new ExecUnit("jingTanBlessingPlay", "鲸探祈福", "鲸探祈福：祈福任务、喂鱼、拜访好友、静心室、藏宝阁、烧香（未开通需手动开通）"));
         units.add(new ExecUnit("consumeGoldPlay", "消费金", "消费金：签到开箱、做任务、投币抽奖（需先开开关）", ExecUnitType.REQUIRE_SWITCH));
         return units;
     }
@@ -543,6 +546,12 @@ public class MagicBox extends ModelTask {
                 "需先开开关：支付有礼入口");
         entry("支付有礼", "entityRedPacketPlay", entityRed,
                 () -> item("支付有礼", "entityRedPacketPlay", promoprodRewards::run));
+        boolean jingTan = unitSelected("jingTanBlessingPlay")
+                && switchOn(jingTanBlessing.getEnabledField(), "jingTanBlessingPlay");
+        skipIfSelected("鲸探祈福", "jingTanBlessingPlay", jingTan,
+                "需先开开关：鲸探祈福入口");
+        entry("鲸探祈福", "jingTanBlessingPlay", jingTan,
+                () -> item("鲸探祈福", "jingTanBlessingPlay", jingTanBlessing::run));
         // 我的快递：入口、福利加、裹粒橙都是良性开关、强制都绕
         boolean expressFuLiJia = switchOn(KuaiDiFuLiJia, "expressPlay");
         boolean expressParcel = switchOn(parcelJourney, "expressPlay");

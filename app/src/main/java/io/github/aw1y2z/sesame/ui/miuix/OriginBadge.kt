@@ -93,7 +93,9 @@ internal val GR_ORIGIN_FIELD_CODES: Set<String> = setOf(
     // 好友管理（gr，2026-12-24 移植）
     "addEnable", "avgEnable", "avgEnergy", "cleanupEnable", "clearAddInterval", "contactPrefix", "contactPrefixEnabled", "contactsClear", "contactsCommonOnly", "contactsGenerate", "contactsImport", "contactsSearchOnly", "contactsStats", "dailyLimit", "delSingleDeleted", "dryRun", "failPauseMin", "filterNoAvatar", "filterNoGender", "filterNotRealName", "filterProtected", "forceCleanup", "greetingTemplates", "groupList", "intervalMaxMin", "keepMin", "manageEnable", "maxFailPerDay", "maxPerDay", "minForestEnergy", "retryCount", "retryIntervalMin", "shieldEnable", "shieldHours", "singleDeletedList", "sourceContacts", "sourceFish", "sourceGroup", "sourceOther", "sourcePhoneSearch", "sourcePk", "sourcePvp", "startHour", "targetGender", "totalEnable", "totalEnergy", "viewPendingList", "weekEnable", "weekEnergy", "whiteList",
     // 赚工分（gr，2026-12-25 移植）
-    "zhuanGongFen", "zhuanGongFenSignIn", "zhuanGongFenInterval"
+    "zhuanGongFen", "zhuanGongFenSignIn", "zhuanGongFenInterval",
+    // 鲸探祈福（gr，2027-01-01 移植）
+    "jingTanBlessingPlay", "jingTanBlessingTask", "jingTanBlessingPond", "jingTanBlessingVisitFriend", "jingTanBlessingMeditation", "jingTanBlessingTreasure", "jingTanBlessingIncense"
 )
 
 internal enum class FieldOrigin { F, XR, LOVESKY, GR }

@@ -527,6 +527,8 @@ internal val FIELD_JUMP_URLS: Map<String, String> = mapOf(
     // 好家缴费金（2026-12-27 从主支付宝当前页抓取的深链）
     "haojiaWuyouPlay" to "alipays://platformapi/startapp?appId=2021001164644764&appClearTop=false&startMultApp=YES&page=%2Fpages%2Findex%2Findex&chInfo=ch_haojiajiaofeijin",
     "entityRedPacketPlay" to "alipays://platformapi/startapp?appId=2060090000358257&url=https%3A%2F%2Frender.alipay.com%2Fp%2Fyuyan%2F180020010001272558%2Findex.html%3FcaprMode%3Dsync%26source%3Ddefault&chInfo=ch_18vip_zhifuyouli",
+    // 鲸探祈福（2027-01-01 分身祈福页 yuyan 地址拼 scheme，待装机点验落点）
+    "jingTanBlessingPlay" to "alipays://platformapi/startapp?appId=2021002139687739&url=https%3A%2F%2Frender.alipay.com%2Fp%2Fyuyan%2F180020010001285961%2Findex.html&startMultApp=NO",
     "haojiaWuyou" to "alipays://platformapi/startapp?appId=2021001164644764&appClearTop=false&startMultApp=YES&page=%2Fpages%2Findex%2Findex&chInfo=ch_haojiajiaofeijin",
 )
 

@@ -605,6 +605,12 @@ internal val MAGICBOX_SUBPAGES = listOf(
         setOf("inspect", "claimCompleted", "dailyLottery", "coinGame", "payAwardTasks", "cookGame"),
         setOf("entityRedPacketPlay"),
         switchCode = "entityRedPacketPlay"
+    ),
+    MagicBoxSubpage(
+        "jingtan", "鲸探祈福", "祈福任务 · 喂鱼 · 拜访 · 静心室 · 藏宝阁 · 烧香",
+        setOf("jingTanBlessingTask", "jingTanBlessingPond", "jingTanBlessingVisitFriend", "jingTanBlessingMeditation", "jingTanBlessingTreasure", "jingTanBlessingIncense"),
+        setOf("jingTanBlessingPlay"),
+        switchCode = "jingTanBlessingPlay"
     )
 )
 
