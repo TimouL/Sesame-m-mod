@@ -1,16 +1,21 @@
 package io.github.aw1y2z.sesame.hook;
 
 import android.app.Activity;
+import android.app.ActivityOptions;
 import android.content.Context;
 import android.content.Intent;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -120,7 +125,39 @@ public final class StealthProbe {
         }
     }
 
-    /** 开隐形并打开目标链接，lifetimeMs 后标记过期容器自关；mode 为 A/B/S。 */
+    /** V 档专用虚拟屏：窗口留在该 display 上，不占主屏、不需 x 偏移。 */
+    private static VirtualDisplay stealthDisplay;
+    private static Surface stealthSurface;
+
+    private static int ensureVirtualDisplay(Context context) {
+        if (stealthDisplay != null && stealthDisplay.getDisplay() != null) {
+            return stealthDisplay.getDisplay().getDisplayId();
+        }
+        DisplayManager dm = (DisplayManager) context.getSystemService(Context.DISPLAY_SERVICE);
+        if (dm == null) {
+            return Display.DEFAULT_DISPLAY;
+        }
+        int w = context.getResources().getDisplayMetrics().widthPixels;
+        int h = context.getResources().getDisplayMetrics().heightPixels;
+        int dpi = context.getResources().getDisplayMetrics().densityDpi;
+        try {
+            // 用一张黑图占位的 ImageReader 作 surface，避免黑屏依赖主屏
+            android.media.ImageReader reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 2);
+            stealthSurface = reader.getSurface();
+        } catch (Throwable ignored) {
+            return Display.DEFAULT_DISPLAY;
+        }
+        int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+                | DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+                | DisplayManager.VIRTUAL_DISPLAY_FLAG_TRUSTED
+                | DisplayManager.VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED;
+        stealthDisplay = dm.createVirtualDisplay("sesame_stealth", w, h, dpi, stealthSurface, flags);
+        Display d = stealthDisplay.getDisplay();
+        Log.record("离屏探针 虚拟屏已创建 id=" + (d == null ? -1 : d.getDisplayId()) + " " + w + "x" + h);
+        return d == null ? Display.DEFAULT_DISPLAY : d.getDisplayId();
+    }
+
+    /** 开隐形并打开目标链接，lifetimeMs 后标记过期容器自关；mode 为 A/B/S/V。 */
     public static boolean openStealth(Context context, String url, long lifetimeMs, String mode) {
         try {
             String chosen = "S".equals(mode) || "B".equals(mode) || "V".equals(mode) ? mode : "A";
@@ -131,7 +168,14 @@ public final class StealthProbe {
             acquireWakeLock(context);
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            context.startActivity(intent);
+            if ("V".equals(chosen)) {
+                int displayId = ensureVirtualDisplay(context);
+                ActivityOptions opts = ActivityOptions.makeBasic();
+                opts.setLaunchDisplayId(displayId);
+                context.startActivity(intent, opts.toBundle());
+            } else {
+                context.startActivity(intent);
+            }
             Log.record("离屏探针[" + processName + "] 已开隐形并打开链接，档位="
                     + chosen + "，窗口期 " + (lifetimeMs / 1000L) + " 秒");
             return true;
@@ -710,6 +754,11 @@ public final class StealthProbe {
                 lp.x = 0;
                 lp.alpha = 0f;
                 lp.flags &= ~WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+            } else if ("V".equals(mode)) {
+                // 页面已在虚拟 display 上，窗口保持原位即可，不做 x 偏移（避免主屏整黑）
+                lp.x = 0;
+                lp.alpha = 1f;
+                lp.flags &= ~WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
             } else {
                 lp.x = activity.getResources().getDisplayMetrics().widthPixels;
                 lp.alpha = 1f;
@@ -729,6 +778,9 @@ public final class StealthProbe {
             Log.record("离屏探针[" + processName + "] " + activity.getClass().getSimpleName()
                     + " 档位=" + mode + " x=" + lp.x + " alpha=" + lp.alpha
                     + " flags=0x" + Integer.toHexString(lp.flags));
+            if ("V".equals(mode)) {
+                Toast.show("已进入玩赚隐形页");
+            }
         } catch (Throwable ignored) {
         }
     }
