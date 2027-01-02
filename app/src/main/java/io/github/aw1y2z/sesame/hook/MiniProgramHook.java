@@ -283,6 +283,26 @@ public final class MiniProgramHook {
             params = "";
         }
         Log.capture("小程序HTTP", "记录\n时间: " + time + "\n方法: " + methodLine + "\n参数: " + params + "\n数据: " + body + "\n");
+        if (params.isEmpty() && diagCount.incrementAndGet() <= 30) {
+            List<String> strings = new ArrayList<>();
+            Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+            if (thisObject != null) collectStrings(thisObject, visited, strings);
+            StringBuilder shapes = new StringBuilder();
+            for (String str : strings) {
+                if (shapes.length() > 800) break;
+                if (shapes.length() > 0) shapes.append(" | ");
+                shapes.append(str.length()).append(":")
+                        .append(str.substring(0, Math.min(24, str.length()))
+                                .replaceAll("\\s+", " "));
+            }
+            Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
+                    + "\n方法: MINI-RESP-DIAG this="
+                    + (thisObject == null ? "null" : thisObject.getClass().getName())
+                    + " argTypes=" + (args.length > 0 && args[0] != null ? args[0].getClass().getSimpleName() : "?")
+                    + "," + (args.length > 1 && args[1] != null ? args[1].getClass().getSimpleName() : "?")
+                    + " strings=" + strings.size() + " 进程=" + sProcessName
+                    + "\n参数: " + shapes + "\n数据: \n");
+        }
     }
 
     /**
