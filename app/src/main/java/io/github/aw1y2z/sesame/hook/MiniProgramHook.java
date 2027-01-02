@@ -281,6 +281,13 @@ public final class MiniProgramHook {
             }
         } catch (Throwable ignored) {
         }
+        // CRV 类单独无条件试挂（不受诊断计数限制）
+        try {
+            Class<?> crv = Class.forName(
+                    "com.alibaba.xriver.android.proxy.CRVRequestProxy", false, respLoader);
+            hookMiniNetworkClass(crv);
+        } catch (Throwable ignored) {
+        }
         for (String cls : NETWORK_BRIDGE_CLASSES) {
             if (!deferredHookedClasses.contains(cls)) {
                 ClassLoader cl = respLoader;
