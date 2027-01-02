@@ -251,7 +251,17 @@ public final class MiniProgramHook {
         ensureAsyncRequestHook(respLoader);
         // 枚举类加载器已加载类，找插件网络类（loadClass/findClass 监听可能已错过）
         try {
-            ClassLoader cl = respLoader;
+            java.util.Set<ClassLoader> loaders = Collections.newSetFromMap(new IdentityHashMap<ClassLoader, Boolean>());
+            loaders.add(respLoader);
+            loaders.add(sClassLoader);
+            for (Thread t : Thread.getAllStackTraces().keySet()) {
+                try {
+                    if (t.getContextClassLoader() != null) loaders.add(t.getContextClassLoader());
+                } catch (Throwable ignored) {
+                }
+            }
+            for (ClassLoader start : loaders) {
+            ClassLoader cl = start;
             while (cl != null) {
                 try {
                     Field cf = ClassLoader.class.getDeclaredField("classes");
@@ -267,6 +277,7 @@ public final class MiniProgramHook {
                 } catch (Throwable ignored) {
                 }
                 cl = cl.getParent();
+            }
             }
         } catch (Throwable ignored) {
         }
