@@ -249,6 +249,27 @@ public final class MiniProgramHook {
         }
         ClassLoader respLoader = thisObject != null ? thisObject.getClass().getClassLoader() : sClassLoader;
         ensureAsyncRequestHook(respLoader);
+        // 枚举类加载器已加载类，找插件网络类（loadClass/findClass 监听可能已错过）
+        try {
+            ClassLoader cl = respLoader;
+            while (cl != null) {
+                try {
+                    Field cf = ClassLoader.class.getDeclaredField("classes");
+                    cf.setAccessible(true);
+                    java.util.Vector<?> loaded = (java.util.Vector<?>) cf.get(cl);
+                    if (loaded != null) {
+                        for (Object o : loaded.toArray()) {
+                            if (o instanceof Class) {
+                                hookMiniNetworkClass((Class<?>) o);
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                cl = cl.getParent();
+            }
+        } catch (Throwable ignored) {
+        }
         for (String cls : NETWORK_BRIDGE_CLASSES) {
             if (!deferredHookedClasses.contains(cls)) {
                 ClassLoader cl = respLoader;
