@@ -862,6 +862,12 @@ public final class MiniProgramHook {
                 // 插件 dex 类常经 findClass/defineClass 加载，loadClass 监听抓不到
                 XC_MethodHook.Unhook u2 = XHelpers.findAndHookMethod(baseDexClassLoader, "findClass", String.class, loadClassHook);
                 if (u2 != null) { addUnhook(u2); }
+                Class<?> dexFile = XHelpers.findClassIfExists("dalvik.system.DexFile", null);
+                if (dexFile != null) {
+                    XC_MethodHook.Unhook u3 = XHelpers.findAndHookMethod(dexFile, "loadClass",
+                            String.class, ClassLoader.class, loadClassHook);
+                    if (u3 != null) { addUnhook(u3); }
+                }
             }
         } catch (Throwable ignored) {
         }
