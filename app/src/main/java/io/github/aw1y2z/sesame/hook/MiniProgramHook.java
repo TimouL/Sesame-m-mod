@@ -80,6 +80,9 @@ public final class MiniProgramHook {
     /** 各类实例字段缓存（含父类链），避免网络热路径重复反射 */
     private static final Map<Class<?>, List<Field>> modelFieldsCache = new ConcurrentHashMap<>();
 
+    private static final java.util.concurrent.atomic.AtomicInteger diagCount =
+            new java.util.concurrent.atomic.AtomicInteger();
+
     private static volatile boolean deferredInstalled = false;
     private static volatile ClassLoader sClassLoader = null;
     private static volatile String sProcessName = "";
@@ -179,6 +182,22 @@ public final class MiniProgramHook {
         ensureAsyncRequestHook(thisObject != null ? thisObject.getClass().getClassLoader() : sClassLoader);
         String body = args[1] != null ? clip(deepPrettyJson(args[1].toString())) : "";
         String[] record = pendingMiniRequests.remove(url);
+        if (record == null) {
+            // 请求模型里的 URL 可能还没拼 time/sn 等参数，与响应 URL 不完全一致：
+            // 按 host+path 前缀配对最近一条暂存（2027-01-02 奇幻果园参数栏空）
+            synchronized (pendingMiniRequests) {
+                String bestKey = null;
+                for (String key : pendingMiniRequests.keySet()) {
+                    if (url.startsWith(key) || key.startsWith(url)
+                            || sameHostPath(key, url)) {
+                        bestKey = key;
+                    }
+                }
+                if (bestKey != null) {
+                    record = pendingMiniRequests.remove(bestKey);
+                }
+            }
+        }
         String time;
         String methodLine;
         String params;
@@ -307,6 +326,12 @@ public final class MiniProgramHook {
         for (String url : candidates) {
             pendingMiniRequest(url, method, body);
         }
+        if (miniDebugEnabled() && diagCount.incrementAndGet() <= 20) {
+            Log.debug("小程序抓包请求提取 strings=" + strings.size()
+                    + " candidates=" + candidates.size()
+                    + " bodyLen=" + (body == null ? -1 : body.length())
+                    + " method=" + method);
+        }
     }
 
     /**
@@ -398,6 +423,17 @@ public final class MiniProgramHook {
      * 仅排除埋点/日志/监控域名和静态资源，避免白名单域名导致其他游戏抓不到。
      * 包内可见：H5CaptureHook 复用同一套过滤（埋点/监控/CDN 与静态资源不记）。
      */
+    private static boolean sameHostPath(String a, String b) {
+        try {
+            java.net.URL ua = new java.net.URL(a);
+            java.net.URL ub = new java.net.URL(b);
+            return ua.getHost().equalsIgnoreCase(ub.getHost())
+                    && ua.getPath().equals(ub.getPath());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     /** 取 URL 的 host（小写、无端口）；过滤只对 host 判定，不误伤路径/参数里带黑名单字样的业务接口 */
     static String hostOf(String lowerUrl) {
         if (lowerUrl == null) return "";
