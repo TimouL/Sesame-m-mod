@@ -859,6 +859,9 @@ public final class MiniProgramHook {
             if (baseDexClassLoader != null) {
                 XC_MethodHook.Unhook u = XHelpers.findAndHookMethod(baseDexClassLoader, "loadClass", String.class, loadClassHook);
                 if (u != null) { addUnhook(u); deferredInstalled = true; }
+                // 插件 dex 类常经 findClass/defineClass 加载，loadClass 监听抓不到
+                XC_MethodHook.Unhook u2 = XHelpers.findAndHookMethod(baseDexClassLoader, "findClass", String.class, loadClassHook);
+                if (u2 != null) { addUnhook(u2); }
             }
         } catch (Throwable ignored) {
         }
