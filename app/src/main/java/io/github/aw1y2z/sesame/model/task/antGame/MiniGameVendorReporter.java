@@ -10085,12 +10085,12 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             {20009, 0, 3}, {10048, 50004, 1}, {10013, 0, 4}, {10015, 0, 3},
             {10016, 0, 12}, {20050, 50004, 12}, {20009, 0, 4}, {20022, 0, 3}};
 
-    /** 主线自动推进：按 type 分发命令，做满领奖，循环到 24 级或无进展。 */
+    /** 主线自动推进：按 type 分发命令，做满领奖，循环到 13 级（日常居民订单解锁）或无进展。 */
     private static void zhangwanMainline(Meta meta, String appId, ZhwFarm farm, String sid,
                                          String pf, String serverKey, long deadline) throws Exception {
         for (int step = 0; step < 80 && System.currentTimeMillis() < deadline; step++) {
             int id = farm.mainTaskId;
-            if (id < 1 || id > ZHANGWAN_MAINLINE.length) {
+            if (id < 1 || id > 13) {
                 return;
             }
             int type = ZHANGWAN_MAINLINE[id - 1][0];
