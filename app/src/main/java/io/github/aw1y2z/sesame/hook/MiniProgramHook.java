@@ -475,13 +475,27 @@ public final class MiniProgramHook {
                         + "\n方法: " + rec[1] + "\n参数: " + rec[2] + "\n数据: \n");
             }
         }
-        if (diagCount.incrementAndGet() <= 200) {
+        if (!candidates.isEmpty() && diagCount.incrementAndGet() <= 60) {
+            StringBuilder types = new StringBuilder();
+            for (Object a : args) {
+                if (types.length() > 0) types.append(",");
+                types.append(a == null ? "null" : a.getClass().getSimpleName());
+            }
+            StringBuilder shapes = new StringBuilder();
+            for (String str : strings) {
+                if (shapes.length() > 600) break;
+                if (shapes.length() > 0) shapes.append(" | ");
+                shapes.append(str.length()).append(":")
+                        .append(str.substring(0, Math.min(24, str.length()))
+                                .replaceAll("\\s+", " "));
+            }
             Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
                     + "\n方法: MINI-DIAG " + source + " strings=" + strings.size()
                     + " candidates=" + candidates.size()
                     + " bodyLen=" + (body == null ? -1 : body.length())
                     + " method=" + method + " 进程=" + sProcessName
-                    + "\n参数: \n数据: \n");
+                    + " argTypes=" + types
+                    + "\n参数: " + shapes + "\n数据: \n");
         }
     }
 
@@ -508,6 +522,29 @@ public final class MiniProgramHook {
             String s = (String) obj;
             if (s.length() > 0) {
                 out.add(s);
+            }
+            return;
+        }
+        if (obj instanceof JSONObject || obj instanceof JSONArray) {
+            if (!visited.add(obj)) {
+                return;
+            }
+            out.add(obj.toString());
+            try {
+                if (obj instanceof JSONObject) {
+                    JSONArray names = ((JSONObject) obj).names();
+                    if (names != null) {
+                        for (int i = 0; i < names.length(); i++) {
+                            collectStrings(((JSONObject) obj).opt(names.optString(i)), visited, out);
+                        }
+                    }
+                } else {
+                    JSONArray arr = (JSONArray) obj;
+                    for (int i = 0; i < arr.length(); i++) {
+                        collectStrings(arr.opt(i), visited, out);
+                    }
+                }
+            } catch (Throwable ignored) {
             }
             return;
         }
@@ -559,6 +596,7 @@ public final class MiniProgramHook {
                 Class<?> t = fld.getType();
                 if (t == String.class || t == byte[].class || t.getName().startsWith("com.alipay")
                         || t.getName().startsWith("com.alibaba")
+                        || t == JSONObject.class || t == JSONArray.class
                         || Map.class.isAssignableFrom(t) || Collection.class.isAssignableFrom(t)) {
                     try {
                         fld.setAccessible(true);
