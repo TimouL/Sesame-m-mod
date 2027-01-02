@@ -367,11 +367,22 @@ public final class MiniProgramHook {
         for (String url : candidates) {
             pendingMiniRequest(url, method, body);
         }
-        if (miniDebugEnabled() && diagCount.incrementAndGet() <= 20) {
-            Log.debug("小程序抓包请求提取 strings=" + strings.size()
+        // 请求与响应可能不在同一进程（请求 :lite、响应主进程），暂存配对跨进程失效：
+        // 请求侧直接落一条带参数的记录，响应记录照常单独出（2027-01-02）
+        for (String url : candidates) {
+            String[] rec = pendingMiniRequests.get(url);
+            if (rec != null && rec[2] != null && !rec[2].isEmpty()) {
+                Log.capture("小程序HTTP", "记录\n时间: " + rec[0]
+                        + "\n方法: " + rec[1] + "\n参数: " + rec[2] + "\n数据: \n");
+            }
+        }
+        if (diagCount.incrementAndGet() <= 20) {
+            Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
+                    + "\n方法: MINI-DIAG strings=" + strings.size()
                     + " candidates=" + candidates.size()
                     + " bodyLen=" + (body == null ? -1 : body.length())
-                    + " method=" + method);
+                    + " method=" + method + " 进程=" + sProcessName
+                    + "\n参数: \n数据: \n");
         }
     }
 
