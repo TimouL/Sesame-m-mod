@@ -152,7 +152,12 @@ public final class MiniProgramHook {
                 } catch (Throwable ignored) {
                 }
             }
-            body = clip(deepPrettyJson(body));
+            String decoded = decodeBase64Json(body);
+            if (decoded != null) {
+                body = clip(deepPrettyJson(decoded) + " |请求体原文:" + body);
+            } else {
+                body = clip(deepPrettyJson(body));
+            }
         }
         // timestamp+sign 使每次请求的完整 URL 唯一，天然可作为请求/响应配对键
         pendingMiniRequests.put(url, new String[]{
@@ -249,7 +254,9 @@ public final class MiniProgramHook {
                     JSONObject jo = new JSONObject(s);
                     String u = jo.optString("url");
                     if (u.length() > 0 && isGameApi(u)) {
-                        pendingMiniRequest(u, jo.optString("method", "GET"), jo.optString("data"));
+                        Object dataObj = jo.opt("data");
+                        pendingMiniRequest(u, jo.optString("method", "GET"),
+                                dataObj == null ? "" : dataObj.toString());
                         return;
                     }
                 } catch (Throwable ignored) {
@@ -279,6 +286,15 @@ public final class MiniProgramHook {
                 }
             }
         }
+        if (body == null) {
+            // 奇幻果园等 japi 请求体是 base64(JSON)，不是裸 JSON（2027-01-02）
+            for (String s : strings) {
+                if (s.length() >= 16 && decodeBase64Json(s) != null
+                        && (body == null || s.length() > body.length())) {
+                    body = s;
+                }
+            }
+        }
         Set<String> candidates = new LinkedHashSet<>();
         for (String s : strings) {
             if (s.startsWith("http") && isGameApi(s)) {
@@ -299,6 +315,16 @@ public final class MiniProgramHook {
      */
     private static void collectStrings(Object obj, int depth, Set<Object> visited, List<String> out) {
         if (obj == null || depth < 0 || visited.size() > 128) {
+            return;
+        }
+        if (obj instanceof byte[]) {
+            try {
+                String s = new String((byte[]) obj, java.nio.charset.StandardCharsets.UTF_8);
+                if (s.length() > 0) {
+                    out.add(s);
+                }
+            } catch (Throwable ignored) {
+            }
             return;
         }
         if (obj instanceof String) {
@@ -353,7 +379,7 @@ public final class MiniProgramHook {
                     continue;
                 }
                 Class<?> t = fld.getType();
-                if (t == String.class || t.getName().startsWith("com.alipay")
+                if (t == String.class || t == byte[].class || t.getName().startsWith("com.alipay")
                         || Map.class.isAssignableFrom(t) || Collection.class.isAssignableFrom(t)) {
                     try {
                         fld.setAccessible(true);
@@ -487,6 +513,28 @@ public final class MiniProgramHook {
         } catch (Throwable ignored) {
         }
         return value;
+    }
+
+    /** base64(JSON) 请求体解码；不是 base64 或解出来不是 JSON 返回 null */
+    private static String decodeBase64Json(String s) {
+        if (s == null || s.length() < 16 || (s.length() & 3) != 0) {
+            return null;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+                    || (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=';
+            if (!ok) {
+                return null;
+            }
+        }
+        try {
+            String decoded = new String(java.util.Base64.getDecoder().decode(s),
+                    java.nio.charset.StandardCharsets.UTF_8).trim();
+            return decoded.startsWith("{") ? decoded : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static String clip(String s) {

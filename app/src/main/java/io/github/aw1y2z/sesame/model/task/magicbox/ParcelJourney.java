@@ -297,6 +297,11 @@ public class ParcelJourney {
      * 不能一次把 board.list 里所有 allowSignUp 的组全报名，否则当前棋盘会乱。
      */
     private boolean doBoardGame() {
+        // 报名账号异常当天熔断：3 次后当日跳过（2027-01-02 双账号服务端拒报名）
+        if (io.github.aw1y2z.sesame.util.Status.hasFlagToday("boardSignupFuse")) {
+            MagicBoxLog.runtime("连续向前冲：报名账号异常已熔断，当日跳过");
+            return true;
+        }
         Set<String> grantedOrderIds = new HashSet<>();
         Set<String> handledTaskIds = new HashSet<>();
         int signed = 0;
@@ -480,6 +485,14 @@ public class ParcelJourney {
             boardFail("连续向前冲 · 报名棋盘组", RPC_BOARD_SIGNUP, signup,
                     signup == null ? "报名棋盘组无返回" : "",
                     "taskId=" + bestTaskId + "；红包=" + bestTitle);
+            // 账号异常当天 3 次熔断
+            if (signup != null && "PROMO_SEND_EXPECTED_FAIL".equals(signup.optString("errorCode"))) {
+                io.github.aw1y2z.sesame.util.Status.incrCountToday("boardSignupFail");
+                int n = io.github.aw1y2z.sesame.util.Status.getCountToday("boardSignupFail");
+                if (n >= 3) {
+                    io.github.aw1y2z.sesame.util.Status.flagToday("boardSignupFuse");
+                }
+            }
             return false;
         }
         handledTaskIds.add(bestTaskId);

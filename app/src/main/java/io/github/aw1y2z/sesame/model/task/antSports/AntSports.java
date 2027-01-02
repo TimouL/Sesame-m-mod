@@ -373,7 +373,18 @@ public class AntSports extends ModelTask {
                             try {
                                 ClassLoader classLoader = ApplicationHook.getClassLoader();
                                 Class<?> rpcManagerClass = classLoader.loadClass("com.alibaba.health.pedometer.intergation.rpc.RpcManager");
-                                Object rpcManager = XHelpers.callStaticMethod(rpcManagerClass, "a");
+                                Object rpcManager;
+                                try {
+                                    rpcManager = XHelpers.callStaticMethod(rpcManagerClass, "a");
+                                } catch (Throwable oldVersionError) {
+                                    // gr 兜底：静态 a() 不存在时从 holder 字段取（2027-01-02 分身 JS 验证推送 true）
+                                    Class<?> holderClass = classLoader.loadClass("com.alipay.mobile.healthcommon.obfuscated.c.a");
+                                    try {
+                                        rpcManager = XHelpers.getStaticObjectField(holderClass, "a");
+                                    } catch (Throwable fieldError) {
+                                        rpcManager = XHelpers.getStaticObjectField(holderClass, "f198771a");
+                                    }
+                                }
                                 if ((Boolean) XHelpers.callMethod(rpcManager, "a", step, Boolean.FALSE, "system")) {
                                     Toast.show("同步步数🏃🏻‍♂️[" + step + "步]");
                                     SportsLog.result("同步步数 完成：" + step + " 步");
