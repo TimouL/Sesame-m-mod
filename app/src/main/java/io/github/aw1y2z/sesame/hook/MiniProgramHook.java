@@ -510,7 +510,10 @@ public final class MiniProgramHook {
                         + "\n方法: " + rec[1] + "\n参数: " + rec[2] + "\n数据: \n");
             }
         }
-        if (!candidates.isEmpty() && diagCount.incrementAndGet() <= 60) {
+        if ((!candidates.isEmpty() || source.contains("AlipayRequest.sendRequest")
+                || source.contains("AlipayRequest.asyncRequest")
+                || source.contains("AlipayRequest.handleAppxRequest"))
+                && diagCount.incrementAndGet() <= 120) {
             StringBuilder types = new StringBuilder();
             for (Object a : args) {
                 if (types.length() > 0) types.append(",");
