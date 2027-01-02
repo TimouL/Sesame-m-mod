@@ -101,6 +101,8 @@ public final class MiniProgramHook {
 
     private static final java.util.concurrent.atomic.AtomicInteger diagCount =
             new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger respDiagCount =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     private static volatile boolean deferredInstalled = false;
     private static volatile ClassLoader sClassLoader = null;
@@ -284,7 +286,7 @@ public final class MiniProgramHook {
         }
         Log.capture("小程序HTTP", "记录\n时间: " + time + "\n方法: " + methodLine + "\n参数: " + params + "\n数据: " + body + "\n");
         if ((url.contains("jinzewenhua") || url.contains("wozhangwan"))
-                && diagCount.incrementAndGet() <= 30) {
+                && respDiagCount.incrementAndGet() <= 30) {
             List<String> strings = new ArrayList<>();
             Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
             if (thisObject != null) collectStrings(thisObject, visited, strings);
@@ -296,8 +298,13 @@ public final class MiniProgramHook {
                         .append(str.substring(0, Math.min(24, str.length()))
                                 .replaceAll("\\s+", " "));
             }
+            StringBuilder stack = new StringBuilder();
+            for (StackTraceElement e : new Throwable().getStackTrace()) {
+                if (stack.length() > 3000) break;
+                stack.append(e.getClassName()).append(".").append(e.getMethodName()).append(" <- ");
+            }
             Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
-                    + "\n方法: MINI-RESP-DIAG this="
+                    + "\n方法: MINI-RESP-DIAG stack=" + stack + " this="
                     + (thisObject == null ? "null" : thisObject.getClass().getName())
                     + " argTypes=" + (args.length > 0 && args[0] != null ? args[0].getClass().getSimpleName() : "?")
                     + "," + (args.length > 1 && args[1] != null ? args[1].getClass().getSimpleName() : "?")
