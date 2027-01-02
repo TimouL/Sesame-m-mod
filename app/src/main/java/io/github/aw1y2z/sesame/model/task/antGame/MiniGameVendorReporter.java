@@ -9950,7 +9950,10 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         // 定服：sid=1 登录回 serInfo，hisList[0].id 即账号所在服；新号 hisList 空用最新服
         String useSid = sid;
         try {
-            String probe = zhangwanCommand(appId, "1", "0", "", "system", "login", p, pf, serverKey);
+            JSONObject serP = new JSONObject();
+            serP.put("opId", p.optString("opId", ""));
+            serP.put("pf", pf);
+            String probe = zhangwanCommand(appId, "1", "0", "", "system", "getSerList", serP, pf, serverKey);
             JSONObject ser = new JSONObject(probe.trim()).optJSONObject("a");
             ser = ser == null ? null : ser.optJSONObject("system");
             ser = ser == null ? null : ser.optJSONObject("serInfo");
