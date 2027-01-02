@@ -435,10 +435,29 @@ public final class MiniProgramHook {
         }
         List<String> strings = new ArrayList<>();
         Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
-        for (Object arg : args) {
-            collectStrings(arg, visited, strings);
-            if (strings.size() > 256) {
-                break;
+        // AlipayRequest 对象图巨大，全量收集会先爆预算；只收浅层字符串字段 + 第二参数
+        if (source.startsWith("AlipayRequest.") && args.length > 0 && args[0] != null) {
+            for (Field f : modelFieldsCache.computeIfAbsent(args[0].getClass(),
+                    MiniProgramHook::resolveInstanceFields)) {
+                try {
+                    Object v = f.get(args[0]);
+                    if (v instanceof String || v instanceof byte[]
+                            || v instanceof JSONObject || v instanceof JSONArray
+                            || v instanceof Map) {
+                        collectStrings(v, visited, strings);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            for (int i = 1; i < args.length; i++) {
+                collectStrings(args[i], visited, strings);
+            }
+        } else {
+            for (Object arg : args) {
+                collectStrings(arg, visited, strings);
+                if (strings.size() > 256) {
+                    break;
+                }
             }
         }
         // 1) 模型里若仍保留完整 paramsJson
