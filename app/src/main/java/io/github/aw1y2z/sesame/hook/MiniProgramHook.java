@@ -862,6 +862,25 @@ public final class MiniProgramHook {
                 // 插件 dex 类常经 findClass/defineClass 加载，loadClass 监听抓不到
                 XC_MethodHook.Unhook u2 = XHelpers.findAndHookMethod(baseDexClassLoader, "findClass", String.class, loadClassHook);
                 if (u2 != null) { addUnhook(u2); }
+                // CRV 响应经 Proxy 分发，抓 Proxy 创建时的 handler 类再挂
+                try {
+                    XC_MethodHook.Unhook up = XHelpers.findAndHookMethod(java.lang.reflect.Proxy.class,
+                            "newProxyInstance", ClassLoader.class, Class[].class,
+                            java.lang.reflect.InvocationHandler.class, new XC_MethodHook() {
+                                @Override
+                                protected void beforeHookedMethod(MethodHookParam p) {
+                                    try {
+                                        Object handler = p.args[2];
+                                        if (handler != null) {
+                                            hookMiniNetworkClass(handler.getClass());
+                                        }
+                                    } catch (Throwable ignored) {
+                                    }
+                                }
+                            });
+                    if (up != null) { addUnhook(up); }
+                } catch (Throwable ignored) {
+                }
                 Class<?> dexFile = XHelpers.findClassIfExists("dalvik.system.DexFile", null);
                 if (dexFile != null) {
                     XC_MethodHook.Unhook u3 = XHelpers.findAndHookMethod(dexFile, "loadClass",
