@@ -40,6 +40,12 @@ public final class MiniProgramHook {
             "com.alipay.android.phone.event.ariver.network.HttpRequestResponseTrigger";
     private static final String ASYNC_REQUEST_HANDLER_CLASS =
             "com.alipay.android.phone.wallet.aompnetwork.request.AsyncRequestHandler";
+    // 小程序 my.request 真实入口（照 gr MiniProgramCaptureHook 实证清单，2027-01-02：
+    // AsyncRequestHandler 在奇幻果园路径不触发，请求体一直配不上）
+    private static final String[] NETWORK_BRIDGE_CLASSES = {
+            "com.alibaba.ariver.commonability.network.jsapi.NetworkBridgeExtension",
+            "com.alibaba.ariver.jsapi.network.NetworkBridgeExtension"
+    };
 
     /** 单条日志最大长度，防止走子记录等超长内容刷爆日志 */
     private static final int MAX_LOG_LEN = 20000;
@@ -101,6 +107,9 @@ public final class MiniProgramHook {
         // 常驻钩子（2026-12-15）：开关决定记不记，开启立即生效
         tryHookMiniNetworkClass(MINI_RESP_CLASS);
         tryHookMiniNetworkClass(ASYNC_REQUEST_HANDLER_CLASS);
+        for (String cls : NETWORK_BRIDGE_CLASSES) {
+            tryHookMiniNetworkClass(cls);
+        }
         installDeferredNetworkHook();
     }
 
@@ -253,6 +262,38 @@ public final class MiniProgramHook {
         }
     }
 
+    /** NetworkBridgeExtension 公开 request/http/fetch/handleEvent/send 方法全挂，参数走同一提取 */
+    private static void installNetworkBridgeHookOnClass(Class<?> clazz) {
+        java.util.Set<String> names = new java.util.HashSet<>();
+        for (Method m : clazz.getDeclaredMethods()) {
+            if (m.isSynthetic() || m.isBridge() || Modifier.isAbstract(m.getModifiers())
+                    || !Modifier.isPublic(m.getModifiers())) {
+                continue;
+            }
+            String lower = m.getName().toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("request") || lower.contains("http") || lower.contains("fetch")
+                    || lower.equals("handleevent") || lower.equals("send")) {
+                names.add(m.getName());
+            }
+        }
+        int hooked = 0;
+        for (String name : names) {
+            hooked += hookAllMethodsByName(clazz, name, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    try {
+                        logRequestFromModels(p.args);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        }
+        if (miniDebugEnabled()) {
+            Log.debug("小程序抓包hook已安装: " + clazz.getSimpleName()
+                    + " 方法=" + names + " hooked=" + hooked + " 进程=" + sProcessName);
+        }
+    }
+
     /** 从 processAsyncRequest 的模型参数中提取游戏请求（先找完整 paramsJson，再按 url/body 拼装） */
     private static void logRequestFromModels(Object[] args) {
         if (!miniDebugEnabled() || args == null) {
@@ -382,7 +423,8 @@ public final class MiniProgramHook {
             }
             return;
         }
-        if (!c.getName().startsWith("com.alipay") || !visited.add(obj)) {
+        if (!(c.getName().startsWith("com.alipay") || c.getName().startsWith("com.alibaba"))
+                || !visited.add(obj)) {
             return;
         }
         for (Field f : modelFieldsCache.computeIfAbsent(c, MiniProgramHook::resolveInstanceFields)) {
@@ -405,6 +447,7 @@ public final class MiniProgramHook {
                 }
                 Class<?> t = fld.getType();
                 if (t == String.class || t == byte[].class || t.getName().startsWith("com.alipay")
+                        || t.getName().startsWith("com.alibaba")
                         || Map.class.isAssignableFrom(t) || Collection.class.isAssignableFrom(t)) {
                     try {
                         fld.setAccessible(true);
@@ -615,7 +658,11 @@ public final class MiniProgramHook {
     /** 对小程序网络请求/响应类安装定点 hook（只记录，不修改参数和返回值） */
     private static void hookMiniNetworkClass(Class<?> clazz) {
         String name = clazz.getName();
-        if (!MINI_RESP_CLASS.equals(name) && !ASYNC_REQUEST_HANDLER_CLASS.equals(name)) {
+        boolean isBridge = false;
+        for (String cls : NETWORK_BRIDGE_CLASSES) {
+            if (cls.equals(name)) { isBridge = true; break; }
+        }
+        if (!MINI_RESP_CLASS.equals(name) && !ASYNC_REQUEST_HANDLER_CLASS.equals(name) && !isBridge) {
             return;
         }
         if (!deferredHookedClasses.add(name)) {
@@ -635,6 +682,8 @@ public final class MiniProgramHook {
                 if (miniDebugEnabled()) {
                     Log.debug("小程序抓包hook已安装: " + name + " onHandleResponse方法=" + hooked + " 进程=" + sProcessName);
                 }
+            } else if (isBridge) {
+                installNetworkBridgeHookOnClass(clazz);
             } else {
                 installAsyncRequestHookOnClass(clazz);
             }
