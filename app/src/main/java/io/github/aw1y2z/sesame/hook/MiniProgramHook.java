@@ -124,6 +124,45 @@ public final class MiniProgramHook {
             tryHookMiniNetworkClass(cls);
         }
         installDeferredNetworkHook();
+        startPollingInstall();
+    }
+
+    private static volatile boolean pollingStarted = false;
+
+    /** 插件 dex 类 loadClass 监听抓不到（defineClass），轮询补装直到全挂上或 10 分钟 */
+    private static synchronized void startPollingInstall() {
+        if (pollingStarted) {
+            return;
+        }
+        pollingStarted = true;
+        Thread t = new Thread(() -> {
+            for (int i = 0; i < 120; i++) {
+                try {
+                    Thread.sleep(5000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                boolean all = deferredHookedClasses.contains(MINI_RESP_CLASS)
+                        && deferredHookedClasses.contains(ASYNC_REQUEST_HANDLER_CLASS);
+                for (String cls : NETWORK_BRIDGE_CLASSES) {
+                    if (!deferredHookedClasses.contains(cls)) {
+                        all = false;
+                        tryHookMiniNetworkClass(cls);
+                    }
+                }
+                if (!deferredHookedClasses.contains(MINI_RESP_CLASS)) {
+                    tryHookMiniNetworkClass(MINI_RESP_CLASS);
+                }
+                if (!deferredHookedClasses.contains(ASYNC_REQUEST_HANDLER_CLASS)) {
+                    tryHookMiniNetworkClass(ASYNC_REQUEST_HANDLER_CLASS);
+                }
+                if (all) {
+                    return;
+                }
+            }
+        }, "Sesame-MiniHookPoll");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** 常驻钩子是否真装上：延迟监听装上即算（目标类加载时补挂），供心跳如实上报 */
@@ -201,7 +240,17 @@ public final class MiniProgramHook {
         if (!isGameApi(url)) {
             return;
         }
-        ensureAsyncRequestHook(thisObject != null ? thisObject.getClass().getClassLoader() : sClassLoader);
+        ClassLoader respLoader = thisObject != null ? thisObject.getClass().getClassLoader() : sClassLoader;
+        ensureAsyncRequestHook(respLoader);
+        for (String cls : NETWORK_BRIDGE_CLASSES) {
+            if (!deferredHookedClasses.contains(cls)) {
+                try {
+                    Class<?> clazz = Class.forName(cls, false, respLoader);
+                    hookMiniNetworkClass(clazz);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
         String body = args[1] != null ? clip(deepPrettyJson(args[1].toString())) : "";
         String[] record = pendingMiniRequests.remove(url);
         if (record == null) {
