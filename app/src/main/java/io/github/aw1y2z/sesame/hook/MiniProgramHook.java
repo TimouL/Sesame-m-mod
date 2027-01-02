@@ -106,6 +106,8 @@ public final class MiniProgramHook {
             new java.util.concurrent.atomic.AtomicInteger();
     private static final java.util.concurrent.atomic.AtomicInteger respDiagCount =
             new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicInteger reqDiagCount =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     private static volatile boolean deferredInstalled = false;
     private static volatile ClassLoader sClassLoader = null;
@@ -510,10 +512,11 @@ public final class MiniProgramHook {
                         + "\n方法: " + rec[1] + "\n参数: " + rec[2] + "\n数据: \n");
             }
         }
-        if ((!candidates.isEmpty() || source.contains("AlipayRequest.sendRequest")
+        boolean reqDiag = source.contains("AlipayRequest.sendRequest")
                 || source.contains("AlipayRequest.asyncRequest")
-                || source.contains("AlipayRequest.handleAppxRequest"))
-                && diagCount.incrementAndGet() <= 120) {
+                || source.contains("AlipayRequest.handleAppxRequest");
+        if ((reqDiag && reqDiagCount.incrementAndGet() <= 60)
+                || (!candidates.isEmpty() && diagCount.incrementAndGet() <= 60)) {
             StringBuilder types = new StringBuilder();
             for (Object a : args) {
                 if (types.length() > 0) types.append(",");
