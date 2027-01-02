@@ -953,6 +953,13 @@ public final class MiniProgramHook {
     /** 对小程序网络请求/响应类安装定点 hook（只记录，不修改参数和返回值） */
     private static void hookMiniNetworkClass(Class<?> clazz) {
         String name = clazz.getName();
+        if (name.contains("CRV")) {
+            Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
+                    + "\n方法: MINI-HOOK-TRY " + name + " loader="
+                    + (clazz.getClassLoader() == null ? "null"
+                            : clazz.getClassLoader().getClass().getSimpleName())
+                    + " 进程=" + sProcessName + "\n参数: \n数据: \n");
+        }
         boolean isBridge = false;
         for (String cls : NETWORK_BRIDGE_CLASSES) {
             if (cls.equals(name)) { isBridge = true; break; }
