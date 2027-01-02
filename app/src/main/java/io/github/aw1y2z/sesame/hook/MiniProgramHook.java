@@ -57,7 +57,10 @@ public final class MiniProgramHook {
             "com.alibaba.ariver.kernel.common.network.http.RVHttpRequest",
             "com.alibaba.ariver.engine.common.bridge.dispatch.BridgeDispatcher",
             "com.alipay.mobile.nebulax.engine.api.network.AlipayNetwork",
-            "com.alipay.mobile.nebulax.engine.api.network.AlipayRequest"
+            "com.alipay.mobile.nebulax.engine.api.network.AlipayRequest",
+            // 2027-01-02 响应调用栈定位：CRVRequestProxy.handleResponse 经 ExtensionInvoker 分发
+            "com.alibaba.ariver.kernel.api.invoke.ExtensionInvoker",
+            "com.alibaba.ariver.kernel.api.invoke.InvocationHandlerWrapper"
     };
 
     /** 单条日志最大长度，防止走子记录等超长内容刷爆日志 */
