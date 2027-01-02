@@ -973,6 +973,12 @@ public final class MiniProgramHook {
         for (String cls : NETWORK_BRIDGE_CLASSES) {
             if (cls.equals(name)) { isBridge = true; break; }
         }
+        if (name.contains("CRV")) {
+            Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
+                    + "\n方法: MINI-HOOK-CHECK " + name + " isBridge=" + isBridge
+                    + " crvInstalled=" + crvInstalled.get()
+                    + " 进程=" + sProcessName + "\n参数: \n数据: \n");
+        }
         if (!MINI_RESP_CLASS.equals(name) && !ASYNC_REQUEST_HANDLER_CLASS.equals(name) && !isBridge) {
             return;
         }
