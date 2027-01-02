@@ -249,10 +249,14 @@ public final class MiniProgramHook {
         ensureAsyncRequestHook(respLoader);
         for (String cls : NETWORK_BRIDGE_CLASSES) {
             if (!deferredHookedClasses.contains(cls)) {
-                try {
-                    Class<?> clazz = Class.forName(cls, false, respLoader);
-                    hookMiniNetworkClass(clazz);
-                } catch (Throwable ignored) {
+                ClassLoader cl = respLoader;
+                while (cl != null && !deferredHookedClasses.contains(cls)) {
+                    try {
+                        Class<?> clazz = Class.forName(cls, false, cl);
+                        hookMiniNetworkClass(clazz);
+                    } catch (Throwable ignored) {
+                    }
+                    cl = cl.getParent();
                 }
             }
         }
