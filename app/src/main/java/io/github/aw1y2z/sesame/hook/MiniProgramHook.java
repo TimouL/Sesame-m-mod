@@ -350,6 +350,14 @@ public final class MiniProgramHook {
                 while (cl != null) {
                     loadersInfo.append(cl.getClass().getSimpleName()).append(":");
                     try {
+                        Class<?> crv = Class.forName(
+                                "com.alibaba.xriver.android.proxy.CRVRequestProxy", false, cl);
+                        loadersInfo.append("CRV=").append(crv.getClassLoader() == cl).append(";");
+                        hookMiniNetworkClass(crv);
+                    } catch (Throwable t) {
+                        loadersInfo.append("CRVERR=").append(t.getClass().getSimpleName()).append(";");
+                    }
+                    try {
                         Field cf = ClassLoader.class.getDeclaredField("classes");
                         cf.setAccessible(true);
                         java.util.Vector<?> loaded = (java.util.Vector<?>) cf.get(cl);
