@@ -972,6 +972,11 @@ public final class MiniProgramHook {
             return;
         }
         deferredHookedClasses.add(name);
+        if (name.contains("CRV")) {
+            Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
+                    + "\n方法: MINI-HOOK-INSTALL " + name
+                    + " 进程=" + sProcessName + "\n参数: \n数据: \n");
+        }
         try {
             if (MINI_RESP_CLASS.equals(name)) {
                 int hooked = hookMethodInHierarchy(clazz, "onHandleResponse", new XC_MethodHook() {
