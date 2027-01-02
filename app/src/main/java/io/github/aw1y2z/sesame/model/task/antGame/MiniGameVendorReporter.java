@@ -9773,6 +9773,17 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         final Map<Integer, List<int[]>> orders = new LinkedHashMap<>();
         /** 已解锁的花（flower.info.flowerList 的 id）。 */
         final List<Integer> flowers = new ArrayList<>();
+        /** 账号所在服（hisList 定服，2027-01-02）。 */
+        String sid;
+        /** 主线进度 user.mainTask。 */
+        int mainTaskId;
+        int mainTaskNum;
+        /** 已解锁土地 flower.land.open。 */
+        final List<Integer> landOpen = new ArrayList<>();
+        /** 花架 flower.arrange.flowerStand：pos -> arrangeId。 */
+        final Map<Integer, Integer> arrangeStand = new LinkedHashMap<>();
+        /** 培育中 flower.info.foster.seedId。 */
+        int fosterSeedId;
         boolean loaded;
     }
 
@@ -9822,7 +9833,11 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             }
             ZHANGWAN_FARMS.put(appId, farm);
         }
+        if (farm.sid != null && !farm.sid.isEmpty()) {
+            sid = farm.sid;
+        }
         long deadline = System.currentTimeMillis() + ZHANGWAN_FARM_BUDGET_MS;
+        zhangwanMainline(meta, appId, farm, sid, pf, serverKey, deadline);
         int slot = zhangwanPickSlot(farm);
         if (!zhangwanReady(farm, slot)) {
             zhangwanFarm(meta, appId, farm, sid, pf, serverKey, slot, deadline);
@@ -9932,7 +9947,28 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         p.put("time2", "0");
         p.put("sType", 0);
         p.put("params", params);
-        String loginResp = zhangwanCommand(appId, sid, "0", "", "system", "login", p, pf, serverKey);
+        // 定服：sid=1 登录回 serInfo，hisList[0].id 即账号所在服；新号 hisList 空用最新服
+        String useSid = sid;
+        try {
+            String probe = zhangwanCommand(appId, "1", "0", "", "system", "login", p, pf, serverKey);
+            JSONObject ser = new JSONObject(probe.trim()).optJSONObject("a");
+            ser = ser == null ? null : ser.optJSONObject("system");
+            ser = ser == null ? null : ser.optJSONObject("serInfo");
+            JSONArray his = ser == null ? null : ser.optJSONArray("hisList");
+            JSONArray list = ser == null ? null : ser.optJSONArray("list");
+            if (his != null && his.length() > 0 && his.optJSONObject(0) != null) {
+                useSid = String.valueOf(his.optJSONObject(0).optInt("id", 0));
+            } else if (list != null && list.length() > 0
+                    && list.optJSONObject(list.length() - 1) != null) {
+                useSid = String.valueOf(list.optJSONObject(list.length() - 1).optInt("id", 0));
+            }
+            if (useSid == null || useSid.isEmpty() || "0".equals(useSid)) {
+                useSid = sid;
+            }
+        } catch (Throwable ignored) {
+        }
+        farm.sid = useSid;
+        String loginResp = zhangwanCommand(appId, useSid, "0", "", "system", "login", p, pf, serverKey);
         farm.plots.clear();
         farm.items.clear();
         farm.orders.clear();
@@ -10037,12 +10073,218 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         }
     }
 
+    /** 主线表 1-24（拆游戏包 main_task 表，2027-01-02）：{type, param, num}。 */
+    private static final int[][] ZHANGWAN_MAINLINE = {
+            {20050, 50001, 4}, {10048, 50002, 1}, {10009, 0, 2}, {10048, 50003, 1},
+            {10016, 0, 8}, {20023, 0, 8}, {20022, 0, 1}, {10019, 0, 1},
+            {20050, 50003, 8}, {20007, 0, 1}, {20023, 0, 8}, {10015, 0, 1},
+            {20023, 0, 8}, {20009, 0, 3}, {20023, 0, 8}, {20021, 0, 1},
+            {20009, 0, 3}, {10048, 50004, 1}, {10013, 0, 4}, {10015, 0, 3},
+            {10016, 0, 12}, {20050, 50004, 12}, {20009, 0, 4}, {20022, 0, 3}};
+
+    /** 主线自动推进：按 type 分发命令，做满领奖，循环到 24 级或无进展。 */
+    private static void zhangwanMainline(Meta meta, String appId, ZhwFarm farm, String sid,
+                                         String pf, String serverKey, long deadline) throws Exception {
+        for (int step = 0; step < 80 && System.currentTimeMillis() < deadline; step++) {
+            int id = farm.mainTaskId;
+            if (id < 1 || id > ZHANGWAN_MAINLINE.length) {
+                return;
+            }
+            int type = ZHANGWAN_MAINLINE[id - 1][0];
+            int param = ZHANGWAN_MAINLINE[id - 1][1];
+            int need = ZHANGWAN_MAINLINE[id - 1][2];
+            if (farm.mainTaskNum >= need) {
+                String resp = zhangwanCall(farm, appId, sid, pf, serverKey,
+                        "user", "getMainTaskRwd", new JSONObject());
+                Log.i("游戏任务🎮[" + meta.name + "]#主线" + id + " 领奖 结果="
+                        + (japiSuccess(resp) && japiError(resp).isEmpty() ? "成功" : "失败"));
+                if (!japiSuccess(resp)) {
+                    return;
+                }
+                continue;
+            }
+            boolean acted = zhangwanMainlineAction(meta, appId, farm, sid, pf, serverKey,
+                    type, param, deadline);
+            if (!acted) {
+                Log.i("游戏任务⏭️[" + meta.name + "]#主线" + id + " type=" + type
+                        + " 进度" + farm.mainTaskNum + "/" + need + " 无进展，本轮停");
+                return;
+            }
+        }
+    }
+
+    private static boolean zhangwanMainlineAction(Meta meta, String appId, ZhwFarm farm, String sid,
+                                                  String pf, String serverKey, int type, int param,
+                                                  long deadline) throws Exception {
+        JSONObject p = new JSONObject();
+        String resp;
+        switch (type) {
+            case 20050:
+            case 20023: {
+                int flower = type == 20050 ? param
+                        : (farm.flowers.isEmpty() ? 50001 : farm.flowers.get(0));
+                if (farm.plots.isEmpty()) {
+                    for (Integer land : farm.landOpen) {
+                        farm.plots.put(land, new int[]{0, 0, 0, 0, 0});
+                    }
+                }
+                long now = zhangwanNow(farm);
+                StringBuilder gather = new StringBuilder();
+                StringBuilder sow = new StringBuilder();
+                for (Map.Entry<Integer, int[]> e : farm.plots.entrySet()) {
+                    if (e.getValue()[0] == 0) {
+                        if (sow.length() > 0) sow.append('|');
+                        sow.append(e.getKey()).append('=').append(flower);
+                    } else if (e.getValue()[3] <= now) {
+                        if (gather.length() > 0) gather.append('|');
+                        gather.append(e.getKey());
+                    }
+                }
+                boolean acted = false;
+                if (gather.length() > 0) {
+                    p.put("str", gather.toString());
+                    zhangwanCall(farm, appId, sid, pf, serverKey, "flower", "gather", p);
+                    acted = true;
+                }
+                if (sow.length() > 0) {
+                    p = new JSONObject();
+                    p.put("str", sow.toString());
+                    p.put("num", 1);
+                    zhangwanCall(farm, appId, sid, pf, serverKey, "flower", "sown", p);
+                    acted = true;
+                }
+                if (!acted) {
+                    long wait = zhangwanNextWaitMs(farm, now);
+                    if (wait <= 0 || System.currentTimeMillis() + wait > deadline) {
+                        return false;
+                    }
+                    Thread.sleep(Math.min(wait + 2000, 60000));
+                    return true;
+                }
+                return true;
+            }
+            case 10048: {
+                if (farm.fosterSeedId == 0) {
+                    p.put("id", param - 20000);
+                    resp = zhangwanCall(farm, appId, sid, pf, serverKey, "flower", "foster", p);
+                    if (!japiSuccess(resp) || !japiError(resp).isEmpty()) {
+                        return false;
+                    }
+                }
+                Thread.sleep(param == 50004 ? 92000 : 5000);
+                resp = zhangwanCall(farm, appId, sid, pf, serverKey,
+                        "flower", "fosterOver", new JSONObject());
+                return japiSuccess(resp) && japiError(resp).isEmpty();
+            }
+            case 10009:
+            case 20009: {
+                int slot = zhangwanPickSlot(farm);
+                if (!zhangwanReady(farm, slot)) {
+                    zhangwanFarm(meta, appId, farm, sid, pf, serverKey, slot, deadline);
+                }
+                if (!zhangwanReady(farm, slot)) {
+                    return false;
+                }
+                zhangwanWaitCooldown(meta, slot);
+                p.put("id", slot);
+                p.put("num", 1);
+                resp = zhangwanCall(farm, appId, sid, pf, serverKey,
+                        "flower", "completeResident", p);
+                if (japiSuccess(resp) && japiError(resp).isEmpty()) {
+                    ZHANGWAN_SLOT_DONE_AT[slot] = System.currentTimeMillis();
+                    return true;
+                }
+                return false;
+            }
+            case 10016: {
+                int next = 1001;
+                for (Integer land : farm.landOpen) {
+                    next = Math.max(next, land + 1);
+                }
+                p.put("id", next);
+                resp = zhangwanCall(farm, appId, sid, pf, serverKey, "flower", "openLand", p);
+                return japiSuccess(resp) && japiError(resp).isEmpty();
+            }
+            case 20022: {
+                for (Map.Entry<Integer, Integer> e : farm.arrangeStand.entrySet()) {
+                    if (e.getValue() != 0) {
+                        p.put("str", String.valueOf(e.getKey()));
+                        zhangwanCall(farm, appId, sid, pf, serverKey,
+                                "flower", "arrangeSellOver", p);
+                        break;
+                    }
+                }
+                p = new JSONObject();
+                p.put("id", 500101);
+                p.put("num", 1);
+                resp = zhangwanCall(farm, appId, sid, pf, serverKey,
+                        "flower", "createArrangeFlowers", p);
+                return japiSuccess(resp) && japiError(resp).isEmpty();
+            }
+            case 10019: {
+                for (Map.Entry<Integer, Integer> e : farm.arrangeStand.entrySet()) {
+                    if (e.getValue() != 0) {
+                        p.put("str", String.valueOf(e.getKey()));
+                        resp = zhangwanCall(farm, appId, sid, pf, serverKey,
+                                "flower", "arrangeSellOver", p);
+                        return japiSuccess(resp) && japiError(resp).isEmpty();
+                    }
+                }
+                return zhangwanMainlineAction(meta, appId, farm, sid, pf, serverKey,
+                        20022, 0, deadline);
+            }
+            case 20007: {
+                zhangwanCall(farm, appId, sid, pf, serverKey,
+                        "flower", "createGkOrder", new JSONObject());
+                for (int cid = 1; cid <= 3; cid++) {
+                    p = new JSONObject();
+                    p.put("id", cid);
+                    resp = zhangwanCall(farm, appId, sid, pf, serverKey,
+                            "flower", "dealCustomerOrder1", p);
+                    if (japiSuccess(resp) && japiError(resp).isEmpty()) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            case 10015: {
+                if (farm.flowers.isEmpty()) {
+                    return false;
+                }
+                p.put("id", farm.flowers.get(0));
+                resp = zhangwanCall(farm, appId, sid, pf, serverKey,
+                        "flower", "upgradeFlower", p);
+                return japiSuccess(resp) && japiError(resp).isEmpty();
+            }
+            case 20021: {
+                for (int pos = 1; pos <= 4; pos++) {
+                    p = new JSONObject();
+                    p.put("pos", pos);
+                    p.put("look_ad", 0);
+                    resp = zhangwanCall(farm, appId, sid, pf, serverKey,
+                            "flower", "fetchWater", p);
+                    if (japiSuccess(resp) && japiError(resp).isEmpty()) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            default:
+                return false;
+        }
+    }
+
     /**
      * 补产物循环：空地播种、成熟收获，直到目标居民位的材料备齐、超时或没有可做的动作。
      * 实测播种后立即可收（不浇水也行），收完约 52s 再收一次后地块变空，需要重新播种。
      */
     private static void zhangwanFarm(Meta meta, String appId, ZhwFarm farm, String sid, String pf,
                                      String serverKey, int slot, long deadline) throws Exception {
+        if (farm.plots.isEmpty() && !farm.landOpen.isEmpty()) {
+            for (Integer land : farm.landOpen) {
+                farm.plots.put(land, new int[]{0, 0, 0, 0, 0});
+            }
+        }
         if (farm.plots.isEmpty()) {
             Log.i("游戏任务⏭️[" + meta.name + "]#没有地块状态，跳过补产物");
             return;
@@ -10202,6 +10444,12 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         zhangwanApplyItems(farm, u == null ? null : u.optJSONObject("item"));
         zhangwanApplyFlower(farm, a == null ? null : a.optJSONObject("flower"));
         zhangwanApplyFlower(farm, u == null ? null : u.optJSONObject("flower"));
+        JSONObject user = a == null ? null : a.optJSONObject("user");
+        JSONObject mainTask = user == null ? null : user.optJSONObject("mainTask");
+        if (mainTask != null) {
+            farm.mainTaskId = mainTask.optInt("id", farm.mainTaskId);
+            farm.mainTaskNum = mainTask.optInt("num", farm.mainTaskNum);
+        }
     }
 
     private static void zhangwanApplyItems(ZhwFarm farm, JSONObject item) {
@@ -10250,6 +10498,32 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 farm.plots.put(land, new int[]{plot.optInt("flowerId", 0), plot.optInt("water", 0),
                         plot.optInt("gather", 0), plot.optInt("next", 0), plot.optInt("lv", 0)});
             }
+        }
+        JSONObject land = flower.optJSONObject("land");
+        String open = land == null ? "" : land.optString("open", "");
+        if (!open.isEmpty()) {
+            farm.landOpen.clear();
+            for (String part : open.split("\\|")) {
+                try {
+                    farm.landOpen.add(Integer.parseInt(part.trim()));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        JSONObject arrange = flower.optJSONObject("arrange");
+        JSONArray stand = arrange == null ? null : arrange.optJSONArray("flowerStand");
+        if (stand != null) {
+            farm.arrangeStand.clear();
+            for (int i = 0; i < stand.length(); i++) {
+                JSONObject entry = stand.optJSONObject(i);
+                if (entry != null) {
+                    farm.arrangeStand.put(entry.optInt("pos", 0), entry.optInt("arrangeId", 0));
+                }
+            }
+        }
+        JSONObject foster = info == null ? null : info.optJSONObject("foster");
+        if (foster != null) {
+            farm.fosterSeedId = foster.optInt("seedId", 0);
         }
         JSONObject resident = flower.optJSONObject("resident");
         JSONArray orders = resident == null ? null : resident.optJSONArray("orderList");
