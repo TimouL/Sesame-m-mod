@@ -283,7 +283,8 @@ public final class MiniProgramHook {
             params = "";
         }
         Log.capture("小程序HTTP", "记录\n时间: " + time + "\n方法: " + methodLine + "\n参数: " + params + "\n数据: " + body + "\n");
-        if (params.isEmpty() && diagCount.incrementAndGet() <= 30) {
+        if ((url.contains("jinzewenhua") || url.contains("wozhangwan"))
+                && diagCount.incrementAndGet() <= 30) {
             List<String> strings = new ArrayList<>();
             Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
             if (thisObject != null) collectStrings(thisObject, visited, strings);
