@@ -44,7 +44,20 @@ public final class MiniProgramHook {
     // AsyncRequestHandler 在奇幻果园路径不触发，请求体一直配不上）
     private static final String[] NETWORK_BRIDGE_CLASSES = {
             "com.alibaba.ariver.commonability.network.jsapi.NetworkBridgeExtension",
-            "com.alibaba.ariver.jsapi.network.NetworkBridgeExtension"
+            "com.alibaba.ariver.jsapi.network.NetworkBridgeExtension",
+            // 候选全挂再排除（照 gr 实证清单，2027-01-02 请求入口未触发）
+            "com.alibaba.xriver.android.proxy.CRVNetworkProxy",
+            "com.alibaba.xriver.android.proxy.CRVRequestProxy",
+            "com.alipay.mobile.nebulacore.plugin.H5HttpPlugin",
+            "com.alipay.mobile.common.transport.h5.H5NetworkManager",
+            "com.alipay.mobile.common.transport.http.HttpManager",
+            "com.alipay.mobile.common.transport.http.HttpUrlRequest",
+            "com.alipay.mobile.common.transport.http.HttpWorker",
+            "com.alibaba.ariver.kernel.common.network.http.RVHttpRequest$Builder",
+            "com.alibaba.ariver.kernel.common.network.http.RVHttpRequest",
+            "com.alibaba.ariver.engine.common.bridge.dispatch.BridgeDispatcher",
+            "com.alipay.mobile.nebulax.engine.api.network.AlipayNetwork",
+            "com.alipay.mobile.nebulax.engine.api.network.AlipayRequest"
     };
 
     /** 单条日志最大长度，防止走子记录等超长内容刷爆日志 */
@@ -272,7 +285,9 @@ public final class MiniProgramHook {
             }
             String lower = m.getName().toLowerCase(java.util.Locale.ROOT);
             if (lower.contains("request") || lower.contains("http") || lower.contains("fetch")
-                    || lower.equals("handleevent") || lower.equals("send")) {
+                    || lower.equals("handleevent") || lower.equals("send")
+                    || lower.contains("execute") || lower.contains("dispatch")
+                    || lower.equals("build") || lower.contains("create")) {
                 names.add(m.getName());
             }
         }
@@ -282,12 +297,16 @@ public final class MiniProgramHook {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
                     try {
-                        logRequestFromModels(p.args);
+                        logRequestFromModels(p.args, clazz.getSimpleName() + "." + name);
                     } catch (Throwable ignored) {
                     }
                 }
             });
         }
+        Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
+                + "\n方法: MINI-HOOK " + clazz.getName() + " 方法=" + names
+                + " hooked=" + hooked + " 进程=" + sProcessName
+                + "\n参数: \n数据: \n");
         if (miniDebugEnabled()) {
             Log.debug("小程序抓包hook已安装: " + clazz.getSimpleName()
                     + " 方法=" + names + " hooked=" + hooked + " 进程=" + sProcessName);
@@ -296,6 +315,10 @@ public final class MiniProgramHook {
 
     /** 从 processAsyncRequest 的模型参数中提取游戏请求（先找完整 paramsJson，再按 url/body 拼装） */
     private static void logRequestFromModels(Object[] args) {
+        logRequestFromModels(args, "AsyncRequestHandler");
+    }
+
+    private static void logRequestFromModels(Object[] args, String source) {
         if (!miniDebugEnabled() || args == null) {
             return;
         }
@@ -376,9 +399,9 @@ public final class MiniProgramHook {
                         + "\n方法: " + rec[1] + "\n参数: " + rec[2] + "\n数据: \n");
             }
         }
-        if (diagCount.incrementAndGet() <= 20) {
+        if (diagCount.incrementAndGet() <= 60) {
             Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
-                    + "\n方法: MINI-DIAG strings=" + strings.size()
+                    + "\n方法: MINI-DIAG " + source + " strings=" + strings.size()
                     + " candidates=" + candidates.size()
                     + " bodyLen=" + (body == null ? -1 : body.length())
                     + " method=" + method + " 进程=" + sProcessName
