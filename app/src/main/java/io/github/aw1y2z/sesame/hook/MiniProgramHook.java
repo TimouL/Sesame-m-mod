@@ -108,6 +108,8 @@ public final class MiniProgramHook {
             new java.util.concurrent.atomic.AtomicInteger();
     private static final java.util.concurrent.atomic.AtomicInteger reqDiagCount =
             new java.util.concurrent.atomic.AtomicInteger();
+    private static final java.util.concurrent.atomic.AtomicBoolean crvInstalled =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     private static volatile boolean deferredInstalled = false;
     private static volatile ClassLoader sClassLoader = null;
@@ -975,9 +977,14 @@ public final class MiniProgramHook {
             return;
         }
         String dedupKey = name + "@" + System.identityHashCode(clazz);
-        if (!deferredHookedClasses.add(dedupKey)) {
+        if (name.endsWith("CRVRequestProxy")) {
+            if (!crvInstalled.compareAndSet(false, true)) {
+                return;
+            }
+        } else if (!deferredHookedClasses.add(dedupKey)) {
             return;
         }
+        deferredHookedClasses.add(dedupKey);
         deferredHookedClasses.add(name);
         if (name.contains("CRV")) {
             Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
