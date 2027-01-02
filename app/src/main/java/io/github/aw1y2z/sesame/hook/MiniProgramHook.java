@@ -960,9 +960,11 @@ public final class MiniProgramHook {
         if (!MINI_RESP_CLASS.equals(name) && !ASYNC_REQUEST_HANDLER_CLASS.equals(name) && !isBridge) {
             return;
         }
-        if (!deferredHookedClasses.add(name)) {
+        String dedupKey = name + "@" + System.identityHashCode(clazz);
+        if (!deferredHookedClasses.add(dedupKey)) {
             return;
         }
+        deferredHookedClasses.add(name);
         try {
             if (MINI_RESP_CLASS.equals(name)) {
                 int hooked = hookMethodInHierarchy(clazz, "onHandleResponse", new XC_MethodHook() {
@@ -983,6 +985,9 @@ public final class MiniProgramHook {
                 installAsyncRequestHookOnClass(clazz);
             }
         } catch (Throwable t) {
+            Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
+                    + "\n方法: MINI-HOOK-FAIL " + name + " " + t
+                    + " 进程=" + sProcessName + "\n参数: \n数据: \n");
             if (miniDebugEnabled()) {
                 Log.debug("小程序抓包hook安装失败: " + name + " " + t.getMessage());
             }
