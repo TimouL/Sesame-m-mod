@@ -772,9 +772,17 @@ public class AntMemberRpcCall {
     }
 
 
-    // 我的快递任务
+    // 我的快递任务。taskCenInfo 写死值会过期（2027-01-02 旧值服务端拒），
+    // 动态兜底：抓包 hook 抓到页面 listQuery 的 taskCenInfo 存 Status，查询优先用抓到的。
+    private static final String TASK_CEN_INFO_FALLBACK = "MZVPQ0DScvD6NjaPJzk8iNRgSSvWpCuA";
+
+    public static String taskCenInfo() {
+        String captured = io.github.aw1y2z.sesame.util.Status.capturedTaskCenInfo();
+        return captured != null && !captured.isEmpty() ? captured : TASK_CEN_INFO_FALLBACK;
+    }
+
     public static String queryRecommendTask() {
-        String args1 = "[{\"consultAccessFlag\":true,\"extInfo\":{\"componentCode\":\"musi_test\"},\"taskCenInfo\":\"MZVPQ0DScvD6NjaPJzk8iCCWtq%2FRt4kh\"}]";
+        String args1 = "[{\"consultAccessFlag\":true,\"extInfo\":{\"componentCode\":\"musi_test\"},\"taskCenInfo\":\"" + taskCenInfo() + "\"}]";
         return ApplicationHook.requestString("alipay.promoprod.task.listQuery", args1);
     }
 

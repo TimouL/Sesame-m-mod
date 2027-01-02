@@ -152,6 +152,48 @@ public class JsBridge {
     }
 
     /**
+     * JS 反射调本地类（调试用）。参数 JSON：
+     * {"class":"com.x.Y","staticMethod":"a"} 取单例后调实例方法
+     * {"class":"com.x.Y","holderClass":"com.x.Z","holderField":"a","method":"a","args":[22000,false,"system"]}
+     * 返回结果 toString，失败返回错误文本。
+     */
+    @JavascriptInterface
+    public String reflect(String argsJson) {
+        try {
+            JSONObject args = new JSONObject(argsJson == null ? "{}" : argsJson);
+            ClassLoader cl = ApplicationHook.getClassLoader();
+            Object target = null;
+            String holderClass = args.optString("holderClass", "");
+            if (!holderClass.isEmpty()) {
+                Class<?> hc = cl.loadClass(holderClass);
+                String field = args.optString("holderField", "a");
+                try {
+                    target = io.github.aw1y2z.sesame.util.XHelpers.getStaticObjectField(hc, field);
+                } catch (Throwable e) {
+                    target = io.github.aw1y2z.sesame.util.XHelpers.getStaticObjectField(hc, "f198771a");
+                }
+            } else {
+                Class<?> clazz = cl.loadClass(args.optString("class", ""));
+                target = io.github.aw1y2z.sesame.util.XHelpers.callStaticMethod(clazz,
+                        args.optString("staticMethod", "a"));
+            }
+            String method = args.optString("method", "");
+            if (method.isEmpty()) {
+                return "target=" + target;
+            }
+            org.json.JSONArray ja = args.optJSONArray("args");
+            Object[] callArgs = new Object[ja == null ? 0 : ja.length()];
+            for (int i = 0; i < callArgs.length; i++) {
+                callArgs[i] = ja.opt(i);
+            }
+            Object result = io.github.aw1y2z.sesame.util.XHelpers.callMethod(target, method, callArgs);
+            return "result=" + result;
+        } catch (Throwable t) {
+            return "错误：" + t;
+        }
+    }
+
+    /**
      * 跑一次 Xlight facade（取 playingBizId）。参数是 spaceCode 字符串。
      * 返回 JSON 摘要 {@code {"playingBizId":"...","cards":N}}；
      * 失败返回以「错误：」开头的文本。不返回 facade 原始响应全文。

@@ -122,6 +122,7 @@ public class Status {
     /** 支付有礼下次可查/暂停到 epoch 分钟（跨天保留，防串号同消费金） */
     private long promoprodNextEpochMinutes = 0L;
     private long promoprodPauseUntilEpochMinutes = 0L;
+    private String capturedTaskCenInfo = "";
     
     public static synchronized Boolean hasFlagToday(String tag) {
         // 读也要先对齐归属，否则会拿「别的账号/空的状态」判断
@@ -980,6 +981,20 @@ public class Status {
         ensureLoadedForCurrentUid();
         INSTANCE.promoprodPauseUntilEpochMinutes = minutes;
         save();
+    }
+
+    public static synchronized String capturedTaskCenInfo() {
+        ensureLoadedForCurrentUid();
+        return INSTANCE.capturedTaskCenInfo;
+    }
+
+    public static synchronized void markCapturedTaskCenInfo(String value) {
+        if (value == null || value.isEmpty()) return;
+        ensureLoadedForCurrentUid();
+        if (!value.equals(INSTANCE.capturedTaskCenInfo)) {
+            INSTANCE.capturedTaskCenInfo = value;
+            save();
+        }
     }
 
     private static String currentWeekKey() {

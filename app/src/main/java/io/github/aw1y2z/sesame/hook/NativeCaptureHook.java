@@ -225,6 +225,18 @@ public final class NativeCaptureHook {
 
     private static void writeRecord(String category, String time, String methodLine,
                                     String params, String data) {
+        // 福利加动态兜底：页面 listQuery 带的 taskCenInfo 抓下来存 Status
+        try {
+            if (methodLine != null && methodLine.contains("promoprod.task.listQuery")
+                    && params != null) {
+                java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("\"taskCenInfo\"\\s*:\\s*\"([^\"]+)\"").matcher(params);
+                if (m.find()) {
+                    io.github.aw1y2z.sesame.util.Status.markCapturedTaskCenInfo(m.group(1));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         // 跨通道去重统一在 Log.capture（方法+URL+参数哈希，MTOP/RPC 优先），这里不再自去重
         Log.capture(category, "记录\n时间: " + time
                 + "\n方法: " + clip(methodLine)
