@@ -346,9 +346,36 @@ public final class MiniProgramHook {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam p) {
                         try {
-                            logRequestFromModels(p.args, level.getSimpleName() + "." + name);
+                            logRequestFromModels(combine(p), level.getSimpleName() + "." + name);
                         } catch (Throwable ignored) {
                         }
+                    }
+
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        try {
+                            // HttpUrlRequest.getReqData 等返回值才是请求体
+                            if (p.getResult() instanceof String
+                                    || p.getResult() instanceof byte[]) {
+                                logRequestFromModels(combine(p),
+                                        level.getSimpleName() + "." + name + "->ret");
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+
+                    private Object[] combine(MethodHookParam p) {
+                        java.util.List<Object> all = new java.util.ArrayList<>();
+                        if (p.thisObject != null) all.add(p.thisObject);
+                        if (p.args != null) {
+                            for (Object a : p.args) all.add(a);
+                        }
+                        try {
+                            Object r = p.getResult();
+                            if (r != null) all.add(r);
+                        } catch (Throwable ignored) {
+                        }
+                        return all.toArray();
                     }
                 });
             }
@@ -372,7 +399,7 @@ public final class MiniProgramHook {
         List<String> strings = new ArrayList<>();
         Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
         for (Object arg : args) {
-            collectStrings(arg, 3, visited, strings);
+            collectStrings(arg, visited, strings);
             if (strings.size() > 256) {
                 break;
             }
@@ -448,7 +475,7 @@ public final class MiniProgramHook {
                         + "\n方法: " + rec[1] + "\n参数: " + rec[2] + "\n数据: \n");
             }
         }
-        if (diagCount.incrementAndGet() <= 60) {
+        if (diagCount.incrementAndGet() <= 200) {
             Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
                     + "\n方法: MINI-DIAG " + source + " strings=" + strings.size()
                     + " candidates=" + candidates.size()
@@ -462,8 +489,9 @@ public final class MiniProgramHook {
      * 递归收集对象图中的 String：字段读取含父类链，com.alipay 模型对象继续下钻，
      * Map/Collection 取元素，深度与对象数双重上限，只读。
      */
-    private static void collectStrings(Object obj, int depth, Set<Object> visited, List<String> out) {
-        if (obj == null || depth < 0 || visited.size() > 128) {
+    // 不写死层数：对象图预算封顶（visited 512 / strings 256），防环防爆
+    private static void collectStrings(Object obj, Set<Object> visited, List<String> out) {
+        if (obj == null || visited.size() > 512 || out.size() > 256) {
             return;
         }
         if (obj instanceof byte[]) {
@@ -493,7 +521,7 @@ public final class MiniProgramHook {
                 return;
             }
             for (Object v : ((Map<?, ?>) obj).values()) {
-                collectStrings(v, depth - 1, visited, out);
+                collectStrings(v, visited, out);
             }
             return;
         }
@@ -502,7 +530,7 @@ public final class MiniProgramHook {
                 return;
             }
             for (Object v : (Collection<?>) obj) {
-                collectStrings(v, depth - 1, visited, out);
+                collectStrings(v, visited, out);
             }
             return;
         }
@@ -512,7 +540,7 @@ public final class MiniProgramHook {
         }
         for (Field f : modelFieldsCache.computeIfAbsent(c, MiniProgramHook::resolveInstanceFields)) {
             try {
-                collectStrings(f.get(obj), depth - 1, visited, out);
+                collectStrings(f.get(obj), visited, out);
             } catch (Throwable ignored) {
             }
         }
