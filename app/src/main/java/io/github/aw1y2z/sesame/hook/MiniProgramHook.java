@@ -410,16 +410,18 @@ public final class MiniProgramHook {
             }
         }
         if (body == null) {
+            // 奇幻果园等 japi 请求体是 base64(JSON)；优先于裸 JSON，
+            // 否则会把回调里的响应 JSON 当请求体（2027-01-02 实测）
             for (String s : strings) {
-                if (s.startsWith("{") && s.length() > 16 && (body == null || s.length() > body.length())) {
+                if (s.length() >= 16 && decodeBase64Json(s) != null
+                        && (body == null || s.length() > body.length())) {
                     body = s;
                 }
             }
         }
         if (body == null) {
-            // 奇幻果园等 japi 请求体是 base64(JSON)，不是裸 JSON（2027-01-02）
             for (String s : strings) {
-                if (s.length() >= 16 && decodeBase64Json(s) != null
+                if (s.startsWith("{") && s.length() > 16 && s.length() < 4096
                         && (body == null || s.length() > body.length())) {
                     body = s;
                 }
