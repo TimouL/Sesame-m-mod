@@ -503,7 +503,16 @@ public final class MiniProgramHook {
         List<String> strings = new ArrayList<>();
         Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
         // AlipayRequest 对象图巨大，全量收集会先爆预算；只收浅层字符串字段 + 第二参数
-        if (source.startsWith("AlipayRequest.") && args.length > 0 && args[0] != null) {
+        if (source.startsWith("CRVRequestProxy.")) {
+            // CRVPage/CRVApp 对象图巨大，只收 JSONObject/String 参数（paramsJson 在其中）
+            for (Object arg : args) {
+                if (arg instanceof JSONObject || arg instanceof JSONArray
+                        || arg instanceof String || arg instanceof byte[]
+                        || arg instanceof Map) {
+                    collectStrings(arg, visited, strings);
+                }
+            }
+        } else if (source.startsWith("AlipayRequest.") && args.length > 0 && args[0] != null) {
             for (Field f : modelFieldsCache.computeIfAbsent(args[0].getClass(),
                     MiniProgramHook::resolveInstanceFields)) {
                 try {
