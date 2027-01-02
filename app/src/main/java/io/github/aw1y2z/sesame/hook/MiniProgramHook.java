@@ -324,42 +324,40 @@ public final class MiniProgramHook {
         }
     }
 
-    /** NetworkBridgeExtension 公开 request/http/fetch/handleEvent/send 方法全挂，参数走同一提取 */
+    /** 候选类全方法挂（2027-01-02：NetworkBridgeExtension 公开声明方法为空，
+     *  真入口在父类或非公开方法；提取层按游戏 URL 过滤，无关调用直接返回） */
     private static void installNetworkBridgeHookOnClass(Class<?> clazz) {
         java.util.Set<String> names = new java.util.HashSet<>();
-        for (Method m : clazz.getDeclaredMethods()) {
-            if (m.isSynthetic() || m.isBridge() || Modifier.isAbstract(m.getModifiers())
-                    || !Modifier.isPublic(m.getModifiers())) {
-                continue;
-            }
-            String lower = m.getName().toLowerCase(java.util.Locale.ROOT);
-            if (lower.contains("request") || lower.contains("http") || lower.contains("fetch")
-                    || lower.equals("handleevent") || lower.equals("send")
-                    || lower.contains("execute") || lower.contains("dispatch")
-                    || lower.equals("build") || lower.contains("create")) {
-                names.add(m.getName());
-            }
-        }
         int hooked = 0;
-        for (String name : names) {
-            hooked += hookAllMethodsByName(clazz, name, new XC_MethodHook() {
-                @Override
-                protected void beforeHookedMethod(MethodHookParam p) {
-                    try {
-                        logRequestFromModels(p.args, clazz.getSimpleName() + "." + name);
-                    } catch (Throwable ignored) {
-                    }
+        Class<?> cur = clazz;
+        int guard = 0;
+        while (cur != null && cur != Object.class && guard++ < 8) {
+            java.util.Set<String> levelNames = new java.util.HashSet<>();
+            for (Method m : cur.getDeclaredMethods()) {
+                if (m.isSynthetic() || m.isBridge() || Modifier.isAbstract(m.getModifiers())) {
+                    continue;
                 }
-            });
+                levelNames.add(m.getName());
+            }
+            final Class<?> level = cur;
+            for (String name : levelNames) {
+                names.add(level.getSimpleName() + "." + name);
+                hooked += hookAllMethodsByName(level, name, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam p) {
+                        try {
+                            logRequestFromModels(p.args, level.getSimpleName() + "." + name);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                });
+            }
+            cur = cur.getSuperclass();
         }
         Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
                 + "\n方法: MINI-HOOK " + clazz.getName() + " 方法=" + names
                 + " hooked=" + hooked + " 进程=" + sProcessName
                 + "\n参数: \n数据: \n");
-        if (miniDebugEnabled()) {
-            Log.debug("小程序抓包hook已安装: " + clazz.getSimpleName()
-                    + " 方法=" + names + " hooked=" + hooked + " 进程=" + sProcessName);
-        }
     }
 
     /** 从 processAsyncRequest 的模型参数中提取游戏请求（先找完整 paramsJson，再按 url/body 拼装） */
