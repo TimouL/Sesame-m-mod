@@ -344,8 +344,26 @@ public final class MiniProgramHook {
                 if (stack.length() > 3000) break;
                 stack.append(e.getClassName()).append(".").append(e.getMethodName()).append(" <- ");
             }
+            StringBuilder loadersInfo = new StringBuilder();
+            try {
+                ClassLoader cl = respLoader;
+                while (cl != null) {
+                    loadersInfo.append(cl.getClass().getSimpleName()).append(":");
+                    try {
+                        Field cf = ClassLoader.class.getDeclaredField("classes");
+                        cf.setAccessible(true);
+                        java.util.Vector<?> loaded = (java.util.Vector<?>) cf.get(cl);
+                        loadersInfo.append(loaded == null ? -1 : loaded.size());
+                    } catch (Throwable t) {
+                        loadersInfo.append("ERR").append(t.getClass().getSimpleName());
+                    }
+                    loadersInfo.append(" <- ");
+                    cl = cl.getParent();
+                }
+            } catch (Throwable ignored) {
+            }
             Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
-                    + "\n方法: MINI-RESP-DIAG stack=" + stack + " this="
+                    + "\n方法: MINI-RESP-DIAG loaders=" + loadersInfo + " stack=" + stack + " this="
                     + (thisObject == null ? "null" : thisObject.getClass().getName())
                     + " argTypes=" + (args.length > 0 && args[0] != null ? args[0].getClass().getSimpleName() : "?")
                     + "," + (args.length > 1 && args[1] != null ? args[1].getClass().getSimpleName() : "?")
