@@ -10126,6 +10126,18 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
             case 20023: {
                 int flower = type == 20050 ? param
                         : (farm.flowers.isEmpty() ? 50001 : farm.flowers.get(0));
+                if (!farm.flowers.contains(flower)) {
+                    JSONObject fp = new JSONObject();
+                    fp.put("id", flower - 20000);
+                    String fr = zhangwanCall(farm, appId, sid, pf, serverKey, "flower", "foster", fp);
+                    if (!japiSuccess(fr) || !japiError(fr).isEmpty()) {
+                        return false;
+                    }
+                    Thread.sleep(5000);
+                    fr = zhangwanCall(farm, appId, sid, pf, serverKey,
+                            "flower", "fosterOver", new JSONObject());
+                    return japiSuccess(fr) && japiError(fr).isEmpty();
+                }
                 if (farm.plots.isEmpty()) {
                     for (Integer land : farm.landOpen) {
                         farm.plots.put(land, new int[]{0, 0, 0, 0, 0});
@@ -10222,14 +10234,54 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
                 p.put("num", 1);
                 resp = zhangwanCall(farm, appId, sid, pf, serverKey,
                         "flower", "createArrangeFlowers", p);
+                if (japiSuccess(resp) && japiError(resp).isEmpty()) {
+                    return true;
+                }
+                // 材料不足先种一轮配方花（50001/50002/50003 各需）再重试
+                for (int mat : new int[]{50001, 50002, 50003}) {
+                    if (!farm.flowers.contains(mat)) {
+                        continue;
+                    }
+                    StringBuilder sowStr = new StringBuilder();
+                    StringBuilder gatherStr = new StringBuilder();
+                    for (Integer land : farm.landOpen) {
+                        if (sowStr.length() > 0) {
+                            sowStr.append('|');
+                            gatherStr.append('|');
+                        }
+                        sowStr.append(land).append('=').append(mat);
+                        gatherStr.append(land);
+                    }
+                    if (sowStr.length() == 0) {
+                        break;
+                    }
+                    JSONObject sp = new JSONObject();
+                    sp.put("str", sowStr.toString());
+                    sp.put("num", 1);
+                    zhangwanCall(farm, appId, sid, pf, serverKey, "flower", "sown", sp);
+                    JSONObject gp = new JSONObject();
+                    gp.put("str", gatherStr.toString());
+                    zhangwanCall(farm, appId, sid, pf, serverKey, "flower", "gather", gp);
+                }
+                resp = zhangwanCall(farm, appId, sid, pf, serverKey,
+                        "flower", "createArrangeFlowers", p);
                 return japiSuccess(resp) && japiError(resp).isEmpty();
             }
             case 10019: {
+                p.put("id", 500101);
+                p.put("pos", 1);
+                p.put("num", 1);
+                resp = zhangwanCall(farm, appId, sid, pf, serverKey,
+                        "flower", "arrangeSell", p);
+                if (japiSuccess(resp) && japiError(resp).isEmpty()) {
+                    return true;
+                }
                 for (Map.Entry<Integer, Integer> e : farm.arrangeStand.entrySet()) {
                     if (e.getValue() != 0) {
-                        p.put("str", String.valueOf(e.getKey()));
+                        JSONObject op = new JSONObject();
+                        op.put("str", String.valueOf(e.getKey()));
                         resp = zhangwanCall(farm, appId, sid, pf, serverKey,
-                                "flower", "arrangeSellOver", p);
+                                "flower", "arrangeSellOver", op);
                         return japiSuccess(resp) && japiError(resp).isEmpty();
                     }
                 }
@@ -10478,7 +10530,7 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         }
         JSONObject info = flower.optJSONObject("info");
         JSONArray flowers = info == null ? null : info.optJSONArray("flowerList");
-        if (flowers != null && farm.flowers.isEmpty()) {
+        if (flowers != null) {
             for (int i = 0; i < flowers.length(); i++) {
                 JSONObject entry = flowers.optJSONObject(i);
                 int id = entry == null ? 0 : entry.optInt("id", 0);
@@ -10516,7 +10568,6 @@ private static boolean submitZuiqiangyingyu(Session session, Meta meta, String a
         JSONObject arrange = flower.optJSONObject("arrange");
         JSONArray stand = arrange == null ? null : arrange.optJSONArray("flowerStand");
         if (stand != null) {
-            farm.arrangeStand.clear();
             for (int i = 0; i < stand.length(); i++) {
                 JSONObject entry = stand.optJSONObject(i);
                 if (entry != null) {
