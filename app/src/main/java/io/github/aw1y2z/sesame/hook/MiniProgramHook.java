@@ -335,58 +335,6 @@ public final class MiniProgramHook {
             params = "";
         }
         Log.capture("小程序HTTP", "记录\n时间: " + time + "\n方法: " + methodLine + "\n参数: " + params + "\n数据: " + body + "\n");
-        if ((url.contains("jinzewenhua") || url.contains("wozhangwan"))
-                && respDiagCount.incrementAndGet() <= 30) {
-            List<String> strings = new ArrayList<>();
-            Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
-            if (thisObject != null) collectStrings(thisObject, visited, strings);
-            StringBuilder shapes = new StringBuilder();
-            for (String str : strings) {
-                if (shapes.length() > 800) break;
-                if (shapes.length() > 0) shapes.append(" | ");
-                shapes.append(str.length()).append(":")
-                        .append(str.substring(0, Math.min(24, str.length()))
-                                .replaceAll("\\s+", " "));
-            }
-            StringBuilder stack = new StringBuilder();
-            for (StackTraceElement e : new Throwable().getStackTrace()) {
-                if (stack.length() > 3000) break;
-                stack.append(e.getClassName()).append(".").append(e.getMethodName()).append(" <- ");
-            }
-            StringBuilder loadersInfo = new StringBuilder();
-            try {
-                ClassLoader cl = respLoader;
-                while (cl != null) {
-                    loadersInfo.append(cl.getClass().getSimpleName()).append(":");
-                    try {
-                        Class<?> crv = Class.forName(
-                                "com.alibaba.xriver.android.proxy.CRVRequestProxy", false, cl);
-                        loadersInfo.append("CRV=").append(crv.getClassLoader() == cl).append(";");
-                        hookMiniNetworkClass(crv);
-                    } catch (Throwable t) {
-                        loadersInfo.append("CRVERR=").append(t.getClass().getSimpleName()).append(";");
-                    }
-                    try {
-                        Field cf = ClassLoader.class.getDeclaredField("classes");
-                        cf.setAccessible(true);
-                        java.util.Vector<?> loaded = (java.util.Vector<?>) cf.get(cl);
-                        loadersInfo.append(loaded == null ? -1 : loaded.size());
-                    } catch (Throwable t) {
-                        loadersInfo.append("ERR").append(t.getClass().getSimpleName());
-                    }
-                    loadersInfo.append(" <- ");
-                    cl = cl.getParent();
-                }
-            } catch (Throwable ignored) {
-            }
-            Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
-                    + "\n方法: MINI-RESP-DIAG loaders=" + loadersInfo + " stack=" + stack + " this="
-                    + (thisObject == null ? "null" : thisObject.getClass().getName())
-                    + " argTypes=" + (args.length > 0 && args[0] != null ? args[0].getClass().getSimpleName() : "?")
-                    + "," + (args.length > 1 && args[1] != null ? args[1].getClass().getSimpleName() : "?")
-                    + " strings=" + strings.size() + " 进程=" + sProcessName
-                    + "\n参数: " + shapes + "\n数据: \n");
-        }
     }
 
     /**
@@ -485,10 +433,6 @@ public final class MiniProgramHook {
             }
             cur = cur.getSuperclass();
         }
-        Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
-                + "\n方法: MINI-HOOK " + clazz.getName() + " 方法=" + names
-                + " hooked=" + hooked + " 进程=" + sProcessName
-                + "\n参数: \n数据: \n");
     }
 
     /** 从 processAsyncRequest 的模型参数中提取游戏请求（先找完整 paramsJson，再按 url/body 拼装） */
@@ -606,33 +550,6 @@ public final class MiniProgramHook {
                 Log.capture("小程序HTTP", "记录\n时间: " + rec[0]
                         + "\n方法: " + rec[1] + "\n参数: " + rec[2] + "\n数据: \n");
             }
-        }
-        boolean reqDiag = source.startsWith("CRVRequestProxy.")
-                || source.contains("AlipayRequest.sendRequest")
-                || source.contains("AlipayRequest.asyncRequest")
-                || source.contains("AlipayRequest.handleAppxRequest");
-        if ((reqDiag && reqDiagCount.incrementAndGet() <= 60)
-                || (!candidates.isEmpty() && diagCount.incrementAndGet() <= 60)) {
-            StringBuilder types = new StringBuilder();
-            for (Object a : args) {
-                if (types.length() > 0) types.append(",");
-                types.append(a == null ? "null" : a.getClass().getSimpleName());
-            }
-            StringBuilder shapes = new StringBuilder();
-            for (String str : strings) {
-                if (shapes.length() > 600) break;
-                if (shapes.length() > 0) shapes.append(" | ");
-                shapes.append(str.length()).append(":")
-                        .append(str.substring(0, Math.min(24, str.length()))
-                                .replaceAll("\\s+", " "));
-            }
-            Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
-                    + "\n方法: MINI-DIAG " + source + " strings=" + strings.size()
-                    + " candidates=" + candidates.size()
-                    + " bodyLen=" + (body == null ? -1 : body.length())
-                    + " method=" + method + " 进程=" + sProcessName
-                    + " argTypes=" + types
-                    + "\n参数: " + shapes + "\n数据: \n");
         }
     }
 
@@ -972,22 +889,9 @@ public final class MiniProgramHook {
     /** 对小程序网络请求/响应类安装定点 hook（只记录，不修改参数和返回值） */
     private static void hookMiniNetworkClass(Class<?> clazz) {
         String name = clazz.getName();
-        if (name.contains("CRV")) {
-            Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
-                    + "\n方法: MINI-HOOK-TRY " + name + " loader="
-                    + (clazz.getClassLoader() == null ? "null"
-                            : clazz.getClassLoader().getClass().getSimpleName())
-                    + " 进程=" + sProcessName + "\n参数: \n数据: \n");
-        }
         boolean isBridge = false;
         for (String cls : NETWORK_BRIDGE_CLASSES) {
             if (cls.equals(name)) { isBridge = true; break; }
-        }
-        if (name.contains("CRV")) {
-            Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
-                    + "\n方法: MINI-HOOK-CHECK " + name + " isBridge=" + isBridge
-                    + " crvInstalled=" + crvInstalled.get()
-                    + " 进程=" + sProcessName + "\n参数: \n数据: \n");
         }
         if (!MINI_RESP_CLASS.equals(name) && !ASYNC_REQUEST_HANDLER_CLASS.equals(name) && !isBridge) {
             return;
@@ -1005,11 +909,6 @@ public final class MiniProgramHook {
         }
         deferredHookedClasses.add(dedupKey);
         deferredHookedClasses.add(name);
-        if (name.contains("CRV")) {
-            Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
-                    + "\n方法: MINI-HOOK-INSTALL " + name
-                    + " 进程=" + sProcessName + "\n参数: \n数据: \n");
-        }
         try {
             if (MINI_RESP_CLASS.equals(name)) {
                 int hooked = hookMethodInHierarchy(clazz, "onHandleResponse", new XC_MethodHook() {
@@ -1030,9 +929,6 @@ public final class MiniProgramHook {
                 installAsyncRequestHookOnClass(clazz);
             }
         } catch (Throwable t) {
-            Log.capture("小程序HTTP", "记录\n时间: " + System.currentTimeMillis()
-                    + "\n方法: MINI-HOOK-FAIL " + name + " " + t
-                    + " 进程=" + sProcessName + "\n参数: \n数据: \n");
             if (miniDebugEnabled()) {
                 Log.debug("小程序抓包hook安装失败: " + name + " " + t.getMessage());
             }
