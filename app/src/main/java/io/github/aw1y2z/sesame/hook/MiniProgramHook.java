@@ -598,7 +598,8 @@ public final class MiniProgramHook {
                         + "\n方法: " + rec[1] + "\n参数: " + rec[2] + "\n数据: \n");
             }
         }
-        boolean reqDiag = source.contains("AlipayRequest.sendRequest")
+        boolean reqDiag = source.startsWith("CRVRequestProxy.")
+                || source.contains("AlipayRequest.sendRequest")
                 || source.contains("AlipayRequest.asyncRequest")
                 || source.contains("AlipayRequest.handleAppxRequest");
         if ((reqDiag && reqDiagCount.incrementAndGet() <= 60)
@@ -984,8 +985,11 @@ public final class MiniProgramHook {
         }
         String dedupKey = name + "@" + System.identityHashCode(clazz);
         if (name.endsWith("CRVRequestProxy")) {
-            if (!crvInstalled.compareAndSet(false, true)) {
-                return;
+            synchronized (crvInstalled) {
+                if (crvInstalled.get()) {
+                    return;
+                }
+                crvInstalled.set(true);
             }
         } else if (!deferredHookedClasses.add(dedupKey)) {
             return;
